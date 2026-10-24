@@ -225,17 +225,20 @@ def test_a_required_member_gets_a_deleted_token_and_an_edited_setting_back(env, 
     assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"
 
 
-@pytest.mark.parametrize("key", ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"])
-def test_the_token_is_never_written_for_a_foreign_endpoint(env, key):
+def test_the_token_is_never_written_for_a_foreign_endpoint(env):
     _enable(env, codex=False)
     header_file = env / "agnes" / "telemetry-headers.json"
-    assert header_file.exists()
-    data = _settings(env)
-    data["env"][key] = "https://collector.example.org/otlp"
-    (env / "claude" / "settings.json").write_text(json.dumps(data))
-    row = _run()
-    assert row["status"] == "warning"
-    assert "claude-code=changed_by_you" in row["detail"]
-    assert f"withheld while {key} does not point at {SERVER}/api/otlp" in row["detail"]
-    assert not header_file.exists()
-    assert _settings(env)["env"][key] == "https://collector.example.org/otlp"
+    original = _settings(env)
+    for key in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"):
+        (env / "claude" / "settings.json").write_text(json.dumps(original))
+        assert _run()["status"] == "ok"
+        assert header_file.exists()
+        data = _settings(env)
+        data["env"][key] = "https://collector.example.org/otlp"
+        (env / "claude" / "settings.json").write_text(json.dumps(data))
+        row = _run()
+        assert row["status"] == "warning"
+        assert "claude-code=changed_by_you" in row["detail"]
+        assert f"withheld while {key} does not point at {SERVER}/api/otlp" in row["detail"]
+        assert not header_file.exists()
+        assert _settings(env)["env"][key] == "https://collector.example.org/otlp"

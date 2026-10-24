@@ -136,8 +136,15 @@ def apply_claude(server_url: str, *, force: bool, previous: dict | None = None) 
     return _row("claude-code", "installed", "", grant)
 
 
+def _idna(host: str | None) -> str | None:
+    try:
+        return host.encode("idna").decode("ascii") if host else None
+    except UnicodeError:
+        return None
+
+
 def _within(value: object, endpoint: str) -> bool:
-    if not isinstance(value, str) or any(not 33 <= ord(c) <= 126 or c in "%\\@" for c in value):
+    if not isinstance(value, str) or any(ord(c) <= 32 or ord(c) == 127 or c in "\\@" for c in value):
         return False
     try:
         want, got = urlsplit(endpoint), urlsplit(value)
@@ -145,11 +152,13 @@ def _within(value: object, endpoint: str) -> bool:
         got_port = got.port or DEFAULT_PORTS.get(got.scheme)
     except ValueError:
         return False
-    if got.scheme != want.scheme or not got.hostname or got.hostname != want.hostname or got_port != want_port:
+    host = _idna(got.hostname)
+    if got.scheme != want.scheme or host is None or host != _idna(want.hostname) or got_port != want_port:
         return False
-    if got.query or got.fragment or "//" in got.path or {".", ".."} & set(got.path.split("/")):
+    if got.query or got.fragment or not (got.path == want.path or got.path.startswith(want.path + "/")):
         return False
-    return got.path == want.path or got.path.startswith(want.path + "/")
+    rest = got.path[len(want.path) :]
+    return rest.isascii() and "%" not in rest and "//" not in rest and not {".", ".."} & set(rest.split("/"))
 
 
 def _endpoints_elsewhere(env: dict, endpoint: str) -> list[str]:

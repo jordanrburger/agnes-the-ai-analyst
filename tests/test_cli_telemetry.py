@@ -204,6 +204,13 @@ def test_status_never_prints_the_token(env):
     body = json.loads(j.stdout)
     assert body["enabled"] is True
     assert {row["stage"]: row["status"] for row in body["report"]} == {"claude-code": "installed", "codex": "installed"}
+    (env.home / "agnes" / "telemetry-headers.json").unlink()
+    j = run("status", "--json")
+    assert "SECRET-TOKEN" not in j.output
+    rows = {row["stage"]: row for row in json.loads(j.stdout)["report"]}
+    assert rows["claude-code"]["status"] == "no_token"
+    assert "telemetry-headers.json" in rows["claude-code"]["detail"]
+    assert rows["codex"]["status"] == "installed"
 
 
 def test_disable_restores_revokes_and_clears(env):
@@ -595,15 +602,3 @@ def test_a_codex_only_rotation_refreshes_claude_header_only_for_this_server(env)
     assert rows["claude-code"]["status"] == "notice"
     assert "withheld while OTEL_EXPORTER_OTLP_ENDPOINT does not point at" in rows["claude-code"]["detail"]
     assert "header file was removed" in rows["claude-code"]["detail"]
-
-
-def test_status_reports_claude_without_its_header_file(env):
-    run("enable")
-    (env.home / "agnes" / "telemetry-headers.json").unlink()
-    r = run("status", "--json")
-    assert r.exit_code == 0, r.output
-    assert "SECRET-TOKEN" not in r.output
-    rows = {row["stage"]: row for row in json.loads(r.stdout)["report"]}
-    assert rows["claude-code"]["status"] == "no_token"
-    assert "telemetry-headers.json" in rows["claude-code"]["detail"]
-    assert rows["codex"]["status"] == "installed"

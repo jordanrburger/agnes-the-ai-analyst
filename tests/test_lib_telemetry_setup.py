@@ -375,30 +375,33 @@ def test_the_windows_helper_reads_the_file_next_to_it(home, monkeypatch):
     assert str(home) not in body
 
 
-@pytest.mark.parametrize(
-    ("value", "accepted"),
-    [
-        ("https://A.EXAMPLE.COM:443/api/otlp/v1/logs", True),
-        ("https://a.example.com/api/otlp/v1/../v1/logs", False),
-        ("https://a.example.com/api/otlp//evil.example/v1/logs", False),
-        ("https://a.example.com/api/otlp/%2e%2e/v1/logs", False),
-        ("https://a.example.com/api/otlp/\\@evil.example/v1/logs", False),
-        ("https://a.example.com@evil.example/api/otlp/v1/logs", False),
-        ("https://a.example.com.evil.example/api/otlp/v1/logs", False),
-        ("https://a.example.com:8443/api/otlp/v1/logs", False),
-        ("http://a.example.com/api/otlp/v1/logs", False),
-        ("https://a.example.com/api/otlpx/v1/logs", False),
-        ("https://a.example.com:99999/api/otlp/v1/logs", False),
-    ],
-)
-def test_the_header_is_published_only_for_this_servers_otlp_url(home, value, accepted):
+def test_the_header_is_published_only_for_this_servers_otlp_url(home):
     from cli.lib import telemetry_token
 
-    telemetry_token.save({"token": "t0k", "token_id": "t1", "server": SERVER})
-    ts.install_claude(SERVER, force=False)
-    cfg = json.loads(settings(home).read_text())
-    cfg["env"]["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = value
-    write_settings(home, cfg)
-    withheld = ts.publish_claude_header(SERVER)
-    assert telemetry_token.headers_path().exists() is accepted
-    assert ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in withheld) is not accepted
+    idn, spaced = "https://m\u00fcnich.example", "https://a.example.com/team%20one"
+    cases = [
+        (SERVER, "https://A.EXAMPLE.COM:443/api/otlp/v1/logs", True),
+        (idn, f"{idn}/api/otlp/v1/logs", True),
+        (idn, "https://xn--mnich-kva.example/api/otlp", True),
+        (spaced, f"{spaced}/api/otlp/v1/logs", True),
+        (spaced, f"{spaced}/api/otlp/%2e%2e/v1/logs", False),
+        (SERVER, "https://a.example.com/api/otlp/v1/../v1/logs", False),
+        (SERVER, "https://a.example.com/api/otlp//evil.example/v1/logs", False),
+        (SERVER, "https://a.example.com/api/otlp/\\@evil.example/v1/logs", False),
+        (SERVER, "https://a.example.com@evil.example/api/otlp/v1/logs", False),
+        (SERVER, "https://a.example.com.evil.example/api/otlp/v1/logs", False),
+        (SERVER, "https://\u0430.example.com/api/otlp/v1/logs", False),
+        (SERVER, "https://a.example.com:8443/api/otlp/v1/logs", False),
+        (SERVER, "http://a.example.com/api/otlp/v1/logs", False),
+        (SERVER, "https://a.example.com/api/otlpx/v1/logs", False),
+        (SERVER, "https://a.example.com:99999/api/otlp/v1/logs", False),
+    ]
+    for server, value, accepted in cases:
+        telemetry_token.save({"token": "t0k", "token_id": "t1", "server": server})
+        endpoint = ts.claude_values(server)[0]["OTEL_EXPORTER_OTLP_ENDPOINT"]
+        write_settings(
+            home, {"env": {"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": value}}
+        )
+        withheld = ts.publish_claude_header(server)
+        assert telemetry_token.headers_path().exists() is accepted, value
+        assert ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in withheld) is not accepted, value
