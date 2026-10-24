@@ -68,8 +68,11 @@ def test_codex_tables_shape():
 
 
 def test_claude_apply_then_remove_restores_the_file(home):
+    from cli.lib import telemetry_token
+
+    telemetry_token.save({"token": "t0k", "token_id": "t1", "server": SERVER})
     before = write_settings(home, {"theme": "dark", "env": {"FOO": "bar"}})
-    row = ts.apply_claude(SERVER, force=False)
+    row = ts.install_claude(SERVER, force=False)
     assert row["status"] == "installed"
     cfg = json.loads(settings(home).read_text())
     assert cfg["env"]["OTEL_LOGS_EXPORTER"] == "otlp" and cfg["env"]["FOO"] == "bar"

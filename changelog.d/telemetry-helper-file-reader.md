@@ -9,7 +9,10 @@
   small script beside it (`telemetry-headers.cmd` on Windows, `telemetry-headers.sh` elsewhere) that only
   prints that file, or exits 1 with "No Agnes telemetry token for this server on this machine. Run: agnes
   telemetry enable", which Claude Code reports after `otelHeadersHelper failed (OpenTelemetry export headers
-  unavailable): exited 1:`. The file is written only from a token stored for
-  the server the endpoint points at and is removed otherwise; `agnes telemetry disable` removes the script
-  and the file, `agnes auth logout` the file. Existing setups move to the script on the next
-  `agnes telemetry enable` or `agnes update`. `agnes telemetry headers` keeps working for helpers set by hand.
+  unavailable): exited 1:`. The file is written only from a token stored for the configured server, and only
+  while every OTLP endpoint in Claude Code's settings points at that server; otherwise it is removed and the
+  `claude-code` row says the token is withheld. A token minted by `agnes telemetry enable --client codex` also
+  refreshes an existing file. `agnes telemetry status` reports `claude-code` as `no_token` when the file or
+  the script is missing. `agnes telemetry disable` removes the script and the file, `agnes auth logout` the
+  file. Existing setups move to the script on the next `agnes telemetry enable` or `agnes update`.
+  `agnes telemetry headers` keeps working for helpers set by hand.

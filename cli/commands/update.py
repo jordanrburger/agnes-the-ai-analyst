@@ -794,8 +794,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        telemetry_token.write_helper(server)
-        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        row = telemetry_setup.install_claude(server, force=False, previous=grants["claude-code"])
         if not token_ok and row["status"] in ("installed", "unchanged"):
             owner = (
                 f"the token belongs to {record.get('server') or 'another server'}"

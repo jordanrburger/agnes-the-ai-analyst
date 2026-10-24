@@ -36,10 +36,14 @@ def _row(stage: str, status: str, detail: str = "", grant: dict | None = None) -
 
 
 def claude_values(server_url: str) -> tuple[dict[str, str], str]:
+    env = {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": f"{server_url.rstrip('/')}/api/otlp"}
+    return env, _claude_helper()
+
+
+def _claude_helper() -> str:
     from cli.lib.telemetry_token import helper_path
 
-    env = {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": f"{server_url.rstrip('/')}/api/otlp"}
-    return env, _helper_command(str(helper_path()))
+    return _helper_command(str(helper_path()))
 
 
 def _helper_command(path: str) -> str:
@@ -130,6 +134,46 @@ def apply_claude(server_url: str, *, force: bool, previous: dict | None = None) 
     return _row("claude-code", "installed", "", grant)
 
 
+def _endpoints_elsewhere(env: dict, endpoint: str) -> list[str]:
+    elsewhere = [
+        key
+        for key, value in env.items()
+        if key.startswith("OTEL_EXPORTER_OTLP_")
+        and key.endswith("ENDPOINT")
+        and not (isinstance(value, str) and (value == endpoint or value.startswith(endpoint + "/")))
+    ]
+    if "OTEL_EXPORTER_OTLP_ENDPOINT" not in env:
+        elsewhere.insert(0, "OTEL_EXPORTER_OTLP_ENDPOINT")
+    return elsewhere
+
+
+def publish_claude_header(server_url: str) -> str:
+    from cli.lib import telemetry_token
+
+    endpoint = claude_values(server_url)[0]["OTEL_EXPORTER_OTLP_ENDPOINT"]
+    cfg, _ = _claude_state()
+    elsewhere = _endpoints_elsewhere(cfg.get("env", {}), endpoint) if cfg is not None else []
+    if cfg is not None and not elsewhere:
+        telemetry_token.write_header(server_url)
+        return ""
+    telemetry_token.headers_path().unlink(missing_ok=True)
+    if not elsewhere:
+        return ""
+    return f"the telemetry token is withheld while {', '.join(elsewhere)} does not point at {endpoint}"
+
+
+def install_claude(server_url: str, *, force: bool, previous: dict | None = None) -> Row:
+    from cli.lib import telemetry_token
+
+    telemetry_token.write_script()
+    row = apply_claude(server_url, force=force, previous=previous)
+    withheld = publish_claude_header(server_url)
+    if not withheld:
+        return row
+    status = "changed_by_you" if row["status"] in ("installed", "unchanged") else row["status"]
+    return {**row, "status": status, "detail": "; ".join(part for part in (row["detail"], withheld) if part)}
+
+
 def remove_claude(grant: dict | None) -> Row:
     from cli.lib.session_paths import user_settings_path
     from cli.lib.user_scope import _write_user_settings
@@ -171,6 +215,8 @@ def remove_claude(grant: dict | None) -> Row:
 
 
 def state_claude(grant: dict | None) -> Row:
+    from cli.lib import telemetry_token
+
     if not grant:
         return _row("claude-code", "absent")
     cfg, problem = _claude_state()
@@ -188,6 +234,14 @@ def state_claude(grant: dict | None) -> Row:
         changed.append("otelHeadersHelper")
     if changed:
         return _row("claude-code", "changed_by_you", ", ".join(changed))
+    if cfg.get("otelHeadersHelper") == _claude_helper() and not telemetry_token.header_ready():
+        return _row(
+            "claude-code",
+            "no_token",
+            f"the helper refuses: {telemetry_token.HEADERS_FILE} or the script that prints it is missing or "
+            "unreadable; run `agnes telemetry enable`",
+            grant,
+        )
     return _row("claude-code", "installed", "", grant)
 
 

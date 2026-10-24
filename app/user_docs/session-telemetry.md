@@ -66,8 +66,15 @@ at start-up and in `/status` as `otelHeadersHelper failed (OpenTelemetry
 export headers unavailable): exited 1:` followed by the helper's message.
 "No Agnes telemetry token for this server on this machine. Run: agnes
 telemetry enable" means the header file is missing: after `agnes auth logout`,
-after you signed in to a different server, or after it was deleted. Run
-`agnes telemetry enable` (with `--replace` after a server change). Setups made
+after you signed in to a different server, or after it was deleted, and
+`agnes telemetry status` then shows `claude-code` as `no_token`. Run
+`agnes telemetry enable` (with `--replace` after a server change). The header
+file is also removed while `OTEL_EXPORTER_OTLP_ENDPOINT`, or another
+`OTEL_EXPORTER_OTLP_*_ENDPOINT` in your `~/.claude/settings.json`, points
+somewhere other than your {{ brand }} server: the token is never handed to
+another collector, and the `claude-code` row of `enable` and `agnes update`
+says so. Remove or correct that setting; `agnes telemetry enable --force` resets
+`OTEL_EXPORTER_OTLP_ENDPOINT`. Setups made
 by an earlier version, whose helper started `agnes telemetry headers`, move to
 the helper script on the next `agnes telemetry enable` or `agnes update`.
 

@@ -265,12 +265,13 @@ def enable_telemetry(
     grants = _grants()
     if "claude-code" in targets:
         if _claude_installed():
-            telemetry_token.write_helper(server)
-            rows.append(telemetry_setup.apply_claude(server, force=force, previous=grants.get("claude-code")))
+            rows.append(telemetry_setup.install_claude(server, force=force, previous=grants.get("claude-code")))
         else:
             rows.append(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
             )
+    elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
+        telemetry_setup.publish_claude_header(server)
     if "codex" in targets:
         if is_default():
             rows.append(

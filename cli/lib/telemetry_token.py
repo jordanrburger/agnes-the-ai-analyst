@@ -92,8 +92,19 @@ def helper_body() -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def write_helper(server: str) -> bool:
+def write_script() -> None:
     _write_if_changed(helper_path(), helper_body(), 0o700)
+
+
+def header_ready() -> bool:
+    try:
+        with headers_path().open("rb"):
+            return helper_path().is_file()
+    except OSError:
+        return False
+
+
+def write_header(server: str) -> bool:
     record = load()
     if record is None or str(record.get("server") or "").rstrip("/") != server.rstrip("/"):
         headers_path().unlink(missing_ok=True)

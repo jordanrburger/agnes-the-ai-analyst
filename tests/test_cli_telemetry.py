@@ -567,3 +567,32 @@ def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):
     helper = str(env.home / "agnes" / "telemetry-headers.sh")
     assert json.loads(path.read_text())["otelHeadersHelper"] == helper
     assert config(env)["telemetry_grant"]["claude-code"]["otelHeadersHelper"] == helper
+
+
+def test_a_codex_only_rotation_refreshes_claude_header_only_for_this_server(env):
+    run("enable")
+    header_file = env.home / "agnes" / "telemetry-headers.json"
+    env.probe = 401
+    r = run("enable", "--client", "codex")
+    assert r.exit_code == 0, r.output
+    assert json.loads(header_file.read_text()) == {"Authorization": "Bearer SECRET-TOKEN-2"}
+    path = env.home / "claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://collector.example.org/otlp"
+    path.write_text(json.dumps(data))
+    r = run("enable", "--client", "codex")
+    assert r.exit_code == 0, r.output
+    assert len(env.posts) == 3
+    assert not header_file.exists()
+
+
+def test_status_reports_claude_without_its_header_file(env):
+    run("enable")
+    (env.home / "agnes" / "telemetry-headers.json").unlink()
+    r = run("status", "--json")
+    assert r.exit_code == 0, r.output
+    assert "SECRET-TOKEN" not in r.output
+    rows = {row["stage"]: row for row in json.loads(r.stdout)["report"]}
+    assert rows["claude-code"]["status"] == "no_token"
+    assert "telemetry-headers.json" in rows["claude-code"]["detail"]
+    assert rows["codex"]["status"] == "installed"
