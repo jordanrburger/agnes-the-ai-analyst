@@ -1754,9 +1754,10 @@ read, in order:
    `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
    tools). It is an attribute of the artifact, like its title: setting or
    clearing it publishes no version.
-2. **extracted** - the head version's own image: a `data:` URI in
-   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
-   least 400x200 px. `ArtifactsService._write_version` extracts it before the
+2. **extracted** - the image the head version names for link previews: a
+   `data:` URI in `<meta property="og:image">`. Images elsewhere in the
+   document never become the cover, so the author stays in control of it.
+   `ArtifactsService._write_version` extracts it before the
    version is finalized and stores it beside the version's other blobs
    (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
    the version. Extraction examines at most 8 `data:` candidates and never fails
