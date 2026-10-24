@@ -37,6 +37,7 @@ class QueryDeadline:
         self._target = target
         self._lock = threading.Lock()
         self._active = True
+        self._disarmed = False
         self._cancellation = cancellation
         self._timer = None if timeout_s is None else threading.Timer(timeout_s, self._fire)
         if self._timer is not None:
@@ -61,12 +62,13 @@ class QueryDeadline:
 
     def _interrupt_keeping_deadline(self) -> None:
         with self._lock:
-            if self._active:
+            if not self._disarmed:
                 self._target.interrupt()
 
     def cancel(self) -> None:
         with self._lock:
             self._active = False
+            self._disarmed = True
         if self._timer is not None:
             self._timer.cancel()
         if self._cancellation is not None:
