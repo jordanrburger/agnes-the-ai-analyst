@@ -74,7 +74,10 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
 `agnes auth login --password` signs in with your email and password in the
-terminal instead. If an administrator set your password, it is refused until
+terminal instead. A wrong address, a wrong password and an account without a
+password all fail with the same message; an account that signs in with Google,
+SSO or a magic link has no password, so use `agnes auth login` without
+`--password`. If an administrator set your password, it is refused until
 you choose your own: sign in once with that password in the browser, set a new
 one on the page it takes you to, then run the command again.
 

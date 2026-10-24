@@ -76,16 +76,21 @@ class TestTokenEndpoint:
         assert "access_token" in data
         assert data["email"] == "pw@test.com"
 
-    def test_token_rejected_for_oauth_only_user(self, client):
-        """OAuth-only user (no password_hash) must not receive a token via /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"email": "nobody@test.com", "password": "anything"},
+            {"email": "nobody@test.com"},
+            {"email": "pw@test.com", "password": "wrongpass"},
+            {"email": "pw@test.com"},
+            {"email": "ml@test.com", "password": "anything"},
+            {"email": "ml@test.com"},
+        ],
+    )
+    def test_token_failure_does_not_reveal_the_account(self, client, body):
+        resp = client.post("/auth/token", json=body)
         assert resp.status_code == 401
-        assert "external authentication" in resp.json()["detail"]
-
-    def test_token_unknown_user_rejected(self, client):
-        """Unknown email must return 401."""
-        resp = client.post("/auth/token", json={"email": "nobody@test.com", "password": "anything"})
-        assert resp.status_code == 401
+        assert resp.json()["detail"] == "Invalid email or password"
 
 
 class TestPasswordAuth:
