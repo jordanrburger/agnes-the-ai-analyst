@@ -137,8 +137,9 @@ If `agnes` works in the Claude desktop app but a normal PowerShell window, or
 Claude Code started from a terminal, says `uv trampoline failed to canonicalize
 script path`, the CLI was installed from inside the desktop app. Windows keeps
 everything such an app writes to AppData in a private folder that only the app
-can see, so the `agnes` command and the helper that sends your
-[sessions](/documentation/session-telemetry) fail everywhere else.
+can see, so the `agnes` command fails everywhere else, and so does a
+[session telemetry](/documentation/session-telemetry) helper that still runs
+`agnes telemetry headers`.
 `agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
 
 The CLI repairs this by itself: the next time a Claude Code session starts in

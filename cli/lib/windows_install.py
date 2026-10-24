@@ -99,7 +99,7 @@ def install_problem(server_url: str) -> str | None:
     return (
         f"agnes is installed inside the private folder of the Windows app package {family}: Windows "
         "redirected everything written under AppData while setup ran inside that app (the Claude desktop "
-        "app is one), so `agnes` and the Claude Code telemetry helper only work inside it. It moves itself "
+        "app is one), so `agnes` only works inside it. It moves itself "
         "to %USERPROFILE%\\.agnes at the next Claude Code session start in that app, or now with "
         "`agnes self-upgrade` run inside it. If that keeps failing, close the app and reinstall from a normal "
         f"PowerShell window: {repair_command(server_url)}"
