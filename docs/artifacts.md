@@ -3320,6 +3320,19 @@ text beside it, and Accept replaces the range as one undoable step.
   characters, context 3000, message 500. The answer is `{turn_id, reply,
   operation {kind: "replace", markdown} | null, base_revision, charged}`;
   `reply` is plain text and `operation` is null when the model only answered.
+- **Comments**: `action: "comment"` with `comment_id` (and no `message`) asks
+  Agnes to revise the selection to address one open comment thread of the
+  published artifact; `comment_id` with any other action answers `400`. The server
+  reads the thread itself through the service's visibility path (so a comment of
+  another artifact or one the person cannot see answers `404 not_found`), requires
+  status `open` before reserving and again after the call, and sends the root body
+  cut to 2000 characters plus the commented quote (at most 2000) as `<comment>` and
+  `<quote>` data, fenced like the selection. The answer's `comment {body, truncated}`
+  is exactly the text that was sent, and the panel shows it. A whole-document
+  comment has no quote: the person selects the passage first and the comment goes
+  with that selection. The model's proposal is validated unchanged (a link the
+  comment asks for is still refused), and the editor never resolves the comment. The
+  check after the call cannot keep the comment open until Accept.
 - **Model**: the instance `ai:` structured-output client, or the model named in
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
@@ -3350,13 +3363,14 @@ text beside it, and Accept replaces the range as one undoable step.
 - **Access**: before the answer is returned the user is read again (active,
   current admin status) and the Artifacts feature, both switches and
   working-copy ownership are rechecked; a failure answers `404` after the
-  turn has been settled.
+  turn has been settled; that `404` (and the one for a comment closed during the
+  call) still carries `turn_id` and `charged` and is audited.
 - **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
   `409 stale_revision` (the revision is checked at request time only),
   `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
   llm_failed` (both carry `turn_id` and `charged`). Audit:
-  `artifact.working_copy.assist` with `{turn_id, action, outcome, model}`, never
-  the text.
+  `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
+  (`comment` is a boolean), never the text.
 
 ## Design systems
 

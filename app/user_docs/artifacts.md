@@ -165,6 +165,11 @@ goes away when you publish or discard the working copy.
   not work on images, tables, code or locked blocks. Each person has a daily spending
   limit; when it is used up the tab says when it resets. The selected text and a little
   of the text around it are sent to the AI model your administrator configured.
+  To act on a comment, open the **Comments** tab and choose **Ask {{ brand }} to fix this**
+  under an open comment. {{ brand }} revises the commented passage and shows the comment
+  text it was given (cut to 2,000 characters) above the proposal. For a comment on the
+  whole document, select the passage first, then choose the button. Accepting never
+  resolves the comment: resolve it yourself when you are happy.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text (**Default**, **Serif** or **Sans**) and the width
   of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice
