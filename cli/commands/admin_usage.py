@@ -21,7 +21,7 @@ _SECTION_MAINTENANCE = "Maintenance"
 
 def _handle_error(resp, context: str) -> None:
     """Print a clean error and exit non-zero for non-2xx responses."""
-    if resp.status_code in (401, 403):
+    if resp.status_code == 401:
         typer.echo(
             "[err] authentication required — run `agnes auth login` or import a PAT",
             err=True,
@@ -85,7 +85,7 @@ def export(
     try:
         with get_client(timeout=120.0) as client:
             with client.stream("GET", "/api/admin/telemetry/export", params=params) as resp:
-                if resp.status_code in (401, 403):
+                if resp.status_code == 401:
                     typer.echo(
                         "[err] authentication required — run `agnes auth login` or import a PAT",
                         err=True,
