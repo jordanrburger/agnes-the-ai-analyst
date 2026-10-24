@@ -35,6 +35,7 @@ from app.auth.super_admin import (
     add_super_admin_member,
     group_display_description,
     group_display_name,
+    guard_grant_on_owned_item,
     guard_membership_change,
     guard_protected_group,
     guard_right_grant,
@@ -1585,6 +1586,8 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
 def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     guard_right_grant(rt.value, user)
+    if payload.resource_id:
+        guard_grant_on_owned_item(rt.value, payload.resource_id, user)
     if rt.value in _RIGHT_TYPES and payload.resource_id != rt.value:
         raise HTTPException(
             status_code=422,

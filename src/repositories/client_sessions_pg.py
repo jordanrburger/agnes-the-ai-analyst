@@ -62,6 +62,7 @@ _PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "er
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
 _CONTENT_ATTRS = ("command", "cwd")
 VERIFIED_SOURCES = frozenset({"token", "upload"})
+SESSION_ID_ONLY_SOURCE = "token"
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
 _USAGE_ROW_TABLES = ("usage_events", "usage_session_summary")
@@ -203,18 +204,44 @@ def _email_identities(conn: Connection, email: str) -> list[str]:
     )
 
 
-def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
+def _identity_is_theirs(conn: Connection, identity_id: str | None, user_id: str | None) -> bool:
+    if not identity_id or not user_id:
+        return False
+    return (
+        conn.execute(
+            sa.text(
+                "select 1 from client_identities i where i.id = :i and (i.user_id = :u or "
+                "(i.kind = 'email' and i.value = (select lower(email) from users where id = :u)))"
+            ),
+            {"i": identity_id, "u": user_id},
+        ).first()
+        is not None
+    )
+
+
+def _resolve_owner(
+    client: str,
+    client_session_id: str,
+    current: Owner,
+    new: Owner | None,
+    *,
+    created: bool = False,
+    identity_is_theirs: bool = False,
+) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
-    if current.user_id is None and current.source is None:
+    unowned = current.user_id is None and current.source is None and current.identity_id is None
+    if new.source == SESSION_ID_ONLY_SOURCE and new.user_id != current.user_id and not created:
+        if not (current.user_id is None and identity_is_theirs):
+            raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
+    if unowned:
         return new
-    current_verified = current.source in VERIFIED_SOURCES
     new_verified = new.source in VERIFIED_SOURCES
-    if not current_verified and new_verified:
-        return new
-    if current_verified and new_verified and new.user_id != current.user_id:
+    if not new_verified:
+        return new if current.user_id is None and current.source is None else current
+    if current.source in VERIFIED_SOURCES and new.user_id != current.user_id:
         raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
-    return current
+    return new if current.source not in VERIFIED_SOURCES else current
 
 
 def _purge_lock_seconds() -> int:
@@ -560,7 +587,15 @@ class ClientSessionsPgRepository:
         )
         sid, part = session["id"], session["part"]
         current = Owner(session["owner_user_id"], session["owner_source"], session["identity_id"])
-        resolved = _resolve_owner(client, client_session_id, current, owner)
+        resolved = _resolve_owner(
+            client,
+            client_session_id,
+            current,
+            owner,
+            created=created_row is not None,
+            identity_is_theirs=current.user_id is None
+            and _identity_is_theirs(conn, current.identity_id, owner.user_id if owner else None),
+        )
         private = resolved.user_id is not None and resolved.user_id in markers
         if private:
             events = [_private_event(event) for event in events]

@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.ops_export import provision, settings, status
 from src.ops_export.provision import repo_dependency
@@ -62,7 +63,7 @@ def run_ops_export(
 
 @router.post("/setup", response_model=OpsExportSetupResult)
 def setup_ops_export(
-    body: OpsExportSetupBody, user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)
+    body: OpsExportSetupBody, user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)
 ) -> dict:
     """Configure the export by hand, once: write the destination settings and
     the Storage token, mark the instance provisioned and queue the first run.
@@ -101,7 +102,7 @@ def get_ops_export_token(user: dict = Depends(require_admin), _repo: Any = Depen
 
 @router.put("/token", status_code=204)
 def set_ops_export_token(
-    body: OpsExportTokenBody, user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)
+    body: OpsExportTokenBody, user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)
 ) -> None:
     """Store or rotate the Storage token in the vault. Write-only: the value is
     never returned or audited."""
@@ -116,7 +117,7 @@ def set_ops_export_token(
 
 
 @router.delete("/token", status_code=204)
-def clear_ops_export_token(user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)) -> None:
+def clear_ops_export_token(user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)) -> None:
     """Delete the Storage token and switch the export off. Clearing the token is
     the opt-out: `ops_export.enabled` is written as `false`, and no later
     provisioning turns it back on."""

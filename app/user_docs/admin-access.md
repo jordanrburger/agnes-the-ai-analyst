@@ -198,17 +198,29 @@ With it on:
 - **Content admin** is what the **Admin** group is called. Its members still
   reach all data and run the day-to-day work: people who are not protected,
   other groups, grants, data packages, the catalog, connectors, marketplaces,
-  agents, and the usage figures (sessions, tokens, cost, tools, adoption).
-  They still set the credentials of data-source connections, which stay
-  write-only. They cannot change who is an admin, cannot change Instance
-  settings or system secrets, cannot run scripts or register MCP sources that
-  start a command on the server, and do not read other people's conversations
-  or the audit log unless they hold a right.
+  their own and shared agents, and the usage figures (sessions, tokens, cost,
+  tools, adoption). They still set the credentials of data-source connections,
+  which stay write-only. They cannot change who is an admin, cannot change
+  Instance settings or system secrets, cannot run scripts or register MCP
+  sources that start a command on the server, and do not read other people's
+  conversations or the audit log unless they hold a right.
+- **Other people's private things are a super admin's.** A Content admin opens
+  someone else's artifact, collection, uploaded file, data app, unpublished
+  skill or template, or agent (its instructions, notes and runs) only the way
+  anyone else does: as its owner, through a share, or as a collaborator. They
+  cannot share or grant such a thing to a group, add a table made from it to a
+  data package, transfer it, or grant the curation of a memory domain; a super
+  admin can. Things owned by a service account or the platform stay manageable
+  by every admin.
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session
   analysis, the conversation export, other people's agent runs, the evidence
-  quotes and links in the knowledge review, reassigning sessions that arrived without an
-  account, and **View a page as them**.
+  quotes and links in the knowledge review, Open Knowledge Questions, the
+  prompts and answers stored in background jobs, the text of suggested actions
+  people sent, the working folders in telemetry, the names of Conversation
+  Topics in the impact of company knowledge, problem reports filed from those
+  pages, reassigning sessions that arrived without an account, and **View a
+  page as them**. Without it these read *withheld* or are left out.
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
 
@@ -222,7 +234,10 @@ holds both rights without being granted them.
 
 What you see when something is refused is a plain message: *super admin
 required*, *transcript access required* or *audit log access required*. The
-pages and menu entries a Content admin cannot use are hidden.
+pages and menu entries a Content admin cannot use are hidden. **Report a
+problem** on a transcript or audit log page sends no screenshot, such a report
+is visible only to holders of the matching right, and it leaves {{ brand }} only
+as a "restricted report" notice without its text.
 
 How a super admin is named: the operator lists the first ones, by email, in the
 instance configuration file (`access.super_admins`), and switches the mode on
@@ -255,8 +270,10 @@ prompt that are delivered into chats run on the server; whoever has shell or
 database access to the server; the administrators of your identity provider;
 the memory review, which still shows the short quote behind a proposal to a
 curator of its domain (a Content admin who is not a curator sees only how much
-evidence there is), while the link to the full conversation needs Transcript
-access; and scripts or command-line MCP sources that were
+evidence there is, and only a super admin names curators), while the link to
+the full conversation needs Transcript access; destructive actions such as
+deleting someone's collection or stopping their run, which return nothing of
+it; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator
 reviews these when turning the mode on.
 

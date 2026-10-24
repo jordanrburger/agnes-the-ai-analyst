@@ -35,8 +35,8 @@ from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from app.auth.access import can_access, has_resource_access, is_user_admin
-from app.auth.data_app_viewer import is_data_app_collaborator
+from app.auth.access import has_resource_access, is_user_admin
+from app.auth.data_app_viewer import admin_reaches_data_app, can_view_data_app, is_data_app_collaborator
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_GIT_SCOPE_PREFIX, resolve_token_to_user
 from app.instance_config import feature_enabled
@@ -154,7 +154,7 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             return user, app_row, False
 
         is_owner = user.get("id") == app_row.get("owner_user_id")
-        admin = is_user_admin(user["id"])
+        admin = is_user_admin(user["id"]) and admin_reaches_data_app(user["id"], app_row)
         collaborator = is_data_app_collaborator(user["id"], app_row)
         is_push = is_push_request(request, path)
         if is_push:
@@ -181,7 +181,7 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             # for admins, so an admin still pushes.
             allowed = (is_owner or admin or collaborator) and _can_author(user)
         else:
-            allowed = is_owner or admin or collaborator or can_access(user["id"], ResourceType.DATA_APP.value, slug)
+            allowed = is_owner or admin or collaborator or can_view_data_app(user["id"], app_row)
         return user, app_row, allowed
 
     user, app_row, allowed = await run_in_threadpool(_resolve_auth_and_app)
