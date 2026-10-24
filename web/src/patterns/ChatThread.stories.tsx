@@ -14,6 +14,7 @@ import {
   ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
+  ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
   ChatThreadHeader,
@@ -108,7 +109,7 @@ export const Suggestions: Story = {
       }
     >
       <p>Revenue last month was 4.2M CZK, up 8% on the month before.</p>
-      <ChatAnswerActions>
+      <ChatAnswerActions time="Today 9:28 PM">
         <Button variant="invisible" size="small">
           <Copy aria-hidden />
           Copy
@@ -170,5 +171,14 @@ export const FileCards: Story = {
         { id: 'report', name: 'report.docx', kind: 'DOCX', meta: '84 KB', onOpen: () => {} },
       ]}
     />
+  ),
+}
+
+export const Process: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <ChatProcess>
+      <span>2 steps</span>
+    </ChatProcess>
   ),
 }

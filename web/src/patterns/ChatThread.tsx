@@ -40,8 +40,17 @@ export function ChatAnswerFrame({
   )
 }
 
-export function ChatAnswerActions({ children }: { children: ReactNode }) {
-  return <div className="chat-answer-actions">{children}</div>
+export function ChatAnswerActions({ time, children }: { time?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="chat-answer-actions">
+      {time && <span className="chat-answer-actions__time">{time}</span>}
+      {children}
+    </div>
+  )
+}
+
+export function ChatProcess({ children }: { children: ReactNode }) {
+  return <div className="chat-process">{children}</div>
 }
 
 export function ChatFootToggles({ children }: { children: ReactNode }) {

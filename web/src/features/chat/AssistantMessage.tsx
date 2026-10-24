@@ -1,5 +1,5 @@
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatSuggestions } from '../../patterns'
+import { ChatAnswerFrame, ChatProcess, ChatSuggestions } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -109,6 +109,7 @@ export const AssistantMessage = ({
         actions={
           live || failed || message.id.startsWith('local-') ? undefined : (
             <AnswerFooter
+              createdAt={message.createdAt}
               copyText={copyText}
               question={question}
               turnId={message.turnId}
@@ -119,7 +120,11 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
-          {steps.length > 0 && <StepRun parts={steps} live={live} recovered={recovered} />}
+          {steps.length > 0 && (
+            <ChatProcess>
+              <StepRun parts={steps} live={live} recovered={recovered} />
+            </ChatProcess>
+          )}
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]

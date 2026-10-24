@@ -455,6 +455,7 @@ export {
   ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
+  ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
   ChatThreadHeader,

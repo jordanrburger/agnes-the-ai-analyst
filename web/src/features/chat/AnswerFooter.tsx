@@ -1,19 +1,21 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
 import { FilePlus, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ChatAnswerActions } from '../../patterns'
+import { ChatAnswerActions, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<boolean>
 
 export const AnswerFooter = ({
+  createdAt,
   copyText,
   question,
   turnId,
   onFeedback,
   onAskAgain,
 }: {
+  createdAt?: string
   copyText: string
   question: string
   turnId: string | undefined
@@ -31,7 +33,7 @@ export const AnswerFooter = ({
     })
   }
   return (
-    <ChatAnswerActions>
+    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
         copyText={copyText}
         extraActions={

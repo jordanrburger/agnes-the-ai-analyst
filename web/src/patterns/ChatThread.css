@@ -105,9 +105,14 @@
 
 .chat-answer-frame__after {
   min-width: 0;
+  margin-top: 12px;
 }
 
 .chat-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
@@ -116,6 +121,29 @@
 .chat-answer-frame:focus-within .chat-answer-actions,
 .chat-answer-frame[data-latest] .chat-answer-actions {
   opacity: 1;
+}
+
+.chat-answer-actions__time {
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+/* AIKit InlineStepGroup / InlineStepLabel spacing, scoped to the chat's process line
+   until the design system offers a compact density for it. */
+.chat-process [class~='tw:pt-4'][class~='tw:gap-4'] {
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.chat-process [class~='tw:pt-4'][class~='tw:gap-4'] > [class~='tw:pointer-events-none'] {
+  top: 8px;
+}
+
+.chat-process [class~='tw:gap-y-1'] > button {
+  height: auto;
+  min-height: 0;
+  padding-block: 0;
 }
 
 @media (hover: none) {
