@@ -37,7 +37,8 @@ class TestResetPasswordShape:
         resp = seeded_app["client"].post("/api/users/analyst1/reset-password", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         body = resp.json()
-        assert set(body) == {"reset_url", "email_sent"}
+        assert set(body) == {"email", "reset_url", "email_sent"}
+        assert body["email"] == "analyst@test.com"
         assert isinstance(body["reset_url"], str)
         assert isinstance(body["email_sent"], bool)
 

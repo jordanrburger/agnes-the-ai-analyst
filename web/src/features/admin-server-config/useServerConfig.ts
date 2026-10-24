@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { RestartState, SettingsChange, SettingValue } from '../../patterns/settingsParts'
+import { useCanEdit } from './access'
 import {
   OVERVIEW_QUERY_KEY,
   patchFor,
@@ -18,6 +19,7 @@ function plural(n: number, word: string) {
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
   const queryClient = useQueryClient()
+  const canEdit = useCanEdit(api)
   const settings = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: client.settings })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
@@ -68,5 +70,5 @@ export function useServerConfig(api: ApiClient) {
     }
   }
 
-  return { client, settings, overview, save, importValues, restart }
+  return { client, settings, overview, canEdit, save, importValues, restart }
 }

@@ -162,7 +162,7 @@ their own usage with `agnes query` instead of an admin page:
 |---|---|---|
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
-| `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
@@ -752,6 +752,17 @@ edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
 (`agnes admin telemetry next-actions`). Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
+
+### Editor assistant provenance
+
+Each turn of the artifact editor's assistant writes `llm_calls` rows with
+`workload=artifacts`, `purpose=editor_assistant_turn`, the person as `user_id`,
+the working copy id as `subject_id` and the reservation id
+(`artifact_editor_assist_spend.attempt_id`) as `turn_id`. One row is written per
+provider attempt, so a retried call has several rows. The assistant settles a
+turn at the sum of those rows only when every row recorded usage; otherwise the
+turn stays charged at its reserved amount. See `docs/artifacts.md` → *Editor
+assistant*.
 
 ### Extraction provenance
 

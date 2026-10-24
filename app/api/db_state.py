@@ -18,6 +18,7 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import ArgumentError
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from src.db_state_machine import (
     allowed_transitions,
     read_backend_state,
@@ -483,7 +484,7 @@ class MigrateRequest(BaseModel):
     "/migrate",
     status_code=202,
     response_model=MigrateResponse,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_super_admin)],
 )
 def start_migration(payload: MigrateRequest) -> dict:
     """Queue a backend migration job for the host applier daemon.
@@ -780,7 +781,7 @@ def get_job(job_id: str) -> dict:
 @router.post(
     "/cancel/{job_id}",
     response_model=CancelResponse,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_super_admin)],
 )
 def cancel_job(job_id: str) -> dict:
     """Cancel a running migration before point-of-no-return."""

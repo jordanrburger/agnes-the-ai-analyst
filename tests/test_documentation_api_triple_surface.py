@@ -1372,6 +1372,14 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/users/{user_id}/memory": (
         "an admin erase of a person's memory is never an agent tool; it is reached by `agnes admin user memory erase`"
     ),
+    "/api/admin/super-admins": (
+        "authority changes stay interactive: who is a super admin is read and changed with "
+        "`agnes admin super-admin list|add`, never by an agent tool"
+    ),
+    "/api/admin/super-admins/{user_id}": (
+        "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
+        "never by an agent tool"
+    ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"
@@ -4486,6 +4494,11 @@ _EXEMPT: dict[str, str] = {
         "moves one draft onto the artifact's newest version when a newer one was published meanwhile, optionally replacing its text, "
         "so the editor's conflict choices can publish it on top. Agents and scripts publish a new version with artifact_update, which already takes the "
         "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant for a proposal for the text selected in that draft, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the text themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
         "web editor only: a private working copy is a browser draft saved as the person types, "

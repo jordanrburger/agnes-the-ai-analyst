@@ -224,6 +224,15 @@ class ArtifactListItem(ArtifactDetail):
         ),
     )
     created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    verifiable_numbers: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "How many queries of the current version are bound to an approved metric or a certified query. "
+            "A count of bound queries, not of metrics or numbers; it does not say the numbers are currently "
+            "verified. An artifact with at least one is a report. Always 0 while metric governance is off."
+        ),
+    )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
     )

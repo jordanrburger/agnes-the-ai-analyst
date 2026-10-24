@@ -5,7 +5,8 @@
     "0385_agent_avatar_shape",
     "0386_home_pins",
     "0387_home_layout",
-    "0388_ops_export_state"
+    "0388_ops_export_state",
+    "0389_artifact_assist_spend"
   ],
-  "stamp": "0391_marketplace_history_owner"
+  "stamp": "0392_marketplace_history_owner"
 }

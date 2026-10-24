@@ -45,6 +45,8 @@ from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
+from src.artifacts.page_settings import PageSettings, from_agnes, page_css
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -54,6 +56,8 @@ __all__ = [
     "BuiltDocument",
     "build_from_html",
     "build_from_markdown",
+    "page_settings_of",
+    "render_markdown",
     "slides_mode",
 ]
 
@@ -407,20 +411,29 @@ def _has_anchor_or_alias(block: str) -> bool:
     return False
 
 
-def slides_mode(md_text: str) -> bool:
+def _agnes_header(md_text: str) -> dict[str, Any] | None:
     block = _front_matter_block(md_text)
     if block is None or len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
-        return False
+        return None
     try:
         if _has_anchor_or_alias(block):
-            return False
+            return None
         data = yaml.load(block, Loader=_YAML_LOADER)
     except (yaml.YAMLError, RecursionError):
-        return False
+        return None
     if not isinstance(data, dict):
-        return False
+        return None
     agnes = data.get("agnes")
-    return isinstance(agnes, dict) and agnes.get("mode") == "slides"
+    return agnes if isinstance(agnes, dict) else None
+
+
+def slides_mode(md_text: str) -> bool:
+    agnes = _agnes_header(md_text)
+    return agnes is not None and agnes.get("mode") == "slides"
+
+
+def page_settings_of(md_text: str) -> PageSettings:
+    return from_agnes(_agnes_header(md_text))
 
 
 def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
@@ -443,10 +456,15 @@ def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
     return "".join(sections)
 
 
-def _render_page(body_html: str, title: str, *, static_base: str) -> str:
+def _render_page(body_html: str, title: str, *, static_base: str, page_style: str = "") -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
+    template = (
+        PAGE_TEMPLATE.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
+        if page_style
+        else PAGE_TEMPLATE
+    )
     return (
-        PAGE_TEMPLATE.replace(_TITLE_SLOT, html_lib.escape(title))
+        template.replace(_TITLE_SLOT, html_lib.escape(title))
         .replace(_BODY_SLOT, body_html)
         .replace(_STATIC_BASE_SLOT, static_base)
     )
@@ -666,6 +684,7 @@ def build_from_markdown(
     static_base: str = DEFAULT_STATIC_BASE,
     slides: bool = False,
     sized_images: bool = False,
+    page_settings: bool = False,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -681,6 +700,25 @@ def build_from_markdown(
         if slides and slides_mode(md)
         else _render_markdown_body(md, sized_images=sized_images)
     )
-    page = _render_page(body, resolved, static_base=static_base)
+    page_style = page_css(page_settings_of(md)) if page_settings else ""
+    page = _render_page(body, resolved, static_base=static_base, page_style=page_style)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
+
+
+def render_markdown(
+    md: str,
+    title: str | None = None,
+    *,
+    web_editor: bool,
+    static_base: str = DEFAULT_STATIC_BASE,
+) -> BuiltDocument:
+    """The one Markdown renderer for a published version and a working-copy preview."""
+    return build_from_markdown(
+        md,
+        title,
+        static_base=static_base,
+        slides=web_editor,
+        sized_images=web_editor,
+        page_settings=web_editor,
+    )

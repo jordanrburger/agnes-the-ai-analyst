@@ -466,6 +466,9 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     the same "not an admin" branch. Same reason an unresolved caller is
     treated as a non-admin rather than waved through.
 
+    With super admin mode on, the audit log tools follow
+    ``require_audit_log_access`` instead.
+
     Fail-closed: any error resolving the caller's authority hides the family.
     A listing that is one group short costs tokens; one that is a group too
     long is the leak this exists to prevent. The ONE thing that cannot fail
@@ -476,7 +479,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     takes the whole listing with it.
     """
     try:
-        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
@@ -486,9 +489,15 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     try:
         from app.auth.access import is_user_admin
         from app.auth.elevation import elevation_paused
+        from app.auth.super_admin import can_read_audit_log, super_admin_mode
 
-        if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
-            return set()
+        admin = is_user_admin(caller_user_id) and not elevation_paused(caller_user_id)
+        hidden = set() if admin else set(ADMIN_TOOL_NAMES)
+        if not super_admin_mode():
+            return hidden
+        if can_read_audit_log(caller_user_id):
+            return hidden - AUDIT_LOG_TOOL_NAMES
+        return hidden | AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
     return set(ADMIN_TOOL_NAMES)

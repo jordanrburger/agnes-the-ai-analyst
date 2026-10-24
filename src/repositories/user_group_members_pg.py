@@ -148,6 +148,27 @@ class UserGroupMembersPgRepository:
                 {"u": user_id, "g": group_id, "s": source, "b": added_by},
             )
 
+    def replace_member_source(
+        self,
+        user_id: str,
+        group_id: str,
+        source: str,
+        added_by: Optional[str] = None,
+    ) -> None:
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        with self._engine.begin() as conn:
+            self._refuse_if_protected(conn, user_id=user_id, group_id=group_id)
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_group_members
+                       (user_id, group_id, source, added_by)
+                       VALUES (:u, :g, :s, :b)
+                       ON CONFLICT (user_id, group_id) DO UPDATE
+                       SET source = EXCLUDED.source, added_by = EXCLUDED.added_by, added_at = CURRENT_TIMESTAMP"""
+                ),
+                {"u": user_id, "g": group_id, "s": source, "b": added_by},
+            )
+
     def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534) — see the DuckDB sibling's docstring for the
         full rationale (one shared choke point inside ``add_member`` rather

@@ -1,5 +1,5 @@
-"""Revision ID: 0389_marketplace_first_sync
-Revises: 0388_ops_export_state
+"""Revision ID: 0390_marketplace_first_sync
+Revises: 0389_artifact_assist_spend
 Create Date: 2026-10-19
 """
 
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0389_marketplace_first_sync"
-down_revision: str | Sequence[str] | None = "0388_ops_export_state"
+revision: str = "0390_marketplace_first_sync"
+down_revision: str | Sequence[str] | None = "0389_artifact_assist_spend"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

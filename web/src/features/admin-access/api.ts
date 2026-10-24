@@ -10,10 +10,13 @@ export type OverviewResource = components['schemas']['AccessOverviewResource']
 export type GrantBatchItem = components['schemas']['GrantBatchItem']
 
 export type GroupMember = components['schemas']['MemberResponse']
+export type SuperAdmins = components['schemas']['SuperAdminsResponse']
+export type SuperAdmin = components['schemas']['SuperAdminResponse']
 export type UsersSummary = components['schemas']['UsersSummaryResponse']
 
 export const OVERVIEW_KEY = ['admin-access-overview'] as const
 export const MEMBERS_KEY = ['admin-access-members'] as const
+export const SUPER_ADMINS_KEY = ['admin-access-super-admins'] as const
 const OWNER_LOOKUP_CAP = 50
 
 export function accessApi(api: ApiClient) {
@@ -67,6 +70,11 @@ export function accessApi(api: ApiClient) {
           params: { path: { group_id, user_id } },
         }),
       ),
+    superAdmins: (): Promise<SuperAdmins> => unwrap(api.GET('/api/admin/super-admins')),
+    addSuperAdmin: (email: string) =>
+      unwrap(api.POST('/api/admin/super-admins', { body: { email } })),
+    removeSuperAdmin: (user_id: string) =>
+      unwrap(api.DELETE('/api/admin/super-admins/{user_id}', { params: { path: { user_id } } })),
     invite: (email: string) =>
       api.POST('/api/users', {
         body: { email, name: email.split('@')[0] ?? email, send_invite: true },

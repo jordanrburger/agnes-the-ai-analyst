@@ -63,7 +63,7 @@ from sqlalchemy.engine import Connection
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
-from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
+from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, render_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
@@ -593,7 +593,7 @@ class ArtifactsService:
 
             markdown = content["markdown"]
             web_editor = bool(switch_value("artifact_web_editor"))
-            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
+            document = render_markdown(markdown, title, web_editor=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
@@ -743,6 +743,7 @@ class ArtifactsService:
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        inherit_keywords: bool = False,
         rename_to: str | None = None,
         require_head: bool = False,
         publish_token: str | None = None,
@@ -822,6 +823,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
             )
 
@@ -861,6 +863,7 @@ class ArtifactsService:
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
             except ReservationLost as exc:
@@ -1352,6 +1355,7 @@ class ArtifactsService:
         writing_style = self.resolve_writing_style_ref(
             RefChange.of(writing_style_ref), base, self.content_system_viewer(actor)
         )
+        keywords = checked["keywords"]
         built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
@@ -1380,7 +1384,8 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
-            keywords=checked["keywords"],
+            keywords=keywords,
+            inherit_keywords=keywords is None,
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
             publish_token=publish_token,

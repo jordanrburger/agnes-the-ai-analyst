@@ -302,6 +302,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_working_copies_repo",
+    "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
     "personal_agents_repo",
     "personal_agent_batches_repo",
@@ -1183,6 +1184,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
+    },
+    "artifact_editor_assist_spend": {
+        PG: ("src.repositories.artifact_editor_assist_spend_pg", "ArtifactEditorAssistSpendPgRepository"),
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
@@ -2208,6 +2212,11 @@ def artifact_follows_repo() -> Any:
 
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
+
+
+def artifact_editor_assist_spend_repo() -> Any:
+    """Per-day spend reservations of the editor assistant's model calls (PG-only)."""
+    return _build("artifact_editor_assist_spend")
 
 
 def personal_agent_settings_repo() -> Any:

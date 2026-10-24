@@ -219,6 +219,17 @@ def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwis
     assert not v3["summary"] and not v3["keywords"]
 
 
+def test_publish_inherits_the_tags_edited_after_the_copy_was_opened(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1", "keywords": ["alpha"]}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nv2").json()
+    edit = c.patch(f"/api/artifacts/{pub['id']}/versions/1/summary", json={"keywords": ["beta"]}, headers=owner)
+    assert edit.status_code == 200
+    assert _publish(env, saved).status_code == 200
+    assert c.get(f"/api/artifacts/{pub['id']}/versions/2", headers=owner).json()["keywords"] == ["beta"]
+
+
 def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
     c, owner = env["c"], env["owner"]
     pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
@@ -429,6 +440,10 @@ def _code_of(minted) -> str:
     return minted.json()["url"].split("c=", 1)[1]
 
 
+def _code_path(env, wc) -> str:
+    return f"/w/{wc['id']}/preview?c={_code_of(_mint(env, wc))}"
+
+
 def test_preview_renders_exactly_the_saved_revision_with_the_embed_policy(env, reader):
     wc = _new(env, markdown="# Plan\n\nsaved words")
     minted = _mint(env, wc)
@@ -467,6 +482,22 @@ def test_preview_is_unreachable_without_a_code_on_the_main_origin_and_for_a_stal
     assert env["c"].get(f"/_pub/w/{wc['id']}/preview?c=x").status_code == 404
     stale = _mint(env, {**wc, "revision": wc["revision"] + 5})
     assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+
+
+def test_preview_equals_the_published_page_for_an_existing_artifact(env, reader):
+    from src.artifacts.service import service
+
+    first = _publish(env, _new(env)).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    header = "---\nagnes:\n  font:\n    heading: serif\n  width: wide\n---\n\n"
+    saved = _save(env, opened, markdown=header + "# A different heading\n\nbody words").json()
+    assert saved["title"] == "Plan"
+    page = reader.get(_code_path(env, saved))
+    assert page.status_code == 200
+    published = _publish(env, saved).json()
+    html = service().read_html_text(first["artifact_id"], published["version"])
+    assert "<title>A different heading</title>" in html and "data:font/woff2;base64," in html
+    assert page.text.startswith(html)
 
 
 def test_preview_redemption_rechecks_the_switch(env, reader, switch):

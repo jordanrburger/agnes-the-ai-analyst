@@ -1542,18 +1542,19 @@ readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
 places the row last rather than revealing its rank.
 
-### Personal tags
+### Personal labels (My labels)
 
-Any caller can put **private tags** on any artifact they can read — their
+Any caller can put **private labels** (the UI says "My labels"; the API and storage keep the name `tags`) on any artifact they can read — their
 own folders for keeping many artifacts in order. Nobody else sees them, the
-owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
+owner included. A label is trimmed, lower-cased, 1-40 characters, at most 20
 per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
 you cannot read is the usual `404 artifact_not_found`. Stored in
 `artifact_user_tags` (Postgres-only, migration `0156_artifact_user_tags`),
 which cascades away with the artifact or the account.
 
-- Web: the `+ tag` button on a row (autocompletes from your tags), `×` on a
-  chip to remove it, and the **My tags** sidebar as folders with counts.
+- Web: the **Add my label…** action on the bar for ticked rows (autocompletes
+  from your labels), `×` on a chip to remove it, and the **My labels** sidebar
+  as folders with counts.
 - REST: `GET /api/artifacts/tags`, `PUT /api/artifacts/{id}/tags` with
   `{tags?, add?, remove?}`, `GET /api/artifacts?tag=…`.
 - CLI: `agnes artifact tag <id> --add x --remove y [--clear]`,
@@ -1637,6 +1638,16 @@ is one more entry.
 The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
 
 ### Summaries and keywords
+
+The keywords of the served version are the artifact's **public tags**: every
+reader sees them, the list and its **Tags** facet filter by them (`topic=` in the
+list URL, `keyword=` on the API), and `head_topics` / `all_topics` are their
+normalized form. They are separate from the private **My labels**
+(`my_tags`). An Editor edits the tags of the served head with the summary
+edit below, without publishing a version (the **Tags** field on the detail
+page). A publish that sends no `keywords` inherits the served head's; an
+explicit `[]` clears them (`ArtifactsService.submit_version`). A summary is
+not inherited.
 
 Every **version** carries an optional `summary` (one or two sentences, at
 most 2000 characters) and `keywords` (at most 20, each at most 40
@@ -3174,6 +3185,46 @@ switch is on, on every surface that builds Markdown (REST, MCP, CLI, chat
 publish, the editor's preview). The web editor moves `presentation` itself only
 when a publish changes the document between Document and Slides.
 
+### Page settings in Markdown
+
+The same `agnes:` front matter carries the page's typography, read by one
+function (`src/artifacts/page_settings.py`) for every surface that builds
+Markdown (REST, MCP, CLI, chat publish, the web editor's preview and publish),
+so `agnes artifact update`, `artifact_update` and the editor mean the same
+thing by it:
+
+```
+---
+agnes:
+  font:
+    heading: serif   # default | serif | sans
+    body: sans       # default | serif | sans
+  width: wide        # normal | wide | full
+---
+```
+
+Any other value, a value of another type, a header over 4096 characters or one
+that uses YAML anchors or aliases reads as the default, and keys the builder
+does not know are kept untouched. **Default means Inter**, the bundled
+`app/web/static/artifacts/fonts/inter` family; `serif` is the bundled Source
+Serif 4 and `sans` is Inter. The widths are `52rem`, `72rem` and no limit.
+`src/artifacts/typography.json` is the one definition of the type scale,
+widths and font files; the web editor carries a byte copy
+(`web/src/features/artifact-editor/typography.json`, a test keeps them equal)
+so the editing canvas, the preview and the published page share it.
+
+A built version embeds the font files of the families it uses as `data:` woff2
+(latin and latin-ext subsets, with their weight, style and unicode-range
+descriptors; each family's `OFL.txt` stays next to the files), never a
+`/_static/fonts` link, so a stored version does not change after it is
+published. This adds about 180 KB to a Default page, 250 KB for Serif only and
+430 KB when Serif and Sans are mixed; the build is checked against
+`artifacts.limits.max_html_bytes` as before. Like slides, the settings are
+honoured only while the `artifact_web_editor` switch is on; with it off the page
+is built exactly as before. Versions published earlier keep their stored HTML.
+The design system picker is not part of this: `design_system_ref` handling is
+unchanged.
+
 ### Image width in Markdown
 
 An image can carry a width as a percentage of the text column, written directly
@@ -3254,6 +3305,58 @@ published.
   artifact_web_editor_disabled`; the owner's list and read stay open so no one
   loses their text. Audit: `artifact.working_copy.create|delete|publish|rebase|preview_code`;
   autosave is `exempt:noise`.
+
+### Editor assistant
+
+Behind the `artifact_editor_assistant` switch (#5334, needs `artifact_web_editor`),
+a person selects text in the editor, asks Agnes to rewrite, shorten or make it
+formal (or types a request) and gets a proposal next to the text. Nothing is
+written by the server: the editor shows the old text struck through and the new
+text beside it, and Accept replaces the range as one undoable step.
+
+- **Route**: `POST /api/artifacts/working-copies/{id}/assist` (web only, no CLI
+  or MCP twin). The body is `{action | message, selection {markdown, context},
+  base_revision}`; exactly one of `action` and `message`. Limits: selection 6000
+  characters, context 3000, message 500. The answer is `{turn_id, reply,
+  operation {kind: "replace", markdown} | null, base_revision, charged}`;
+  `reply` is plain text and `operation` is null when the model only answered.
+- **Model**: the instance `ai:` structured-output client, or the model named in
+  `artifacts.editor_assistant.model`. There are no tools: the selection, the
+  text around it and the request travel as separate tagged data in the user
+  message, and the rules on the system channel.
+- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
+  then the proposal is parsed with the builder's Markdown parser and refused
+  when it holds HTML (block or inline), any code block (Mermaid included),
+  front matter, a new horizontal rule, or a link or image destination the
+  selection did not already have (normalized scheme, host, path, query),
+  `data:` URIs included. The editor refuses selections with images, tables,
+  code or opaque blocks, and applies a proposal only when the mapped text is
+  structurally identical to the text the request was made for and the document
+  was not restored, rebased or reloaded in between.
+- **Spend**: `artifacts.editor_assistant.daily_limit_usd` (default 2.0 per
+  person per UTC day, read on every request). Before the call a reservation of
+  the worst-case cost of the whole turn (all input bytes, the maximum output,
+  times the most attempts the configured client can make, an unknown model priced
+  at the dearest tier) is inserted in `artifact_editor_assist_spend` under a
+  per-person advisory lock; a request that would pass the limit answers `429
+  daily_limit` with `remaining_usd`, `limit_usd` and `resets_at`. After the call
+  the reservation is settled at the sum of the turn's `llm_calls` rows (purpose
+  `editor_assistant_turn`, the reservation id is the `turn_id`) only when every row
+  recorded usage; a timeout, missing usage or a ledger failure leaves the turn
+  charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
+  request that never reached the provider is released. Nothing moves `unknown` to
+  `settled` later. One request per person and working copy at a time: `409
+  assist_in_progress` while a reservation is younger than 75 seconds.
+- **Access**: before the answer is returned the user is read again (active,
+  current admin status) and the Artifacts feature, both switches and
+  working-copy ownership are rechecked; a failure answers `404` after the
+  turn has been settled.
+- **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
+  `409 stale_revision` (the revision is checked at request time only),
+  `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
+  llm_failed` (both carry `turn_id` and `charged`). Audit:
+  `artifact.working_copy.assist` with `{turn_id, action, outcome, model}`, never
+  the text.
 
 ## Design systems
 

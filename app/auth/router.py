@@ -14,6 +14,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member, list_super_admin_members
 from src.db import SYSTEM_ADMIN_GROUP
 from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
 from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
@@ -221,6 +222,7 @@ async def bootstrap(
 
     admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     admin_members = user_group_members_repo().list_members_for_group(admin_group["id"]) if admin_group else []
+    admin_members = admin_members + list_super_admin_members()
     admin_exists = any(m.get("email") != SCHEDULER_USER_EMAIL for m in admin_members)
     users_with_password = [u for u in existing if u.get("password_hash")]
 
@@ -292,6 +294,10 @@ async def bootstrap(
             source="system_seed",
             added_by="auth.bootstrap",
         )
+    try:
+        add_super_admin_member(user_id, "system_seed", "auth.bootstrap")
+    except SuperAdminGroupUnavailable:
+        logger.error("bootstrap user %s was not made a super admin: the Super Admin group name is taken", user_id)
 
     # Issue #748: also grant Everyone. Bootstrap is a first-install flow that runs
     # for both the create and activate-existing-seed branches above, so this

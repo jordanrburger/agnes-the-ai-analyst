@@ -3298,9 +3298,35 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
-        "and slides. Agents keep publishing as before.",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
+        "slides and page settings (fonts and width). Agents keep publishing as before.",
         "control": "toggle",
+    },
+    "features.artifact_editor_assistant": {
+        "label": "Assistant in the artifact editor",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People select text in the browser editor and ask Agnes to rewrite, shorten or formalize it, "
+        "then accept or reject the proposal. Needs the browser editor and an AI model.",
+        "control": "toggle",
+    },
+    "artifacts.editor_assistant.model": {
+        "label": "Editor assistant model",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The AI model behind the editor assistant. Leave empty to use the main AI model.",
+    },
+    "artifacts.editor_assistant.daily_limit_usd": {
+        "label": "Editor assistant daily limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "USD/day",
+        "help": "The most one person can spend on the editor assistant per day. A request is held at its "
+        "worst-case cost until it settles, so a low limit can refuse requests earlier than the total suggests.",
+        "control": "number",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",

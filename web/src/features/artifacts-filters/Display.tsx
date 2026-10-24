@@ -10,6 +10,7 @@ export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access'
 export const PROPERTIES = [
   'status',
   'made_by',
+  'topics',
   'tags',
   'access',
   'summary',
@@ -22,7 +23,8 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
-  tags: 'Tags',
+  topics: 'Tags',
+  tags: 'My labels',
   summary: 'Summary',
   marks: 'Marks',
   made_by: 'Made by',
@@ -46,7 +48,7 @@ export interface DisplayPrefs {
   cardShown?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -60,7 +62,7 @@ const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'status', label: 'Status' },
   { value: 'owner', label: 'Owner' },
   { value: 'agent', label: 'Agent' },
-  { value: 'tags', label: 'Tags' },
+  { value: 'tags', label: 'My labels' },
   { value: 'access', label: 'Access' },
   { value: 'edited', label: 'Last edited' },
 ]
@@ -220,7 +222,7 @@ const UNKNOWN = '\u0000unknown'
 const LAST = new Set([NO_AGENT, NO_TAGS, UNKNOWN])
 const SENTINEL_LABELS: Record<string, string> = {
   [NO_AGENT]: 'Not made by an agent',
-  [NO_TAGS]: 'No tags',
+  [NO_TAGS]: 'No labels',
   [UNKNOWN]: 'Unknown',
 }
 
