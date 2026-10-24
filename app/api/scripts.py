@@ -112,7 +112,7 @@ async def deploy_script(
 
 
 @router.post("/{script_id}/run")
-async def run_deployed_script(
+def run_deployed_script(
     script_id: str,
     user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -134,7 +134,7 @@ async def run_deployed_script(
 
 
 @router.post("/run")
-async def run_adhoc_script(
+def run_adhoc_script(
     request: RunScriptRequest,
     user: dict = Depends(require_super_admin),
 ):

@@ -1,5 +1,6 @@
 """Query endpoint — execute SQL against server DuckDB."""
 
+import asyncio
 import contextlib
 import dataclasses
 import functools
@@ -14,6 +15,7 @@ from typing import Literal, NoReturn
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 
@@ -63,7 +65,7 @@ from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_ana
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
-from src.query_deadline import arm_query_deadline
+from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
@@ -944,7 +946,7 @@ def _run_internal_query(
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        raise HTTPException(status_code=400, detail="Query error: query timed out") from exc
+        raise HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}") from exc
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
@@ -2999,7 +3001,7 @@ def run_catalog_query(
         # exist yet and the operator gets a confusing "table does not
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
-        msg = "query timed out" if isinstance(e, duckdb.InterruptException) else str(e)
+        msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
         helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -3051,7 +3053,7 @@ def query_timeout_s() -> float:
 
 
 @router.post("", response_model=QueryResponse | QueryDryRunResponse)
-def execute_query(
+async def execute_query(
     request: QueryRequest,
     http_request: Request,
     user: dict = Depends(get_current_user),
@@ -3059,15 +3061,18 @@ def execute_query(
 ):
     """Execute SQL against the server analytics DuckDB.
 
-    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-    synchronously, which blocks for the full BQ jobs.query wait when a
-    referenced view resolves through the BQ extension. Under ``async def``
-    that block holds the single uvicorn event loop, freezing every other
-    request (UI, /api/health, auth) until the query returns. Plain ``def``
-    runs each invocation on its own thread, so heavy queries no longer
-    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-    Tier 1 event-loop unblocking rollout.
+    The statement runs on the anyio thread pool, never on the event loop:
+    ``analytics.execute(sql)`` blocks for the whole statement (including the
+    full BQ jobs.query wait when a referenced view resolves through the BQ
+    extension), and holding the single uvicorn event loop that long would
+    freeze every other request (UI, /api/health, auth). See PR #188's
+    CHANGELOG entry for the Tier 1 event-loop unblocking rollout.
+
+    While the statement runs, the event loop watches the connection: when
+    the client disconnects, the statement is interrupted instead of running
+    on to ``query.timeout_s`` for nobody. A statement served through the
+    data-app query cache is never interrupted this way, because other callers
+    may be waiting for the same result.
 
     The body lives in :func:`run_catalog_query`, which the artifacts
     live-data runner calls too.
@@ -3080,6 +3085,26 @@ def execute_query(
     ``rewritten_sql`` is withheld when a table the statement touches carries
     an access policy.
     """
+    cancellation = QueryCancellation()
+    watcher = asyncio.ensure_future(_cancel_when_client_disconnects(http_request, cancellation))
+    try:
+        return await run_in_threadpool(_execute_query, request, http_request, user, conn, cancellation)
+    finally:
+        watcher.cancel()
+
+
+async def _cancel_when_client_disconnects(http_request: Request, cancellation: QueryCancellation) -> None:
+    if (await http_request.receive())["type"] == "http.disconnect":
+        cancellation.cancel()
+
+
+def _execute_query(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    cancellation: QueryCancellation,
+) -> QueryResponse | QueryDryRunResponse:
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3093,7 +3118,8 @@ def execute_query(
 
     app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
     if app_scope is None:
-        result = execute()
+        with cancelled_by(cancellation):
+            result = execute()
     else:
         result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
     if result.dry_run_report is not None:

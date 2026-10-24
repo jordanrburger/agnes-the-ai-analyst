@@ -468,7 +468,11 @@ Dry-run reports the same size-based skip.
 The default is 600 seconds. Admins change it in `/admin/server-config`;
 each request reads the current value without a restart. Invalid or
 non-positive values use the default. Interrupted DuckDB statements return
-`400` with `Query error: query timed out`. Internal queries use the same
+`400` with `Query error: query timed out`. A DuckDB statement whose client
+disconnects is interrupted at once instead of running on to the limit, and
+its audit row says `query cancelled because the client disconnected`; a
+data-app query served through the shared query cache is left to finish,
+because other viewers may be waiting for the same result. Internal queries use the same
 limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.

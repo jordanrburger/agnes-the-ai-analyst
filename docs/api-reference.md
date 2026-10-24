@@ -9457,7 +9457,10 @@ internal rows; audit attribution does not grant the owner's access.
 
 Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
-`detail: "Query error: query timed out"`. Direct remote transports receive
+`detail: "Query error: query timed out"`. When the client disconnects, the
+running local or internal statement is interrupted at once (except a data-app
+query served through the shared query cache) and the audit row records
+`query cancelled because the client disconnected`. Direct remote transports receive
 the remaining deadline and retain their shorter engine limits. BigQuery
 extension interruption is best effort, with its job timeout as a backstop.
 The limit covers statement execution, not the preparation of catalog routing,

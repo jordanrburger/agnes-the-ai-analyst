@@ -89,6 +89,7 @@ see its module docstring for why and what that leaves unaudited.
 
 from __future__ import annotations
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from src.audit_context import audit_written_count, auto_audit_identity, auto_correlation_id
@@ -181,7 +182,7 @@ class AuditFallbackMiddleware:
 
         if audit_written_count() > 0:
             return
-        if self._already_covered_by_correlation_id():
+        if await run_in_threadpool(self._already_covered_by_correlation_id):
             return
 
         user_id = self._resolve_user_id(scope)
@@ -200,7 +201,8 @@ class AuditFallbackMiddleware:
             # a runtime concern here.
             return
 
-        _log_for_request(
+        await run_in_threadpool(
+            _log_for_request,
             scope,
             user_id=user_id,
             action=action,
@@ -240,14 +242,15 @@ class AuditFallbackMiddleware:
             # route-posture ratchet (tests/test_audit_read_posture.py), not
             # a runtime concern here.
             if READ_POSTURE.get(key) == "exempt:self":
-                _log_view_as_read(scope, template, status_holder.get("status"))
+                await run_in_threadpool(_log_view_as_read, scope, template, status_holder.get("status"))
             return
 
         user_id = self._resolve_user_id(scope)
         if user_id is None:
             return
 
-        _log_for_request(
+        await run_in_threadpool(
+            _log_for_request,
             scope,
             user_id=user_id,
             action=action,
