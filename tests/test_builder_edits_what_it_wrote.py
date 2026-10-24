@@ -48,7 +48,7 @@ def test_the_edit_endpoints_are_the_publish_pipeline(page):
 def test_reading_a_document_back_is_owner_only(page):
     src = (ROOT / "app" / "api" / "store.py").read_text(encoding="utf-8")
     body = re.search(r"async def get_entity_markdown\(.*?\n\n\n", src, re.DOTALL).group(0)
-    assert 'is_user_admin(user["id"], conn)' in body and "entity_not_found" in body, (
+    assert "admin_reads_entity(entity, user, conn)" in body and "entity_not_found" in body, (
         "the editing read is not owner-gated, or it leaks the row's existence to a stranger"
     )
 
