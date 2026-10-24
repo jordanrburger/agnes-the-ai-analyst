@@ -1456,7 +1456,18 @@ def generate_bundle(
     """
     repo = setup_tokens_repo()
 
-    active_count = repo.count_active_for_user(user["id"])
+    raw_token = _generate_setup_token()
+    token_hash = _hash_token(raw_token)
+    token_id = str(uuid.uuid4())
+    expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
+
+    active_count = repo.create_unless_at_cap(
+        id=token_id,
+        user_id=user["id"],
+        token_hash=token_hash,
+        expires_at=expires_at,
+        cap=_MAX_ACTIVE_TOKENS,
+    )
     if active_count >= _MAX_ACTIVE_TOKENS:
         raise HTTPException(
             status_code=400,
@@ -1469,10 +1480,6 @@ def generate_bundle(
             },
         )
 
-    raw_token = _generate_setup_token()
-    token_hash = _hash_token(raw_token)
-    token_id = str(uuid.uuid4())
-    expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
     server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
 
     # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
@@ -1489,22 +1496,19 @@ def generate_bundle(
         expires_delta=_SETUP_TOKEN_TTL,
         extra_claims={"scope": "cowork-bundle"},
     )
-    access_token_repo().create(
-        id=pat_id,
-        user_id=user["id"],
-        name="Agnes Cowork Setup (auto-generated)",
-        token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
-        prefix=pat_id.replace("-", "")[:8],
-        expires_at=expires_at,
-        # v106: Cowork onboarding is an analyst surface — stack default.
-        surface="stack",
-    )
-    repo.create(
-        id=token_id,
-        user_id=user["id"],
-        token_hash=token_hash,
-        expires_at=expires_at,
-    )
+    try:
+        access_token_repo().create(
+            id=pat_id,
+            user_id=user["id"],
+            name="Agnes Cowork Setup (auto-generated)",
+            token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
+            prefix=pat_id.replace("-", "")[:8],
+            expires_at=expires_at,
+            surface="stack",
+        )
+    except Exception:
+        repo.delete(token_id)
+        raise
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
 

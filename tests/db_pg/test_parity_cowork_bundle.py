@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 
@@ -109,3 +110,20 @@ def test_exchange_setup_token_returns_pat(seeded_app_both):
     body = r.json()
     assert body.get("access_token"), f"no access_token in exchange response: {body}"
     assert body.get("user_email") == "admin@test.com", body
+
+
+def test_parallel_bundle_requests_respect_the_setup_token_cap(seeded_app_both):
+    from src.repositories import setup_tokens_repo
+
+    client = seeded_app_both["client"]
+    headers = _auth(seeded_app_both, "analyst")
+
+    def _generate(_):
+        return client.post("/api/user/cowork-bundle", headers=headers).status_code
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        codes = list(pool.map(_generate, range(10)))
+
+    assert codes.count(200) == 5, codes
+    assert codes.count(400) == 5, codes
+    assert len(setup_tokens_repo().list_active_for_user("analyst1")) == 5
