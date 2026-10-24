@@ -301,3 +301,4 @@ def test_the_sent_message_chips_are_watched_for_conversion():
     start = source.index("function _uploadChipsNode(files, createdAt) {")
     body = source[start : source.index("function _decorateArtifactChips", start)]
     assert "_sentConversions.track(chip, file.name, createdAt)" in body
+

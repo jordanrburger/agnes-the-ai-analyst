@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -337,6 +338,19 @@ async def approve_suggestion(
     sug = repo.get(sid)
     if sug is None:
         raise HTTPException(status_code=404, detail={"kind": "not_found"})
+    if sug["domain"] == "mcp":
+        from app.api.admin_mcp import require_new_source_authority
+
+        proposed = sug.get("payload") or {}
+        await run_in_threadpool(
+            partial(
+                require_new_source_authority,
+                admin,
+                None,
+                transport=proposed.get("transport"),
+                auth_secret_env=proposed.get("auth_secret_env"),
+            )
+        )
     # Atomically CLAIM the suggestion (pending -> approved) BEFORE the
     # side-effecting replay. On a concurrent approve (e.g. PG multi-worker) only
     # the admin who wins the flip runs replay(); the loser gets 409 and never

@@ -30,6 +30,8 @@ reader_client = _fx.reader_client
 #: ``_content_route`` markers in the router; the last test proves they match.
 CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
 
+CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
+
 #: Non-content reader responses: Agnes's own chrome and JSON.
 CHROME_ROUTES = [
     "/p/{s}/meta",
@@ -121,7 +123,7 @@ def test_every_content_route_is_covered_by_the_header_test():
 
     marked = {route.path for route in router.routes if getattr(route, "artifact_content", False)}
     expected = {"/_pub" + path.replace("{s}", "{share_id}").replace("/v/1", "/v/{number}") for path in CONTENT_ROUTES}
-    assert marked == expected
+    assert marked == expected | CODE_ONLY_CONTENT_ROUTES
 
 
 def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):

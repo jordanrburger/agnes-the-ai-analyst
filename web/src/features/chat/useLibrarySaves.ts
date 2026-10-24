@@ -1,0 +1,55 @@
+import { useCallback, useState } from 'react'
+import { toast } from '../../patterns/toast'
+import type { ChatApi } from './api'
+import { fileErrorMessage, saveStamp, type FileRef } from './sessionFiles'
+
+export type SaveState = { status: 'saving' } | { status: 'saved'; url: string }
+
+export interface LibrarySaves {
+  stateOf: (file: FileRef) => SaveState | undefined
+  save: (file: FileRef, surface: 'chip' | 'drawer') => void
+  error: string | null
+  clearError: () => void
+}
+
+const keyOf = (chatId: string, file: FileRef) => `${chatId}\n${file.path}\n${saveStamp(file)}`
+
+export const useLibrarySaves = (client: ChatApi, chatId: string | null): LibrarySaves => {
+  const [states, setStates] = useState<Record<string, SaveState>>({})
+  const [error, setError] = useState<string | null>(null)
+
+  const stateOf = useCallback(
+    (file: FileRef) => (chatId ? states[keyOf(chatId, file)] : undefined),
+    [states, chatId],
+  )
+
+  const save = useCallback(
+    (file: FileRef, surface: 'chip' | 'drawer') => {
+      if (!chatId) return
+      const key = keyOf(chatId, file)
+      if (states[key]) return
+      setError(null)
+      setStates((current) => ({ ...current, [key]: { status: 'saving' } }))
+      client.saveFile(chatId, file.path).then(
+        (saved) => {
+          setStates((current) => ({
+            ...current,
+            [key]: { status: 'saved', url: saved.library_url || '/library' },
+          }))
+          toast.success('Saved to your Library')
+        },
+        (failure: unknown) => {
+          setStates((current) =>
+            Object.fromEntries(Object.entries(current).filter(([name]) => name !== key)),
+          )
+          if (surface === 'chip') toast.error('Could not save to Library')
+          else setError(fileErrorMessage(failure, 'Could not save to Library.'))
+        },
+      )
+    },
+    [client, chatId, states],
+  )
+
+  const clearError = useCallback(() => setError(null), [])
+  return { stateOf, save, error, clearError }
+}

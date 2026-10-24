@@ -1,0 +1,118 @@
+.status-mark {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.status-mark[data-size='md'] {
+  gap: 8px;
+}
+
+.status-mark[data-color='info'] .status-mark__label {
+  color: var(--ds-accent-info-ink);
+}
+
+.status-mark[data-color='success'] .status-mark__label {
+  color: var(--ds-accent-success-ink);
+}
+
+.status-mark[data-color='warning'] .status-mark__label {
+  color: var(--ds-accent-warn-ink);
+}
+
+.status-mark[data-color='destructive'] .status-mark__label {
+  color: var(--ds-accent-danger-ink);
+}
+
+.status-mark[data-color='neutral'] .status-mark__label {
+  color: var(--ds-text-secondary);
+}
+
+.status-mark__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-mark--compact {
+  flex: none;
+  gap: 4px;
+}
+
+.status-mark__box {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.status-mark__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ds-text-secondary);
+}
+
+.status-mark[data-color='info'] .status-mark__shape {
+  color: var(--ds-accent-info-ink);
+}
+
+.status-mark[data-tone='found'] .status-mark__label {
+  color: var(--ds-text-primary);
+}
+
+.status-mark__spin {
+  animation: status-mark-spin 1s linear infinite;
+}
+
+@keyframes status-mark-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-mark__spin {
+    animation: none;
+  }
+}
+
+.status-mark__shape {
+  flex: none;
+}
+
+.status-mark[data-color='warning'] .status-mark__shape {
+  color: var(--ds-accent-warn-icon);
+}
+
+.status-mark[data-color='destructive'] .status-mark__shape {
+  color: var(--ds-accent-danger-ink);
+}
+
+.status-mark__word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(a, button):focus-visible .status-mark--compact .status-mark__word {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+a:not([class]) > .status-mark .status-mark__label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -7,29 +7,11 @@
     "spa": true,
     "title": "Upload to Store",
     "chrome": "app",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/store/new",
-    "flipped": "2026-10-16",
-    "heads": {
-      "jinja": [
-        "app/web/templates/store_upload.html",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/store/new.tsx",
-        "web/src/features/store-upload/"
-      ]
-    },
-    "shared": []
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".builder-shell",
-      ".upload-page"
-    ],
-    "reason": "The upload page is rebuilt on the shared BuilderShell (D11): the submission form on one side and a live marketplace preview on the other, under a page header with the Upload action, against the legacy single-column wizard with its hero and numbered steps. Both heads carry the same capabilities: the type choice, the ZIP drop that reads the package and lints skills, the title, name, short description and description, the category, photo, video and documents, the admin-only Publish as choice, the AI pre-review and the upload that lands on the new listing. They are arranged differently, so both bodies are masked (the BuilderShell and the legacy `.upload-page` wizard) and the comparison is covered by the route tests."
+    "masks": []
   }
 }

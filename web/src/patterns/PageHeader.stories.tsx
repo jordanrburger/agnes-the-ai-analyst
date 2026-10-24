@@ -150,7 +150,11 @@ export const KindTileAndFacts: Story = {
       { label: 'Updated', value: 'Today', hint: 'Sep 20, 2026' },
       { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
     ],
-    status: { label: 'Not downloaded', hint: 'Download it to query it on your laptop.' },
+    status: {
+      label: 'Not downloaded',
+      tone: 'draft',
+      hint: 'Download it to query it on your laptop.',
+    },
     secondaryAction: <Button variant="secondary">Ask Agnes</Button>,
     primaryAction: <Button>Download locally</Button>,
     menu: [

@@ -228,13 +228,10 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
 
 
 _NO_RAW_HEX_TEMPLATES = (
-    "setup.html",
-    "me_activity.html",
     # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
     # (marketplace_plugin_detail.html is intentionally excluded — its dark
     # hero + terminal-mock retain fixed hex by design.)
     "memory_domain_detail.html",
-    "activity_center.html",
 )
 
 
@@ -255,16 +252,6 @@ def test_swept_templates_use_no_raw_hex() -> None:
     )
 
 
-# ── Contrast, computed rather than eyeballed ────────────────────────────────
-#
-# A tint/ink pair written as two literals is a LIGHT-THEME pair, and nothing in
-# the review process notices that it stops working when the surface flips. The
-# token-card status pills shipped that way and measured 1.87–2.97:1 against the
-# dark card — the pill naming a token's state was the least readable thing on
-# its row. Structure alone can't catch that (a literal pair looks like any
-# other CSS), so this resolves the tokens and does the arithmetic.
-
-
 def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     def channel(c: float) -> float:
         c /= 255
@@ -274,78 +261,43 @@ def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _parse_color(value: str) -> tuple[float, float, float, float]:
-    """`#rgb` / `#rrggbb` / `rgba(r, g, b, a)` → (r, g, b, alpha)."""
-    value = value.strip()
-    m = re.fullmatch(r"rgba?\(([^)]+)\)", value)
-    if m:
-        parts = [p.strip() for p in m.group(1).split(",")]
-        r, g, b = (float(p) for p in parts[:3])
-        return r, g, b, float(parts[3]) if len(parts) > 3 else 1.0
-    hexpart = value.lstrip("#")
-    if len(hexpart) == 3:
-        hexpart = "".join(c * 2 for c in hexpart)
-    return (*(int(hexpart[i : i + 2], 16) for i in (0, 2, 4)), 1.0)  # type: ignore[return-value]
-
-
-def _contrast(ink: str, tint: str, surface: str) -> float:
-    """Contrast of `ink` over `tint` composited on `surface`."""
-    ir, ig, ib, _ = _parse_color(ink)
-    tr, tg, tb, ta = _parse_color(tint)
-    sr, sg, sb, _ = _parse_color(surface)
-    bg = tuple(ta * t + (1 - ta) * s for t, s in zip((tr, tg, tb), (sr, sg, sb)))
-    li, lb = _relative_luminance((ir, ig, ib)), _relative_luminance(bg)  # type: ignore[arg-type]
-    hi, lo = max(li, lb), min(li, lb)
-    return (hi + 0.05) / (lo + 0.05)
-
-
 def _dark_theme_tokens() -> dict[str, str]:
-    """Every `--ds-*` value a plain `<html data-theme="dark">` page resolves to.
-
-    Dark is declared across MORE THAN ONE `:root[data-theme="dark"]` block (the
-    accents in one, the surfaces in another), so a reader that stops at the
-    first one silently returns light-theme values and the contrast arithmetic
-    comes out meaningless. Blocks are merged in document order, later winning,
-    which is what the cascade does. The
-    `:root[data-theme="dark"][data-theme-variant="blue"]` block is deliberately
-    excluded — it needs a second attribute that the default dark page does not
-    carry, so the anchored `\\s*\\{` match skips it.
-    """
     css = (STATIC / "css" / "design-tokens.css").read_text(encoding="utf-8")
     tokens: dict[str, str] = {}
-    blocks = list(re.finditer(r':root\[data-theme="dark"\]\s*\{', css))
-    assert blocks, 'no `:root[data-theme="dark"]` block found — did the token file move?'
-    for m in blocks:
+    for m in re.finditer(r':root\[data-theme="dark"\]\s*\{', css):
         block = css[m.end() : css.index("\n}", m.end())]
         tokens.update({name: value.strip() for name, value in re.findall(r"(--ds-[\w-]+)\s*:\s*([^;]+);", block)})
     return tokens
 
 
-# Each entry: the pill's tint token, its ink token, and the card it sits on.
-# Dark is the theme the pills failed in and the one the contract pins; the
-# light themes were already passing and are not re-litigated here.
-_PILL_PAIRS = (
-    ("status-active", "--ds-accent-success-bg", "--ds-accent-success-ink"),
-    ("status-expiring", "--ds-accent-warn-bg", "--ds-accent-warn-ink"),
-    ("status-expired", "--ds-accent-danger-bg", "--ds-accent-danger-ink"),
-    ("status-revoked", "--ds-surface-dim", "--ds-text-secondary"),
-)
+def _rgb(value: str) -> tuple[float, float, float]:
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", value.strip())
+    if m:
+        r, g, b = (float(p) for p in m.group(1).split(",")[:3])
+        return r, g, b
+    h = value.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-@pytest.mark.parametrize(("pill", "tint_token", "ink_token"), _PILL_PAIRS)
-@pytest.mark.parametrize("card_token", ["--ds-surface", "--ds-surface-sunken"])
-def test_token_status_pills_are_readable_in_dark_theme(
-    pill: str, tint_token: str, ink_token: str, card_token: str
-) -> None:
-    """Both cards, because a revoked token's pill sits on the sunken one."""
+def test_status_mark_words_are_readable_in_dark_theme() -> None:
     tokens = _dark_theme_tokens()
-    for token in (tint_token, ink_token, card_token):
-        assert token in tokens, f"{token} has no dark-theme value — the pill would inherit a light-theme colour"
-    ratio = _contrast(tokens[ink_token], tokens[tint_token], tokens[card_token])
-    assert ratio >= 4.5, (
-        f".status-pill.{pill} on {card_token} measures {ratio:.2f}:1 in dark theme "
-        f"({ink_token} on {tint_token}) — below the 4.5:1 floor (see #1193)"
-    )
+    inks = [
+        "--ds-accent-info-ink",
+        "--ds-accent-success-ink",
+        "--ds-accent-warn-ink",
+        "--ds-accent-danger-ink",
+        "--ds-text-secondary",
+    ]
+    failing = []
+    for ink in inks:
+        for card in ("--ds-surface", "--ds-surface-sunken"):
+            a, b = _relative_luminance(_rgb(tokens[ink])), _relative_luminance(_rgb(tokens[card]))
+            ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            if ratio < 4.5:
+                failing.append(f"{ink} on {card}: {ratio:.2f}:1")
+    assert not failing, failing
 
 
 def test_no_unprefixed_primary_token_in_templates() -> None:
@@ -436,9 +388,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
         # tabs_rich
         "mp-tabs",
         "stack-tabs",
-        # segmented_strip
-        "os-tabs",
-        "mode-tabs",
         # hero_search_btn
         "search-btn",
         "stack-hero__search-btn",
@@ -690,25 +639,6 @@ def test_no_new_standalone_page_templates() -> None:
         "(base_page.html / base_ds.html) instead of shipping your own "
         "<html>/<head>/<body>:\n" + "\n".join(f"  {o}" for o in offenders)
     )
-
-
-def test_setup_html_uses_design_system_base() -> None:
-    """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
-    must ride the canonical design-system base, not the bespoke
-    `base_login.html` card chrome (#586). It opts into the 800px narrow shell
-    via `.container--narrow` and carries none of the login-card wrapper divs
-    or their hardcoded `max-width: 520px` inline widths."""
-    text = (TEMPLATES / "setup.html").read_text(encoding="utf-8")
-    # (a) extends the design-system base, not base_login.
-    assert '{% extends "base_ds.html" %}' in text, "setup.html must extend base_ds.html"
-    assert "base_login.html" not in text, "setup.html must no longer reference base_login.html"
-    # (b) the hardcoded card width is gone (both inline occurrences).
-    assert "max-width: 520px" not in text, "setup.html must not hardcode `max-width: 520px`"
-    # (c) opts into the canonical narrow shell.
-    assert "container--narrow" in text, "setup.html must opt into the .container--narrow design-system shell"
-    # (d) the login-card chrome wrapper divs are removed.
-    for cls in ('class="login-page"', 'class="login-card-wrapper"', 'class="login-card"'):
-        assert cls not in text, f"setup.html must not carry the login-chrome wrapper ({cls})"
 
 
 def test_standalone_allowlist_has_no_stale_entries() -> None:
@@ -1179,17 +1109,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
         "this is the base rule for /me/profile + /admin/users group chips."
     ),
     ("style-custom.css", ".group-chip.is-custom"): ("identical violet pairing to the .group-chip base rule above."),
-    ("css/home.css", ".home-mock .home-news-head"): (
-        "`.home-mock` is a rendered mockup (a static preview of what a set-up "
-        "instance looks like), not the app's own live chrome — #1625's own "
-        "audit calls this scope out as a deliberate exception."
-    ),
-    ("css/home.css", ".home-mock .surface-card.incomplete"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
-    ("css/home.css", ".home-mock .incomplete-callout"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
 }
 
 
@@ -1386,8 +1305,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "admin_mcp_source_detail.html",
-    "admin_tables.html",
     "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
@@ -1588,17 +1505,13 @@ _STRIP_RE = re.compile(r"<[^>]+>|\s+")
 
 def test_every_admin_table_ending_in_verbs_pins_that_column() -> None:
     offenders: list[str] = []
-    for path in sorted(TEMPLATES.glob("admin_*.html")) + [TEMPLATES / "data_apps.html"]:
+    for path in sorted(TEMPLATES.glob("admin_*.html")):
         src = path.read_text(encoding="utf-8")
         for m in _LAST_TH_RE.finditer(src):
             heads = _TH_RE.findall(m.group(2))
             if not heads:
                 continue
             last = _STRIP_RE.sub(" ", heads[-1]).strip().lower()
-            # "Open" is data_apps' verb; the blank header on /admin/chat and
-            # /admin/initial-workspace labels a control column too, but a
-            # blank string is also what a checkbox or a chevron column uses,
-            # so only the named ones are enforced here.
             if last not in ("actions", "action", "open"):
                 continue
             if "data-table--pinned-actions" not in m.group(1):
@@ -1620,11 +1533,7 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
 
     /admin/data-packages keeps its rules in a sheet of its own, shared with
     the page's React twin, so its floor is read from there."""
-    for path, selector in (
-        (TEMPLATES / "admin_users.html", "#users-table"),
-        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
-        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
-    ):
+    for path, selector in ((STATIC / "css" / "admin_data_packages.css", ".adp-table"),):
         name = path.name
         src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]

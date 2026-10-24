@@ -127,7 +127,7 @@ def _clamp_file_list_offset(offset: int) -> int:
 class CreateCollectionRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
-    description: str | None = None
+    description: str | None = Field(None, max_length=2000)
 
 
 class UpdateCollectionRequest(BaseModel):
@@ -142,7 +142,7 @@ class UpdateCollectionRequest(BaseModel):
 
     name: str | None = Field(None, min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
-    description: str | None = None
+    description: str | None = Field(None, max_length=2000)
 
 
 class CollectionOut(BaseModel):

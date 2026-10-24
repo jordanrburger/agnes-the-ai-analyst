@@ -109,6 +109,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
     is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
+20. **Images come only from private registries** — review ·
+    [`container-images.md`](docs/container-images.md).
 
 ## Where the rules for each area live
 
@@ -160,7 +162,7 @@ Read the linked file before changing the area.
 | Regression-test a release candidate; bring the macOS app up to the web (explicit only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md), [`macos-desktop-parity`](.claude/skills/macos-desktop-parity/SKILL.md) |
 | Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT; a merge-queue ejection: [`merge-queue-babysit`](.claude/skills/merge-queue-babysit/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
-| Query real Agnes data (any instance) | read `cli/skills/agnes-data-querying.md` before the first query (discovery first, snapshots for remote tables) |
+| Query real Agnes data (any instance); production SQL | read `cli/skills/agnes-data-querying.md` first (discovery, snapshots for remote tables); SQL: `EXPLAIN` first, [runbook](docs/runbooks/querying-production-db.md) |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
 `.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
@@ -168,9 +170,8 @@ ruff and mypy on every edited Python file.
 
 ## Codex and other agents
 
-Codex reads this file through `AGENTS.md`, a symlink to it; the kit it derives
-from `.claude/`, setup and the Codex name for each Claude Code tool:
-[`docs/codex-development.md`](docs/codex-development.md#what-you-get).
+Codex reads this file through `AGENTS.md`, a symlink; its kit, setup and tool
+names: [`docs/codex-development.md`](docs/codex-development.md#what-you-get).
 
 ## Commands
 

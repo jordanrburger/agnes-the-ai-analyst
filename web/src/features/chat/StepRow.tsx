@@ -1,34 +1,32 @@
 import { InlineStepLabel } from '@keboola/design'
-import { CodeBlock } from '../../patterns'
+import { AppLink } from '../../patterns/AppLink'
+import { STEP_APPROVAL } from './approvalView'
 import type { ToolPart } from './model'
-import { ResultTable } from './ResultTable'
+import { hasStepDetail, StepDetail } from './StepDetail'
 import { stepLabels } from './stepLabels'
 import { stepMeta, stepVariant } from './steps'
-import { argsText, errorLine, resultView } from './toolText'
+import { errorLine } from './toolText'
 
 export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; now: number }) => {
   const labels = stepLabels(part.tool, part.args)
   const variant = stepVariant(part, live)
-  const input = argsText(part.args)
-  const result = resultView(part.result)
   const failure = variant === 'error' ? errorLine(part.result) : ''
-  const meta = [stepMeta(part, live, now), failure].filter(Boolean).join(' · ')
-  const detail =
-    input || result.kind !== 'none' ? (
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        {input && <CodeBlock label={`${labels.past} input`} code={input} />}
-        {result.kind === 'text' && (
-          <CodeBlock
-            label={`${labels.past} ${variant === 'error' ? 'error' : 'result'}`}
-            code={result.text}
-          />
-        )}
-        {result.kind === 'table' && <ResultTable markdown={result.markdown} />}
-      </div>
-    ) : undefined
+  const approval = part.approval ? STEP_APPROVAL[part.approval] : ''
+  const meta = [stepMeta(part, live, now), approval, failure].filter(Boolean).join(' · ')
+  const label = variant === 'processing' ? labels.present : labels.past
   return (
-    <InlineStepLabel variant={variant} meta={meta || undefined} detail={detail}>
-      {variant === 'processing' ? labels.present : labels.past}
+    <InlineStepLabel
+      variant={variant}
+      meta={meta || undefined}
+      detail={hasStepDetail(part) ? <StepDetail part={part} /> : undefined}
+    >
+      {labels.href ? (
+        <AppLink href={labels.href} title="Open your organization's definitions">
+          {label}
+        </AppLink>
+      ) : (
+        label
+      )}
     </InlineStepLabel>
   )
 }

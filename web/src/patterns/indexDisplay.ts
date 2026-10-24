@@ -1,5 +1,5 @@
 import { isValidElement, type ReactNode } from 'react'
-import type { DisplayChoice, DisplayLayout, DisplayMenuProps } from './DisplayMenu'
+import type { DisplayChoice, DisplayLayoutChoice, DisplayMenuProps } from './DisplayMenu'
 import type { IndexGroup, IndexView } from './IndexBody'
 
 export interface IndexGrouping<T> {
@@ -18,7 +18,7 @@ export interface IndexOrdering<T> {
 }
 
 export interface IndexDisplay<T> {
-  layout?: { value: DisplayLayout; onChange: (next: DisplayLayout) => void }
+  layout?: DisplayLayoutChoice
   grouping?: { items: readonly IndexGrouping<T>[]; value: string; onChange: (id: string) => void }
   ordering?: { items: readonly IndexOrdering<T>[]; value: string; onChange: (id: string) => void }
   fields?: DisplayMenuProps['fields']

@@ -8,42 +8,13 @@
     "title": "Session transcript",
     "chrome": "admin",
     "admin": true,
-    "entity": "session_transcript"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/sessions/{username}/{session_file}",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_session_detail.html",
-        "app/web/static/js/session_transcript.js",
-        "app/web/static/js/session_transcript_model.js",
-        "app/web/static/js/issue_markdown.js"
-      ],
-      "react": [
-        "web/src/routes/admin/sessions/$username/$session_file.tsx",
-        "web/src/features/admin-session-detail/"
-      ]
-    },
-    "shared": []
+    "requires": "transcript_access",
+    "entity": "session_transcript",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".page-header__subtitle",
-      ".page-header__back",
-      ".obs-subtitle",
-      ".td-meta",
-      ".td-session-chips",
-      ".td-timeline",
-      ".td-controls",
-      ".td-events",
-      ".detail-page__open-title",
-      ".transcript",
-      ".detail-page__aside"
-    ],
-    "seed": "session-transcript",
-    "reason": "The two heads lay the transcript out differently, so each pair is masked: the React page header's back link (\"Analyst sessions\", arrow drawn as an icon) and subtitle (username/file) stand for the twin's \"← Analyst sessions · username/file\" line (.obs-subtitle); the React \"Session\" aside (.detail-page__aside: started, ended, wall and active time, prompts, tool calls and errors, MCP calls, models, tokens, session id, and the Activity timeline link) stands for the twin's stat line, session chips and turn timeline (.td-meta, .td-session-chips, .td-timeline); the React conversation (.detail-page__open-title, .transcript: turn cards with tool-call runs, a Show tool calls switch, Expand all / Collapse all) stands for the twin's controls and per-event cards (.td-controls, .td-events: Hide tool calls, Collapse all / Expand all, span waterfall, per-event Raw / Copy / Expand and timestamp anchors), the TranscriptView redesign accepted when the head was staged (#4296). The React eyebrow (\"Activity center\") is masked as on /admin/sessions."
+    "masks": [],
+    "seed": "session-transcript"
   }
 }

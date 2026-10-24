@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 
 import pytest
 
@@ -30,75 +29,6 @@ def _collection(client, token: str, name: str, description: str | None = None) -
     created = client.post("/api/collections", json={"name": name, "description": description}, headers=_auth(token))
     assert created.status_code == 201, created.text
     return created.json()
-
-
-def test_library_list_fits_a_phone_without_sideways_scroll(open_page, seeded_app):
-    _collection(seeded_app["client"], seeded_app["analyst_token"], LONG_COLLECTION, LONG_DESCRIPTION)
-
-    page = open_page("/_legacy/library", PHONE, seeded_app["analyst_token"])
-    page.wait_for_selector(".lib-table")
-    page.wait_for_load_state("networkidle")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    layout = page.evaluate(
-        """() => {
-            const vw = window.innerWidth;
-            const table = [...document.querySelectorAll('.lib-table')].find(t => t.offsetParent);
-            const wrap = table.closest('.lib-tablewrap');
-            const cells = [...table.querySelectorAll('.lib-name-title, .lib-name-desc')].filter(e => e.offsetParent);
-            const clipped = cells.filter(e => {
-                const td = e.closest('td').getBoundingClientRect();
-                const box = e.getBoundingClientRect();
-                return box.right > Math.min(vw, td.right) + 1;
-            }).map(e => e.textContent.trim());
-            const hidden = [...table.querySelectorAll('thead th')].filter(th =>
-                th.matches('.lib-cell-owner, .lib-cell-sharing, .lib-cell-usage'));
-            const group = table.closest('.lib-group');
-            const hint = group.querySelector('.fbar-group__hint');
-            const band = group.querySelector('.lib-band').getBoundingClientRect();
-            const head = table.querySelector('thead').getBoundingClientRect();
-            return {
-                wrapScrolls: wrap.scrollWidth > wrap.clientWidth,
-                tableRight: table.getBoundingClientRect().right,
-                vw,
-                cells: cells.length,
-                clipped,
-                hiddenVisible: hidden.filter(th => getComputedStyle(th).visibility !== 'hidden').length,
-                hiddenWidth: Math.max(0, ...hidden.map(th => th.getBoundingClientRect().width)),
-                hintHeight: hint ? hint.getBoundingClientRect().height : 0,
-                hintBottom: hint ? hint.getBoundingClientRect().bottom : 0,
-                bandBottom: band.bottom,
-                headTop: head.top,
-            };
-        }"""
-    )
-    assert layout["wrapScrolls"] is False
-    assert layout["tableRight"] <= layout["vw"]
-    assert layout["cells"] >= 2
-    assert layout["clipped"] == []
-    assert layout["hiddenVisible"] == 0
-    assert layout["hiddenWidth"] <= 1
-    assert layout["hintHeight"] <= 20
-    assert layout["hintBottom"] <= layout["bandBottom"] + 1
-    assert layout["bandBottom"] <= layout["headTop"] + 1
-
-
-def test_library_list_keeps_its_columns_on_a_tablet(open_page, seeded_app):
-    _collection(seeded_app["client"], seeded_app["analyst_token"], "Tablet columns")
-
-    page = open_page("/_legacy/library", TABLET, seeded_app["analyst_token"])
-    page.wait_for_selector(".lib-table")
-    page.wait_for_load_state("networkidle")
-
-    widths = page.evaluate(
-        """() => {
-            const table = [...document.querySelectorAll('.lib-table')].find(t => t.offsetParent);
-            const th = sel => table.querySelector('thead th' + sel).getBoundingClientRect().width;
-            return {owner: th('.lib-cell-owner'), sharing: th('.lib-cell-sharing')};
-        }"""
-    )
-    assert widths["owner"] > 100
-    assert widths["sharing"] > 100
 
 
 @pytest.fixture
@@ -211,52 +141,6 @@ def test_collection_header_keeps_actions_beside_the_title_on_wider_screens(open_
     assert hero["actionsLeft"] >= hero["h1Right"] - 1
 
 
-def test_glossary_term_reads_across_the_row_on_a_phone(open_page, seeded_app):
-    from src.repositories import glossary_repo
-
-    glossary_repo().create(
-        id=str(uuid.uuid4()),
-        term="Annual recurring revenue (contracted, excluding one-off professional services)",
-        definition="Contracted recurring revenue annualised; professional services are excluded.",
-    )
-    glossary_repo().create(
-        id=str(uuid.uuid4()),
-        term="Supercalifragilisticexpialidociousrevenuerecognitionthreshold",
-        definition="A term with no place to break.",
-    )
-
-    page = open_page("/_legacy/semantic-layer?tab=all_glossary", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".sl-row__name")
-    page.wait_for_load_state("networkidle")
-
-    rows = page.evaluate(
-        """() => [...document.querySelectorAll('.sl-bucket:not([hidden]) .sl-row')].filter(r => r.offsetParent).map(r => {
-            const row = r.getBoundingClientRect();
-            const name = r.querySelector('.sl-row__name').getBoundingClientRect();
-            const prov = r.querySelector('.sl-row__prov').getBoundingClientRect();
-            return {rowW: row.width, rowRight: row.right, nameW: name.width, nameRight: name.right,
-                    nameBottom: name.bottom, provTop: prov.top, provRight: prov.right};
-        })"""
-    )
-    assert len(rows) >= 2
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    for r in rows:
-        assert r["nameW"] >= r["rowW"] * 0.6
-        assert r["nameRight"] <= r["rowRight"]
-        assert r["provTop"] >= r["nameBottom"]
-        assert r["provRight"] <= r["rowRight"]
-
-    tab = page.evaluate(
-        """() => {
-            const strip = document.getElementById('sl-tabs').getBoundingClientRect();
-            const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active').getBoundingClientRect();
-            return {left: active.left, right: active.right, stripLeft: strip.left, stripRight: strip.right};
-        }"""
-    )
-    assert tab["left"] >= tab["stripLeft"] - 1
-    assert tab["right"] <= tab["stripRight"] + 1
-
-
 def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
     page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector("#hiw-toc")
@@ -278,18 +162,6 @@ def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
     assert bar["position"] != "sticky"
 
 
-def test_legacy_header_rule_no_longer_centres_page_headers_on_a_phone(open_page, seeded_app):
-    page = open_page("/_legacy/admin/users/analyst1", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".ud-head")
-    page.wait_for_load_state("networkidle")
-
-    head = page.evaluate(
-        """() => { const h = document.querySelector('.ud-head'); const cs = getComputedStyle(h);
-            return {dir: cs.flexDirection, align: cs.textAlign}; }"""
-    )
-    assert head["dir"] != "column" or head["align"] != "center"
-
-
 @pytest.fixture
 def chat_list(chat_enabled):
     from app.chat.types import Surface
@@ -302,39 +174,3 @@ def chat_list(chat_enabled):
         session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB, title=title)
         chat_message_repo().append_message(session_id=session.id, role="user", content=title)
     return chat_enabled
-
-
-def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
-    page = open_page("/_legacy/chats", PHONE, chat_list["admin_token"])
-    page.wait_for_selector(".ch-row")
-    page.wait_for_load_state("networkidle")
-
-    rows = page.evaluate(
-        """() => [...document.querySelectorAll('.ch-row')].filter(r => r.offsetParent).map(r => {
-            const title = r.querySelector('.ch-name-title').getBoundingClientRect();
-            const when = r.querySelector('.ch-when').getBoundingClientRect();
-            return {titleW: title.width, titleBottom: title.bottom, titleLeft: title.left,
-                    whenTop: when.top, whenLeft: when.left, rowRight: r.getBoundingClientRect().right};
-        })"""
-    )
-    assert len(rows) >= 2
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    for r in rows:
-        assert r["titleW"] >= PHONE["width"] * 0.5
-        assert r["whenTop"] >= r["titleBottom"] - 1
-        assert abs(r["whenLeft"] - r["titleLeft"]) <= 1
-        assert r["rowRight"] <= PHONE["width"]
-
-
-def test_chats_row_stays_one_line_on_a_tablet(open_page, chat_list):
-    page = open_page("/_legacy/chats", TABLET, chat_list["admin_token"])
-    page.wait_for_selector(".ch-row")
-    page.wait_for_load_state("networkidle")
-
-    row = page.evaluate(
-        """() => { const r = document.querySelector('.ch-row');
-            const t = r.querySelector('.ch-name-title').getBoundingClientRect();
-            const w = r.querySelector('.ch-when').getBoundingClientRect();
-            return {titleTop: t.top, titleBottom: t.bottom, whenTop: w.top}; }"""
-    )
-    assert row["whenTop"] < row["titleBottom"]

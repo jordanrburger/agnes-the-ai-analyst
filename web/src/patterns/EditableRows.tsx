@@ -1,7 +1,8 @@
-import { Alert, Button, Checkbox, Combobox, Table, TextInput, ToggleGroup } from '@keboola/design'
+import { Alert, Button, Checkbox, Combobox, Table, TextInput } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { matchesAllTerms } from './quickFilter'
 import './patterns.css'
+import { Segmented } from './Segmented'
 
 export type RowValues = Readonly<Record<string, string>>
 
@@ -318,7 +319,7 @@ export function EditableRows<R>({
                       if (column.kind === 'choice')
                         return (
                           <Table.Cell key={column.id}>
-                            <ToggleGroup
+                            <Segmented
                               type="single"
                               size="small"
                               aria-label={cellLabel}
@@ -329,11 +330,11 @@ export function EditableRows<R>({
                               }}
                             >
                               {column.options.map((option) => (
-                                <ToggleGroup.Item key={option.value} value={option.value}>
+                                <Segmented.Item key={option.value} value={option.value}>
                                   {option.label}
-                                </ToggleGroup.Item>
+                                </Segmented.Item>
                               ))}
-                            </ToggleGroup>
+                            </Segmented>
                           </Table.Cell>
                         )
                       if (column.kind === 'toggle')
@@ -369,7 +370,6 @@ export function EditableRows<R>({
                               aria-label={cellLabel}
                               aria-invalid={error ? true : undefined}
                               aria-describedby={error ? errorId : undefined}
-                              sizing="small"
                               state={error ? 'error' : 'default'}
                               placeholder={column.placeholder}
                               items={options}
@@ -394,7 +394,6 @@ export function EditableRows<R>({
                       return (
                         <Table.Cell key={column.id}>
                           <TextInput
-                            sizing="small"
                             aria-label={cellLabel}
                             aria-invalid={error ? true : undefined}
                             aria-describedby={error ? errorId : undefined}

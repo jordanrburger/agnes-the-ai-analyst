@@ -250,15 +250,6 @@ class TestBuilderAddress:
         assert viewer is not None
         assert json.loads(viewer.group(1))["builder_only"] is True
 
-    def test_the_legacy_list_is_not_builder_only(self, web_client):
-        cookie = _login(web_client, "dana", "dana@test.com")
-
-        resp = web_client.get("/_legacy/agents", cookies=cookie)
-
-        assert resp.status_code == 200
-        viewer = re.search(r'<script type="application/json" id="ag-viewer">(.*?)</script>', resp.text)
-        assert viewer is not None
-        assert json.loads(viewer.group(1))["builder_only"] is False
 
     def test_the_list_address_serves_the_spa_shell(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")

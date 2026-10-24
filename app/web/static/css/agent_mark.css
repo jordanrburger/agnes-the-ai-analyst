@@ -43,12 +43,12 @@
     /* 9.5px in a 20px tile: two uppercase characters have to fit inside the
        glyph's own optical size, and the row's title carries the reading
        weight. Tabular figures so "Q3" sits on the same rhythm as "DH". */
-    font-size: 9.5px;
-    font-weight: 700;
+    font-size: var(--fs-9-5, 9.5px);
+    font-weight: var(--fw-700, 700);
     line-height: 1;
-    letter-spacing: 0.02em;
+    letter-spacing: var(--ls-label, 0.02em);
     font-variant-numeric: tabular-nums;
-    text-transform: uppercase;
+    text-transform: var(--tt-label, uppercase);
     user-select: none;
 }
 
@@ -123,8 +123,8 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > .agent-mark--n
    about where a conversation came from. */
 .chat-origin-badge {
     flex: 0 0 auto;
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-600, 600);
     letter-spacing: 0.02em;
     padding: 1px 6px;
     border-radius: var(--ds-radius-pill);

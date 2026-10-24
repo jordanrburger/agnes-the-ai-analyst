@@ -122,6 +122,9 @@ _BANNED_SCOPE_FLAGS = {"--remote", "--local", "--server", "--server-side", "--lo
 # (Devin review round 4 on #2489).
 _AUTHZ_MARKERS = (
     "require_admin",
+    "require_super_admin",
+    "require_transcript_access",
+    "require_audit_log_access",
     "require_resource_access",
     "require_session_principal",
     "require_semantic_model_reader",

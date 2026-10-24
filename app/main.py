@@ -21,6 +21,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
+    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -634,6 +635,7 @@ from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
+from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
@@ -650,6 +652,7 @@ from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
@@ -703,6 +706,8 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
+from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
@@ -772,6 +777,10 @@ from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
+from app.api.home_brief import router as home_brief_router
+from app.api.home_day import router as home_day_router
+from app.api.home_layout import router as home_layout_router
+from app.api.home_pins import router as home_pins_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -904,7 +913,6 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import apps_web_router as data_apps_web_router
 from app.web.router import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from services.slack_bot.socket_mode_client import (
@@ -1971,11 +1979,12 @@ async def lifespan(app):
         # idempotent and routes through the factory, so it is correct on either
         # backend.
         try:
-            from src.db import _SYSTEM_GROUPS_SEED
+            from src.db import _SYSTEM_GROUPS_SEED, SYSTEM_SUPER_ADMIN_GROUP
 
             _ug_repo = user_groups_repo()
             for _grp_name, _grp_desc in _SYSTEM_GROUPS_SEED:
                 _ug_repo.ensure_system(_grp_name, _grp_desc)
+            _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
 
@@ -3824,6 +3833,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_data_app_files_secrets_router)
+    app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_push_secrets_router)
@@ -3971,6 +3981,8 @@ def create_app() -> FastAPI:
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_access_requests_router)
+    app.include_router(artifact_working_copies_router)
+    app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
@@ -3984,6 +3996,7 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_ops_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)
@@ -4029,6 +4042,10 @@ def create_app() -> FastAPI:
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
+    app.include_router(home_pins_router)
+    app.include_router(home_layout_router)
+    app.include_router(home_day_router)
+    app.include_router(home_brief_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 
@@ -4056,15 +4073,6 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
-
-    # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
-    # (detail) — see app/web/router.py's `apps_web_router`. MUST be
-    # registered BEFORE data_apps_proxy_router below: Starlette matches
-    # routes in registration-list order (not by specificity), and the
-    # proxy's catch-all `/apps/{slug}/{path:path}` would otherwise swallow
-    # `/apps/detail/<slug>` as slug="detail", path="<slug>" before these
-    # literal routes ever got a look.
-    app.include_router(data_apps_web_router)
 
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
@@ -4233,6 +4241,16 @@ def create_app() -> FastAPI:
         "broken",
     )
 
+    _RIGHT_REFUSAL_COPY: dict[str, str] = {
+        "transcript_access_required": (
+            "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "audit_log_access_required": (
+            "It needs Audit log access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "super_admin_required": "Only a super admin can open or change this.",
+    }
+
     def _wants_html(request) -> bool:
         """True when the client looks like a browser (non-API path, explicit html).
 
@@ -4303,6 +4321,8 @@ def create_app() -> FastAPI:
         from app.web.router import templates as _web_templates
 
         title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
+        if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
+            explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
         # A non-admin opening an admin entity URL (a teammate copied their
         # own address bar) used to dead-end on a generic 403 — but the
@@ -4539,6 +4559,30 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ProtectedIdentityError)
+    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
+        from src import audit_helpers
+
+        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
+        route = request.scope.get("route")
+        audit_helpers.log_safe(
+            user_id=actor_id,
+            action="identity.protected_refused",
+            resource=f"user:{exc.user_id}",
+            params={
+                "attempted": exc.action,
+                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "This account is a protected identity managed by the instance operator; "
+                "the change was refused. Contact your operator.",
+                "error": "protected_identity",
             },
         )
 

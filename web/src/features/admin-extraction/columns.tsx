@@ -1,4 +1,3 @@
-import { Badge } from '@keboola/design'
 import { Timestamp, type Column } from '../../patterns'
 import {
   errorText,
@@ -11,15 +10,19 @@ import {
   tokenTotals,
 } from './format'
 import type { ExtensionRow, FleetRow, ReasonRow } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 
-type BadgeColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'
+const OUTCOME_TONE: Record<string, StatusTone> = {
+  done: 'ready',
+  running: 'running',
+  stalled: 'stuck',
+  interrupted: 'needs-you',
+  failed: 'failed',
+}
 
-function outcomeColor(outcome: string | null | undefined): BadgeColor {
-  if (outcome === 'failed') return 'red'
-  if (outcome === 'stalled' || outcome === 'interrupted') return 'orange-inverse'
-  if (outcome === 'running') return 'blue-inverse'
-  if (!outcome) return 'gray-inverse'
-  return 'green-inverse'
+function outcomeTone(outcome: string | null | undefined): StatusTone {
+  return (outcome && OUTCOME_TONE[outcome]) || 'draft'
 }
 
 export function fleetSearchText(row: FleetRow): string[] {
@@ -38,15 +41,14 @@ export const FLEET_COLUMNS: Column<FleetRow>[] = [
     cell: (row) =>
       row.run ? (
         <>
-          <Badge variant="pill" color={outcomeColor(row.run.outcome)}>
-            {row.run.outcome || row.run.stored_status || 'unknown'}
-          </Badge>
+          <StatusMark
+            tone={outcomeTone(row.run.outcome)}
+            label={sentenceWord(row.run.outcome || row.run.stored_status || 'unknown')}
+          />
           {row.stuck ? ' stuck?' : ''}
         </>
       ) : (
-        <Badge variant="pill" color="gray-inverse">
-          never run
-        </Badge>
+        <StatusMark tone="scheduled" label="Never run" />
       ),
   },
   {

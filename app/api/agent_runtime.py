@@ -52,7 +52,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import duckdb
@@ -1647,6 +1647,20 @@ def _owner_name(owner_id: str) -> str | None:
     return info.get("name") or info.get("email")
 
 
+def _run_content_readable(
+    run: dict[str, Any],
+    principal: AgentRuntimePrincipal,
+    cache: dict[str, str | None],
+    *,
+    sees_all: bool,
+    touched: bool,
+    by_agent_pat: bool,
+) -> bool:
+    if touched:
+        return not by_agent_pat and started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+    return sees_all or started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+
+
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
     return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
 
@@ -1858,13 +1872,22 @@ async def list_agent_runs(
     rows = rows[:page_size]
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
+    touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
+    by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
-            if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            if _run_content_readable(
+                r,
+                principal,
+                cache,
+                sees_all=sees_all,
+                touched=r.get("session_id") in touched,
+                by_agent_pat=by_agent_pat,
+            )
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
@@ -1895,8 +1918,13 @@ async def get_agent_run(
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
-    if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
-        row, principal.agent, principal.user["id"], {}
+    if not _run_content_readable(
+        row,
+        principal,
+        {},
+        sees_all=_caller_sees_all_runs(principal, conn),
+        touched=session_audience.repository_touched(row.get("session_id")),
+        by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
@@ -2021,6 +2049,7 @@ def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[st
 async def get_agent_run_transcript(
     slug: str,
     run_id: str,
+    request: Request,
     cursor: str | None = None,
     limit: int | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
@@ -2046,9 +2075,13 @@ async def get_agent_run_transcript(
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
     provenance = run_provenance(run, principal.agent)
-    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
+    touched_by_pat = (
+        agent_id_from_request(request) is not None
+        and getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+    )
+    if basis is None or touched_by_pat or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(
             user_id=user["id"],
             action="agent_run.transcript_denied",
@@ -2207,6 +2240,14 @@ class ScheduleRowOut(BaseModel):
     last_run_at: str | None = None
     last_job_id: str | None = None
     last_run: ScheduleRunOut | None = None
+    last_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The schedule's newest succeeded run, only when `include_last_success` is set.",
+    )
+    previous_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The succeeded run before `last_success`, only when `include_last_success` is set.",
+    )
     attention_count: int
     attention_run_ids: list[str]
     attention_summary: AttentionSummaryOut | None = None
@@ -2224,6 +2265,10 @@ class OwnerSchedulesOut(BaseModel):
 @router.get("/agent-schedules", response_model=OwnerSchedulesOut)
 async def list_owner_schedules(
     user: dict = Depends(get_current_user),
+    include_last_success: bool = Query(
+        False,
+        description="Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+    ),
 ) -> dict:
     """Every schedule you own, across every agent — the activity view's read.
 
@@ -2249,7 +2294,7 @@ async def list_owner_schedules(
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections)
+    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
@@ -2458,6 +2503,48 @@ async def list_agent_run_attention(
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
+
+
+RECENT_RUNS_MAX_DAYS = 7
+
+
+class AgentRunRecentOut(BaseModel):
+    """Body of `GET /api/v1/agent-runs/recent` — the caller's agent runs since a moment."""
+
+    since: str
+    data: list[AgentRunOut]
+
+
+@router.get("/agent-runs/recent", response_model=AgentRunRecentOut)
+async def list_recent_agent_runs(
+    since: datetime = Query(..., description="Start of the window, e.g. the caller's local midnight."),
+    limit: int = Query(default=MAX_RUN_LIMIT, ge=1, le=MAX_RUN_LIMIT),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """What your own agents did since a moment — the Agents page's "Today" digest.
+
+    Every run of an agent you own that started or finished at or after
+    `since`, newest first, whatever started it except a chat turn (a person
+    typing at the agent is not work the agent did on its own). Scoped to
+    `owner_user_id`, like `GET /agent-runs/attention`: an agent shared with
+    you reports to its owner. `since` without a timezone is read as UTC and
+    is clamped to the last seven days. A person only: an agent's or a
+    sandbox's credential gets `403 session_required`.
+    """
+    from app.instance_config import get_agents_inbox_next_enabled
+
+    if not get_agents_inbox_next_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    now = datetime.now(UTC)
+    moment = since if since.tzinfo else since.replace(tzinfo=UTC)
+    moment = min(max(moment, now - timedelta(days=RECENT_RUNS_MAX_DAYS)), now)
+    rows = await asyncio.to_thread(
+        lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
+    )
+    links = await _conversation_links(user, rows)
+    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):

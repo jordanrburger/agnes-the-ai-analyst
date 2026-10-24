@@ -25,7 +25,7 @@ import pytest
 def _page(seeded_app) -> str:
     c = seeded_app["client"]
     return c.get(
-        "/admin/data-sources",
+        "/_legacy/admin/data-sources",
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     ).text
 

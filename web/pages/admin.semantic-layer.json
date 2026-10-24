@@ -8,41 +8,11 @@
     "title": "Semantic layer health",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/semantic-layer",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_semantic_layer.html"
-      ],
-      "react": [
-        "web/src/routes/admin/semantic-layer.tsx",
-        "web/src/features/admin-semantic-layer/"
-      ]
-    },
-    "shared": []
+    "section_tabs": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      "nav.tab-strip[aria-label=\"Views\"]",
-      "thead",
-      ".apg-sechead__title",
-      ".apg-sechead__end",
-      ".fbar",
-      ".state-panel",
-      ".note",
-      ".page-header__title",
-      ".page-header__subtitle",
-      ".page-header__actions",
-      ".apg-strip",
-      ".sl-lenses",
-      ".apg-sec-desc",
-      ".sl-empty",
-      ".sl-note"
-    ],
-    "reason": "The twin's hero is the section's 'Data' with a Sources link in its subtitle; React titles the page 'Semantic layer' and puts adding a tag or a mute in the header's New menu. The twin's Coverage/Health/Mute/Feedback strip is a link row, its sync and ontology bars are strips and each lens carries a description paragraph and a hand-written empty or Postgres-only note; React puts the lenses in view tabs, each list in an IndexSection with an h2 head, search and the section's own count, the sync and ontology notices in the Note pattern and an empty or Postgres-only lens in the StateView. Its tables are hand-built grids with their own headers, and the feedback status select becomes a Status facet."
+    "masks": []
   }
 }

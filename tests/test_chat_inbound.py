@@ -428,6 +428,7 @@ class TestCrossGatewayRouting:
                 inbound.stream_key(chat_id),
                 {"seq": 1, "type": "user_message", "text": "legacy"},
                 maxlen=inbound.STREAM_MAXLEN,
+                ttl_s=3600,
             )
 
             await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
@@ -483,6 +484,7 @@ class TestCrossGatewayRouting:
                 inbound.stream_key(chat_id),
                 {"seq": 1, "text": "once-only"},
                 maxlen=inbound.STREAM_MAXLEN,
+                ttl_s=3600,
             )
             await mgr_b.send_user_message(chat_id, "after-the-redelivery")
             assert await _wait_until(lambda: "after-the-redelivery" in _stdin_texts(handle_a))

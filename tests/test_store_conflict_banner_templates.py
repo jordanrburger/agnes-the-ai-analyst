@@ -14,14 +14,14 @@ def _conflict_branch(name: str) -> str:
     return text[start : start + 700]
 
 
-@pytest.mark.parametrize("template", ["store_upload.html", "store_edit.html"])
+@pytest.mark.parametrize("template", ["store_edit.html"])
 def test_conflict_banner_shows_entity_status_and_hint(template):
     branch = _conflict_branch(template)
     for field in ("detail.name", "detail.entity_id", "detail.status", "detail.hint"):
         assert field in branch
 
 
-@pytest.mark.parametrize("template", ["store_upload.html", "store_edit.html"])
+@pytest.mark.parametrize("template", ["store_edit.html"])
 def test_banner_text_is_assigned_as_text_not_html(template):
     text = (_TEMPLATES / template).read_text(encoding="utf-8")
     assert re.search(r"bannerText\.textContent\s*=\s*msg", text)

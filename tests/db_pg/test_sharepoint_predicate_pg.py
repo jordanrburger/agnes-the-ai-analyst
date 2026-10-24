@@ -308,6 +308,10 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
+    from src.repositories import corpus_chunks_repo
+
+    by_name = corpus_chunks_repo().search_by_filename(scope, ["f_"], limit=100)
+    assert {r["file_id"] for r in by_name} == chunk_files
 
 
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):

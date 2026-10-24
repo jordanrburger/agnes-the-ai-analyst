@@ -436,7 +436,7 @@ def review_page(r: Run, page: Page, key: str) -> list[str]:
         )
         goto(page, r.review_url(key))
     page.locator("#rv-frame").wait_for()
-    page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
+    page.wait_for_function("() => /\\d+ comment/.test((document.getElementById('rv-count')||{}).textContent||'')")
     return obs
 
 
@@ -886,7 +886,7 @@ def c5_3(r: Run) -> str:
         len(addressed) == 1 and "five working days" in addressed[0] and "Bob Sales" in addressed[0],
         f"Addressed: {addressed}",
     )
-    need("addressed in v2" in addressed[0], f"Addressed item: {addressed[0][:120]!r}")
+    need("Addressed in v2" in addressed[0], f"Addressed item: {addressed[0][:120]!r}")
     dismissed = show_comments(page, "Dismissed")
     need(
         len(dismissed) == 1 and "Should the NDA" in dismissed[0] and "Bob Sales" in dismissed[0],
@@ -928,7 +928,7 @@ def c5_5(r: Run) -> str:
     show_comments(page, "All")
     head = comment_items(page).filter(has_text="Suggested rewrite of section 3 (Support)").locator(".pd-comments__head")
     status = norm(head.inner_text())
-    need("addressed in v2" in status, f"after marking: {status!r}")
+    need("Addressed in v2" in status, f"after marking: {status!r}")
     comment_items(page).filter(has_text="Suggested rewrite of section 3 (Support)").get_by_role(
         "button", name="Reopen"
     ).click()
@@ -936,7 +936,7 @@ def c5_5(r: Run) -> str:
     page.wait_for_timeout(800)
     show_comments(page, "All")
     status = norm(head.inner_text())
-    need(" open " in f" {status} " and "addressed" not in status, f"after Reopen: {status!r}")
+    need(" Open " in f" {status} " and "Addressed" not in status, f"after Reopen: {status!r}")
     return "addressed in v2, then open again"
 
 
@@ -950,7 +950,7 @@ def c5_6(r: Run) -> str:
         page.get_by_role("textbox", name="Comment (Markdown)").filter(visible=True).count() == 0,
         "Dan has a comment field",
     )
-    need(page.get_by_role("button", name="Post comment").filter(visible=True).count() == 0, "Dan has 'Post comment'")
+    need(page.get_by_role("button", name="Post").filter(visible=True).count() == 0, "Dan has 'Post'")
     for name in ("Mark addressed in", "Dismiss", "Reopen", "Withdraw"):
         need(comment_items(page).get_by_role("button", name=name).count() == 0, f"Dan has a '{name}' button")
     return "Dan sees all 4 comments; no comment field, no status buttons"
@@ -1316,7 +1316,7 @@ def c10_2(r: Run) -> str:
     goto(page, r.reader_url("10").rstrip("/") + "/review")
     page.wait_for_load_state("networkidle")
     page.locator("#rv-frame").wait_for()
-    page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
+    page.wait_for_function("() => /\\d+ comment/.test((document.getElementById('rv-count')||{}).textContent||'')")
     select_in_review_frame(page, "active customer")
     need(not page.locator("#rv-composer").is_visible(), "a comment composer opened")
     need(not page.locator("#rv-doc-composer").is_visible(), "the document comment box is offered")
@@ -1347,7 +1347,7 @@ def c10_3(r: Run) -> str:
 @check("11.1")
 def c11_1(r: Run) -> str:
     page = r.admin(r.detail_url("11"))
-    open_section(page, "Versions")
+    open_section(page, "Version history")
     rows = page.locator("#pd-versions-tbody tr[data-version]")
     need(rows.count() == 7, f"{rows.count()} versions")
     notes = {int(row.get_attribute("data-version")): norm(row.locator("td").nth(2).inner_text()) for row in rows.all()}
@@ -1358,9 +1358,9 @@ def c11_1(r: Run) -> str:
 
 
 def _open_compare(page: Page, version: int) -> None:
-    open_section(page, "Versions")
+    open_section(page, "Version history")
     page.locator(f'#pd-versions-tbody tr[data-version="{version}"]').get_by_role(
-        "button", name="Compare with head"
+        "button", name="Compare with current version"
     ).click()
     page.locator("#pd-compare-modal.is-open").wait_for()
     page.wait_for_function("() => /comparing/.test(document.getElementById('pd-compare-kind').textContent)")
@@ -1441,7 +1441,7 @@ def c12_1(r: Run) -> str:
     items = show_comments(page, "Addressed")
     need(len(items) == 1, f"Addressed: {items}")
     it = items[0]
-    need("Review assistant" in it and "document" in it and "addressed in v2" in it, f"item: {it[:140]!r}")
+    need("Review assistant" in it and "document" in it and "Addressed in v2" in it, f"item: {it[:140]!r}")
     need("Cohort check: the rise starts with July sign-ups" in it, f"title: {it[:80]!r}")
     return "the Review assistant's document comment, addressed in v2"
 

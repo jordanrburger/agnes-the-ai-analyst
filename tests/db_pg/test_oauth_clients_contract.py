@@ -179,10 +179,13 @@ def test_save_and_get_access_token(repo):
     assert row["client_id"] == "c1"
     assert row["scopes"] == ["read", "write"]
     assert row["subject"] == "user-id-2"
+    assert repo.get_access_token_by_hash(_sha("tok-abc")) == row
+    assert repo.get_access_token_by_hash("tok-abc") is None
 
 
 def test_get_access_token_missing_returns_none(repo):
     assert repo.get_access_token("nope") is None
+    assert repo.get_access_token_by_hash(_sha("nope")) is None
 
 
 def test_revoke_access_token(repo):

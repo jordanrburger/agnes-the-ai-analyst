@@ -248,10 +248,7 @@ def test_catalog_shape(catalog):
 _JINJA_FILES = {
     "app/web/templates/_app_rail.html",
     "app/web/templates/chat.html",
-    "app/web/templates/library.html",
     "app/web/templates/agents.html",
-    "app/web/templates/chats.html",
-    "app/web/templates/activity_center.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
 
@@ -262,57 +259,6 @@ def _auth(token: str) -> dict:
 
 def _enable_chat(app):
     app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
-    """Two data-package rows so `/library` renders its item TABLE (thead,
-    stack pills, filter counts) instead of the empty state — needed for the
-    `library.column_*` (fix round 1, C1) and the six dual-source keys (I2)
-    that only exist inside that table.
-
-    One package is granted `required` (always in the stack, its pill locked
-    — `.lib-instack--locked`, no Remove control) and the other `available`,
-    then explicitly SUBSCRIBED under classic (non-auto) membership so it
-    renders the REMOVABLE in-stack pill (`.lib-instack` with a working
-    `.lib-stackpill__alt` "Remove") rather than the locked one — `droppable`
-    (app/library_model.py) is only ever true under classic membership. A
-    THIRD package stays merely granted-available and unsubscribed, so it
-    renders the "Add to my agents" state and the "Not added yet" filter
-    count is non-zero.
-    """
-    # Each caller gets a fresh per-test DATA_DIR (the `rendered` fixture
-    # redirects it via `tmp_path`), so these slugs are always new — no
-    # existing-row branch to handle.
-    for slug, name, requirement in (
-        ("vocabulary-catalog-required", "Vocabulary catalog required", "required"),
-        ("vocabulary-catalog-removable", "Vocabulary catalog removable", "available"),
-        ("vocabulary-catalog-addable", "Vocabulary catalog addable", "available"),
-    ):
-        resp = client.post(
-            "/api/admin/data-packages",
-            headers=admin_headers,
-            json={"name": name, "slug": slug},
-        )
-        assert resp.status_code == 201, resp.text
-        pkg_id = resp.json()["id"]
-        grant = client.post(
-            "/api/admin/grants",
-            headers=admin_headers,
-            json={
-                "group_id": everyone_group_id,
-                "resource_type": "data_package",
-                "resource_id": pkg_id,
-                "requirement": requirement,
-            },
-        )
-        assert grant.status_code == 201, grant.text
-        if slug == "vocabulary-catalog-removable":
-            sub = client.post(
-                "/api/stack/subscribe",
-                headers=admin_headers,
-                json={"resource_type": "data_package", "resource_id": pkg_id},
-            )
-            assert sub.status_code == 200, sub.text
 
 
 def _make_unagented_session(app, *, user_email: str) -> str:
@@ -356,25 +302,6 @@ def _register_a_table() -> None:
         )
 
 
-def _seed_a_metric() -> None:
-    """One metric with no `table_name`/`tables` (so it needs no RBAC grant to
-    be "visible") is enough to make library.html's Definitions strip
-    (`library_definitions`, app/library_model.py) truthy — it is `{}` on an
-    instance with zero metrics, zero glossary terms and no readable semantic
-    model, which hides the whole `#lib-defs` block this test verifies."""
-    from src.repositories import metric_repo
-
-    repo = metric_repo()
-    if not repo.get("vocabulary_catalog_metric"):
-        repo.create(
-            id="vocabulary_catalog_metric",
-            name="vocabulary_catalog_metric",
-            display_name="Vocabulary catalog metric",
-            category="other",
-            sql="SELECT 1",
-        )
-
-
 @pytest.fixture
 def rendered(tmp_path, monkeypatch, seeded_app):
     """Render every Jinja template the catalog names, once, and hand back a
@@ -390,7 +317,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     session_id = _make_unagented_session(app, user_email="admin@test.com")
     _archive_session(app, session_id)
     _register_a_table()
-    _seed_a_metric()
 
     # The rail's "New chat" / "Chats" / recent-conversations nav is gated on
     # an EXPLICIT chat grant (`has_explicit_grant`), deliberately not on
@@ -464,36 +390,19 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     _add("app/web/templates/_app_rail.html", r.text)
     _add("app/web/templates/chat.html", r.text)
 
-    r = client.get("/_legacy/library", headers=admin)
+    r = client.get("/marketplace", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/_app_rail.html", r.text)
-    _add("app/web/templates/library.html", r.text)
 
-    # A SECOND /library render, with real item rows (fix round 1, C1 + I2):
-    # the first render above is a deliberately EMPTY library (needed for
-    # library.empty's "Your library is empty" state) and never reaches the
-    # item table at all — no `<thead>`, no stack pills, no filter counts.
-    # Appending this render's tree to the same "library.html" bucket lets
-    # both states' keys resolve against the one file.
-    from app import instance_config
+    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: False)
+    r = client.get("/chat", headers=member)
+    assert r.status_code == 200, r.text
+    _add("app/web/templates/_app_rail.html", r.text)
+    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)
 
-    _seed_library_rows(client, admin, everyone["id"])
-    with patch.object(instance_config, "get_stack_auto_membership", return_value=False):
-        r = client.get("/_legacy/library", headers=admin)
-        assert r.status_code == 200, r.text
-        _add("app/web/templates/library.html", r.text)
-
-    r = client.get("/_legacy/agents", headers=admin)
+    r = client.get("/agents/build", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
-
-    r = client.get("/_legacy/chats", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/chats.html", r.text)
-
-    r = client.get("/admin/activity", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/activity_center.html", r.text)
 
     r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
     assert r.status_code == 200, r.text

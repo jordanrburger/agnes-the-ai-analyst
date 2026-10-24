@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX } from '@keboola/design/icons'
+import { StatusMark } from '../../patterns/StatusMark'
 import type { ApprovalDecision } from './events'
 
 const PREFIX: Record<ApprovalDecision, string> = {
@@ -16,14 +16,10 @@ export function ApprovalRecord({
   question: string
   decision: ApprovalDecision
 }) {
-  const allowed = decision === 'allow'
-  const Icon = allowed ? CircleCheck : CircleX
   return (
-    <p className={`approval-record${allowed ? ' approval-record--allowed' : ''}`}>
-      <Icon className="approval-record__icon" aria-hidden />
-      <span>
-        {PREFIX[decision]}: {question.replace(/\?$/, '')}
-      </span>
+    <p className="approval-record">
+      <StatusMark tone={decision === 'allow' ? 'ready' : 'stopped'} label={PREFIX[decision]} />
+      <span>{question.replace(/\?$/, '')}</span>
     </p>
   )
 }

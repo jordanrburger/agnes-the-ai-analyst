@@ -321,14 +321,12 @@ class RedisCoordinationBackend(CoordinationBackend):
     # bounded by ``maxlen`` itself (~1000 for the chat-out replay stream),
     # which is cheap enough not to matter.
 
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         try:
-            entry_id = self._client.xadd(
-                key,
-                {"data": json.dumps(entry)},
-                maxlen=maxlen,
-                approximate=False,
-            )
+            pipe = self._client.pipeline(transaction=True)
+            pipe.xadd(key, {"data": json.dumps(entry)}, maxlen=maxlen, approximate=False)
+            pipe.expire(key, ttl_s)
+            entry_id, _ = pipe.execute()
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis stream_append failed: {exc}") from exc
         return entry_id

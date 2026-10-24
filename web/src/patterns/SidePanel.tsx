@@ -1,4 +1,4 @@
-import { Button, Sheet, ToggleGroup, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -7,6 +7,7 @@ import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
 import { useElementWidth } from './useElementWidth'
 import { useNarrow } from './useNarrow'
+import { Segmented } from './Segmented'
 
 export interface SidePanelBar {
   buttons?: ReactNode
@@ -82,7 +83,7 @@ function TabbedBody({
     <TooltipProvider>
       <div className="side-panel__tabbed">
         <div className="side-panel__tabrow">
-          <ToggleGroup
+          <Segmented
             type="single"
             size="small"
             aria-label={tabs.label ?? 'Panel view'}
@@ -93,14 +94,14 @@ function TabbedBody({
             }}
           >
             {tabs.items.map((tab) => (
-              <ToggleGroup.Item key={tab.value} value={tab.value}>
+              <Segmented.Item key={tab.value} value={tab.value}>
                 {tab.label}
                 {tab.flag ? (
                   <span className="side-panel__flag" role="img" aria-label={tab.flag} />
                 ) : null}
-              </ToggleGroup.Item>
+              </Segmented.Item>
             ))}
-          </ToggleGroup>
+          </Segmented>
           <div className="side-panel__tabbed-end">
             {bar?.buttons}
             {bar?.icons}
@@ -294,7 +295,7 @@ function SheetPanel({
         }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onOpenAutoFocus={(event) => {
-          if (!tabs) return
+          if (!tabs && !bar) return
           event.preventDefault()
           ;(event.currentTarget as HTMLElement | null)?.focus()
         }}

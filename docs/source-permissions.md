@@ -920,6 +920,55 @@ the read is refused `session_not_private`) or finds it private and is refused
 `403 session_private` (the WebSocket closes `4403 session_private`) before its
 turn is delivered.
 
+### Personal Knowledge Repository reads
+
+A read of a person's own Personal Knowledge Repository inside a chat session
+(`knowledge_repository_search`, `knowledge_repository_read`,
+`knowledge_repository_links`, and their REST routes under
+`/api/me/knowledge-repository/`) claims the session private with the same
+statement and the same six conditions, with two differences that keep the
+repository's boundary from moving when the passthrough rules move:
+
+- Condition 2 uses the repository's own fixed origin list,
+  `REPOSITORY_ORIGINS = {session, user_pat, schedule, slack_dm}` in
+  `src/source_access/session_audience.py`, not the passthrough list above. An
+  origin added to the passthrough list later does not reach the repository
+  unless this list changes too. A Slack direct message (legacy `slack` rows on
+  a DM included) reads **non-private notes only**: its answer is posted in
+  Slack, which private notes never reach, so search, read and links there
+  leave out every note whose effective visibility is private, at the reader
+  (`RepositoryReader.normal_notes_only`). Only `session`, `user_pat` and
+  `schedule` read private notes; a session whose origin cannot be read reads
+  normal notes only.
+- Condition 7: an agent-to-agent origin (`AGENT_TO_AGENT_ORIGINS`, today
+  `cos_thread` and `cos_helper`, and any later origin whose output another
+  person reads) never reads the repository, and neither does a session
+  delegated from one, even when it has one starter and no other participant.
+
+The same claim sets `chat_sessions.knowledge_repository_touched_at` on the
+session (and on the private parent it was delegated from). The audit row is
+`source_access.session_private` with `reason: knowledge_repository`. A refused
+read answers `403 session_not_private` with `connection: knowledge_repository`
+and marks nothing. A marked session:
+
+- exports no prompt or completion content over OTLP (broker completion spans,
+  server-side generation spans and the engine's OTLP relay), whatever
+  `observability.content_export` says; metadata still flows;
+- is withheld from every admin transcript surface: `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and `/download`,
+  `GET /api/admin/users/{user_id}/sessions/{session_file}/download` and
+  `/download-all` (left out of the zip), the live tail (`POST
+  /admin/chat/{id}/tail-ticket`, WebSocket `/admin/chat/{id}/tail`), the
+  admin basis of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`, and the
+  run prompt, summary and outcome in the run list and detail for anyone but
+  the person who started it. Those answer `403 transcript_withheld` (the tail
+  closes `4403`); the admin session search matches it by name only. Its chat
+  transcript file is no longer written to the analyst session store, and an
+  earlier copy is removed on the next export.
+
+Only repository-marked sessions are withheld; a session made private by a
+BigQuery passthrough read keeps today's admin behaviour.
+
 ## Refusals
 
 Every refusal has the same shape (HTTP 403 unless noted):

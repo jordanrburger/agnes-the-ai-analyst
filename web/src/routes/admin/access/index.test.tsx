@@ -54,10 +54,43 @@ const OVERVIEW = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+const SUPER_ADMIN_OVERVIEW = {
+  ...OVERVIEW,
+  groups: [
+    group('g-fin', 'Finance'),
+    group('g-adm', 'Admin', {
+      is_system: true,
+      display_name: 'Content admin',
+      super_admin_only: true,
+    }),
+    group('g-sa', 'Super Admin', { is_system: true, display_name: 'Super admin' }),
+  ],
+}
+
+const SUPER_ADMINS = {
+  mode: 'on',
+  super_admins: [
+    { user_id: 'u-root', email: 'root@example.com', name: 'Root', listed: true, active: true },
+    {
+      user_id: 'u-kim',
+      email: 'kim@example.com',
+      name: 'Kim',
+      listed: false,
+      active: true,
+      source: 'super_admin',
+    },
+  ],
+}
+
+let overview: unknown = OVERVIEW
+
 beforeEach(() => {
+  overview = OVERVIEW
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(new Request(input, init).url)
-    if (url.pathname === '/api/admin/access-overview') return json(OVERVIEW)
+    if (url.pathname === '/api/admin/access-overview') return json(overview)
+    if (url.pathname === '/api/admin/super-admins') return json(SUPER_ADMINS)
+    if (url.pathname === '/api/admin/groups/g-adm/members') return json([])
     if (url.pathname === '/api/admin/groups/g-fin/members')
       return json([
         { user_id: 'u1', email: 'ada@example.com', name: 'Ada', active: true, source: 'admin' },
@@ -116,5 +149,25 @@ describe('/admin/access by group', () => {
   it('takes a legacy ?group= link to the same group', async () => {
     mount('/admin/access?group=g-fin')
     expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
+  })
+
+  it('shows Admin as Content admin and leaves its members to a super admin', async () => {
+    overview = SUPER_ADMIN_OVERVIEW
+    mount('/admin/access?open=g-adm')
+    expect(await screen.findByRole('heading', { name: 'Content admin' })).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Only a super admin changes who is in Content admin/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /Add someone to/ })).not.toBeInTheDocument()
+  })
+
+  it('lists the super admins and says which ones instance.yaml names', async () => {
+    overview = SUPER_ADMIN_OVERVIEW
+    mount('/admin/access?open=g-sa')
+    expect(await screen.findByRole('heading', { name: 'Super admin' })).toBeInTheDocument()
+    expect(await screen.findByText('root@example.com')).toBeInTheDocument()
+    expect(screen.getByText('Listed in instance.yaml')).toBeInTheDocument()
+    expect(screen.getByText('Added by a super admin')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Make someone a super admin' })).toBeInTheDocument()
   })
 })
