@@ -408,7 +408,7 @@ Then, in full mode only, the ISTQB wave, after C1–C8 have reported (it reuses 
 | Wave | Technique |
 |---|---|
 | W2A | Boundary values and decision tables (persona × resource × surface; limits at n−1, n, n+1) |
-| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox, 375 px), usability |
+| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox at desktop and tablet widths), usability |
 | W2C | Performance (p50/p95 of the hot routes, a small concurrent load, no stall on pathological input) |
 
 Budget LLM spend: chat checks use the fewest turns that prove the point.

@@ -116,7 +116,7 @@ scenario that exercises the invariant:
 
 - axe (WCAG 2.2 AA) on the new and changed pages; keyboard-only paths through
   the main flows; focus visible; names on controls.
-- Chromium, WebKit and Firefox; 375 px width without horizontal scroll.
+- Chromium, WebKit and Firefox at 1280 px and 768 px. Phone widths are out of scope until the mobile interface is supported.
 - A short heuristic usability pass on the new flows: wording, empty states, errors.
 
 ## W2C — Performance
