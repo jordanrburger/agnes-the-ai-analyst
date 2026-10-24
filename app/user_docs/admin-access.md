@@ -177,10 +177,6 @@ their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
-A service account that {{ brand }}'s operator has protected cannot be
-deactivated, deleted or removed from a group from here: the change is refused
-as a protected identity. Its tokens and what its groups grant stay yours to
-change. Ask your operator if the account has to go.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or

@@ -1704,8 +1704,8 @@ own memory fold into one `personal_memory` purpose or are left out of the
 lists; "people" are accounts of kind human, so service accounts are not counted
 as people. The tables are server-side only (`agnes pull` never carries them),
 they are not members of `agnes-usage`, and a chat or agent session is refused
-them. The reader is normally the operator's service account; a person an admin
-adds to `Maintainer` uses `agnes query` like for any other table.
+them. A person an admin adds to `Maintainer` uses `agnes query` like for any
+other table.
 
 How this differs from the other ways numbers leave the instance:
 
@@ -1714,19 +1714,17 @@ How this differs from the other ways numbers leave the instance:
 | Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
-| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Maintainer ops tables (`maintainer_ops`) | read by a person in `Maintainer` over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
 | Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
-`maintainer_ops` sends nothing and opens no connection of its own, so there is
-no endpoint to configure and no row in the instance's outbound allowlist for the
-pull. Each pull is recorded in the audit log as an internal query
-(`query.internal`) by the service account, naming the tables it read, so an
-admin can see when it ran. Setting it up is the operator's one-time task:
-[`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
+`maintainer_ops` sends nothing and opens no connection of its
+own, so there is no endpoint to configure and no row in the instance's
+outbound allowlist. Each pull is recorded in the audit log as an internal query
+(`query.internal`) by the reader, naming the tables read. An admin enables
+access and chooses the people who receive it:
+[`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
 Who may reach the tables:
-[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package). How the
-service account is protected from removal by an organization admin:
-[`runbooks/protected-identity.md`](runbooks/protected-identity.md).
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 
 ## Ops export
 
@@ -1762,8 +1760,8 @@ Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
 points it, with the operator's credential, and is off until they do. The
 maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
-operator's service account pulls them, and only while it is on. The ops export
-below is the separate, opt-in push of the same numbers to a Storage bucket. An
+person in Maintainer queries them, and only while it is on. The ops export
+above is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so
