@@ -463,6 +463,13 @@ class TestBuildActivityLeaderboard:
         )
         assert act._pooled_small_teams([("Pair", ["p1", "p2"])]) == []
 
+    def test_other_leaves_out_people_a_shown_team_already_counts(self):
+        data = ["a", "b", "c", "d", "e"]
+        teams = [("Data", data), ("Pilot", ["a", "b", "c", "d"]), ("Solo", ["f"])]
+        assert act._pooled_small_teams(teams) == [("Data", data)]
+        teams.append(("Ops", ["g", "h", "i", "j"]))
+        assert act._pooled_small_teams(teams) == [("Data", data), (act.OTHER_TEAM, ["f", "g", "h", "i", "j"])]
+
 
 def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at, username=None):
     conn.execute(

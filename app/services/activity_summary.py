@@ -501,14 +501,16 @@ def _group_teams(
 
 def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
     kept: list[tuple[str, list[str]]] = []
-    pooled: dict[str, None] = {}
+    small: list[str] = []
     for name, member_ids in teams:
         if name == OTHER_TEAM or len(member_ids) < _TEAM_MIN_MEMBERS:
-            pooled.update(dict.fromkeys(member_ids))
+            small.extend(member_ids)
         else:
             kept.append((name, member_ids))
+    counted = {uid for _, member_ids in kept for uid in member_ids}
+    pooled = [uid for uid in dict.fromkeys(small) if uid not in counted]
     if len(pooled) >= _TEAM_MIN_MEMBERS:
-        kept.append((OTHER_TEAM, list(pooled)))
+        kept.append((OTHER_TEAM, pooled))
     return kept
 
 
