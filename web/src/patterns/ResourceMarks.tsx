@@ -27,7 +27,7 @@ export function TagChip({ children, active = false, onSelect, selectLabel }: Tag
         event.stopPropagation()
         onSelect()
       }}
-      style={{ height: 'auto', padding: 0, minWidth: 0 }}
+      className="tag-chip__toggle"
     >
       {badge}
     </Button>

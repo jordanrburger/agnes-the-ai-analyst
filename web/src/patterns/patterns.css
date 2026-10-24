@@ -10452,3 +10452,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     transform: none;
   }
 }
+
+.tag-chip__toggle {
+  height: auto;
+  min-width: 0;
+  padding: 0;
+}
