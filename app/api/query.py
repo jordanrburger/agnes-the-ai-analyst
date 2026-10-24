@@ -3099,8 +3099,12 @@ async def execute_query(
 
 
 async def _cancel_when_client_disconnects(http_request: Request, cancellation: QueryCancellation) -> None:
-    while (await http_request.receive())["type"] != "http.disconnect":
-        pass
+    try:
+        while (await http_request.receive())["type"] != "http.disconnect":
+            pass
+    except Exception:
+        logger.warning("query: lost track of the client connection; the statement runs to its deadline", exc_info=True)
+        return
     cancellation.cancel()
 
 
