@@ -1016,6 +1016,7 @@ export function ArtifactsFiltersPage({
     me,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
+    onTopic: (topic) => patch({ topic: joinValues([topic]), topicmatch: undefined }),
     unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,

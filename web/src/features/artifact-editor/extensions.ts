@@ -1,5 +1,5 @@
 import type { AnyExtension } from '@tiptap/core'
-import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { TaskItem } from '@tiptap/extension-task-item'
 import { TaskList } from '@tiptap/extension-task-list'
 import { Paragraph } from '@tiptap/extension-paragraph'
@@ -25,24 +25,6 @@ const BlockSafeParagraph = Paragraph.extend({
   },
 })
 
-class FullWidthTableView extends TableView {
-  constructor(...args: ConstructorParameters<typeof TableView>) {
-    super(...args)
-    this.fill()
-  }
-
-  update(node: Parameters<TableView['update']>[0]): boolean {
-    const same = super.update(node)
-    if (same) this.fill()
-    return same
-  }
-
-  private fill() {
-    this.table.style.width = '100%'
-    this.table.style.minWidth = ''
-  }
-}
-
 export interface ExtensionOptions {
   getMode?: () => EditorMode
 }
@@ -59,8 +41,7 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     Markdown,
     BlockSafeParagraph,
     Table.configure({
-      View: FullWidthTableView,
-      HTMLAttributes: { style: 'table-layout:fixed;border-collapse:collapse' },
+      HTMLAttributes: { style: 'border-collapse:collapse' },
     }),
     TableRow,
     TableHeader.extend({ content: 'paragraph' }),

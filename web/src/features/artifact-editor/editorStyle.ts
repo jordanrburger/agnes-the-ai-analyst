@@ -42,7 +42,7 @@ function nodeStyle(
         ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
         : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
     case 'table':
-      return 'overflow-x:auto;margin:0 0 .75rem'
+      return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'
     case 'tableHeader':
       return `border:${BORDER};padding:.375rem .625rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
