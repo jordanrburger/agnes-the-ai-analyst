@@ -78,6 +78,24 @@ says so. Remove or correct that setting; `agnes telemetry enable --force` resets
 by an earlier version, whose helper started `agnes telemetry headers`, move to
 the helper script on the next `agnes telemetry enable` or `agnes update`.
 
+## Check that it arrives
+
+`enabled: True` in `agnes telemetry status` only says that the clients are set
+up on this machine. When your administrator has turned on quiet telemetry,
+`agnes telemetry status` also asks {{ brand }} when your telemetry last
+arrived and prints `last received: <time>`, or `last received: never` when
+none has.
+
+If you hold a telemetry token older than the quiet window (24 hours unless
+your administrator changed it), a Claude Code or Codex session of yours was
+uploaded in that window and no telemetry from you arrived in it, the status
+also prints a warning, and your administrators see you under **Telemetry gone
+quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
+an `Authorization` header, and an error there is why Claude Code sends
+nothing. Fix that, run `agnes telemetry enable` and restart Claude Code and
+Codex. The warning clears once telemetry from them arrives again. Using the
+CLI alone, this status check included, never counts.
+
 ## What is sent
 
 Your prompts, the agent's answers, the tools it called with their content,

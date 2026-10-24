@@ -602,3 +602,22 @@ def test_a_codex_only_rotation_refreshes_claude_header_only_for_this_server(env)
     assert rows["claude-code"]["status"] == "notice"
     assert "withheld while OTEL_EXPORTER_OTLP_ENDPOINT does not point at" in rows["claude-code"]["detail"]
     assert "header file was removed" in rows["claude-code"]["detail"]
+
+
+def test_status_shows_when_telemetry_last_arrived_and_warns_when_quiet(env, monkeypatch):
+    run("enable")
+    body = {
+        "telemetry_token": True,
+        "token_minted_at": "2026-10-01T00:00:00Z",
+        "last_received_at": None,
+        "quiet": True,
+        "quiet_after_hours": 24,
+    }
+    monkeypatch.setattr(
+        "cli.client.api_get",
+        lambda path, **kw: SimpleNamespace(status_code=200, json=lambda: body if path == "/api/me/telemetry" else {}),
+    )
+    r = run("status")
+    assert "last received:" in r.stdout
+    assert "warning: no session telemetry from you reached the server in the last 24 hours" in r.stdout
+    assert json.loads(run("status", "--json").stdout)["quiet"] is True

@@ -331,6 +331,22 @@ def enable(
         raise typer.Exit(1)
 
 
+def _reception() -> dict | None:
+    from cli.client import api_get
+    from cli.config import get_token
+
+    if not get_token():
+        return None
+    try:
+        resp = api_get("/api/me/telemetry", timeout=5.0)
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    return body if isinstance(body, dict) else None
+
+
 @telemetry_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report.")):
     """Show what is wired up for session telemetry (never the token)."""
@@ -355,6 +371,11 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         "token_server": record.get("server") if record else None,
         "content_flags": {k: v for k, v in CLAUDE_ENV.items() if k.startswith("OTEL_LOG_")},
     }
+    reception = _reception()
+    if reception is not None:
+        info["last_received_at"] = reception.get("last_received_at")
+        info["quiet"] = bool(reception.get("quiet"))
+        info["quiet_after_hours"] = reception.get("quiet_after_hours")
     if as_json:
         typer.echo(json.dumps({"report": [{k: r[k] for k in ("stage", "status", "detail")} for r in rows], **info}))
         return
@@ -363,6 +384,15 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         typer.echo(f"required by server: {'yes' if info['required_by_server'] else 'no'}")
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
+    if reception is not None:
+        typer.echo(f"last received: {info['last_received_at'] or 'none in the retained sessions'}")
+        if info["quiet"]:
+            typer.echo(
+                f"warning: no session telemetry from you reached the server in the last {info['quiet_after_hours']} "
+                "hours, although sessions of yours were uploaded in that time, so Claude Code or Codex telemetry is "
+                "not getting through: run `agnes telemetry headers`, which must print an Authorization header, "
+                "then `agnes telemetry enable`, and restart Claude Code and Codex."
+            )
     if info["enabled"]:
         typer.echo("content sent: prompts, answers and tool content")
     else:
