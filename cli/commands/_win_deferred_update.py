@@ -515,6 +515,13 @@ def _launcher_path() -> str | None:
 
 def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
               state_dir: str, python: str) -> int:
+    venv = _venv_dir()
+    aside = f"{venv}.old-{os.getpid()}" if venv and os.path.isdir(venv) else None
+    if venv and aside and not _move_aside(venv, aside):
+        _log(config_dir, f"relocate: the agnes install at {venv} is in use; left it untouched, "
+                         "staged wheel kept for the next session")
+        _write_deferred(config_dir, expected_version)
+        return _DEFERRED_RC
     launcher = _launcher_path()
     backup = f"{launcher}.relocate-backup" if launcher else None
     try:
@@ -536,8 +543,17 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
                     os.remove(backup)
                 except OSError:
                     pass
+            if aside:
+                shutil.rmtree(aside, ignore_errors=True)
             return 0
         _log(config_dir, f"relocate: verify failed: {detail}")
+    if venv and aside:
+        if _restore(venv, aside):
+            _log(config_dir, f"relocate: restored the agnes install at {venv}")
+        else:
+            _log(config_dir, f"relocate: could not restore the agnes install at {venv} from {aside}")
+            if not _looks_like_app_control(detail):
+                detail = _reinstall_reason(staged_wheel)
     if launcher and backup:
         try:
             shutil.copyfile(backup, launcher)

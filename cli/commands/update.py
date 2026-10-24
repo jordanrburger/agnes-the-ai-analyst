@@ -257,10 +257,9 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
 
     relocation = su.relocate_out_of_package(quiet=quiet)
     if relocation is not None:
-        staged = relocation["status"] == "staged"
-        report.append({"stage": "cli", "status": "staged" if staged else "warning", "detail": relocation["detail"]})
-        if staged:
-            return
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
+        return
 
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):

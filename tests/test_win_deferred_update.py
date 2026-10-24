@@ -362,8 +362,9 @@ def _tool_venv(tmp_path):
     return tools, wheel, cfg
 
 
+@pytest.mark.parametrize("mode", ["", "relocate"])
 @pytest.mark.parametrize("held", ["open_file", "running_image"])
-def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path, held):
+def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path, held, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
@@ -386,7 +387,7 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
             raising=False,
         )
 
-    h.run(1, str(wheel), "0.72.2", str(cfg), None)
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == h._DEFERRED_RC
 
     assert installs == []
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
@@ -396,12 +397,13 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
     assert status["consecutive_failures"] == 1
 
 
-def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", ["", "relocate"])
+def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True))
 
-    assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == 2
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
 
     assert len(installs) == 1
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"

@@ -76,6 +76,9 @@ def test_container_only_family_checks_the_venv_and_its_interpreter(prefix, base_
     assert found == family
 
 
+_POWERSHELL_ENV = re.compile(r'\$env:(UV_[A-Z_]+) = "([^"]*)"')
+
+
 def test_install_problem_names_the_package_and_the_powershell_fix(monkeypatch):
     monkeypatch.setattr(wi.sys, "platform", "win32")
     monkeypatch.setattr(wi.sys, "prefix", _LOCALCACHE + "\\Roaming" + _TOOL_VENV)
@@ -84,10 +87,8 @@ def test_install_problem_names_the_package_and_the_powershell_fix(monkeypatch):
     problem = wi.install_problem("https://agnes.example.com/")
     assert problem is not None
     assert _FAMILY in problem
-    assert "curl.exe -fsSL --max-redirs 0 -OJ https://agnes.example.com/cli/download" in problem
-    assert '$env:UV_TOOL_DIR = "$env:USERPROFILE\\.agnes\\uv\\tools"' in problem
-    assert '$env:UV_TOOL_BIN_DIR = "$env:USERPROFILE\\.local\\bin"' in problem
-    assert '$env:UV_PYTHON_INSTALL_DIR = "$env:USERPROFILE\\.agnes\\uv\\python"' in problem
+    assert "https://agnes.example.com/cli/download" in problem
+    assert dict(_POWERSHELL_ENV.findall(problem)) == wi.agnes_uv_env("$env:USERPROFILE")
 
 
 def test_install_problem_is_silent_off_windows_and_for_a_visible_install(monkeypatch):

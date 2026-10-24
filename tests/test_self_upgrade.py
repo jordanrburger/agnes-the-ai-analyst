@@ -1208,3 +1208,41 @@ def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp
     )
     assert su.relocate_out_of_package(quiet=True)["status"] == "deferred"
     assert len(spawned) == 1
+
+    from cli import upgrade_status as us
+
+    monkeypatch.setattr(su, "_resolve_info", lambda force: info)
+    monkeypatch.setattr(su, "_spawn_windows_deferred_update", lambda *a, **kw: False)
+    row = su.relocate_out_of_package(quiet=True)
+    assert row["status"] == "failed"
+    assert us.consecutive_failures() == 1
+    assert us.read_status()["last_failure_reason"] == row["detail"]
+
+
+@pytest.mark.parametrize(("relocation", "step_status"), [("failed", "error"), ("deferred", "deferred")])
+def test_a_move_out_of_the_package_that_did_not_stage_ends_the_cli_install(monkeypatch, relocation, step_status):
+    from cli import upgrade_status as us
+    from cli.commands import self_upgrade as su
+    from cli.commands import update as upd
+
+    detail = "agnes lives in the private folder of Claude_1a2b3c4d5e6f7"
+    monkeypatch.setattr(su, "relocate_out_of_package", lambda *, quiet: su._relocation_row(relocation, detail))
+    installs = []
+    monkeypatch.setattr(su, "_do_install_with_smoke_and_rollback", lambda info, **kw: installs.append(info) or 0)
+    current = UpdateInfo(
+        installed="9.0.1", latest="9.0.1", download_url="http://s/agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
+    )
+    us.record_outcome(success=False, reason=detail)
+    report: list[dict] = []
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=current),
+        patch("cli.commands.self_upgrade.maybe_refresh_claude_hooks"),
+    ):
+        result = runner.invoke(app, ["self-upgrade", "--force"])
+        upd._step_cli(quiet=True, report=report)
+
+    assert result.exit_code == 1, result.output
+    assert detail in result.stderr
+    assert report == [{"stage": "cli", "status": step_status, "detail": detail}]
+    assert installs == []
+    assert us.consecutive_failures() == 1

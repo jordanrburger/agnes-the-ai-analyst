@@ -679,6 +679,11 @@ def _relocation_row(status: str, detail: str) -> dict:
     return {"stage": "relocate", "status": status, "detail": detail}
 
 
+def _relocation_failed(detail: str) -> dict:
+    record_outcome(success=False, reason=detail)
+    return _relocation_row("failed", detail)
+
+
 def _visible_outside_package(path: str) -> bool:
     local_appdata = os.environ.get("LOCALAPPDATA", "")
     return package_family(path, local_appdata) is None and package_family(os.path.realpath(path), local_appdata) is None
@@ -713,7 +718,7 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
         return _relocation_row("staged", f"agnes is already moving out of the private folder of {family}")
     uv = shutil.which("uv")
     if not uv:
-        return _relocation_row("failed", f"agnes lives in the private folder of {family} and uv is not on PATH")
+        return _relocation_failed(f"agnes lives in the private folder of {family} and uv is not on PATH")
     info = _resolve_info(force=True)
     if not isinstance(info, UpdateInfo) or not info.download_url or not info.latest:
         return _relocation_row("deferred", f"agnes lives in the private folder of {family}; server not reachable")
@@ -732,7 +737,7 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
     if not _spawn_windows_deferred_update(
         info, _read_last_known_good_meta(), quiet=quiet, env=env, relocate_python=python
     ):
-        return _relocation_row("failed", f"could not stage the move out of the private folder of {family}")
+        return _relocation_failed(f"could not stage the move out of the private folder of {family}")
     detail = (
         f"agnes {info.latest} moves out of the private folder of {family} to {dirs['UV_TOOL_DIR']} "
         "once this command exits"
@@ -1209,11 +1214,12 @@ def self_upgrade(
             raise typer.Exit(0)
 
         relocation = None if check_only else relocate_out_of_package(quiet=quiet)
-        if relocation is not None and relocation["status"] == "staged":
+        if relocation is not None:
             _try_refresh_hooks(quiet=quiet)
-            raise typer.Exit(0)
-        if relocation is not None and not quiet:
-            typer.echo(f"agnes self-upgrade: {relocation['detail']}", err=True)
+            if relocation["status"] == "staged":
+                raise typer.Exit(0)
+            sys.stderr.write(f"agnes self-upgrade: {relocation['detail']}\n")
+            raise typer.Exit(1)
 
         info = _resolve_info(force)
 
