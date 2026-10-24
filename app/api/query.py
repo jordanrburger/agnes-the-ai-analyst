@@ -441,6 +441,8 @@ def _local_extract_catalogs(conn) -> set[str]:
     try:
         default = conn.execute("SELECT current_database()").fetchone()[0]
         rows = conn.execute("SELECT database_name, type FROM duckdb_databases()").fetchall()
+    except duckdb.InterruptException:
+        raise
     except Exception:
         logger.warning("RBAC catalog gate: could not enumerate attached catalogs", exc_info=True)
         raise HTTPException(
@@ -946,7 +948,9 @@ def _run_internal_query(
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        raise HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}") from exc
+        interrupted = HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}")
+        _audit_query_http_error(user, request.sql, interrupted, t0, action="query.internal", delegated=False)
+        raise interrupted from exc
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
