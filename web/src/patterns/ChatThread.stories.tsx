@@ -10,6 +10,7 @@ import {
   ChatCardEyebrow,
   ChatFootPanel,
   ChatFootToggle,
+  ChatDock,
   ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
@@ -140,7 +141,11 @@ export const StarterChips: Story = {
 
 export const CardEyebrow: Story = {
   args: { title: '', chip: null },
-  render: () => <ChatCardEyebrow icon={<Hand aria-hidden />}>Agnes needs your OK</ChatCardEyebrow>,
+  render: () => (
+    <ChatDock label="Waiting for your answer">
+      <ChatCardEyebrow icon={<Hand aria-hidden />}>Agnes needs your OK</ChatCardEyebrow>
+    </ChatDock>
+  ),
 }
 
 export const InlineNotice: Story = {

@@ -455,7 +455,7 @@ No @mentions or mode chips exist on the Jinja page.
 ## Flip gate — new look (Evgeniia, #5344) and #5341
 
 - [x] Answer action row: Copy, Save as artifact, Make it an agent, thumbs (React: `AnswerFooter` fills AIKit `AnswerActions` `extraActions`, drawn right after Copy; hand-off through the same `agnes.newArtifact.draft` and `agnes.agentBuilder.brief` keys the Artifacts and Agents pages read, `answerHandoff.ts`)
-- [x] "How I got this": SQL, filters, documents (decided: folded into the answer's single process line, the AIKit step group above the text; steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; SQL in `CodeBlock`, document hits open the citation pane)
+- [x] "How I got this": SQL, filters, documents (decided: folded into the answer's single process line, the AIKit step group above the text, whose step details show the raw query and results; the "Filtered by" line and the trail's own links to search hits, tables and terms are dropped, documents and tables stay reachable from the Sources row; steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; still derives the source chips)
 - [x] Source chips built from what Agnes queried (React: `trailSteps.derivedClaims` merged into the declared claims before AIKit `AnswerSources`)
 - [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the PDF conversion `StatusMark` or the file size in `trailing`)
 - [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
@@ -487,7 +487,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] One process line above the answer instead of a step row between sentences and a second "How I got this" list: every tool step of the answer in one AIKit `InlineStepGroup`, live while it streams
 - [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
 - [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
-- [x] A pending approval or question docks above the composer; once decided it stays in the thread as a record
+- [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 
 ## Not ported (decided)

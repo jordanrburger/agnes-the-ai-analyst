@@ -1,5 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
-import { chatColumn } from '../../patterns'
+import { ChatDock, chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -786,7 +786,7 @@ export const ChatPage = ({
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,
   }
-  const pendingDecision = Object.values(session.state.decisions).find(
+  const pendingDecisions = Object.values(session.state.decisions).filter(
     (card) => card.decision === null,
   )
 
@@ -1163,9 +1163,13 @@ export const ChatPage = ({
             </div>
           )}
           <VoiceCallBar voice={voiceCall} />
-          {!showLanding && pendingDecision && (
+          {!showLanding && pendingDecisions.length > 0 && (
             <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <DecisionView card={pendingDecision} handlers={decisionHandlers} />
+              <ChatDock label="Waiting for your answer">
+                {pendingDecisions.map((card) => (
+                  <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
+                ))}
+              </ChatDock>
             </div>
           )}
           {!showLanding && composer}

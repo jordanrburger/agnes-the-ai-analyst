@@ -197,9 +197,7 @@ export const Transcript = ({
         latest={index === lastAnswer}
         failed={(() => {
           const next = state.items[index + 1]
-          return (
-            next?.kind === 'notice' && (next.notice.tone === 'error' || next.notice.retry === true)
-          )
+          return next?.kind === 'notice' && next.notice.retry === true
         })()}
         question={questionBefore(state.items, index)}
         decisions={state.decisions}

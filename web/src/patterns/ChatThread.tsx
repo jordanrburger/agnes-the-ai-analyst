@@ -329,3 +329,11 @@ export function ChatFileCards({ items }: { items: readonly ChatFileCardItem[] })
     </ul>
   )
 }
+
+export function ChatDock({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section className="chat-dock" aria-label={label} aria-live="polite">
+      {children}
+    </section>
+  )
+}

@@ -70,9 +70,22 @@ export const AssistantMessage = ({
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
-  const lastSteps = segments.map((segment) => segment.kind).lastIndexOf('steps')
-  const lastText = segments.map((segment) => segment.kind).lastIndexOf('text')
-  const recovered = lastText > lastSteps
+  const recovered = segments.every(
+    (segment, index) =>
+      segment.kind !== 'steps' ||
+      !segment.parts.some((part) => part.state === 'output-error') ||
+      segments.slice(index + 1).some((later) => later.kind === 'text'),
+  )
+  const shows =
+    live ||
+    steps.length > 0 ||
+    segments.some(
+      (segment) =>
+        segment.kind === 'text' ||
+        (segment.kind === 'decision' && decisions[segment.requestId]?.decision != null),
+    ) ||
+    (message.files?.length ?? 0) > 0 ||
+    message.agentQuestion !== undefined
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -86,6 +99,7 @@ export const AssistantMessage = ({
         onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
       />
     ) : null
+  if (!shows) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
       <MessageBubble
@@ -118,7 +132,7 @@ export const AssistantMessage = ({
               <AnswerMarkdown
                 key={segment.key}
                 text={live ? segment.text : linkArtifactIds(segment.text, claims)}
-                streaming={live && index === lastText}
+                streaming={live && index === segments.length - 1}
               />
             )
           })}

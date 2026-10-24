@@ -451,6 +451,7 @@ export {
   ChatAnswerFrame,
   ChatFootPanel,
   ChatFootToggle,
+  ChatDock,
   ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
