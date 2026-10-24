@@ -2945,8 +2945,8 @@ class TestArchiveSoftDelete:
             f"/api/store/entities/{eid}/install",
             cookies=other_cookies,
         )
-        assert r.status_code == 409
-        assert r.json()["detail"] == "entity_not_approved"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_archived_still_serves_existing_installs(self, web_client):
         """Pre-existing user_store_installs keep getting the entity in

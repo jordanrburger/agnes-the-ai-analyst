@@ -61,9 +61,10 @@ def test_own_private_entity_is_installable_by_its_author(web_client: TestClient)
     assert r.json()["installed"] is True
 
 
-def test_others_private_entity_still_refused(web_client: TestClient):
-    """Owner-scoped: a third party holding the entity_id of someone else's
-    private item gets the same 409 as before."""
+def test_others_private_entity_answers_like_a_missing_one(web_client: TestClient):
+    """A third party holding the entity_id of someone else's private item gets
+    the same 404 as for an id that does not exist, so install and status do not
+    confirm that the item exists."""
     owner_id, _owner_cookies = _create_user(web_client, "owner@x.com")
     entity_id, _sub_id = _seed_quarantined_entity(
         owner_id,
@@ -73,12 +74,17 @@ def test_others_private_entity_still_refused(web_client: TestClient):
     )
 
     _, other_cookies = _create_user(web_client, "other@x.com")
-    r = web_client.post(
-        f"/api/store/entities/{entity_id}/install",
-        cookies=other_cookies,
-    )
-    assert r.status_code == 409
-    assert r.json()["detail"] == "entity_not_approved"
+    for target in (entity_id, "0" * 32):
+        r = web_client.post(
+            f"/api/store/entities/{target}/install",
+            cookies=other_cookies,
+        )
+        assert (r.status_code, r.json()["detail"]) == (404, "entity_not_found")
+        r = web_client.get(
+            f"/api/store/entities/{target}/status",
+            cookies=other_cookies,
+        )
+        assert (r.status_code, r.json()["detail"]) == (404, "entity_not_found")
 
 
 def test_own_quarantined_entity_still_refused(web_client: TestClient):
@@ -145,8 +151,9 @@ def test_own_quarantined_entity_still_undeletable(web_client: TestClient):
 
 
 def test_others_private_entity_still_undeletable(web_client: TestClient):
-    """Ownership is checked before the exemption — a third party is refused as
-    `not_owner`, never reaching the `hidden` branch at all."""
+    """Ownership is checked before the exemption — a third party who cannot see
+    the item is refused as for a missing one, never reaching the `hidden`
+    branch at all."""
     owner_id, _owner_cookies = _create_user(web_client, "owner@x.com")
     entity_id, _sub_id = _seed_quarantined_entity(
         owner_id,
@@ -160,8 +167,8 @@ def test_others_private_entity_still_undeletable(web_client: TestClient):
         f"/api/store/entities/{entity_id}",
         cookies=other_cookies,
     )
-    assert r.status_code == 403
-    assert r.json()["detail"] == "not_owner"
+    assert r.status_code == 404
+    assert r.json()["detail"] == "entity_not_found"
 
 
 def test_hard_delete_stays_admin_only_for_own_private(web_client: TestClient):

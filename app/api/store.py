@@ -2258,6 +2258,7 @@ async def get_entity_status(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     sub = store_submissions_repo().latest_for_entity(entity_id)
@@ -3970,6 +3971,7 @@ async def _update_entity_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     if access is not None and access not in ("private", "everyone"):
@@ -4595,6 +4597,7 @@ async def _restore_version_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     _refuse_content_system_from_agent(user, request, entity_id=entity_id)
 
@@ -5109,6 +5112,7 @@ async def request_entity_verification(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") != user["id"]:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     # Until the audience axis lands (see the skill-sharing audience spec), a
     # store entity is discoverable exactly when it is approved — that is the
@@ -5314,6 +5318,7 @@ async def delete_entity(
         raise HTTPException(status_code=404, detail="entity_not_found")
     is_admin_caller = is_user_admin(user["id"], conn)
     if entity["owner_user_id"] != user["id"] and not is_admin_caller:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     # Hard delete is admin-only. Owners (or admins without ?hard=true)
@@ -5499,6 +5504,7 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    _enforce_visibility(entity, user, conn)
     _status = entity.get("visibility_status")
     if (
         _status != "approved"
