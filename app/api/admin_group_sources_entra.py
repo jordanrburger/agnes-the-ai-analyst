@@ -11,6 +11,7 @@ from app.auth.access import require_admin
 from app.auth.group_sources import entra, entra_config
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/entra", tags=["admin-group-sources"])
@@ -301,7 +302,7 @@ def set_entra_source_state(
 def list_entra_bindings(
     only_conflicts: bool = False,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
 ) -> EntraBindings:
     """Accounts bound to an Entra user, or only those in conflict."""

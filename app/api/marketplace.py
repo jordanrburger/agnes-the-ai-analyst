@@ -51,6 +51,7 @@ from src.repositories import (
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.super_admin import user_reaches_private_content
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -1046,7 +1047,7 @@ async def list_items(
     category: Optional[str] = Query(None),
     type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     sort: Literal["recent", "most_used", "most_adopted", "trending"] = Query("recent"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_OFFSET),
     page_size: int = Query(24, ge=1, le=100),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

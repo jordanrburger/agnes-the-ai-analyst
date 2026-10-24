@@ -16,6 +16,7 @@ from app.auth.dependencies import require_session_token, require_person_credenti
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
+from app.cursor import MAX_OFFSET
 
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -340,7 +341,7 @@ async def revoke_token(
 @admin_router.get("", response_model=List[AdminTokenItem])
 async def admin_list_tokens(
     limit: int = Query(default=1000, ge=1, le=10000),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import service
 from src.company_decisions.delivery import bundle_for
@@ -236,7 +237,7 @@ def list_decisions(
     domain_id: str | None = None,
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
 ) -> CompanyDecisionListOut:
     """List company decisions you can see: active ones in domains you receive, and every status in domains you own.

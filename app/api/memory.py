@@ -2,7 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import memory_domains_repo
 from src.sharepoint_access import turn_marks
@@ -60,7 +61,7 @@ async def list_memory_domains(
 
 @router.get("/admin/detection-runs")
 async def admin_detection_runs(
-    page: int = 1,
+    page: Annotated[int, Query(le=MAX_OFFSET)] = 1,
     per_page: int = 20,
     user: dict = Depends(require_admin),
 ):

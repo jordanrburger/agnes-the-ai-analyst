@@ -63,6 +63,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.human_witnessed import deny_non_human
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
@@ -1846,7 +1847,7 @@ async def list_owners(
 
 @router.get("/entities", response_model=StoreEntityListResponse)
 async def list_entities(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(24, ge=1, le=100),
     type: str | None = Query(None),
     category: str | None = Query(None),
