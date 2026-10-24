@@ -1,3 +1,4 @@
+import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { Copy } from '@keboola/design/icons'
@@ -777,6 +778,18 @@ export const ChatPage = ({
       ]
     : []
 
+  const decisionHandlers: DecisionHandlers = {
+    brand,
+    client,
+    memory: userMemory?.on === true,
+    onApproval: session.decide,
+    onAnswer: session.answer,
+    onDismiss: session.dismissQuestion,
+  }
+  const pendingDecision = Object.values(session.state.decisions).find(
+    (card) => card.decision === null,
+  )
+
   const composer = (
     <Composer
       value={draft.value}
@@ -1103,14 +1116,7 @@ export const ChatPage = ({
                   ? { chatId, saves, onPreview: openPreview, delivered: files.delivered }
                   : null
               }
-              decisionHandlers={{
-                brand,
-                client,
-                memory: userMemory?.on === true,
-                onApproval: session.decide,
-                onAnswer: session.answer,
-                onDismiss: session.dismissQuestion,
-              }}
+              decisionHandlers={decisionHandlers}
             />
           )}
           {!chatId &&
@@ -1157,6 +1163,11 @@ export const ChatPage = ({
             </div>
           )}
           <VoiceCallBar voice={voiceCall} />
+          {!showLanding && pendingDecision && (
+            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <DecisionView card={pendingDecision} handlers={decisionHandlers} />
+            </div>
+          )}
           {!showLanding && composer}
           {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
           {renaming && (

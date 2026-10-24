@@ -10,7 +10,9 @@ import {
   ChatCardEyebrow,
   ChatFootPanel,
   ChatFootToggle,
+  ChatFileCards,
   ChatFootToggles,
+  ChatInlineNotice,
   ChatStarterChips,
   ChatSuggestions,
   ChatThreadHeader,
@@ -139,4 +141,29 @@ export const StarterChips: Story = {
 export const CardEyebrow: Story = {
   args: { title: '', chip: null },
   render: () => <ChatCardEyebrow icon={<Hand aria-hidden />}>Agnes needs your OK</ChatCardEyebrow>,
+}
+
+export const InlineNotice: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <ChatInlineNotice
+      tone="warn"
+      details="503 Service Unavailable"
+      action={{ label: 'Retry', onClick: () => {} }}
+    >
+      The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.
+    </ChatInlineNotice>
+  ),
+}
+
+export const FileCards: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <ChatFileCards
+      items={[
+        { id: 'deck', name: 'deck.pptx', kind: 'PPTX', meta: '1.2 MB', onOpen: () => {} },
+        { id: 'report', name: 'report.docx', kind: 'DOCX', meta: '84 KB', onOpen: () => {} },
+      ]}
+    />
+  ),
 }

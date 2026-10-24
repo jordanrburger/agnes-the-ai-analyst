@@ -1,5 +1,12 @@
-import { ArrowRight, ChevronDown, MessageCircle } from '@keboola/design/icons'
-import type { CSSProperties, ReactNode } from 'react'
+import {
+  ArrowRight,
+  ChevronDown,
+  Info,
+  MessageCircle,
+  OctagonAlert,
+  TriangleAlert,
+} from '@keboola/design/icons'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './ChatThread.css'
@@ -238,5 +245,87 @@ export function ChatCardEyebrow({ icon, children }: { icon?: ReactNode; children
       {icon}
       {children}
     </p>
+  )
+}
+
+const NOTICE_ICON = { error: OctagonAlert, warn: TriangleAlert, info: Info } as const
+
+export function ChatInlineNotice({
+  tone,
+  details,
+  action,
+  children,
+}: {
+  tone: keyof typeof NOTICE_ICON
+  details?: string
+  action?: { label: string; onClick: () => void }
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const detailsId = useId()
+  const Icon = NOTICE_ICON[tone]
+  return (
+    <div className="chat-notice" data-tone={tone} role={tone === 'info' ? 'status' : 'alert'}>
+      <p className="chat-notice__line">
+        <Icon aria-hidden className="chat-notice__icon" />
+        <span>{children}</span>
+        {action && (
+          <button type="button" className="chat-notice__link" onClick={action.onClick}>
+            {action.label}
+          </button>
+        )}
+        {details && (
+          <button
+            type="button"
+            className="chat-notice__link chat-notice__link--quiet"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={() => setOpen((value) => !value)}
+          >
+            Details
+          </button>
+        )}
+      </p>
+      {details && (
+        <pre id={detailsId} hidden={!open} className="chat-notice__details">
+          {details}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+export interface ChatFileCardItem {
+  id: string
+  name: string
+  meta?: string
+  kind?: string
+  actions?: ReactNode
+  onOpen: () => void
+}
+
+export function ChatFileCards({ items }: { items: readonly ChatFileCardItem[] }) {
+  return (
+    <ul className="chat-files">
+      {items.map((item) => (
+        <li key={item.id} className="chat-file">
+          <button
+            type="button"
+            className="chat-file__open"
+            onClick={item.onOpen}
+            aria-label={`Open ${item.name}`}
+          >
+            <span className="chat-file__kind" aria-hidden>
+              {item.kind ?? 'FILE'}
+            </span>
+            <span className="chat-file__text">
+              <span className="chat-file__name">{item.name}</span>
+              {item.meta && <span className="chat-file__meta">{item.meta}</span>}
+            </span>
+          </button>
+          {item.actions && <span className="chat-file__actions">{item.actions}</span>}
+        </li>
+      ))}
+    </ul>
   )
 }

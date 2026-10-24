@@ -159,6 +159,7 @@ export const Transcript = ({
       return (
         <NoticeRow
           key={item.notice.id}
+          inline
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
           onRetry={
@@ -194,6 +195,12 @@ export const Transcript = ({
         onFeedback={onFeedback}
         onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
         latest={index === lastAnswer}
+        failed={(() => {
+          const next = state.items[index + 1]
+          return (
+            next?.kind === 'notice' && (next.notice.tone === 'error' || next.notice.retry === true)
+          )
+        })()}
         question={questionBefore(state.items, index)}
         decisions={state.decisions}
         decisionHandlers={decisionHandlers}

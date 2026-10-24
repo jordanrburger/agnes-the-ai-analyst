@@ -1,5 +1,4 @@
 import { MessageBubble } from '@keboola/design'
-import { Fragment } from 'react'
 import { ChatAnswerFrame, ChatSuggestions } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
@@ -41,6 +40,7 @@ export interface Suggest {
 export const AssistantMessage = ({
   message,
   latest = false,
+  failed = false,
   onFeedback,
   onAskAgain,
   question,
@@ -55,6 +55,7 @@ export const AssistantMessage = ({
   message: ChatMessage
   identity: AssistantIdentity
   latest?: boolean
+  failed?: boolean
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
@@ -68,6 +69,10 @@ export const AssistantMessage = ({
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
+  const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
+  const lastSteps = segments.map((segment) => segment.kind).lastIndexOf('steps')
+  const lastText = segments.map((segment) => segment.kind).lastIndexOf('text')
+  const recovered = lastText > lastSteps
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -88,7 +93,7 @@ export const AssistantMessage = ({
         createdAt={message.createdAt}
         collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
         actions={
-          live || message.id.startsWith('local-') ? undefined : (
+          live || failed || message.id.startsWith('local-') ? undefined : (
             <AnswerFooter
               copyText={copyText}
               question={question}
@@ -100,43 +105,37 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
+          {steps.length > 0 && <StepRun parts={steps} live={live} recovered={recovered} />}
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]
-              return card ? (
+              return card && card.decision !== null ? (
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
             }
-            return segment.kind === 'steps' ? (
-              <Fragment key={segment.key}>
-                <StepRun
-                  parts={segment.parts}
-                  live={live}
-                  recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
-                />
-                {artifactCards &&
-                  segment.parts.flatMap((part) => {
-                    const artifact = artifactResultOf(part, artifactCards.origin)
-                    return artifact
-                      ? [
-                          <ArtifactCard
-                            key={part.tool_use_id}
-                            artifact={artifact}
-                            artifacts={artifactCards.artifacts}
-                            undoable={message.persistedId === undefined}
-                          />,
-                        ]
-                      : []
-                  })}
-              </Fragment>
-            ) : (
+            if (segment.kind === 'steps') return null
+            return (
               <AnswerMarkdown
                 key={segment.key}
                 text={live ? segment.text : linkArtifactIds(segment.text, claims)}
-                streaming={live && index === segments.length - 1}
+                streaming={live && index === lastText}
               />
             )
           })}
+          {artifactCards &&
+            steps.flatMap((part) => {
+              const artifact = artifactResultOf(part, artifactCards.origin)
+              return artifact
+                ? [
+                    <ArtifactCard
+                      key={part.tool_use_id}
+                      artifact={artifact}
+                      artifacts={artifactCards.artifacts}
+                      undoable={message.persistedId === undefined}
+                    />,
+                  ]
+                : []
+            })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
           {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
           {!live && <AnswerProvenance message={message} citations={citations} />}
