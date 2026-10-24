@@ -38,6 +38,10 @@ export function familyOf(choice: FontChoice): Family {
   return families[fontFamily[choice]] as Family
 }
 
+export function familyByKey(key: string): Family | undefined {
+  return Object.hasOwn(families, key) ? families[key] : undefined
+}
+
 export function fontStack(choice: FontChoice): string {
   return familyOf(choice).stack
 }

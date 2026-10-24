@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 FONT_CHOICES = ("default", "serif", "sans")
 WIDTH_CHOICES = ("normal", "wide", "full")
@@ -19,6 +20,15 @@ class PageSettings:
     heading: str = "default"
     body: str = "default"
     width: str = "normal"
+
+
+DESIGN_REF_RE = re.compile(r"^(?P<id>ds_[A-Za-z0-9_-]{1,60})@(?P<number>[0-9]{1,9})$")
+
+
+@dataclass(frozen=True)
+class DesignHeader:
+    kind: Literal["absent", "clear", "replace"] = "absent"
+    ref: str | None = None
 
 
 @lru_cache(maxsize=1)
@@ -43,14 +53,27 @@ def from_agnes(agnes: Any) -> PageSettings:
     )
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def _encoded(directory: str, file: str) -> str:
     raw = (_FONTS_ROOT / directory / file).read_bytes()
     return base64.b64encode(raw).decode("ascii")
 
 
-def _family_key(choice: str) -> str:
+def _family_key(choice: str, design_key: str | None = None) -> str:
+    if choice == "default" and design_key is not None:
+        return design_key
     return typography()["fonts"][choice]
+
+
+@lru_cache(maxsize=1)
+def _page_family_names() -> dict[str, str]:
+    return {family["name"].casefold(): key for key, family in typography()["families"].items()}
+
+
+def page_family_key(name: Any) -> str | None:
+    if not isinstance(name, str):
+        return None
+    return _page_family_names().get(name.strip().casefold())
 
 
 def _font_faces(family_key: str) -> str:
@@ -75,10 +98,11 @@ def _number(value: float) -> str:
     return f"{value:g}"
 
 
-def _typography_rules(settings: PageSettings) -> str:
+def _typography_rules(settings: PageSettings, design_fonts: dict[str, str] | None) -> str:
     spec = typography()
-    heading_stack = spec["families"][_family_key(settings.heading)]["stack"]
-    body_stack = spec["families"][_family_key(settings.body)]["stack"]
+    design_fonts = design_fonts or {}
+    heading_stack = spec["families"][_family_key(settings.heading, design_fonts.get("heading"))]["stack"]
+    body_stack = spec["families"][_family_key(settings.body, design_fonts.get("body"))]["stack"]
     width = spec["widths"][settings.width]
     rules = [
         f":root{{--agnes-heading-font:{heading_stack};--agnes-body-font:{body_stack}}}",
@@ -105,11 +129,12 @@ def _typography_rules(settings: PageSettings) -> str:
     return "\n".join(rules)
 
 
-def page_css(settings: PageSettings) -> str:
+def page_css(settings: PageSettings, design_fonts: dict[str, str] | None = None) -> str:
+    design_fonts = design_fonts or {}
     families: list[str] = []
-    for choice in (settings.body, settings.heading):
-        key = _family_key(choice)
+    for choice, part in ((settings.body, "body"), (settings.heading, "heading")):
+        key = _family_key(choice, design_fonts.get(part))
         if key not in families:
             families.append(key)
     faces = "\n".join(_font_faces(key) for key in families)
-    return f'<style id="agnes-page">\n{faces}\n{_typography_rules(settings)}\n</style>'
+    return f'<style id="agnes-page">\n{faces}\n{_typography_rules(settings, design_fonts)}\n</style>'

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { readPageSettings, writeFont, writeWidth } from './pageSettings'
+import {
+  readDesignSystem,
+  readPageSettings,
+  writeDesignSystem,
+  writeFont,
+  writeWidth,
+} from './pageSettings'
 
 const HEADER = '---\ntitle: Report\nagnes:\n  mode: slides\n  extra: keep me\n---\n\n'
 
@@ -51,5 +57,53 @@ describe('page settings in the document header', () => {
 
   it('refuses a header it cannot edit safely', () => {
     expect(writeWidth('---\nagnes: &a\n  mode: slides\n---\n\n', 'wide')).toBeNull()
+  })
+})
+
+describe('the design system in the document header', () => {
+  const REF = 'ds_abc123@4'
+
+  it('tells absent, cleared, pinned and unreadable apart', () => {
+    const header = (value: string) => `---\nagnes:\n  design_system: ${value}\n---\n\n`
+    expect(readDesignSystem('')).toEqual({ kind: 'absent' })
+    expect(readDesignSystem(HEADER)).toEqual({ kind: 'absent' })
+    for (const empty of ['null', '~', ''])
+      expect(readDesignSystem(header(empty))).toEqual({ kind: 'none' })
+    expect(readDesignSystem(header(REF))).toEqual({ kind: 'ref', ref: REF })
+    expect(readDesignSystem(header(`"${REF}"`))).toEqual({ kind: 'ref', ref: REF })
+    for (const other of ['"null"', 'brand@4', '5', '[ds_a@1]'])
+      expect(readDesignSystem(header(other))).toEqual({ kind: 'other' })
+    expect(readDesignSystem('---\nagnes: {design_system: ds_abc@1}\n---\n\n')).toEqual({
+      kind: 'ref',
+      ref: 'ds_abc@1',
+    })
+  })
+
+  it('pins a version, clears it with a literal null and keeps every other key', () => {
+    const pinned = writeDesignSystem(HEADER, REF) ?? ''
+    expect(readDesignSystem(pinned)).toEqual({ kind: 'ref', ref: REF })
+    expect(pinned).toContain('extra: keep me')
+    const repinned = writeDesignSystem(pinned, 'ds_abc123@5') ?? ''
+    expect(readDesignSystem(repinned)).toEqual({ kind: 'ref', ref: 'ds_abc123@5' })
+    const cleared = writeDesignSystem(repinned, 'none') ?? ''
+    expect(cleared).toMatch(/design_system: null\n/)
+    expect(readDesignSystem(cleared)).toEqual({ kind: 'none' })
+    expect(cleared).toContain('extra: keep me')
+    expect(cleared).toContain('mode: slides')
+    expect(writeDesignSystem(cleared, 'none')).toBe(cleared)
+    expect(writeDesignSystem(HEADER, 'none')).toBe(HEADER)
+  })
+
+  it('replaces a quoted "null" string and writes an explicit null over an inherited design system', () => {
+    const quoted = '---\nagnes:\n  design_system: "null"\n---\n\n'
+    const fixed = writeDesignSystem(quoted, 'none') ?? ''
+    expect(fixed).toMatch(/design_system: null\n/)
+    expect(readDesignSystem(fixed)).toEqual({ kind: 'none' })
+    expect(writeDesignSystem(HEADER, 'none', true)).toMatch(/design_system: null\n/)
+  })
+
+  it('refuses a slug and a header it cannot edit', () => {
+    expect(writeDesignSystem(HEADER, 'brand@4')).toBeNull()
+    expect(writeDesignSystem('---\nagnes: &a\n  mode: slides\n---\n\n', REF)).toBeNull()
   })
 })

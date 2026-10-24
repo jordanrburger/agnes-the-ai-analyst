@@ -3218,12 +3218,56 @@ A built version embeds the font files of the families it uses as `data:` woff2
 descriptors; each family's `OFL.txt` stays next to the files), never a
 `/_static/fonts` link, so a stored version does not change after it is
 published. This adds about 180 KB to a Default page, 250 KB for Serif only and
-430 KB when Serif and Sans are mixed; the build is checked against
+430 KB when Serif and Sans are mixed (a design system whose font is a
+bundled family adds that family's files the same way); the build is checked against
 `artifacts.limits.max_html_bytes` as before. Like slides, the settings are
 honoured only while the `artifact_web_editor` switch is on; with it off the page
 is built exactly as before. Versions published earlier keep their stored HTML.
-The design system picker is not part of this: `design_system_ref` handling is
-unchanged.
+
+#### The design system in the header
+
+`agnes.design_system` is the one place a design system styles a Markdown page.
+It has four outcomes, read by `design_header_of` (`src/artifacts/builder.py`):
+
+| Header | Meaning |
+|---|---|
+| key absent | no change: the request's `design_system` applies as provenance only, the page is not styled |
+| `design_system: null` (or `~`, or empty) | clear the design system |
+| `design_system: ds_<id>@<n>` | that immutable version; the page takes its look |
+| anything else, or an unreadable header that contains the key | `422 design_system_invalid` (a slug is refused; use the immutable id) |
+
+A request that names a different design system than the header (a replace
+against another id, a replace against `null`, a clear against a reference)
+is refused with `409 design_system_conflict`; the same system under its slug
+and under its id compares equal. A header and no request field is the
+reference the version stores. On create, an explicit `design_system: null` in
+the request is different from leaving it out (starters included), so it
+conflicts with a header reference. `ArtifactsService.create`,
+`submit_version`, the dry run that backs the chat approval card and the web
+editor's preview all render through `render_page`
+(`src/artifacts/page_design.py`), so they produce the same bytes and the same
+`artifacts.limits.max_html_bytes` refusal.
+
+The look is deliberately a small, validated subset of the design system, not
+its stylesheet. Only six colour roles (`background`, `text`, `accent`,
+`border`, `muted`, `surface`) are mapped onto the template's own variables
+(`--bg`, `--fg`, `--accent`, `--border`/`--quote-border`, `--muted`,
+`--subtle-bg`/`--table-header-bg`) in one `<style id="agnes-design">` block,
+and a value is kept only if it is a hex, `rgb()`, `rgba()`, `hsl()` or
+`hsla()` colour; anything else falls back to the template colour. A design
+system without dark values renders light under a dark preference (the block
+sets every variable, so the template's dark palette cannot leak through); one
+with dark values emits a dark block that sets every variable too. Fonts: the
+design system's `font_heading` and `font_body` count only when their first
+family is one of the bundled sans or serif families (Archivo, Crimson Pro,
+IBM Plex Sans, Inter, Manrope, Nunito, Source Serif 4); any other family means
+Inter. An explicit Serif or Sans in Page settings wins. No `/ds/` link, font
+link or token variable reaches the page, so a design system cannot collide
+with the renderer's variables. The web editor writes the entry from Page
+settings (pinning the version it shows, "v3 pinned, v4 available" when the
+head moved) and resolves a pinned version's fonts through
+`GET /api/design-systems/resolve?ref=`. Like the other page settings it is
+honoured only while `artifact_web_editor` is on.
 
 ### Image width in Markdown
 
@@ -3393,13 +3437,15 @@ the document was authored against. It follows one contract on every surface
 | nothing (REST: field absent; MCP/CLI: no flag) | the **base version's** reference, unchanged |
 | `null` (MCP `clear_design_system=true`, CLI `--no-design-system`) | no reference; the document is unchanged |
 | `<id-or-slug>@<n>` | that reference, canonical: `ds_<id>@<n>` |
+| nothing, but the Markdown header has `agnes.design_system` (web editor switch on) | the header's reference (`null` clears it); it also styles the page, see [The design system in the header](#the-design-system-in-the-header) |
 
 - A first version without one has none.
 - Inheriting re-checks the reference. If the design system or that version
   was deleted, or the reference is a legacy slug the migration could not
   prove (`design_system_ref_state = 'unresolved'`), the publish is refused
   with `409 design_system_unavailable` and nothing is written. The caller
-  sends a new reference or clears it; Agnes never substitutes the head.
+  sends a new reference or clears it (in the web editor, choose **None** in
+  Page settings); Agnes never substitutes the head.
 - References are stored by id because a slug can be reused: once a design
   system is deleted, another owner may create one with the same slug, and a
   stored `slug@n` would silently bind to it.

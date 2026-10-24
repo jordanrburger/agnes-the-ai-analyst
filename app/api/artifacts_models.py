@@ -952,6 +952,18 @@ class DesignSystemOut(_Out):
     )
 
 
+class DesignSystemResolved(_Out):
+    ref: str = Field(description="The canonical, immutable reference: the design system's id and a version number.")
+    name: str
+    version: int
+    head_version: int | None = None
+    page_fonts: dict[str, str] = Field(
+        default_factory=dict,
+        description="Bundled font families the page takes from this version, by role (heading, body); a role the "
+        "design system does not name in a bundled family is absent and the page uses its default.",
+    )
+
+
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
     reader_host_configured: bool = Field(

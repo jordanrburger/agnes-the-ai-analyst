@@ -35964,6 +35964,49 @@
         "title": "DesignSystemOut",
         "type": "object"
       },
+      "DesignSystemResolved": {
+        "properties": {
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page_fonts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bundled font families the page takes from this version, by role (heading, body); a role the design system does not name in a bundled family is absent and the page uses its default.",
+            "title": "Page Fonts",
+            "type": "object"
+          },
+          "ref": {
+            "description": "The canonical, immutable reference: the design system's id and a version number.",
+            "title": "Ref",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "version"
+        ],
+        "title": "DesignSystemResolved",
+        "type": "object"
+      },
       "DesignSystemUpdate": {
         "properties": {
           "description": {
@@ -158304,6 +158347,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158412,6 +158471,70 @@
           }
         },
         "summary": "Create Design System",
+        "tags": [
+          "design-systems"
+        ]
+      }
+    },
+    "/api/design-systems/resolve": {
+      "get": {
+        "operationId": "resolve_design_system_api_design_systems_resolve_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignSystemResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Design System",
         "tags": [
           "design-systems"
         ]

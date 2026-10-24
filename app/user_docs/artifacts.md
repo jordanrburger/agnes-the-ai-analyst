@@ -174,6 +174,17 @@ goes away when you publish or discard the working copy.
   later. When the browser editor is on, every new Markdown version is shown in
   Inter unless you choose another font here; versions published earlier are not
   changed.
+- **Design system.** Under **Page**, **Design system** gives the document the
+  colours of one of your organization's design systems, and its fonts when they
+  are among the fonts Agnes bundles (otherwise the text stays in Inter; a
+  **Serif** or **Sans** choice above always wins). The picker pins the version it
+  shows, so the look does not change when the design system is updated; when a
+  newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
+  A design system without a dark look is shown light, even on a dark screen.
+  **None** removes it. **Preview** and the published page use exactly this look.
+  If you publish through the CLI or an agent, they can name a different design
+  system than the header: Agnes refuses that (`design_system_conflict`) instead of
+  guessing, so change one of the two.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see
   it. Nothing is published.
 - **Publish.** **Publish** makes a new version of the artifact, or, for a new
