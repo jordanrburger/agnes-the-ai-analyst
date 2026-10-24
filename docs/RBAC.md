@@ -101,10 +101,10 @@ table for the visibility half, and forks in two for the row half:
   unscoped table. There is no "grantee sees everyone" tier — granting the
   package never widens row scope. The one instance-wide widening
   is the `usage_visible_to_everyone` rollout switch: with it on, every
-  signed-in person reads everyone's rows of `agnes_sessions`,
-  `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (never
-  `agnes_audit`, the issue tables or another person's personal-memory LLM
-  calls); principals, service accounts and system identities are not covered
+  signed-in person reads everyone's rows of `agnes_sessions` except the
+  sessions another person marked private (never `agnes_telemetry`,
+  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
+  principals, service accounts and system identities are not covered
   ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
@@ -1141,25 +1141,9 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-4. **Protected identity (optional, operator-set).** A service account an
-   operator keeps on the instance can carry a `users.managed_by` mark, set and
-   cleared only by `python -m scripts.managed_identity protect|release` run on
-   the host (no API route or CLI command and no instance setting writes it, so no
-   admin can). While it is set, `UsersPgRepository.update` (deactivate) and
-   `delete`, `UserGroupMembersPgRepository.remove_member`,
-   `remove_user_from_all_groups` and `delete_all_for_group` raise
-   `ProtectedIdentityError`, which the app-wide handler answers `409`
-   `protected_identity` and audits as `identity.protected_refused`. The mark
-   protects the account's existence, not its authority or tokens: an admin can
-   still revoke its tokens, change its groups' grants or switch the feature off,
-   by design. Runbook:
-   [`docs/runbooks/protected-identity.md`](runbooks/protected-identity.md).
-
-DuckDB has no `kind` or `managed_by` column at all (frozen post-A3 schema):
-every admin service-account endpoint answers a typed `501
-requires_postgres_backend` there, guards 1–2 are provable no-ops (a service
-account cannot exist to be refused), and guard 4 is Postgres-only (the script
-exits 2 on that backend, so nothing can be protected there).
+DuckDB has no `kind` column (frozen post-A3 schema): every admin
+service-account endpoint answers a typed `501 requires_postgres_backend`
+there. Guards 1–2 are no-ops because a service account cannot exist there.
 
 ---
 

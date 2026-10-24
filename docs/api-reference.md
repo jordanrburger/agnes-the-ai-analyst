@@ -1200,15 +1200,8 @@ interactive session and never Admin-group-eligible.
   on every artifact data request and by the sharing API's `409
   audience_exceeded` refusal.
 
-- A service account an operator marked as a protected identity answers `409`
-  with `error: protected_identity` to deactivating it, deleting it
-  (`DELETE /api/users/{user_id}`) and removing it from a group or deleting one
-  of its groups. Its tokens and group grants stay changeable. The mark is set only from the
-  host (`python -m scripts.managed_identity`), never through the API.
-
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
-the guards (no interactive session, no Admin group, PAT-only minting, protected
-identity).
+the guards (no interactive session, no Admin group, PAT-only minting).
 
 ### `/api/admin/users` — User management
 

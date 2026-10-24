@@ -4009,18 +4009,17 @@ CATALOG: dict[str, AuditEvent] = {
     "identity.protected": AuditEvent(
         "identity.protected",
         "mutation",
-        "An operator on the host marked an account as a protected identity; params carry the operator label.",
+        "Retired, no live writer: an operator on the host marked an account as a protected identity.",
     ),
     "identity.released": AuditEvent(
         "identity.released",
         "mutation",
-        "An operator on the host cleared the protected-identity mark from an account.",
+        "Retired, no live writer: an operator on the host cleared the protected-identity mark from an account.",
     ),
     "identity.protected_refused": AuditEvent(
         "identity.protected_refused",
         "auth",
-        "A change to a protected identity (deactivate, delete, group removal) was refused; "
-        "params name the attempted action and the route.",
+        "Retired, no live writer: a change to a protected identity was refused.",
     ),
 }
 

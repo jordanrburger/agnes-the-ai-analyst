@@ -236,6 +236,18 @@ removed or re-added. Explicitly deleting the marketplace registration clears its
 contribution history; registering the same slug again starts a new history.
 Changes between syncs cannot be reconstructed.
 
+### Your session list
+
+Your admin can let everyone see everyone's sessions. Then everyone who can open
+{{ brand }}'s usage tables can list your Claude Code, Codex and web chat
+sessions: your e-mail, the exact time each session started and ended, how long
+you were active, how many messages, tool calls, skills, subagents and MCP calls
+it had, the main model and the tokens it used. So they can see when you worked.
+They do not see what you typed or got back, your folders, which tools or skills
+you used by name, your per-turn record or your costs; those stay yours and your
+admins'. A session you marked private with `/agnes-private` (Codex:
+`agnes mark-private`) is left out of what others see; you still see it.
+
 ## Your conversations and shared knowledge
 
 When your admin has turned on corporate memory, session analysis notes the
@@ -302,12 +314,11 @@ organization has agreed to it. When it is on:
   identifier-like text, and some are reported by clients. On an instance with
   one active person, a day's totals are that person's numbers, so a small team
   should weigh that before agreeing.
-- The reading is done by a service account that an admin has added to the
-  seeded **Maintainer** group (an admin can add a person too), through the same
-  query API as any other table.
-  Maintainer access itself sends nothing out: the operator reads. A service
-  account can never be an admin, and your chats and agents cannot read these
-  tables.
+- The reading is done by a person an admin has added to the seeded
+  **Maintainer** group, through the same query API as any other table.
+  Membership grants no admin authority, and your chats and agents cannot
+  read these tables. Maintainer access itself sends nothing out; the
+  separate ops export controls sending these numbers to Storage.
 - Turning it off applies at once: nothing can query the tables then, admins
   included. Turning it on applies after a restart. Admins can also revoke the
   account's tokens or its grant at any time.
