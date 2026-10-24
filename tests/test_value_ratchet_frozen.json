@@ -139,7 +139,7 @@
     "tests/test_audit_spool_cli.py": 1,
     "tests/test_auth_email_templates.py": 1,
     "tests/test_auth_forms_password_manager.py": 1,
-    "tests/test_auth_providers.py": 8,
+    "tests/test_auth_providers.py": 7,
     "tests/test_auth_provisioning.py": 1,
     "tests/test_auto_profiling.py": 1,
     "tests/test_bq_access.py": 1,
