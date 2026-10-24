@@ -1,0 +1,100 @@
+import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
+import { serializeContent } from '../document'
+import type { TargetKind } from './proposal'
+
+export const MAX_SELECTION_CHARS = 6000
+export const CONTEXT_SIDE_CHARS = 1400
+const TOO_LONG = `The selection is too long. Select up to ${MAX_SELECTION_CHARS.toLocaleString()} characters.`
+
+export type SelectionReading =
+  | { ok: false; reason: string }
+  | {
+      ok: true
+      kind: TargetKind
+      from: number
+      to: number
+      text: string
+      markdown: string
+      context: string
+    }
+
+const BLOCKED: Record<string, string> = {
+  image: 'images',
+  opaqueBlock: 'HTML or diagram blocks',
+  table: 'tables',
+  codeBlock: 'code blocks',
+}
+
+function trimEnd(markdown: string): string {
+  return markdown.replace(/\s+$/, '')
+}
+
+export function readSelection(editor: Editor): SelectionReading {
+  const selection = editor.state.selection
+  if (!(selection instanceof TextSelection) || selection.empty) {
+    return { ok: false, reason: 'Select some text in the document first.' }
+  }
+  const { doc } = editor.state
+  const { $from, $to } = selection
+  let { from, to } = selection
+  if (to - from > MAX_SELECTION_CHARS * 2) return { ok: false, reason: TOO_LONG }
+  let blocked: string | null = null
+  doc.nodesBetween(from, to, (node) => {
+    const name = BLOCKED[node.type.name]
+    if (name && !blocked) blocked = name
+    return !blocked
+  })
+  if (blocked) {
+    return {
+      ok: false,
+      reason: `The assistant does not work on ${blocked} yet. Select plain text.`,
+    }
+  }
+  let kind: TargetKind
+  if ($from.sameParent($to) && $from.parent.isTextblock) {
+    kind = 'inline'
+  } else if (
+    $from.parent.isTextblock &&
+    $to.parent.isTextblock &&
+    $from.depth === 1 &&
+    $to.depth === 1 &&
+    $from.parentOffset === 0 &&
+    $to.parentOffset === $to.parent.content.size
+  ) {
+    kind = 'blocks'
+  } else {
+    return {
+      ok: false,
+      reason: 'Select text inside one paragraph, or whole paragraphs from start to end.',
+    }
+  }
+  if (kind === 'inline') {
+    const raw = doc.textBetween(from, to, '\n', ' ')
+    from += raw.length - raw.trimStart().length
+    to -= raw.length - raw.trimEnd().length
+    if (from >= to) return { ok: false, reason: 'Select some text in the document first.' }
+  }
+  const content = doc.slice(from, to, false).content.toJSON() as unknown[]
+  const markdown = trimEnd(
+    serializeContent(editor, {
+      type: 'doc',
+      content: kind === 'inline' ? [{ type: 'paragraph', content }] : content,
+    } as Parameters<typeof serializeContent>[1]),
+  )
+  if (!markdown) return { ok: false, reason: 'Select some text in the document first.' }
+  if (markdown.length > MAX_SELECTION_CHARS) {
+    return { ok: false, reason: TOO_LONG }
+  }
+  const before = doc.textBetween(Math.max(0, from - CONTEXT_SIDE_CHARS), from, '\n', ' ')
+  const after = doc.textBetween(to, Math.min(doc.content.size, to + CONTEXT_SIDE_CHARS), '\n', ' ')
+  return {
+    ok: true,
+    kind,
+    from,
+    to,
+    text: doc.textBetween(from, to, '\n', ' '),
+    markdown,
+    context: `${before}\n[selection]\n${after}`,
+  }
+}

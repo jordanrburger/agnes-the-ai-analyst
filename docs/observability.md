@@ -753,6 +753,17 @@ edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
 
+### Editor assistant provenance
+
+Each turn of the artifact editor's assistant writes `llm_calls` rows with
+`workload=artifacts`, `purpose=editor_assistant_turn`, the person as `user_id`,
+the working copy id as `subject_id` and the reservation id
+(`artifact_editor_assist_spend.attempt_id`) as `turn_id`. One row is written per
+provider attempt, so a retried call has several rows. The assistant settles a
+turn at the sum of those rows only when every row recorded usage; otherwise the
+turn stays charged at its reserved amount. See `docs/artifacts.md` → *Editor
+assistant*.
+
 ### Extraction provenance
 
 "Why did extraction pull the wrong facts" is answered by the `llm_calls`

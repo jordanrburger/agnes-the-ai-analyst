@@ -1,0 +1,245 @@
+import { Button, Label, Textarea } from '@keboola/design'
+import { useEditorState } from '@tiptap/react'
+import { useId, useState, useSyncExternalStore } from 'react'
+import { Note, StateView, Timestamp } from '../../../patterns'
+import { toast } from '../../../patterns/toast'
+import type { EditorSlotContext } from '../slots'
+import { readSelection } from './selection'
+import { QUICK_ACTIONS, storeFor } from './store'
+
+const CHIP_CHARS = 90
+
+function chipText(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > CHIP_CHARS ? `${flat.slice(0, CHIP_CHARS)}…` : flat
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success('Copied to the clipboard')
+  } catch {
+    toast.error('Could not copy. Select the text above and copy it by hand.')
+  }
+}
+
+export function AssistantPanel({
+  context,
+  configured,
+}: {
+  context: EditorSlotContext
+  configured: boolean
+}) {
+  const store = storeFor(context.editor)
+  const state = useSyncExternalStore(store.subscribe, store.get)
+  const reading = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => readSelection(editor),
+  })
+  const [message, setMessage] = useState('')
+  const messageId = useId()
+
+  if (!configured) {
+    return (
+      <StateView
+        state="blocked"
+        message="No AI model is configured on this instance. Ask an admin to set one in the AI settings."
+      />
+    )
+  }
+
+  const pending = state.phase === 'pending'
+  const canAsk = reading.ok && !pending
+  const focusInput = () => document.getElementById(messageId)?.focus()
+  const sendMessage = () => {
+    if (!canAsk || !message.trim()) return
+    store.send(context, { message })
+    setMessage('')
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <Label>Selected text</Label>
+        {reading.ok ? (
+          <span
+            style={{
+              fontSize: 13,
+              padding: '6px 10px',
+              background: 'var(--ds-surface-sunken)',
+              borderRadius: 'var(--ds-radius-md)',
+              color: 'var(--ds-text-secondary)',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {chipText(reading.text)}
+          </span>
+        ) : (
+          <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>{reading.reason}</span>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {QUICK_ACTIONS.map((item) => (
+          <Button
+            key={item.value}
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={!canAsk}
+            onClick={() => store.send(context, { action: item.value })}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <Label htmlFor={messageId}>Or tell Agnes what to do</Label>
+        <Textarea
+          id={messageId}
+          value={message}
+          onValueChange={setMessage}
+          minRows={2}
+          maxRows={6}
+          maxLength={500}
+          placeholder="For example: make it friendlier, or explain it to a new colleague."
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              sendMessage()
+            }
+          }}
+        />
+        <div>
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            isLoading={pending}
+            disabled={!canAsk || !message.trim()}
+            onClick={sendMessage}
+          >
+            Send
+          </Button>
+        </div>
+      </div>
+
+      <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {pending && (
+          <>
+            <StateView state="loading" message={`Agnes is working on “${chipText(state.asked)}”`} />
+            <div>
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                onClick={() => store.cancel(context.editor)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </>
+        )}
+
+        {(state.phase === 'failed' || state.phase === 'dropped') && state.failure && (
+          <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
+            {state.failure.message}
+            {state.failure.resetsAt ? (
+              <>
+                {' '}
+                It resets <Timestamp value={state.failure.resetsAt} mode="absolute" />.
+              </>
+            ) : null}
+          </Note>
+        )}
+
+        {state.phase === 'reply' && (
+          <>
+            <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.reply}</p>
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reset(context.editor)
+                  focusInput()
+                }}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'proposal' && state.proposal !== null && (
+          <>
+            {state.reply && (
+              <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.reply}</p>
+            )}
+            <div
+              style={{
+                fontSize: 13,
+                padding: '8px 10px',
+                background: 'var(--ds-primary-tint)',
+                color: 'var(--ds-text-primary)',
+                borderRadius: 'var(--ds-radius-md)',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {state.proposal}
+            </div>
+            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {state.canApply && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => {
+                    store.accept(context)
+                    focusInput()
+                  }}
+                >
+                  Accept
+                </Button>
+              )}
+              {!state.canApply && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => {
+                    void copyText(state.proposal ?? '')
+                    focusInput()
+                  }}
+                >
+                  Copy text
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reject(context.editor)
+                  focusInput()
+                }}
+              >
+                Reject
+              </Button>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'applied' && (
+          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            Applied. Undo brings the original text back.
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
