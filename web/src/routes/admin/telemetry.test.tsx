@@ -75,7 +75,7 @@ it('shows the quiet section when the server answers', async () => {
   expect(await screen.findByText('Telemetry gone quiet')).toBeTruthy()
   expect(await screen.findByText('Dana Novak')).toBeTruthy()
   expect(screen.getByText('dana@example.com')).toBeTruthy()
-  expect(screen.getByText('Never')).toBeTruthy()
+  expect(screen.getByText('None retained')).toBeTruthy()
   expect(screen.getByRole('link', { name: /Dana Novak/ }).getAttribute('href')).toBe(
     '/admin/users/u1',
   )
