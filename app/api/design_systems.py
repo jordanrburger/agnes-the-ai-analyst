@@ -283,14 +283,23 @@ def list_design_systems(
     }
 
 
-@router.get("/resolve", response_model=DesignSystemResolved, response_model_exclude_unset=True)
-def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+def _require_web_editor() -> None:
     from app.switches import switch_value
-    from src.artifacts.errors import DesignSystemInvalid
-    from src.artifacts.page_design import load_page_design
 
     if not switch_value("artifact_web_editor"):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.get(
+    "/resolve",
+    response_model=DesignSystemResolved,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_web_editor)],
+)
+def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from src.artifacts.errors import DesignSystemInvalid
+    from src.artifacts.page_design import load_page_design
+
     try:
         design = load_page_design(ref.strip(), repo, _store_or_503())
     except DesignSystemInvalid as exc:

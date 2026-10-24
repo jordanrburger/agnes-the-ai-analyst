@@ -3032,12 +3032,12 @@ def test_the_approval_dry_run_sees_the_header_and_an_explicit_clear(svc, store, 
     markdown = _page_doc(f"  design_system: {a}@1\n")
 
     checked, refusals = approval_preview._version_dry_run(
-        {"markdown": markdown}, remote_allowed=False, latest_version=None
+        {"markdown": markdown, "base_version": 1}, remote_allowed=False, latest_version=None
     )
     assert refusals == [] and checked["design_change"] == RefChange("replace", f"{a}@1")
 
     _checked, refusals = approval_preview._version_dry_run(
-        {"markdown": markdown, "design_system": None}, remote_allowed=False, latest_version=None
+        {"markdown": markdown, "base_version": 1, "design_system": None}, remote_allowed=False, latest_version=None
     )
     assert any("different design systems" in line for line in refusals)
 
