@@ -3522,11 +3522,11 @@ def _open_private_reader(db_path: Path) -> duckdb.DuckDBPyConnection:
 def _analytics_materialization_lock(db_path: Path):
     global _analytics_reader_ready_path
     if db_path.exists() and _analytics_reader_ready_path == db_path:
-        yield
+        yield False
         return
     with _analytics_db_lock:
         _analytics_reader_ready_path = None
-        yield
+        yield True
         _analytics_reader_ready_path = db_path
 
 
@@ -3567,8 +3567,8 @@ def get_analytics_db_readonly(*, attach_remote: bool = True) -> duckdb.DuckDBPyC
         return get_ducklake_read()
 
     db_path = _get_data_dir() / "analytics" / "server.duckdb"
-    with _analytics_materialization_lock(db_path):
-        if not db_path.exists():
+    with _analytics_materialization_lock(db_path) as materializing:
+        if materializing and not db_path.exists():
             # Fresh instance: materialize an empty database file so the
             # read-only open below has something to attach to, then drop the
             # read-write handle IMMEDIATELY.

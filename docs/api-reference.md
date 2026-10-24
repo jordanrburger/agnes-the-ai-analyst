@@ -9459,7 +9459,7 @@ Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
 `detail: "Query error: query timed out"`. When the client disconnects, the
 running local or internal statement is interrupted at once (except a data-app
-query the shared query cache computes for several callers) and the audit row records
+query that enters the shared query cache's single flight) and the audit row records
 `query cancelled because the client disconnected`. Direct remote transports receive
 the remaining deadline and retain their shorter engine limits. BigQuery
 extension interruption is best effort, with its job timeout as a backstop.

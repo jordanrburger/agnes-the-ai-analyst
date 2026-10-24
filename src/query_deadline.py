@@ -73,11 +73,15 @@ class QueryDeadline:
             self._cancellation._untrack(self)
 
 
+_REINTERRUPT_INTERVAL_S = 0.1
+
+
 class QueryCancellation:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cancelled = False
         self._armed: set[QueryDeadline] = set()
+        self._closed = threading.Event()
 
     @property
     def cancelled(self) -> bool:
@@ -85,10 +89,22 @@ class QueryCancellation:
 
     def cancel(self) -> None:
         with self._lock:
+            if self._cancelled or self._closed.is_set():
+                return
             self._cancelled = True
-            armed = list(self._armed)
-        for deadline in armed:
-            deadline._interrupt_keeping_deadline()
+        threading.Thread(target=self._interrupt_until_closed, name="query-cancellation", daemon=True).start()
+
+    def close(self) -> None:
+        self._closed.set()
+
+    def _interrupt_until_closed(self) -> None:
+        while True:
+            with self._lock:
+                armed = list(self._armed)
+            for deadline in armed:
+                deadline._interrupt_keeping_deadline()
+            if self._closed.wait(_REINTERRUPT_INTERVAL_S):
+                return
 
     def _track(self, deadline: QueryDeadline) -> None:
         with self._lock:

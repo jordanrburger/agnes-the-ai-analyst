@@ -3070,9 +3070,9 @@ async def execute_query(
 
     While the statement runs, the event loop watches the connection: when
     the client disconnects, the statement is interrupted instead of running
-    on to ``query.timeout_s`` for nobody. A statement the data-app query cache
-    shares between callers is never interrupted this way, because other
-    callers may be waiting for the same result.
+    on to ``query.timeout_s`` for nobody. A data-app statement that enters the
+    shared query cache's single flight is never interrupted this way, because
+    other callers may join it and wait for the same result.
 
     The body lives in :func:`run_catalog_query`, which the artifacts
     live-data runner calls too.
@@ -3091,6 +3091,7 @@ async def execute_query(
         return await run_in_threadpool(_execute_query, request, http_request, user, conn, cancellation)
     finally:
         watcher.cancel()
+        cancellation.close()
 
 
 async def _cancel_when_client_disconnects(http_request: Request, cancellation: QueryCancellation) -> None:
