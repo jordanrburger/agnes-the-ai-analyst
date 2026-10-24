@@ -2979,7 +2979,16 @@ class TestArchiveSoftDelete:
         # And carries archived flag for the badge.
         row = next(r for r in installs if r["id"] == eid)
         assert row["visibility_status"] == "archived"
+        from src.repositories.store_entities import StoreEntitiesRepository
+
+        (get_store_dir() / eid / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        StoreEntitiesRepository(conn).update(eid, photo_path="cover.png")
         conn.close()
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=other_cookies)
+        assert r.status_code == 200, "the installer's stack card keeps its cover"
+        _, stranger_cookies = _create_user(web_client, "stranger@x.com")
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=stranger_cookies)
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found")
 
     def test_owner_cannot_archive_quarantined(self, web_client):
         """Owner Delete on quarantined still refused (existing v32 policy)."""

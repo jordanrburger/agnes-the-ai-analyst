@@ -997,7 +997,7 @@ def entity_cover_url(entity: dict[str, Any]) -> str | None:
     ``?v=<version_no>`` is the cache-busting fingerprint: ``version_no`` is a
     monotonic counter (schema v37) bumped on every re-upload, so the URL
     changes exactly when the underlying bytes change. Pairs with the
-    ``Cache-Control: public, max-age=2592000, immutable`` header served by
+    ``Cache-Control: private, max-age=2592000, immutable`` header served by
     ``get_entity_photo`` below. Single source of truth for this scheme —
     every caller that needs an entity's cover URL goes through here instead
     of re-deriving it.
@@ -2314,7 +2314,13 @@ async def get_entity_photo(
     try:
         _enforce_visibility(entity, user, conn)
     except HTTPException:
-        raise HTTPException(status_code=404, detail="photo_not_found")
+        installed_archive = (
+            entity.get("visibility_status") == "archived"
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and user_store_installs_repo().is_installed(user["id"], entity_id)
+        )
+        if not installed_archive:
+            raise HTTPException(status_code=404, detail="photo_not_found")
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
