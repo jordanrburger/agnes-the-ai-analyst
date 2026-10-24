@@ -2998,32 +2998,48 @@ def test_an_explicit_null_in_the_header_clears_the_inherited_design_system(svc, 
     assert b"agnes-design" not in store.get_bytes(version["html_key"])
 
 
-def test_a_deleted_inherited_design_system_does_not_block_a_page_that_names_none(svc, store, editor_on):
+def test_a_dead_inherited_design_system_still_blocks_until_the_page_names_none(svc, store, editor_on):
     a = _bundled_design_system(svc, store, "brand-a")
     page = _create(svc, content={"markdown": _page_doc(f"  design_system: {a}@1\n")})
     svc.design_systems.delete(a)
-    version = svc.submit_version(
-        actor=U1,
-        artifact_id=page["id"],
-        content={"markdown": "# Plain\n"},
-        note=None,
-        base_version=1,
-        title=None,
-        design_system_ref=None,
-    )
-    assert version["design_system_ref"] is None
-    assert b"agnes-design" not in store.get_bytes(version["html_key"])
 
-    with pytest.raises(DesignSystemInvalid):
-        svc.submit_version(
+    def publish(markdown: str, base: int):
+        return svc.submit_version(
             actor=U1,
             artifact_id=page["id"],
-            content={"markdown": _page_doc(f"  design_system: {a}@1\n")},
+            content={"markdown": markdown},
             note=None,
-            base_version=2,
+            base_version=base,
             title=None,
             design_system_ref=None,
         )
+
+    with pytest.raises(ArtifactError) as exc:
+        publish("# Plain\n", 1)
+    assert exc.value.code == "design_system_unavailable" and exc.value.status == 409
+    with pytest.raises(DesignSystemInvalid):
+        publish(_page_doc(f"  design_system: {a}@1\n"), 1)
+    version = publish(_page_doc("  design_system: null\n"), 1)
+    assert version["design_system_ref"] is None
+
+
+def test_the_approval_dry_run_sees_the_header_and_an_explicit_clear(svc, store, editor_on, monkeypatch):
+    from app.chat import approval_preview
+
+    a = _bundled_design_system(svc, store, "brand-a")
+    monkeypatch.setattr(approval_preview, "_design_systems", lambda: svc.design_systems)
+    monkeypatch.setattr(approval_preview, "_design_store", lambda: store)
+    markdown = _page_doc(f"  design_system: {a}@1\n")
+
+    checked, refusals = approval_preview._version_dry_run(
+        {"markdown": markdown}, remote_allowed=False, latest_version=None
+    )
+    assert refusals == [] and checked["design_change"] == RefChange("replace", f"{a}@1")
+
+    _checked, refusals = approval_preview._version_dry_run(
+        {"markdown": markdown, "design_system": None}, remote_allowed=False, latest_version=None
+    )
+    assert any("different design systems" in line for line in refusals)
 
 
 def _preview_page(svc, monkeypatch, page: dict, markdown: str):

@@ -1401,14 +1401,9 @@ class ArtifactsService:
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
         effective = checked["design_change"]
-        try:
-            design_ref, design_state = self.resolve_design_system_ref(
-                effective, base, self._design_systems_for(effective, base)
-            )
-        except DesignSystemUnavailable:
-            if effective.kind != "omitted" or not self._markdown_page(content):
-                raise
-            design_ref, design_state = None, None
+        design_ref, design_state = self.resolve_design_system_ref(
+            effective, base, self._design_systems_for(effective, base)
+        )
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
         )

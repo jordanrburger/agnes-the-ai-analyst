@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.artifacts.builder import BuiltDocument, design_header_of, render_markdown
-from src.artifacts.errors import DesignSystemInvalid, NotFound
+from src.artifacts.errors import DesignSystemInvalid, DesignSystemUnavailable, NotFound
 from src.artifacts.page_settings import DESIGN_REF_RE, page_family_key
 from src.artifacts.tokens import TokenError, TokenSet, alias_target, concrete_value, is_alias, validate_document
 
@@ -177,6 +177,11 @@ def render_page(
     design = None
     if web_editor:
         header = design_header_of(markdown)
-        if header.kind == "replace" and header.ref is not None and design_systems is not None and store is not None:
+        if header.kind == "replace" and header.ref is not None:
+            if design_systems is None or store is None:
+                raise DesignSystemUnavailable(
+                    "the design systems cannot be read right now, so this page cannot be rendered",
+                    hint="try again shortly",
+                )
             design = load_page_design(header.ref, design_systems, store)
     return render_markdown(markdown, title, web_editor=web_editor, design=design)

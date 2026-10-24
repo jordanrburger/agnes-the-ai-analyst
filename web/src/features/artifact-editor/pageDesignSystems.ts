@@ -33,18 +33,36 @@ export function useDesignSystemList(q: string) {
   return useQuery({
     queryKey: DESIGN_KEYS.list(q),
     queryFn: () => unwrap(client.GET('/api/design-systems', { params: { query: q ? { q } : {} } })),
-    staleTime: 60_000,
+    staleTime: 0,
     retry: false,
   })
 }
 
-export function useResolvedDesignSystem(ref: string | null) {
+export function useResolvedDesignSystem(ref: string | null, fresh = false) {
   return useQuery({
     queryKey: DESIGN_KEYS.resolve(ref ?? ''),
     queryFn: () =>
       unwrap(client.GET('/api/design-systems/resolve', { params: { query: { ref: ref ?? '' } } })),
     enabled: ref !== null,
-    staleTime: Infinity,
+    staleTime: fresh ? 0 : Infinity,
+    refetchOnMount: fresh ? 'always' : true,
     retry: false,
   })
+}
+
+export function useInheritedDesignSystem(artifactId: string | null): string | null {
+  const found = useQuery({
+    queryKey: ['artifact-editor', 'inherited-design-system', artifactId ?? ''],
+    queryFn: () =>
+      unwrap(
+        client.GET('/api/artifacts/{artifact_id}', {
+          params: { path: { artifact_id: artifactId ?? '' } } as never,
+        }),
+      ),
+    enabled: artifactId !== null,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const ref = (found.data as { design_system_ref?: string | null } | undefined)?.design_system_ref
+  return typeof ref === 'string' && ref ? ref : null
 }

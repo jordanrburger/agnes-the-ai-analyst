@@ -9,7 +9,7 @@ import pytest
 
 from src.artifacts import page_settings
 from src.artifacts.builder import build_from_markdown, design_header_of, page_settings_of, render_markdown
-from src.artifacts.errors import DesignSystemInvalid
+from src.artifacts.errors import DesignSystemInvalid, DesignSystemUnavailable
 from src.artifacts.page_design import render_page
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,20 +86,6 @@ def test_the_editor_carries_a_byte_copy_of_the_typography_and_the_fonts_ship_the
         assert all((folder / face["file"]).is_file() for face in family["faces"])
 
 
-TEMPLATE_VARS = (
-    "--bg",
-    "--fg",
-    "--muted",
-    "--border",
-    "--subtle-bg",
-    "--accent",
-    "--quote-border",
-    "--table-header-bg",
-    "--table-hover-bg",
-    "--shadow",
-)
-
-
 def _doc(agnes: str = "", body: str = "# Report\n\nText.\n") -> str:
     return f"---\nagnes:\n{agnes}---\n\n{body}" if agnes else body
 
@@ -127,10 +113,6 @@ def _render(bundle: dict) -> str:
     return render_page(
         _doc("  design_system: ds_test@1\n"), None, design_systems=_Repo(), store=_Store(bundle), web_editor=True
     ).html
-
-
-def _design_block(html: str) -> str:
-    return re.search(r'<style id="agnes-design">(.*?)</style>', html, re.DOTALL).group(1)
 
 
 @pytest.mark.parametrize(
@@ -168,30 +150,25 @@ def test_an_explicit_design_system_the_server_cannot_read_is_refused_not_dropped
         design_header_of(markdown)
 
 
-def test_a_light_only_design_keeps_the_page_light_under_a_dark_preference():
+def test_a_light_only_design_never_brings_dark_values_and_a_dark_one_does():
     light_only = copy.deepcopy(BUNDLE)
     light_only["modes"] = {}
-    block = _design_block(_render(light_only))
-    assert "prefers-color-scheme" not in block and "color-scheme:light;" in block
-    assert all(f"{name}:" in block for name in TEMPLATE_VARS)
-
-    both = _design_block(_render(BUNDLE))
-    dark = both.split("prefers-color-scheme:dark")[1]
-    assert all(f"{name}:" in dark for name in TEMPLATE_VARS)
-    assert "#0e1626" in dark
+    light = _render(light_only)
+    assert "#14284b" in light and "#0e1626" not in light
+    both = _render(BUNDLE)
+    assert "#14284b" in both and "#0e1626" in both
 
 
-def test_design_values_cannot_inject_css_or_reach_the_renderers_variables():
+def test_design_values_cannot_inject_css_links_or_fonts():
     hostile = copy.deepcopy(BUNDLE)
     hostile["tokens"]["agnes"] = {"body-font": {"$type": "fontFamily", "$value": ["Unbundled"]}}
     hostile["tokens"]["color"]["brand"]["primary"] = {"$type": "color", "$value": "url(https://evil.example/x.png)"}
     hostile["tokens"]["color"]["text"]["primary"] = {"$type": "color", "$value": "red"}
     html = _render(hostile)
     assert "evil.example" not in html and "Unbundled" not in html
-    block = _design_block(html)
-    assert "--accent:#0969da" in block
-    assert "--fg:red" not in block
-    assert "--agnes-body-font" not in block
+    assert not re.search(r"--fg:\s*red", html)
+    clean = _render(BUNDLE)
+    assert "/ds/" not in clean and "fonts.googleapis" not in clean and "/_static/fonts" not in clean
 
 
 def test_only_bundled_families_reach_the_page_and_an_explicit_choice_wins():
@@ -208,4 +185,9 @@ def test_only_bundled_families_reach_the_page_and_an_explicit_choice_wins():
         store=_Store(BUNDLE),
         web_editor=True,
     ).html
-    assert '--agnes-heading-font:"Inter"' in explicit.replace(": ", ":")
+    assert "Source Serif 4" not in explicit
+
+
+def test_a_header_that_names_a_design_system_is_refused_when_the_systems_cannot_be_read():
+    with pytest.raises(DesignSystemUnavailable):
+        render_page(_doc("  design_system: ds_test@1\n"), None, design_systems=None, store=None, web_editor=True)

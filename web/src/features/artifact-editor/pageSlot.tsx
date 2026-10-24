@@ -7,6 +7,7 @@ import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
 import { DesignSystemRow, useDesignFonts } from './DesignSystemPicker'
+import { useInheritedDesignSystem } from './pageDesignSystems'
 import { DESIGN_BODY_VAR, DESIGN_HEADING_VAR, ensureFonts } from './pageFonts'
 import {
   readDesignSystem,
@@ -48,6 +49,7 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
   const { heading, body } = settings
   const design = readDesignSystem(context.frontMatter)
   useDesignFonts(design.kind === 'ref' ? design.ref : null)
+  const inheritedRef = useInheritedDesignSystem(context.artifactId)
 
   useEffect(() => {
     ensureFonts([heading, body])
@@ -88,8 +90,12 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
         <div className="tw:flex tw:flex-col tw:gap-4">
           <DesignSystemRow
             frontMatter={context.frontMatter}
+            artifactId={context.artifactId}
             onChange={(choice) =>
-              apply(writeDesignSystem(context.frontMatter, choice), 'The design system')
+              apply(
+                writeDesignSystem(context.frontMatter, choice, inheritedRef !== null),
+                'The design system',
+              )
             }
           />
           <Row id="page-heading-font" label="Heading font">

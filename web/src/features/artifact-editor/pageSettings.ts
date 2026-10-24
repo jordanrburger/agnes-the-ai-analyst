@@ -78,10 +78,14 @@ export function readDesignSystem(frontMatter: string): DesignChoice {
   return DESIGN_REF.test(ref) ? { kind: 'ref', ref } : { kind: 'other' }
 }
 
-export function writeDesignSystem(frontMatter: string, choice: string): string | null {
+export function writeDesignSystem(
+  frontMatter: string,
+  choice: string,
+  inherited = false,
+): string | null {
   const current = readDesignSystem(frontMatter)
   if (choice === 'none') {
-    if (current.kind === 'absent' || current.kind === 'none') return frontMatter
+    if (current.kind === 'none' || (current.kind === 'absent' && !inherited)) return frontMatter
     return setAgnesEntry(frontMatter, 'design_system', YAML_NULL)
   }
   if (!DESIGN_REF.test(choice)) return null

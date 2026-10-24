@@ -348,7 +348,10 @@ export function setAgnesEntry(frontMatter: string, key: string, value: AgnesValu
   if (!ENTRY_KEY.test(key) || !validValue(value)) return null
   if (!understood(frontMatter)) return null
   if (value === null) return removeEntry(frontMatter, key)
-  if (sameValue(readAgnesEntry(frontMatter, key), value)) return frontMatter
+  if (isYamlNull(value)) {
+    const raw = readAgnesRaw(frontMatter, key)
+    if (raw !== null && 'raw' in raw && /^(?:null|~|)$/.test(raw.raw)) return frontMatter
+  } else if (sameValue(readAgnesEntry(frontMatter, key), value)) return frontMatter
   if (frontMatter.trim() === '') {
     return `---\nagnes:\n${blockEntry(key, value, '  ').join('\n')}\n---\n\n`
   }

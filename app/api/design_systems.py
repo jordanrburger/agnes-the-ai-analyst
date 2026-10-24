@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -250,6 +251,18 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     return rows
 
 
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def search_rows(rows: list[dict], q: str) -> list[dict]:
+    terms = _fold(q).split()
+    return [
+        row for row in rows if all(term in _fold(f"{row.get('name') or ''} {row.get('slug') or ''}") for term in terms)
+    ]
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
     owner: str | None = None,
@@ -260,13 +273,8 @@ def list_design_systems(
     from app.instance_config import artifacts_config
 
     owner_id = human_id(user) if owner == "me" else None
-    needle = (q or "").strip().casefold()
-    if needle:
-        found = [
-            row
-            for row in repo.list(owner_user_id=owner_id, limit=1000)
-            if needle in str(row.get("name") or "").casefold() or needle in str(row.get("slug") or "").casefold()
-        ][:200]
+    if _fold(q or "").split():
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[:200]
     else:
         found = repo.list(owner_user_id=owner_id)
     return {
@@ -277,12 +285,14 @@ def list_design_systems(
 
 @router.get("/resolve", response_model=DesignSystemResolved, response_model_exclude_unset=True)
 def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from app.switches import switch_value
     from src.artifacts.errors import DesignSystemInvalid
     from src.artifacts.page_design import load_page_design
-    from src.artifacts.store import artifacts_object_store
 
+    if not switch_value("artifact_web_editor"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
-        design = load_page_design(ref.strip(), repo, artifacts_object_store())
+        design = load_page_design(ref.strip(), repo, _store_or_503())
     except DesignSystemInvalid as exc:
         raise HTTPException(status_code=404, detail={"error": exc.code, "message": exc.message}) from exc
     ds_id, _, number = design.ref.partition("@")

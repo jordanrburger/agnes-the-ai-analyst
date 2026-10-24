@@ -94,6 +94,14 @@ describe('the design system in the document header', () => {
     expect(writeDesignSystem(HEADER, 'none')).toBe(HEADER)
   })
 
+  it('replaces a quoted "null" string and writes an explicit null over an inherited design system', () => {
+    const quoted = '---\nagnes:\n  design_system: "null"\n---\n\n'
+    const fixed = writeDesignSystem(quoted, 'none') ?? ''
+    expect(fixed).toMatch(/design_system: null\n/)
+    expect(readDesignSystem(fixed)).toEqual({ kind: 'none' })
+    expect(writeDesignSystem(HEADER, 'none', true)).toMatch(/design_system: null\n/)
+  })
+
   it('refuses a slug and a header it cannot edit', () => {
     expect(writeDesignSystem(HEADER, 'brand@4')).toBeNull()
     expect(writeDesignSystem('---\nagnes: &a\n  mode: slides\n---\n\n', REF)).toBeNull()

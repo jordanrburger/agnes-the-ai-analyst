@@ -160,8 +160,6 @@ class DesignSystemInvalid(_Coded):
 
 
 class DesignSystemConflict(_Coded):
-    """The document header and the request name different design systems."""
-
     CODE = "design_system_conflict"
     STATUS = 409
 

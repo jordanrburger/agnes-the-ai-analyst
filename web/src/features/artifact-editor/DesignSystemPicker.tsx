@@ -1,17 +1,19 @@
-import { Button, Select } from '@keboola/design'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { DebouncedSearchInput } from '../../patterns'
+import { Select } from '@keboola/design'
+import { useEffect, useMemo, useState } from 'react'
+import { DebouncedSearchInput, Note } from '../../patterns'
 import { DESIGN_BODY_VAR, DESIGN_HEADING_VAR, ensureFamilies } from './pageFonts'
 import { familyByKey } from './typography'
 import {
   swatchColours,
   useDesignSystemList,
+  useInheritedDesignSystem,
   useResolvedDesignSystem,
   type DesignSystemSummary,
 } from './pageDesignSystems'
 import { readDesignSystem } from './pageSettings'
 
 const NONE = 'none'
+const NONE_LABEL = 'None — Agnes default styling'
 const SEARCH_FROM = 6
 
 function Swatches({ colours }: { colours: string[] }) {
@@ -26,18 +28,6 @@ function Swatches({ colours }: { colours: string[] }) {
         />
       ))}
     </span>
-  )
-}
-
-function Note({ tone, children }: { tone?: 'error'; children: ReactNode }) {
-  return (
-    <p
-      role={tone === 'error' ? 'alert' : undefined}
-      className="tw:m-0 tw:text-xs"
-      style={{ color: tone === 'error' ? 'var(--ds-text-danger)' : 'var(--ds-text-secondary)' }}
-    >
-      {children}
-    </p>
   )
 }
 
@@ -72,23 +62,28 @@ export function useDesignFonts(ref: string | null): void {
 
 export function DesignSystemRow({
   frontMatter,
+  artifactId,
   onChange,
 }: {
   frontMatter: string
+  artifactId: string | null
   onChange: (choice: string) => void
 }) {
   const choice = readDesignSystem(frontMatter)
   const pinned = choice.kind === 'ref' ? choice.ref : null
   const [query, setQuery] = useState('')
   const list = useDesignSystemList(query)
-  const resolved = useResolvedDesignSystem(pinned)
+  const resolved = useResolvedDesignSystem(pinned, true)
+  const inheritedRef = useInheritedDesignSystem(artifactId)
+  const inherited = useResolvedDesignSystem(choice.kind === 'absent' ? inheritedRef : null)
 
   const rows = useMemo(() => (list.data?.data ?? []).filter((row) => row.head_version), [list.data])
   const headRef = (row: DesignSystemSummary) => `${row.id}@${row.head_version}`
+  const missing = pinned !== null && resolved.isError
 
   const items = useMemo(() => {
     const base = [
-      { value: NONE, label: 'None (Agnes default look)' },
+      { value: NONE, label: NONE_LABEL },
       ...rows.map((row) => ({
         value: headRef(row),
         label: `${row.name ?? row.slug ?? row.id} · v${row.head_version}`,
@@ -96,20 +91,19 @@ export function DesignSystemRow({
     ]
     if (pinned !== null && !base.some((item) => item.value === pinned)) {
       const version = pinned.slice(pinned.lastIndexOf('@') + 1)
-      const name = resolved.data?.name ?? 'Pinned design system'
-      base.push({ value: pinned, label: `${name} · v${version}` })
+      const name = resolved.data?.name ?? 'Design system'
+      base.push({
+        value: pinned,
+        label: missing ? `${name} · v${version} (not available)` : `${name} · v${version}`,
+      })
     }
     return base
-  }, [rows, pinned, resolved.data])
+  }, [rows, pinned, resolved.data, missing])
 
   const current = rows.find((row) => headRef(row) === pinned)
+  const head = resolved.data?.head_version
   const newer =
-    pinned !== null && resolved.data?.head_version != null
-      ? resolved.data.head_version > resolved.data.version
-        ? resolved.data.head_version
-        : null
-      : null
-  const missing = pinned !== null && resolved.isError
+    pinned !== null && head != null && head > (resolved.data?.version ?? head) ? head : null
   const showSearch = query !== '' || (list.data?.data.length ?? 0) > SEARCH_FROM
 
   return (
@@ -137,44 +131,48 @@ export function DesignSystemRow({
       />
       <Swatches colours={swatchColours(current)} />
       {choice.kind === 'other' ? (
-        <Note tone="error">
+        <Note tone="warn">
           The header names a design system the editor can't read. Pick one to replace it.
         </Note>
       ) : null}
       {list.isError ? (
-        <Note tone="error">
-          Could not load design systems.{' '}
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            onClick={() => void list.refetch()}
-          >
-            Try again
-          </Button>
+        <Note
+          tone="neutral"
+          icon="danger"
+          actions={[{ label: 'Retry', onClick: () => void list.refetch() }]}
+        >
+          Could not load design systems.
         </Note>
       ) : null}
       {missing ? (
-        <Note tone="error">
-          This design system version is not available. Pick another or choose None, or publishing
-          will fail.
-        </Note>
+        <div role="alert">
+          <Note tone="danger">
+            This design system version is not available, so publishing will fail. Pick another or
+            choose None.
+          </Note>
+        </div>
       ) : null}
       {newer !== null && pinned !== null ? (
-        <Note>
-          v{resolved.data?.version} pinned, v{newer} available.{' '}
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            onClick={() => onChange(`${pinned.slice(0, pinned.lastIndexOf('@'))}@${newer}`)}
-          >
-            Use v{newer}
-          </Button>
+        <Note
+          tone="neutral"
+          actions={[
+            {
+              label: `Use v${newer}`,
+              onClick: () => onChange(`${pinned.slice(0, pinned.lastIndexOf('@'))}@${newer}`),
+            },
+          ]}
+        >
+          v{resolved.data?.version} is pinned, v{newer} is available.
         </Note>
       ) : null}
-      {pinned === null && choice.kind !== 'other' ? (
-        <Note>Colours and bundled fonts come from the design system when you publish.</Note>
+      {choice.kind === 'absent' && inheritedRef !== null ? (
+        <Note tone="neutral" actions={[{ label: 'Use None', onClick: () => onChange(NONE) }]}>
+          Inherited from the published version: {inherited.data?.name ?? 'a design system'}. It is
+          kept for reference and does not style this page.
+        </Note>
+      ) : null}
+      {pinned === null && choice.kind !== 'other' && inheritedRef === null ? (
+        <Note tone="neutral">Colours and fonts come from the design system when you publish.</Note>
       ) : null}
     </div>
   )

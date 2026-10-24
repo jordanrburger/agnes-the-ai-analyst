@@ -3392,10 +3392,8 @@ the document was authored against. It follows one contract on every surface
   was deleted, or the reference is a legacy slug the migration could not
   prove (`design_system_ref_state = 'unresolved'`), the publish is refused
   with `409 design_system_unavailable` and nothing is written. The caller
-  sends a new reference or clears it; Agnes never substitutes the head. A
-  Markdown publish with the web editor switch on is the exception: its look
-  comes only from the header, so a dead inherited reference with no header
-  entry is dropped instead of blocking the publish.
+  sends a new reference or clears it (in the web editor, choose **None** in
+  Page settings); Agnes never substitutes the head.
 - References are stored by id because a slug can be reused: once a design
   system is deleted, another owner may create one with the same slug, and a
   stored `slug@n` would silently bind to it.

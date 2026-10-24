@@ -101,6 +101,23 @@ class DesignSystemsPgRepository:
             )
         return [_row(r) for r in rows]  # type: ignore[misc]
 
+    def list_all(self, *, owner_user_id: str | None = None) -> builtins.list[dict[str, Any]]:
+        where = "TRUE"
+        params: dict[str, Any] = {}
+        if owner_user_id:
+            where = "owner_user_id = :owner"
+            params["owner"] = owner_user_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM design_systems WHERE {where} ORDER BY updated_at DESC, id"),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
     def update_meta(self, ds_id: str, *, name: str | None = None, description: str | None = None) -> dict[str, Any]:
         """Partial by design: ``None`` means "leave it", not "clear it"."""
         assignments: list[str] = []
