@@ -21,9 +21,13 @@ describe('plainDescription', () => {
       '![Sales chart][chart]',
       '',
       '[chart]: https://x.test/chart.png',
+      '',
+      'Daily totals[^1].',
+      '',
+      '[^1]: Refreshed at midnight.',
     ].join('\n')
     expect(plainDescription(text)).toBe(
-      'Sales Bold with emphasis, italic, code, old and docs one two lines Sales chart',
+      'Sales Bold with emphasis, italic, code, old and docs one two lines Sales chart Daily totals.',
     )
   })
 })

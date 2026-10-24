@@ -83,20 +83,13 @@ interface MarkdownNode {
   children?: MarkdownNode[]
 }
 
-const BLOCK_PARENTS = new Set([
-  'root',
-  'blockquote',
-  'list',
-  'listItem',
-  'table',
-  'tableRow',
-  'footnoteDefinition',
-])
+const BLOCK_PARENTS = new Set(['root', 'blockquote', 'list', 'listItem', 'table', 'tableRow'])
 
 function markdownText(node: MarkdownNode): string {
   if (typeof node.value === 'string') return node.value
   if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? ''
   if (node.type === 'break') return ' '
+  if (node.type === 'footnoteDefinition') return ''
   const parts = (node.children ?? []).map(markdownText)
   return parts.join(BLOCK_PARENTS.has(node.type) ? ' ' : '')
 }
