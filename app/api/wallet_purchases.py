@@ -15,7 +15,6 @@ from app.api.wallet_caller import CallerNotResolved, WalletCaller, resolve, reso
 from app.api.wallet_refs import FundingView
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_value
-from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
 from src.wallet.catalog import catalog_freshness
@@ -409,8 +408,10 @@ async def discover_services(
     try:
         services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
     except WalletRefused as exc:
+        from app.switches import switch_value
+
         if exc.code is Refusal.discovery_unavailable and not switch_value("wallet"):
-            return _error(404, Refusal.wallet_disabled.value)
+            return _error(404, Refusal.wallet_disabled.value, "the wallet is switched off on this instance")
         return _error(503, exc.code.value, exc.detail or None)
     status = await asyncio.to_thread(catalog_status)
     synced_at = status["last_success_at"] if status else None

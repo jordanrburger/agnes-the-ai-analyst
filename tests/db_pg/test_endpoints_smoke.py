@@ -3957,7 +3957,7 @@ class TestWalletPurchases:
             assert r.json()["error"] == "requires_postgres_backend"
             return
         assert r.status_code == 404
-        assert r.json() == {"error": "wallet_disabled"}
+        assert r.json() == {"error": "wallet_disabled", "detail": "the wallet is switched off on this instance"}
         from src.repositories import wallet_repo
 
         at = datetime(2026, 10, 3, tzinfo=UTC)
