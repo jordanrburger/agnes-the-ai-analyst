@@ -1836,8 +1836,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
-            "(`activity_leaderboard`): the top 10 skills by invocations with their author and how many people "
-            "used them, and new and updated skills per week with the top contributors. Off: the page renders no "
+            "(`activity_leaderboard`): the top 10 skills by invocations among those at least 3 people used in the "
+            "period, with their author and how many people used them, and new and updated skills per week with the "
+            "top contributors. Off: the page renders no "
             "Skills section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
             "is audited without skill contributors. Read on every render."
         ),

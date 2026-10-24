@@ -401,7 +401,6 @@ class TestBuildActivityLeaderboard:
 
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        now = datetime.now(UTC)
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
@@ -476,7 +475,6 @@ def _skills_switch(monkeypatch, on: bool) -> None:
 
 
 class TestBuildActivitySkills:
-
     def test_switch_off_returns_none(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
         _skills_switch(monkeypatch, True)
@@ -485,9 +483,23 @@ class TestBuildActivitySkills:
         _skills_switch(monkeypatch, False)
         assert act.build_activity_skills(30) is None
 
+    def test_only_skills_three_people_used_are_listed(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        people = {"solo-watch": ["u1"] * 5, "pair-poll": ["u1", "u2", "u2"], "shared-plan": ["u1", "u2", "u3"]}
+        events = [(skill, user) for skill, users in people.items() for user in users]
+        for n, (skill, user) in enumerate(events):
+            _seed_skill_event(conn, n, skill, "builtin", None, user, now)
+
+        result = act.build_activity_skills(30)
+
+        assert [(r["skill"], r["users"]) for r in result["top_skills"]] == [("shared-plan", 3)]
+
     def test_authors_come_from_the_store_or_the_marketplace_and_unknown_otherwise(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         _skills_switch(monkeypatch, True)
+        monkeypatch.setattr(act, "_SKILLS_MIN_USERS", 1)
         now = datetime.now(UTC).replace(tzinfo=None)
         old = now - timedelta(days=60)
         _seed_user(conn, "u1", "alice@example.com", "Alice")

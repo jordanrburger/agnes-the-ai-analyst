@@ -89,6 +89,7 @@ _TOOLS_SCAN_LIMIT = 200
 _LEADERBOARD_TOP_N = 10
 
 _SKILLS_TOP_N = 10
+_SKILLS_MIN_USERS = 3
 _CONTRIBUTORS_TOP_N = 10
 UNKNOWN_AUTHOR = "Unknown"
 
@@ -658,7 +659,7 @@ def build_activity_skills(period_days: int) -> dict | None:
 
     since = period_start(period_days)
     try:
-        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N)
+        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N, min_users=_SKILLS_MIN_USERS)
         synthetic_names = sorted({name for name in map(_store_synthetic, top) if name})
         entities = store_entities_repo().list_contribution_facts(since, synthetic_names)
         plugins = marketplace_plugins_repo().list_all()

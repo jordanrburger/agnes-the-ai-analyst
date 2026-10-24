@@ -6448,7 +6448,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "activity_skills", False),
             "hint": (
                 "Add a Skills section to the Activity center leaderboard: the most used skills with their "
-                "author, and new and updated skills per week with the top contributors. Shown only while "
+                "author (only skills at least 3 people used), and new and updated skills per week with the top "
+                "contributors. Shown only while "
                 "instance.activity_leaderboard is on. OFF renders no Skills section."
             ),
         },

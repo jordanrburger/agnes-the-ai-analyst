@@ -1982,7 +1982,7 @@ class UsagePgRepository:
             ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
 
-    def activity_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1994,9 +1994,11 @@ class UsagePgRepository:
                               MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
                          FROM usage_events
                          WHERE occurred_at >= :since AND skill_name IS NOT NULL
-                         GROUP BY skill_name ORDER BY n DESC, skill_name LIMIT :lim"""
+                         GROUP BY skill_name
+                         HAVING COUNT(DISTINCT COALESCE(user_id, username)) >= :min_users
+                         ORDER BY n DESC, skill_name LIMIT :lim"""
                 ),
-                {"since": since, "lim": limit},
+                {"since": since, "min_users": min_users, "lim": limit},
             ).fetchall()
         return [_top_skill_row(r) for r in rows]
 
