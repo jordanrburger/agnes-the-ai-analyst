@@ -217,6 +217,21 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # empty, rather than waving through drift that lands on `main`.
 NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
 
+NON_TYPE_BEARING_BOUND_KEYWORDS = frozenset({"minimum", "maximum"})
+
+
+def _without_bounds(node: object) -> object:
+    if isinstance(node, dict):
+        numeric = node.get("type") in ("integer", "number")
+        return {
+            key: _without_bounds(value)
+            for key, value in node.items()
+            if not (numeric and key in NON_TYPE_BEARING_BOUND_KEYWORDS)
+        }
+    if isinstance(node, list):
+        return [_without_bounds(item) for item in node]
+    return node
+
 
 def _type_bearing(snapshot: str) -> object | None:
     """The part of an OpenAPI snapshot the type generator turns into output.
@@ -230,7 +245,7 @@ def _type_bearing(snapshot: str) -> object | None:
         return None
     if not isinstance(document, dict):
         return None
-    return {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+    return _without_bounds({key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS})
 
 
 def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
