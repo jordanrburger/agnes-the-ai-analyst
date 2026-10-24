@@ -265,12 +265,24 @@ def enable_telemetry(
     grants = _grants()
     if "claude-code" in targets:
         if _claude_installed():
-            rows.append(telemetry_setup.apply_claude(server, force=force, previous=grants.get("claude-code")))
+            rows.append(telemetry_setup.install_claude(server, force=force, previous=grants.get("claude-code")))
         else:
             rows.append(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
             )
         rows.extend(_install_rows(server))
+    elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
+        withheld = telemetry_setup.publish_claude_header(server)
+        if withheld:
+            rows.append(
+                {
+                    "stage": "claude-code",
+                    "status": "notice",
+                    "detail": f"{withheld}; its header file was removed, so Claude Code sends no telemetry "
+                    "until that is fixed and `agnes telemetry enable --client claude-code` runs",
+                    "grant": None,
+                }
+            )
     if "codex" in targets:
         if is_default():
             rows.append(
@@ -413,7 +425,10 @@ def disable(
     record = telemetry_token.load()
     rows: list[dict] = []
     if "claude-code" in targets:
-        rows.append(telemetry_setup.remove_claude(grants.get("claude-code")))
+        claude_row = telemetry_setup.remove_claude(grants.get("claude-code"))
+        if claude_row["status"] in DISABLE_DONE:
+            telemetry_token.clear_helper()
+        rows.append(claude_row)
     if "codex" in targets:
         if is_default():
             rows.append(telemetry_setup.remove_codex(grants.get("codex"), record["token"] if record else None))
