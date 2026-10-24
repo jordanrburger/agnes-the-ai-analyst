@@ -30,8 +30,9 @@ def test_the_extensionless_npm_shim_is_skipped_and_the_native_exe_wins(windows_p
     assert client_launch.resolve_client("claude") == str(root / "native" / "claude.exe")
 
 
-def test_an_npm_only_install_launches_its_cmd_shim(windows_path):
+def test_an_npm_only_install_launches_its_cmd_shim(windows_path, monkeypatch):
     root = windows_path("npm dir/codex", "npm dir/codex.cmd")
+    monkeypatch.setenv("PATHEXT", ".EXE;.BAT")
     shim = client_launch.resolve_client("codex")
     assert shim == str(root / "npm dir" / "codex.cmd")
     if sys.platform == "win32":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 
@@ -13,8 +14,10 @@ def _is_windows() -> bool:
 def resolve_client(name: str) -> str | None:
     if not _is_windows():
         return shutil.which(name)
+    directories = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
     for ext in _WINDOWS_LAUNCHABLE:
-        found = shutil.which(name + ext)
-        if found:
-            return found
+        for directory in directories:
+            candidate = os.path.join(directory, name + ext)
+            if os.path.isfile(candidate):
+                return candidate
     return None
