@@ -95,7 +95,6 @@ export function NoticesPanel({
             <Select
               id="wallet-notice-kind"
               aria-label="Notice kind"
-              sizing="small"
               items={KIND_ITEMS}
               value={kind || ANY_KIND}
               onValueChange={(value) =>
@@ -105,7 +104,6 @@ export function NoticesPanel({
             <Select
               id="wallet-notice-status"
               aria-label="Notice status"
-              sizing="small"
               items={STATUS_ITEMS}
               value={status ?? ANY_STATUS}
               onValueChange={(value) =>

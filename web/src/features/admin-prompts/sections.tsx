@@ -1,5 +1,5 @@
 import { Alert, Badge } from '@keboola/design'
-import { CodeBlock, Note } from '../../patterns'
+import { CodeBlock, Note, StatusMark, Timestamp } from '../../patterns'
 import type {
   DangerAction,
   FormField,
@@ -115,19 +115,13 @@ function Divergence({ prompt }: { prompt: Prompt }) {
   if (prompt.source_mode !== 'git' || !prompt.git_path) return null
   if (prompt.diverged) {
     return (
-      <Badge
-        variant="pill"
-        color="orange-inverse"
-        title="Repo file changed since bind — click Bind to re-stamp, or Sync now then reload."
-      >
-        diverged from repo
-      </Badge>
+      <span title="Repo file changed since bind — click Bind to re-stamp, or Sync now then reload.">
+        <StatusMark tone="needs-you" label="Diverged from repo" />
+      </span>
     )
   }
   return (
-    <Badge variant="pill" color="gray-inverse">
-      in sync @ {(prompt.current_blob_sha ?? '').slice(0, 7)}
-    </Badge>
+    <StatusMark tone="ready" label={`In sync @ ${(prompt.current_blob_sha ?? '').slice(0, 7)}`} />
   )
 }
 
@@ -138,7 +132,7 @@ function Updated({ copy, prompt }: { copy: KindCopy; prompt: Prompt }) {
       {prompt.updated_at && (
         <>
           {' '}
-          Updated {prompt.updated_at}
+          Updated <Timestamp value={prompt.updated_at} />
           {prompt.updated_by ? ` by ${prompt.updated_by}` : ''}.
         </>
       )}
@@ -172,7 +166,8 @@ function InstallGuidance() {
 }
 
 function Intro({ kind, data }: { kind: PromptKind; data: PromptsData }) {
-  const needsRepo = KINDS[kind].bindable && !data.files.iwt_configured
+  const firstBindable = presentPrompts(data).find(([k]) => KINDS[k].bindable)?.[0]
+  const needsRepo = kind === firstBindable && !data.files.iwt_configured
   if (kind !== 'install' && !needsRepo) return null
   return (
     <>

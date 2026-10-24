@@ -34,6 +34,14 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 diff can affect; the path maps it reads live in
 `scripts/ci/frontend_gates_scope.json`.
 
+The jobs run on GitHub-hosted `ubuntu-latest` runners or, when the repository
+variable `AGNES_CI_SELF_HOSTED` is `true`, on the self-hosted ARC scale sets
+on GKE that `ci.yml` uses: `decide` on `agnes-ci-4gb-1cpu`, each gate shard on
+`agnes-ci-4gb-2cpu` (Chromium, the dev-mode server and two Playwright workers
+need the 2 CPUs; a shard peaks at about 3.75 GiB), the `frontend-gates`
+aggregate on `agnes-ci-4gb-1cpu`. The
+check names are the same on either runner.
+
 - **Pull request: selective.** A changed file under `web/src/` is followed up
   the import graph to the file routes that load it, and each route to its
   gated pages (a layout route takes its children with it); an island entry is

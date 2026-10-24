@@ -84,7 +84,6 @@ export function RequestDisplay({
             <span className="tw:w-40">
               <Select
                 aria-labelledby="rq-display-group"
-                sizing="small"
                 items={GROUP_ITEMS}
                 value={prefs.group}
                 onValueChange={(next) => {
@@ -101,7 +100,6 @@ export function RequestDisplay({
             <span className="tw:w-40">
               <Select
                 aria-labelledby="rq-display-sort"
-                sizing="small"
                 items={SORT_ITEMS}
                 value={prefs.sort}
                 onValueChange={(next) => {

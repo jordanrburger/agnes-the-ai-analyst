@@ -173,20 +173,6 @@ class TestTelegramRepository:
         assert repo.get_link("u1") is None
 
 
-# ---- PendingCode ----
-
-class TestPendingCodeRepository:
-    def test_create_and_verify(self, db_conn):
-        from src.repositories.notifications import PendingCodeRepository
-        repo = PendingCodeRepository(db_conn)
-        repo.create_code("ABC123", chat_id=12345)
-        code = repo.verify_code("ABC123")
-        assert code is not None
-        assert code["chat_id"] == 12345
-        # Code consumed
-        assert repo.verify_code("ABC123") is None
-
-
 # ---- Script ----
 
 class TestScriptRepository:

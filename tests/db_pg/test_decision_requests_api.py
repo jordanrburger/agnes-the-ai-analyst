@@ -334,6 +334,64 @@ def test_an_owner_contradicting_a_group_scoped_item_waits_for_memory_review(env,
     assert (item["statement"], item["scope"]) == ("Book business class on any flight.", f"group:{readers['id']}")
 
 
+def test_an_update_widening_its_group_item_gets_no_decision_request(env, monkeypatch):
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory import review
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo, user_groups_repo
+
+    _client, _tokens, finance = env
+    readers = next(g for g in user_groups_repo().list_all() if g["name"] == "Finance readers")
+    everyone_id, _ = _contradiction(monkeypatch, "owner1", finance)
+    kept = improvement_proposals_repo().create(
+        action="create",
+        subject="Hotels",
+        payload={
+            "title": "Hotels",
+            "statement": "Book any hotel.",
+            "entities": [],
+            "scope": f"group:{readers['id']}",
+            "domain_ids": [finance],
+            "conflict_item_ids": [],
+        },
+    )
+    group_id = review.decide(kept["id"], decision="approve", actor_id="admin1")["item"]["id"]
+    newer = "Book hotels under 150 EUR a night."
+    widening = improvement_proposals_repo().create(
+        action="update",
+        subject="Hotels",
+        target_id=group_id,
+        payload={
+            "title": "Hotels",
+            "statement": newer,
+            "entities": [],
+            "scope": "all",
+            "domain_ids": [finance],
+            "conflict_item_ids": [everyone_id],
+            "conflict_aware": True,
+            "statement_author": {"user_id": "owner1", "source": "chat", "thread_id": "t-w", "statement": newer.lower()},
+        },
+        created_by="improvement-agent",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "t-w",
+                "user_id": "owner1",
+                "statement": newer,
+                "confirmed_by_user": True,
+            }
+        ],
+        status="verified",
+    )
+
+    assert auto_apply_if_allowed(widening["id"]) is None
+    assert file_for_proposal(widening["id"]) is None
+    item = memory_items_repo().get(group_id, reader=MemoryReader.organisation())
+    assert (item["statement"], item["scope"]) == ("Book any hotel.", f"group:{readers['id']}")
+
+
 def test_an_owner_moving_an_item_into_another_domain_waits_for_a_person(env, monkeypatch):
     from src.corporate_memory.conflict_owner import item_domains
     from src.corporate_memory.review import auto_apply_if_allowed

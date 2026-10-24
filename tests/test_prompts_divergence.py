@@ -93,49 +93,10 @@ def _hdr(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def _setup_page_context(client, token):
-    """Drive the /setup page handler and return its TemplateResponse context.
-
-    Going through the real handler (not the rendered HTML) avoids HTML-escaping
-    noise and gives us the exact ``setup_script_text`` the page will embed."""
-    import asyncio
-
-    from app.web import router as web_router
-    from src.db import get_system_db
-
-    # Resolve the bootstrapped admin into the user dict the handler expects.
-    conn = get_system_db()
-    try:
-        from src.repositories.users import UserRepository
-
-        urow = UserRepository(conn).get_by_email("admin@example.com")
-    finally:
-        conn.close()
-    user = {
-        "id": urow["id"],
-        "email": urow["email"],
-        "name": urow.get("name"),
-        "is_admin": True,
-        "groups": ["Everyone"],
-    }
-
-    class _FakeURL:
-        def __str__(self):
-            return "http://testserver/"
-
-    class _FakeRequest:
-        base_url = _FakeURL()
-        app = client.app
-
-    conn2 = get_system_db()
-    try:
-        resp = asyncio.run(
-            web_router.setup_page(_FakeRequest(), user=user, conn=conn2)
-        )
-    finally:
-        conn2.close()
-    # TemplateResponse stores the render context.
-    return resp.context
+def _setup_script(client, token):
+    resp = client.get("/api/setup/install", headers=_hdr(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["script"]
 
 
 def test_t1_setup_serves_install_editor_override(admin_client):
@@ -149,11 +110,9 @@ def test_t1_setup_serves_install_editor_override(admin_client):
     )
     assert r.status_code == 200, r.text
 
-    ctx = _setup_page_context(client, token)
-    assert ctx["setup_script_text"] == marker, (
+    assert _setup_script(client, token) == marker, (
         "install editor override must be served verbatim by /setup"
     )
-    assert ctx["setup_instructions_lines"] == marker.split("\n")
 
 
 def test_t2_setup_byte_identical_without_override(admin_client):
@@ -165,7 +124,7 @@ def test_t2_setup_byte_identical_without_override(admin_client):
     from src.db import get_system_db
     from src.welcome_template import compute_default_agent_prompt
 
-    ctx = _setup_page_context(client, token)
+    script = _setup_script(client, token)
 
     conn = get_system_db()
     try:
@@ -185,7 +144,7 @@ def test_t2_setup_byte_identical_without_override(admin_client):
     finally:
         conn.close()
 
-    assert ctx["setup_script_text"] == default, (
+    assert script == default, (
         "with no override, /setup must serve compute_default_agent_prompt "
         "byte-for-byte — the overlay is invisible when unset"
     )

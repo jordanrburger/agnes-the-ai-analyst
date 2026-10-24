@@ -10,6 +10,7 @@ import shutil as _shutil
 import sys
 import time as _time
 import weakref
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -1274,6 +1275,18 @@ def admin_user(seeded_app):
     """Convenience fixture returning admin auth headers dict."""
     token = seeded_app["admin_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def super_admin_on(monkeypatch):
+    import app.auth.super_admin as super_admin_module
+
+    def enable(emails: Sequence[str]) -> None:
+        settings = {"super_admin_enabled": True, "super_admins": list(emails)}
+        monkeypatch.setattr(super_admin_module, "access_settings", lambda: settings)
+        monkeypatch.setattr(super_admin_module, "use_pg", lambda: True)
+
+    return enable
 
 
 @pytest.fixture

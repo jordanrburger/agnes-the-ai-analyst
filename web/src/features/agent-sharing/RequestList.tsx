@@ -2,6 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useMemo, useState } from 'react'
 import {
   IndexSection,
+  StatusMark,
   type Column,
   type Facet,
   type FacetSelection,
@@ -30,8 +31,6 @@ import {
 } from './requests'
 import { SEVERITIES, SEVERITY_LABEL } from './reviewModel'
 import { SeverityPill } from './SeverityPill'
-
-export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
 const WAITING_OVER = 'More than 2 days'
 const EVERYONE = 'Everyone'
@@ -145,8 +144,10 @@ function columns(now: number, onOpen: (item: AnyRequest) => void): Column<AnyReq
       cell: (item) => {
         const audience = requestAudience(item)
         const ms = waitingMs(audience, now)
-        return (
-          <span className={isStale(ms) ? STALE_CLASS : 'rq-muted'}>{askedText(audience, now)}</span>
+        return isStale(ms) ? (
+          <StatusMark tone="needs-you" label={askedText(audience, now)} />
+        ) : (
+          <span className="rq-muted">{askedText(audience, now)}</span>
         )
       },
     },

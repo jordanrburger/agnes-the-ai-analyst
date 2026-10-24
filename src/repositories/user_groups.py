@@ -14,11 +14,14 @@ disappear out from under the authorization layer.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 import duckdb
+
+logger = logging.getLogger(__name__)
 
 
 class SystemGroupProtected(Exception):
@@ -91,6 +94,19 @@ class UserGroupsRepository:
         )
         return self.get(group_id)  # type: ignore[return-value]
 
+    def create_if_absent(
+        self,
+        name: str,
+        description: str | None,
+        created_by: str | None,
+        is_system: bool,
+        *,
+        conn: Any = None,
+    ) -> str | None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("maintainer_ops")
+
     def ensure(
         self,
         name: str,
@@ -130,6 +146,15 @@ class UserGroupsRepository:
                 existing = self.get(existing["id"])  # type: ignore[assignment]
             return existing  # type: ignore[return-value]
         return self.create(name=name, description=description, is_system=True)
+
+    def ensure_system_strict(self, name: str, description: str) -> Optional[Dict[str, Any]]:
+        existing = self.get_by_name(name)
+        if existing is None:
+            return self.create(name=name, description=description, is_system=True)
+        if existing.get("is_system"):
+            return existing
+        logger.error("system group %r not seeded: a non-system group already holds the name", name)
+        return None
 
     def update(
         self,

@@ -54,7 +54,14 @@ export interface RunCardItem {
 }
 
 export type RunCardType =
-  'findings' | 'finished' | 'question' | 'failed' | 'fixed' | 'stopped' | 'quiet' | 'live'
+  | 'findings'
+  | 'finished'
+  | 'question'
+  | 'failed'
+  | 'fixed'
+  | 'stopped'
+  | 'quiet'
+  | 'live'
 
 export interface RunCardData {
   type: RunCardType

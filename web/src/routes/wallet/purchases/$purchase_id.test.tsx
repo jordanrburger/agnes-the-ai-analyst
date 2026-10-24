@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import {
@@ -38,6 +38,14 @@ const DETAIL_PATH = '/api/v1/wallet/finance/purchases/p1'
 const PAGE = '/wallet/purchases/p1'
 const TITLE = '$0.50 to Example API'
 
+let router: ReturnType<typeof createAppRouter> | undefined
+
+afterEach(async () => {
+  const current = router
+  router = undefined
+  if (current) await waitFor(() => expect(current.state.status).toBe('idle'))
+})
+
 function renderDetail(overrides: Record<string, Handler> = {}, path = PAGE) {
   handle('GET', '/api/v1/wallet/overview', () => json(OVERVIEW_V2))
   handle('GET', DETAIL_PATH, () => json(PURCHASE_DETAIL))
@@ -58,7 +66,7 @@ function renderDetail(overrides: Record<string, Handler> = {}, path = PAGE) {
     route: path,
     routes: [{ path: '/wallet/purchases/{purchase_id}', spa: true }],
   }
-  const router = createAppRouter(
+  router = createAppRouter(
     bootstrap,
     createApiClient('csrf-test', 'http://localhost'),
     createMemoryHistory({ initialEntries: [path] }),

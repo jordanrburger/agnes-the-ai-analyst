@@ -14,6 +14,7 @@ const domTestsInTs = [
   'src/islands/agent-avatar/main.test.ts',
   'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
+  'src/patterns/askHandoff.test.ts',
 ]
 
 export default defineConfig({
@@ -42,6 +43,9 @@ export default defineConfig({
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
         'agent-avatar': 'src/islands/agent-avatar/main.ts',
+        'thinking-orb': 'src/islands/thinking-orb/main.tsx',
+        'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
+        'chat-starters': 'src/islands/chat-starters/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
       },

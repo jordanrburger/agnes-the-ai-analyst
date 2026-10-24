@@ -312,3 +312,45 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
   })
   return rows
 }
+
+export interface ScopeRow {
+  key: string
+  path: string
+  since: string | null
+  collection: { name: string; slug: string } | null
+  access: string
+  anonymization: string | null
+  warn: boolean
+}
+
+export function scopeRows(scopes: readonly SpScope[]): ScopeRow[] {
+  return (scopes as (SpScope & { acl_sync_last_run?: SyncRun | null })[]).map((s, i) => {
+    const mm = s.min_modified
+    const since = mm?.value
+      ? `since ${formatAbsolute(mm.value)}${mm.source === 'scope' ? '' : ' (default)'}`
+      : null
+    let access = 'You manage'
+    if (s.access_mode === 'mirrored') {
+      const sync = s.acl_sync_last_run
+      access = !sync?.at
+        ? 'Mirrored · never synced'
+        : sync.stale
+          ? 'Mirrored · stale'
+          : 'Mirrored · synced'
+    } else if (s.no_group_warning) access = 'No group yet'
+    return {
+      key: s.source_scope_id ?? String(i),
+      path: s.display_path ?? s.source_scope_id ?? '',
+      since,
+      collection: s.collection ? { name: s.collection.name, slug: s.collection.slug } : null,
+      access,
+      anonymization: s.anonymization_declared
+        ? 'anonymized'
+        : s.anonymize
+          ? 'anonymization requested — applies on the next crawl'
+          : null,
+      warn:
+        s.no_group_warning || access === 'Mirrored · stale' || access === 'Mirrored · never synced',
+    }
+  })
+}

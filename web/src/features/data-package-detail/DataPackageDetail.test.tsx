@@ -197,7 +197,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: "Bob's access preview" })
+    const back = await screen.findByRole('link', { name: 'Bob' })
     expect(back).toHaveAttribute('href', '/admin/access?lens=simulate&user=u1')
   })
 

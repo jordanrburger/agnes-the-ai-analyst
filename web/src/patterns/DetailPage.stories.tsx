@@ -131,7 +131,7 @@ function PackageDetailPage({
         subtitle: pkg.description,
         back: { href: '#', label: 'All data packages' },
         kind: 'data',
-        status: pkg.status === 'draft' ? { label: 'Draft' } : undefined,
+        status: pkg.status === 'draft' ? { label: 'Draft', tone: 'draft' } : undefined,
         facts: [
           { label: 'Tables', value: String(pkg.tables.length) },
           { label: 'Owner', value: pkg.owner },
@@ -319,7 +319,11 @@ function DetailPageRules() {
         eyebrow="Data package"
         title="CRM"
         kind="data"
-        status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
+        status={{
+          label: 'Not downloaded',
+          tone: 'draft',
+          hint: 'Download it to query it on your laptop.',
+        }}
         subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
         secondaryAction={<Button variant="secondary">Ask Agnes</Button>}
         primaryAction={<Button>Download locally</Button>}

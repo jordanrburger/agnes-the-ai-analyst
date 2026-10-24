@@ -70,7 +70,7 @@ export function proposalColumns(
           href={linkFor(row)}
           title={proposalTitle(row)}
           badge={
-            <Badge variant="pill" color="blue">
+            <Badge variant="pill" color="blue-inverse">
               {proposalChange(row, showTarget)}
             </Badge>
           }

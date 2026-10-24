@@ -111,10 +111,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
   gap: 5px;
   padding: 3px 10px 3px 8px;
   border-radius: var(--ds-radius-pill);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: .04em;
-  text-transform: uppercase;
+  font-size: var(--fs-11-5, 11.5px);
+  font-weight: var(--fw-700, 700);
+  letter-spacing: var(--ls-label, .04em);
+  text-transform: var(--tt-label, uppercase);
   white-space: nowrap;
   /* Mixed from currentColor: one rule tints all three levels, and the fill can
      never disagree with the glyph it sits behind. */

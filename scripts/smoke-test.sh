@@ -250,7 +250,7 @@ else
 fi
 
 if [ -n "$TOKEN" ]; then
-    HOME_BODY=$(curl -s "$HOST/_legacy/home" \
+    HOME_BODY=$(curl -s "$HOST/api/home" \
       -H "Authorization: Bearer $TOKEN" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "")
     HOME_SHELL=$(curl -s "$HOST/home" \
@@ -263,21 +263,15 @@ if [ -n "$TOKEN" ]; then
         HOME_OK="false"
         echo "  WARN /home does not serve the React page with its bundle"
     fi
-    # Connector FAMILY names, as they appear in the page's own copy —
-    # not the bundled skills' frontmatter display names, which the thin
-    # prompt no longer renders. Use a here-string instead of a pipe:
-    # `grep -q` closes stdin as soon as it matches, the upstream `echo`
-    # dies of SIGPIPE, and `pipefail` then surfaces that as a false
-    # negative for the substring check.
-    for name in "Asana" "Google Workspace" "Atlassian"; do
-        if ! grep -qF "$name" <<< "$HOME_BODY"; then
+    for key in '"agents"' '"example_prompts"' '"setup_script"'; do
+        if ! grep -qF "$key" <<< "$HOME_BODY"; then
             HOME_OK="false"
-            echo "  WARN /home body missing \"$name\" (page copy regression?)"
+            echo "  WARN /api/home body missing $key (page payload regression?)"
         fi
     done
     if [ -z "$HOME_BODY" ]; then
         HOME_OK="false"
-        echo "  WARN /home body empty (renderer crash?)"
+        echo "  WARN /api/home body empty (handler crash?)"
     fi
     check "/home renders" "$HOME_OK"
 

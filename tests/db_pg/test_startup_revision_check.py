@@ -606,3 +606,40 @@ def test_ensure_refuses_an_unknown_row_written_while_it_waited_for_the_lock(pg_u
     with pg_under_app.connect() as conn:
         rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
     assert rows == {prev, "0999_from_the_future"}
+
+
+@pytest.mark.parametrize(
+    ("stranded", "base"),
+    [("0383_home_layout", "0379_agnes_ops_views"), ("0382_home_pins", "0379_agnes_ops_views")],
+)
+def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_under_app, stranded, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    stamp = RENUMBERED_REVISION_REPAIRS[stranded]["stamp"]
+    branch_revisions = ["0384_agent_avatars", "0385_agent_avatar_shape", "0386_home_pins", "0387_home_layout"]
+    branch_revisions = branch_revisions[: branch_revisions.index(stamp) + 1]
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for rev_id in branch_revisions:
+                script.get_revision(rev_id).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("artifact_working_copies")
+    assert "publish_token" in {c["name"] for c in inspector.get_columns("artifact_versions")}
+    assert "idx_usage_events_session_file" in {i["name"] for i in inspector.get_indexes("usage_events")}
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head

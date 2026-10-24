@@ -832,6 +832,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user set or cleared their preferred language for phone-number verification and voice calls.",
     ),
+    "user.artifact_comment_emails.update": AuditEvent(
+        "user.artifact_comment_emails.update",
+        "mutation",
+        "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",
@@ -1736,6 +1741,23 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.avatar.set": AuditEvent(
+        "agent.avatar.set", "mutation", "An agent's owner chose its avatar colour or accessory by hand."
+    ),
+    "agent.avatar.reset": AuditEvent(
+        "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "home.day.brief": AuditEvent(
+        "home.day.brief",
+        "mutation",
+        "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
+        "the model call itself is in the llm_calls ledger).",
+    ),
+    "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
+    "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
+    "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
+    "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
+    "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -2412,6 +2434,22 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
     ),
+    "knowledge_repository.searched": AuditEvent(
+        "knowledge_repository.searched",
+        "read",
+        "A person searched their own Personal Knowledge Repository; params count the hits and say whether it was "
+        "in a chat session, never the query or a path.",
+    ),
+    "knowledge_repository.file_read": AuditEvent(
+        "knowledge_repository.file_read",
+        "read",
+        "A person read one file of their own Personal Knowledge Repository; params count characters, never the path.",
+    ),
+    "knowledge_repository.links_read": AuditEvent(
+        "knowledge_repository.links_read",
+        "read",
+        "A person read the links and backlinks of one note of their own repository; params count them, never paths.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",
@@ -2450,6 +2488,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_statement_edited",
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
+    ),
+    "memory.proposals_merged": AuditEvent(
+        "memory.proposals_merged",
+        "mutation",
+        "A reviewer merged one waiting memory proposal into another: the kept proposal took both evidence sets "
+        "and a combined statement, and the other closed as merged.",
     ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
@@ -2651,6 +2695,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin set or changed a table access policy while a shared data app in owner data identity "
         "declares a package containing that table; params carry the table id, package ids and group ids.",
     ),
+    "data_app.transfer_ownership": AuditEvent(
+        "data_app.transfer_ownership",
+        "mutation",
+        "An Admin moved a hosted data app, and its drafts, to another owner; the service token was revoked "
+        "and the app needs a redeploy. Params carry the previous and new owner ids and whether the "
+        "owner-identity data access was confirmed.",
+    ),
+    "data_app.gc_run": AuditEvent(
+        "data_app.gc_run",
+        "mutation",
+        "An Admin ran the idle-app cleanup; params carry the idle threshold, whether it was a dry run, "
+        "how many apps matched and the slugs deleted or that failed.",
+    ),
     "data_app.set_data_package_ids": AuditEvent(
         "data_app.set_data_package_ids",
         "mutation",
@@ -2726,6 +2783,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.deployment_read",
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app.admin_apps_read": AuditEvent(
+        "data_app.admin_apps_read",
+        "read",
+        "An Admin listed every data app on the instance with owner, state and usage; params carry the number of apps.",
     ),
     "data_app.usage_read": AuditEvent(
         "data_app.usage_read",
@@ -3296,6 +3358,37 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
     ),
+    "artifact.working_copy.create": AuditEvent(
+        "artifact.working_copy.create",
+        "mutation",
+        "A person started a private working copy in the web editor, new or taken from an artifact's Markdown source.",
+    ),
+    "artifact.working_copy.delete": AuditEvent(
+        "artifact.working_copy.delete",
+        "mutation",
+        "A person deleted their private working copy in the web editor, with its unpublished text.",
+    ),
+    "artifact.working_copy.publish": AuditEvent(
+        "artifact.working_copy.publish",
+        "mutation",
+        "A working copy revision was published as an artifact version (or a retry returned the version it already made).",
+    ),
+    "artifact.working_copy.rebase": AuditEvent(
+        "artifact.working_copy.rebase",
+        "mutation",
+        "A working copy was moved onto the artifact's newest version, optionally with its text replaced, so it can be published on top.",
+    ),
+    "artifact.working_copy.assist": AuditEvent(
+        "artifact.working_copy.assist",
+        "mutation",
+        "A person asked the editor assistant for a proposal for selected text (returned, not saved; the model "
+        "call itself is in the llm_calls ledger and the daily spend reservation in the assistant's own table).",
+    ),
+    "artifact.working_copy.preview_code": AuditEvent(
+        "artifact.working_copy.preview_code",
+        "auth",
+        "A single-use code was minted that lets the reader host render one saved revision of a working copy.",
+    ),
     "artifact.data.refresh": AuditEvent(
         "artifact.data.refresh",
         "mutation",
@@ -3695,6 +3788,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The Kai agent engine's E2B API key presence was read (never a value).",
     ),
     "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
+    "directory.import": AuditEvent(
+        "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
+    ),
+    "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
+    "directory.person_read": AuditEvent("directory.person_read", "read", "Someone read a person's place in the directory."),
+    "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
     ),
@@ -3720,6 +3819,10 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "group_source.binding_unlink": AuditEvent(
         "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
+    ),
+    "super_admin.added": AuditEvent("super_admin.added", "mutation", "A super admin made an account a super admin."),
+    "super_admin.removed": AuditEvent(
+        "super_admin.removed", "mutation", "A super admin took the super admin role away from an account."
     ),
     "telemetry.ingest_status.read": AuditEvent(
         "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
@@ -3806,6 +3909,46 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The local MCP bridge reported one tool call it served, recorded as a product event.",
     ),
+    "ops_export.run": AuditEvent(
+        "ops_export.run",
+        "system",
+        "An ops export run pushed the operating aggregates to the configured Storage destination (counts only).",
+    ),
+    "ops_export.run_requested": AuditEvent(
+        "ops_export.run_requested",
+        "mutation",
+        "An admin queued an ops export run ahead of its schedule, optionally widening the re-sent window.",
+    ),
+    "ops_export.setup": AuditEvent(
+        "ops_export.setup",
+        "mutation",
+        "An admin configured the ops export destination and Storage token by hand.",
+    ),
+    "ops_export.provisioned": AuditEvent(
+        "ops_export.provisioned",
+        "mutation",
+        "The operator's provisioning call configured the ops export destination and Storage token.",
+    ),
+    "ops_export.status.read": AuditEvent(
+        "ops_export.status.read",
+        "read",
+        "An admin read the ops export status (last run, failure streak, per-table outcome).",
+    ),
+    "ops_export.token.read": AuditEvent(
+        "ops_export.token.read",
+        "read",
+        "The ops export Storage token presence was read (never a value).",
+    ),
+    "ops_export.token.set": AuditEvent(
+        "ops_export.token.set",
+        "mutation",
+        "The ops export Storage token was set/rotated in the vault.",
+    ),
+    "ops_export.token.clear": AuditEvent(
+        "ops_export.token.clear",
+        "mutation",
+        "The ops export Storage token was cleared from the vault and the export switched off.",
+    ),
     "agent.builder.proposal_decided": AuditEvent(
         "agent.builder.proposal_decided",
         "mutation",
@@ -3859,6 +4002,22 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.user_detail",
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
+    ),
+    "identity.protected": AuditEvent(
+        "identity.protected",
+        "mutation",
+        "An operator on the host marked an account as a protected identity; params carry the operator label.",
+    ),
+    "identity.released": AuditEvent(
+        "identity.released",
+        "mutation",
+        "An operator on the host cleared the protected-identity mark from an account.",
+    ),
+    "identity.protected_refused": AuditEvent(
+        "identity.protected_refused",
+        "auth",
+        "A change to a protected identity (deactivate, delete, group removal) was refused; "
+        "params name the attempted action and the route.",
     ),
 }
 

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { useEffect, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
+  AppLink,
   DialogShell,
   FactList,
   OverflowMenu,
@@ -23,6 +24,7 @@ import {
   walkOutcome,
   type JobOutcome,
   permissionCheckRows,
+  scopeRows,
   sharedWithText,
   type CheckRow,
 } from './spAccess'
@@ -249,6 +251,38 @@ export function SharePointAccess({ source, client, connection }: Props) {
         }
       >
         <FactList facts={facts} layout="properties" label="Access" />
+        {scopes.data && scopes.data.items.length > 0 && (
+          <FactList
+            layout="properties"
+            label="Folders"
+            facts={scopeRows(scopes.data.items).map((row) => ({
+              key: row.key,
+              label: row.path,
+              tone: row.warn ? 'warn' : undefined,
+              value: (
+                <>
+                  {row.collection ? (
+                    <AppLink href={`/library/${encodeURIComponent(row.collection.slug)}`}>
+                      {row.collection.name}
+                    </AppLink>
+                  ) : (
+                    'No collection yet'
+                  )}
+                  {[row.access, row.since, row.anonymization]
+                    .filter(Boolean)
+                    .map((part) => ` · ${part}`)
+                    .join('')}
+                  {' · '}
+                  <AppLink
+                    href={`/admin/data-sources?source=${encodeURIComponent(id)}&sharepoint=${encodeURIComponent(id)}&sp=share`}
+                  >
+                    Share
+                  </AppLink>
+                </>
+              ),
+            }))}
+          />
+        )}
         {checks && (
           <FactList
             layout="properties"

@@ -1,0 +1,69 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { Composer, type ComposerProps } from './Composer'
+
+function Harness(props: Partial<ComposerProps>) {
+  const [value, setValue] = useState(props.value ?? '')
+  return (
+    <Composer
+      label="Ask Agnes"
+      placeholder="Ask anything"
+      value={value}
+      onChange={setValue}
+      onSubmit={props.onSubmit ?? (() => {})}
+      {...props}
+    />
+  )
+}
+
+describe('Composer', () => {
+  it('sends the trimmed text on Enter and keeps Shift+Enter for a new line', async () => {
+    const onSubmit = vi.fn()
+    render(<Harness onSubmit={onSubmit} />)
+    const box = screen.getByRole('textbox', { name: 'Ask Agnes' })
+    await userEvent.type(box, '  Who owns revenue?{Shift>}{Enter}{/Shift}more  ')
+    expect(onSubmit).not.toHaveBeenCalled()
+    await userEvent.type(box, '{Enter}')
+    expect(onSubmit).toHaveBeenCalledWith('Who owns revenue?\nmore')
+  })
+
+  it('cannot send an empty message', async () => {
+    const onSubmit = vi.fn()
+    render(<Harness onSubmit={onSubmit} />)
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    await userEvent.type(screen.getByRole('textbox'), '   {Enter}')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('offers Stop while Agnes works', async () => {
+    const onStop = vi.fn()
+    render(<Harness busy onStop={onStop} value="draft" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onStop).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+  })
+
+  it('opens the add menu and runs the chosen item', async () => {
+    const onSelect = vi.fn()
+    render(
+      <Harness
+        addMenu={[{ id: 'doc', label: 'Image or document', hint: 'Or paste one', onSelect }]}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Add to this message' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Image or document/ }))
+    expect(onSelect).toHaveBeenCalled()
+  })
+
+  it('hands pasted files to the page', async () => {
+    const onFiles = vi.fn()
+    render(<Harness onFiles={onFiles} />)
+    const file = new File(['a,b'], 'data.csv', { type: 'text/csv' })
+    const box = screen.getByRole('textbox')
+    box.focus()
+    await userEvent.paste({ files: [file] } as unknown as string)
+    expect(onFiles).toHaveBeenCalledWith([file])
+  })
+})

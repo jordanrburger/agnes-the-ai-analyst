@@ -29,6 +29,9 @@ const ENFORCEMENT_MEANING = {
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
 } as const
 
+const PASSTHROUGH_PREREQUISITES =
+  'Passthrough needs three things: every user connects their Google account (on their profile, or by signing in with Google); every user holds roles/bigquery.jobUser on the billing project plus read access to the data in BigQuery; and no materialized (saved-query) BigQuery tables on this connection.'
+
 const PIPELINE_HREF: Record<string, string> = {
   'Cost guard': '/admin/server-config',
   Sync: '/admin/sync',
@@ -126,7 +129,10 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
     const mode = connectionMode(c)
     facts.push({
       label: 'Enforcement',
-      title: ENFORCEMENT_MEANING[mode],
+      title:
+        mode === 'passthrough'
+          ? `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`
+          : `${ENFORCEMENT_MEANING[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
       value: ENFORCEMENT_MODES.find((m) => m.value === mode)?.label,
       edit: {
         kind: 'menu',
@@ -151,7 +157,11 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
     facts.push({
       label: 'Storage token',
       value: withActions(
-        c.has_secret ? 'Stored in the vault' : 'From the environment or the connector default',
+        c.has_secret
+          ? 'Stored in the vault'
+          : c.token_env
+            ? `Environment variable ${c.token_env}`
+            : 'Not set',
         <ButtonInline onClick={() => actions.setToken('storage')}>
           {c.has_secret ? 'Rotate' : 'Set token'}
         </ButtonInline>,

@@ -1,0 +1,248 @@
+html[data-look="next"] {
+    --shell-gap: 8px;
+    --shell-radius: var(--ds-radius-xl, 16px);
+    --shell-canvas: #eceef2;
+    --shell-panel: var(--ds-surface, #ffffff);
+    --shell-ring: rgba(15, 23, 42, 0.07);
+    --shell-lift: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 8px rgba(15, 23, 42, 0.03);
+    --shell-chip: var(--ds-surface, #ffffff);
+    --shell-chip-lift: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.08);
+    --shell-hover: rgba(15, 23, 42, 0.045);
+    --shell-label: var(--ds-text-muted);
+}
+
+html[data-look="next"][data-theme="dark"] {
+    --shell-canvas: #0b0f1c;
+    --shell-ring: rgba(255, 255, 255, 0.06);
+    --shell-lift: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shell-chip: rgba(255, 255, 255, 0.08);
+    --shell-chip-lift: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shell-hover: rgba(255, 255, 255, 0.05);
+}
+
+.shell-frame,
+.shell-mask {
+    display: none;
+}
+
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"] body:has(.rail),
+    html[data-look="next"][data-ui-layout="rail"] body.page-sheet:has(.rail) {
+        background: var(--shell-canvas);
+        padding-top: var(--shell-gap);
+        padding-right: var(--shell-gap);
+        padding-bottom: 0;
+        --app-header-height: var(--shell-gap);
+        --split-view-height: calc(100dvh - var(--shell-gap));
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail {
+        background: transparent;
+        border-right: 0;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] body.chat-page-body .container {
+        height: calc(100dvh - var(--shell-gap));
+    }
+
+    html[data-look="next"] .shell-frame,
+    html[data-look="next"] .shell-mask {
+        display: block;
+        position: fixed;
+        pointer-events: none;
+    }
+
+    html[data-look="next"] .shell-frame--panel {
+        z-index: -1;
+        top: var(--shell-gap);
+        bottom: 0;
+        left: var(--rail-clearance, 240px);
+        right: var(--shell-gap);
+        border-radius: var(--shell-radius) var(--shell-radius) 0 0;
+        background: var(--shell-panel);
+    }
+
+    html[data-look="next"] .shell-frame--edge {
+        z-index: 36;
+        top: var(--shell-gap);
+        bottom: -1px;
+        left: var(--rail-clearance, 240px);
+        right: var(--shell-gap);
+        border-radius: var(--shell-radius) var(--shell-radius) 0 0;
+        box-shadow: 0 0 0 1px var(--shell-ring), var(--shell-lift);
+    }
+
+    html[data-look="next"] .shell-mask {
+        z-index: 35;
+        left: var(--rail-clearance, 240px);
+        right: 0;
+        height: calc(var(--shell-gap) + var(--shell-radius));
+        --c: var(--shell-canvas);
+        --r: var(--shell-radius);
+        --g: var(--shell-gap);
+    }
+
+    html[data-look="next"] .shell-mask--top {
+        top: 0;
+        background:
+            linear-gradient(var(--c), var(--c)) left top / 100% var(--g) no-repeat,
+            radial-gradient(circle at 100% 100%, transparent calc(var(--r) - 0.5px), var(--c) var(--r)) left 0 top var(--g) / var(--r) var(--r) no-repeat,
+            radial-gradient(circle at 0 100%, transparent calc(var(--r) - 0.5px), var(--c) var(--r)) right var(--g) top var(--g) / var(--r) var(--r) no-repeat;
+    }
+
+    html[data-look="next"] .shell-mask--right {
+        top: 0;
+        bottom: 0;
+        left: auto;
+        right: 0;
+        width: var(--shell-gap);
+        height: auto;
+        background: var(--shell-canvas);
+    }
+
+}
+
+html[data-look="next"][data-ui-layout="rail"] .rail-i:hover,
+html[data-look="next"][data-ui-layout="rail"] .rail-history li:hover > a {
+    background: var(--shell-hover);
+}
+
+html[data-look="next"][data-ui-layout="rail"] .rail-history li.is-active {
+    background: transparent;
+}
+
+html[data-look="next"][data-ui-layout="rail"] .rail-i.on,
+html[data-look="next"][data-ui-layout="rail"] .rail-history li.is-active > a {
+    background: var(--shell-chip);
+    box-shadow: var(--shell-chip-lift);
+    color: var(--ds-text, inherit);
+}
+
+html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd,
+html[data-look="next"][data-ui-layout="rail"] .rail-agentsec-label,
+html[data-look="next"][data-ui-layout="rail"] .rail-admin-nav__label {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-500, 500);
+    color: var(--shell-label);
+}
+
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd {
+        background: var(--shell-canvas);
+    }
+}
+
+html[data-look="next"][data-ui-layout="rail"] .rail-account {
+    border-top: 0;
+}
+
+.rail-help-foot,
+.rail-help-foot-sep {
+    display: none;
+}
+
+html[data-look="next"] .site-footer:not(.rail-help-foot):not(.cloud-chat-empty-foot) {
+    display: none;
+}
+
+html[data-look="next"] .site-footer.cloud-chat-empty-foot {
+    visibility: hidden;
+}
+
+html[data-look="next"] .rail-help-foot-sep {
+    display: block;
+}
+
+html[data-look="next"] .site-footer.rail-help-foot {
+    display: block;
+    margin: 0;
+    padding: 6px 10px 4px;
+    font-size: var(--fs-12, 12px);
+    line-height: 1.5;
+    text-align: left;
+    color: var(--ds-text-muted);
+    overflow-wrap: anywhere;
+}
+
+html[data-look="next"] .rail-help-foot .site-footer__build {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+html[data-look="next"] .rail-help-foot a {
+    color: inherit;
+    text-decoration: none;
+}
+
+html[data-look="next"] .rail-help-foot a:hover {
+    text-decoration: underline;
+}
+
+.rail-tab {
+    display: none;
+}
+
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab {
+        --rail-tab-curve: 12px;
+        display: block;
+        position: absolute;
+        top: 0;
+        z-index: -1;
+        pointer-events: none;
+        background: var(--shell-panel);
+        border-radius: 12px 0 0 12px;
+        box-sizing: border-box;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab[hidden] {
+        display: none;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab::before,
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab::after {
+        content: "";
+        position: absolute;
+        right: 0;
+        width: var(--rail-tab-curve);
+        height: var(--rail-tab-curve);
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab::before {
+        bottom: 100%;
+        background: radial-gradient(circle at 0 0, transparent calc(var(--rail-tab-curve) - 0.5px), var(--shell-panel) var(--rail-tab-curve));
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab::after {
+        top: 100%;
+        background: radial-gradient(circle at 0 100%, transparent calc(var(--rail-tab-curve) - 0.5px), var(--shell-panel) var(--rail-tab-curve));
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail-tab.is-gliding {
+        transition:
+            transform 0.42s cubic-bezier(0.3, 0.7, 0.2, 1),
+            height 0.2s ease;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail.has-rail-tab {
+        isolation: isolate;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail.has-rail-tab :is(.rail-i.on, .rail-history li.is-active > a),
+    html[data-look="next"][data-ui-layout="rail"] .rail.has-rail-tab :is(.rail-i.on:hover, .rail-history li.is-active:hover > a, .rail-history li.is-active:focus-within > a) {
+        background: transparent;
+        box-shadow: none;
+    }
+
+    html[data-look="next"][data-ui-layout="rail"] .rail.has-rail-tab .rail-history li.is-active {
+        background: transparent;
+    }
+}
+
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"][data-side-panel-open]:not(:has([role='dialog'][data-state='open']:not([data-side-panel]), [role='alertdialog'][data-state='open'], .modal-backdrop.is-open)) .rail {
+        background: var(--shell-canvas);
+    }
+}

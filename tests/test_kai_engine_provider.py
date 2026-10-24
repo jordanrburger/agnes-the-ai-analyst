@@ -1646,15 +1646,41 @@ def test_a_run_budget_refusal_from_the_engine_is_named_and_not_retried():
     asyncio.run(_run())
 
 
-def test_an_engine_error_after_the_broker_refused_the_run_budget_is_named():
-    from app.api.broker_agent_policy import mark_run_budget_refused
+def test_an_engine_error_after_the_broker_refused_the_monthly_budget_is_named():
+    from app.api.broker_agent_policy import mark_budget_refused
 
     async def _run():
         engine = FakeEngine()
         chat_id = str(uuid.uuid4())
         engine.turns = [
             {
-                "on_turn": lambda: mark_run_budget_refused(chat_id),
+                "on_turn": lambda: mark_budget_refused(chat_id, "budget_exhausted"),
+                "pre": [
+                    {"type": "error", "errorText": "Something went wrong while generating a response. (KAI-1)"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, chat_id)
+        await _send(handle, {"type": "user_msg", "text": "go"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "budget_exhausted"
+
+    asyncio.run(_run())
+
+
+def test_an_engine_error_after_the_broker_refused_the_run_budget_is_named():
+    from app.api.broker_agent_policy import mark_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        engine.turns = [
+            {
+                "on_turn": lambda: mark_budget_refused(chat_id, "run_budget_exhausted"),
                 "pre": [
                     {"type": "error", "errorText": "Something went wrong while generating a response. (KAI-1)"},
                     {"type": "finish"},
@@ -1675,13 +1701,13 @@ def test_an_engine_error_after_the_broker_refused_the_run_budget_is_named():
 
 
 def test_the_budget_marker_is_spent_by_the_turn_it_named():
-    from app.api.broker_agent_policy import mark_run_budget_refused
+    from app.api.broker_agent_policy import mark_budget_refused
 
     async def _run():
         engine = FakeEngine()
         chat_id = str(uuid.uuid4())
         failing = {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]}
-        engine.turns = [{**failing, "on_turn": lambda: mark_run_budget_refused(chat_id)}, failing]
+        engine.turns = [{**failing, "on_turn": lambda: mark_budget_refused(chat_id, "run_budget_exhausted")}, failing]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider, chat_id)
         kinds = []
@@ -1696,13 +1722,13 @@ def test_the_budget_marker_is_spent_by_the_turn_it_named():
 
 
 def test_a_marker_a_quiet_turn_left_behind_does_not_name_the_next_turns_error():
-    from app.api.broker_agent_policy import mark_run_budget_refused
+    from app.api.broker_agent_policy import mark_budget_refused
 
     async def _run():
         engine = FakeEngine()
         chat_id = str(uuid.uuid4())
         engine.turns = [
-            {"on_turn": lambda: mark_run_budget_refused(chat_id), "pre": [{"type": "finish"}]},
+            {"on_turn": lambda: mark_budget_refused(chat_id, "run_budget_exhausted"), "pre": [{"type": "finish"}]},
             {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]},
         ]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
@@ -4508,6 +4534,7 @@ def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-a"})
         await asyncio.wait_for(handle.stdout.readline(), 5.0)
+        await _until(lambda: len(engine.chat_requests) == 1)
 
         await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-b"})
         await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT, "turn_id": "turn-c"})
@@ -4574,6 +4601,7 @@ def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_
 
         await _send(handle, {"type": "user_msg", "text": "something else", "turn_id": "turn-b"})
         await asyncio.wait_for(handle.stdout.readline(), 5.0)
+        await _until(lambda: len(engine.chat_requests) == 2)
         await _send(handle, {"type": "cancel", "turn_id": "turn-b"})
         await _until(lambda: handle._continuation_requested_epoch != handle._interrupt_epoch)
         gate.set()
@@ -5712,14 +5740,14 @@ def test_a_generic_sse_error_marks_the_turn_failed_whatever_finish_follows():
 
 
 def test_an_sse_error_after_a_broker_budget_refusal_records_the_budget_cause():
-    from app.api.broker_agent_policy import mark_run_budget_refused
+    from app.api.broker_agent_policy import mark_budget_refused
 
     async def _run():
         engine = FakeEngine()
         chat_id = str(uuid.uuid4())
         engine.turns = [
             {
-                "on_turn": lambda: mark_run_budget_refused(chat_id),
+                "on_turn": lambda: mark_budget_refused(chat_id, "run_budget_exhausted"),
                 "pre": [{"type": "error", "errorText": "Something went wrong (KAI-1)"}, {"type": "finish"}],
             }
         ]

@@ -19,8 +19,6 @@ ORIGIN = "http://testserver"
 PHONE = {"width": 375, "height": 812}
 TABLET = {"width": 768, "height": 1024}
 
-LONG_WORDS_NAME = "Quarterly Revenue Reconciliation And Forecasting Assistant For Every Region Of The Whole World"
-LONG_TOKEN_NAME = "Supercalifragilisticexpialidocious_Reconciliation_Assistant_With_An_Unbreakable_Name_0123456789"
 LONG_URL_NAME = "https://example.com/" + "a" * 180
 
 _SCROLL_OVERFLOW = "document.documentElement.scrollWidth - window.innerWidth"
@@ -103,67 +101,6 @@ def _create_agent(client, token: str, name: str) -> str:
     return response.json()["id"]
 
 
-@pytest.mark.parametrize("viewport", [TABLET], ids=["768"])
-def test_library_table_scrolls_inside_its_wrapper(open_page, seeded_app, viewport):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    created = client.post(
-        "/api/collections", json={"name": "Phone width"}, headers={"Authorization": f"Bearer {token}"}
-    )
-    assert created.status_code == 201, created.text
-
-    page = open_page("/_legacy/library", viewport, token)
-    page.wait_for_selector(".lib-table")
-    page.wait_for_load_state("networkidle")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    wrapper = page.evaluate(
-        """() => {
-            const wrap = document.querySelector('.lib-tablewrap');
-            return {scrolls: wrap.scrollWidth > wrap.clientWidth, overflowX: getComputedStyle(wrap).overflowX};
-        }"""
-    )
-    assert wrapper == {"scrolls": True, "overflowX": "auto"}
-
-
-def test_admin_activity_kpi_cards_wrap_inside_the_viewport(open_page, seeded_app):
-    page = open_page("/_legacy/admin/activity", PHONE, seeded_app["admin_token"])
-    page.wait_for_function("document.getElementById('kpi-events').textContent.trim() !== '—'")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    rects = page.evaluate(
-        """() => [...document.querySelectorAll('.obs-kpi')].map(card => {
-            const box = card.getBoundingClientRect();
-            return {left: box.left, right: box.right, top: box.top};
-        })"""
-    )
-    assert len(rects) == 4
-    assert all(r["right"] <= PHONE["width"] for r in rects)
-    assert len({round(r["top"]) for r in rects}) >= 2
-
-
-@pytest.mark.parametrize("dismiss_tour", [False, True], ids=["tour-open", "tour-dismissed"])
-def test_agents_long_names_stay_inside_their_cards(open_page, seeded_app, dismiss_tour):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    for name in (LONG_WORDS_NAME, LONG_TOKEN_NAME, LONG_URL_NAME):
-        _create_agent(client, token, name)
-
-    page = open_page("/_legacy/agents", PHONE, token)
-    page.wait_for_selector(".ag-card h3")
-    if dismiss_tour:
-        page.get_by_text("Got it").click()
-        page.wait_for_selector(".tour-popover", state="detached")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    spill = page.evaluate(
-        """() => [...document.querySelectorAll('.ag-card')]
-            .filter(card => card.querySelector('h3').getBoundingClientRect().right > card.getBoundingClientRect().right)
-            .length"""
-    )
-    assert spill == 0
-
-
 def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seeded_app):
     client = seeded_app["client"]
     token = seeded_app["analyst_token"]
@@ -193,42 +130,6 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
         }"""
     )
     assert overflowing == []
-
-
-def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
-    page = open_page("/_legacy/login", PHONE, None)
-    page.wait_for_selector(".login-card h2")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    layout = page.evaluate(
-        """() => {
-            const top = selector => document.querySelector(selector).getBoundingClientRect().top;
-            return {
-                headingTop: top('.login-card h2'),
-                cardsTop: top('.feature-cards'),
-                badgePosition: getComputedStyle(document.querySelector('.version-badge')).position,
-                privacyPosition: getComputedStyle(document.querySelector('.pre-auth-privacy-link')).position,
-            };
-        }"""
-    )
-    assert layout["headingTop"] < layout["cardsTop"]
-    assert layout["headingTop"] < PHONE["height"] / 2
-    assert layout["badgePosition"] == "static"
-    assert layout["privacyPosition"] == "static"
-
-
-def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
-    page = open_page("/_legacy/login", {"width": 1440, "height": 900}, None)
-    page.wait_for_selector(".login-card h2")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    positions = page.evaluate(
-        """() => [
-            getComputedStyle(document.querySelector('.version-badge')).position,
-            getComputedStyle(document.querySelector('.pre-auth-privacy-link')).position,
-        ]"""
-    )
-    assert positions == ["fixed", "fixed"]
 
 
 DESKTOP = {"width": 1440, "height": 900}
@@ -412,29 +313,8 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     assert geometry["inputFont"] == "14px"
 
 
-@pytest.mark.parametrize(
-    ("path", "token_key", "selector"),
-    [
-        ("/_legacy/library", "analyst_token", "#lib-search"),
-        ("/_legacy/semantic-layer", "analyst_token", "#sl-search"),
-    ],
-    ids=["toolbar-search", "semantic-layer-search"],
-)
-def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_app, path, token_key, selector):
-    page = open_page(path, PHONE, seeded_app[token_key])
-    page.wait_for_selector(selector, state="attached")
-    sizes = page.evaluate(
-        "(sel) => [...document.querySelectorAll(sel)].map(e => getComputedStyle(e).fontSize)", selector
-    )
-    assert sizes and all(size == "16px" for size in sizes), sizes
-
-
-@pytest.mark.parametrize(
-    ("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"]
-)
-def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(
-    open_page, seeded_app, touch, composer_focused
-):
+@pytest.mark.parametrize(("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"])
+def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(open_page, seeded_app, touch, composer_focused):
     page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
     focused = page.evaluate("() => document.activeElement && document.activeElement.id")
     assert (focused == "chat-input") is composer_focused, focused
@@ -471,30 +351,6 @@ def test_how_it_works_contents_bar_pins_below_the_tablet_top_bar(open_page, seed
     assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
 
 
-def test_library_group_band_pins_below_the_phone_top_bar(open_page, seeded_app):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    for n in range(14):
-        created = client.post(
-            "/api/collections", json={"name": f"Pinned band {n}"}, headers={"Authorization": f"Bearer {token}"}
-        )
-        assert created.status_code == 201, created.text
-
-    page = open_page("/_legacy/library", {"width": 375, "height": 500}, token)
-    page.wait_for_selector(".lib-band")
-    page.wait_for_load_state("networkidle")
-    band_top = page.evaluate("document.querySelector('.lib-band').getBoundingClientRect().top + window.scrollY")
-    page.evaluate(f"window.scrollTo(0, {band_top} + 200)")
-    page.wait_for_function("window.scrollY > 0")
-
-    probe = page.evaluate(_STICKY_PROBE, ".lib-band")
-    assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
-    hints = page.evaluate(
-        "[...document.querySelectorAll('.lib-group .fbar-group__hint')].map(h => getComputedStyle(h).display)"
-    )
-    assert hints and set(hints) == {"none"}
-
-
 def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page, seeded_app):
     page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".hiw-toc")
@@ -512,20 +368,6 @@ def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page,
     page.wait_for_function("getComputedStyle(document.querySelector('nav.rail')).position === 'fixed'")
     page.wait_for_function("!document.documentElement.style.getPropertyValue('--rail-bar-h')")
     assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == 0
-
-
-def test_table_header_stays_at_the_top_of_its_table_under_the_phone_bar(open_page, seeded_app):
-    page = open_page("/_legacy/admin/telemetry", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".obs-table thead th")
-    page.wait_for_load_state("networkidle")
-
-    gap = page.evaluate(
-        """() => {
-            const table = document.querySelector('.obs-table');
-            return table.querySelector('thead th').getBoundingClientRect().top - table.getBoundingClientRect().top;
-        }"""
-    )
-    assert gap <= 1.5
 
 
 def test_view_as_banner_is_cleared_too(open_page, seeded_app):

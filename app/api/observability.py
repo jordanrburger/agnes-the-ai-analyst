@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from app.api.activity import _audit_read
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_audit_log_access
 
 from src.repositories import (
     audit_repo,
@@ -100,7 +101,7 @@ def facets(
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",
     ),
     include_self_reads: bool = Query(default=False),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return the distinct facet values present across the unified timeline
@@ -197,7 +198,7 @@ def kpis(
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",
     ),
     include_self_reads: bool = Query(default=False),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """KPIs for the top-bar cards — same filter surface as the (unified)
@@ -262,7 +263,7 @@ def kpis(
 
 @router.get("/views", response_model=ObservabilityViewsResponse)
 def list_views(
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""
@@ -273,6 +274,7 @@ def list_views(
 def save_view(
     payload: dict[str, Any] = Body(...),
     user: dict = Depends(require_admin),
+    _audit_log: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""
@@ -317,6 +319,7 @@ def save_view(
 def delete_view(
     view_id: str,
     user: dict = Depends(require_admin),
+    _audit_log: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""

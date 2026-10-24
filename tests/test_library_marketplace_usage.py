@@ -84,7 +84,7 @@ def test_marketplace_rows_show_usage_in_table_and_grid(seeded_app, monkeypatch, 
 
 def test_non_marketplace_destination_has_no_usage_column(seeded_app, monkeypatch, stats_spy):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-    page = seeded_app["client"].get("/memory", headers=_auth(seeded_app["admin_token"])).text
+    page = seeded_app["client"].get("/_legacy/memory", headers=_auth(seeded_app["admin_token"])).text
     assert ">Usage</th>" not in page
 
 
