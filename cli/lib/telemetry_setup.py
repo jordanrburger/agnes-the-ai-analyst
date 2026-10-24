@@ -7,6 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from cli.clients import _toml
 
@@ -29,6 +30,7 @@ OTEL_HEADER = "otel"
 EXPORTER_HEADER = "otel.exporter.otlp-http"
 OTEL_BODY = "log_user_prompt = true\nlog_agent_responses = true\n"
 TOKEN_PLACEHOLDER = "<telemetry-token>"
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def _row(stage: str, status: str, detail: str = "", grant: dict | None = None) -> Row:
@@ -134,13 +136,27 @@ def apply_claude(server_url: str, *, force: bool, previous: dict | None = None) 
     return _row("claude-code", "installed", "", grant)
 
 
+def _within(value: object, endpoint: str) -> bool:
+    if not isinstance(value, str) or any(not 33 <= ord(c) <= 126 or c in "%\\@" for c in value):
+        return False
+    try:
+        want, got = urlsplit(endpoint), urlsplit(value)
+        want_port = want.port or DEFAULT_PORTS.get(want.scheme)
+        got_port = got.port or DEFAULT_PORTS.get(got.scheme)
+    except ValueError:
+        return False
+    if got.scheme != want.scheme or not got.hostname or got.hostname != want.hostname or got_port != want_port:
+        return False
+    if got.query or got.fragment or "//" in got.path or {".", ".."} & set(got.path.split("/")):
+        return False
+    return got.path == want.path or got.path.startswith(want.path + "/")
+
+
 def _endpoints_elsewhere(env: dict, endpoint: str) -> list[str]:
     elsewhere = [
         key
         for key, value in env.items()
-        if key.startswith("OTEL_EXPORTER_OTLP_")
-        and key.endswith("ENDPOINT")
-        and not (isinstance(value, str) and (value == endpoint or value.startswith(endpoint + "/")))
+        if key.startswith("OTEL_EXPORTER_OTLP_") and key.endswith("ENDPOINT") and not _within(value, endpoint)
     ]
     if "OTEL_EXPORTER_OTLP_ENDPOINT" not in env:
         elsewhere.insert(0, "OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -151,14 +167,14 @@ def publish_claude_header(server_url: str) -> str:
     from cli.lib import telemetry_token
 
     endpoint = claude_values(server_url)[0]["OTEL_EXPORTER_OTLP_ENDPOINT"]
-    cfg, _ = _claude_state()
+    cfg, problem = _claude_state()
     elsewhere = _endpoints_elsewhere(cfg.get("env", {}), endpoint) if cfg is not None else []
     if cfg is not None and not elsewhere:
         telemetry_token.write_header(server_url)
         return ""
     telemetry_token.headers_path().unlink(missing_ok=True)
     if not elsewhere:
-        return ""
+        return f"the telemetry token is withheld: {problem}"
     return f"the telemetry token is withheld while {', '.join(elsewhere)} does not point at {endpoint}"
 
 
@@ -168,7 +184,7 @@ def install_claude(server_url: str, *, force: bool, previous: dict | None = None
     telemetry_token.write_script()
     row = apply_claude(server_url, force=force, previous=previous)
     withheld = publish_claude_header(server_url)
-    if not withheld:
+    if not withheld or row["status"] == "skipped_malformed":
         return row
     status = "changed_by_you" if row["status"] in ("installed", "unchanged") else row["status"]
     return {**row, "status": status, "detail": "; ".join(part for part in (row["detail"], withheld) if part)}
@@ -238,8 +254,8 @@ def state_claude(grant: dict | None) -> Row:
         return _row(
             "claude-code",
             "no_token",
-            f"the helper refuses: {telemetry_token.HEADERS_FILE} or the script that prints it is missing or "
-            "unreadable; run `agnes telemetry enable`",
+            f"the helper refuses: {telemetry_token.HEADERS_FILE} or the script that prints it is missing, "
+            "unreadable or not executable; run `agnes telemetry enable`",
             grant,
         )
     return _row("claude-code", "installed", "", grant)

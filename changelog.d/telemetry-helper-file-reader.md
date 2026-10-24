@@ -12,7 +12,7 @@
   unavailable): exited 1:`. The file is written only from a token stored for the configured server, and only
   while every OTLP endpoint in Claude Code's settings points at that server; otherwise it is removed and the
   `claude-code` row says the token is withheld. A token minted by `agnes telemetry enable --client codex` also
-  refreshes an existing file. `agnes telemetry status` reports `claude-code` as `no_token` when the file or
-  the script is missing. `agnes telemetry disable` removes the script and the file, `agnes auth logout` the
+  refreshes an existing file, or reports in a `claude-code` notice why it removed it. `agnes telemetry status`
+  reports `claude-code` as `no_token` when the file or the script is missing, unreadable or not executable. `agnes telemetry disable` removes the script and the file, `agnes auth logout` the
   file. Existing setups move to the script on the next `agnes telemetry enable` or `agnes update`.
   `agnes telemetry headers` keeps working for helpers set by hand.

@@ -271,7 +271,17 @@ def enable_telemetry(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
             )
     elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
-        telemetry_setup.publish_claude_header(server)
+        withheld = telemetry_setup.publish_claude_header(server)
+        if withheld:
+            rows.append(
+                {
+                    "stage": "claude-code",
+                    "status": "notice",
+                    "detail": f"{withheld}; its header file was removed, so Claude Code sends no telemetry "
+                    "until that is fixed and `agnes telemetry enable --client claude-code` runs",
+                    "grant": None,
+                }
+            )
     if "codex" in targets:
         if is_default():
             rows.append(

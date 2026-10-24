@@ -373,3 +373,32 @@ def test_the_windows_helper_reads_the_file_next_to_it(home, monkeypatch):
     assert 'type "%~dp0telemetry-headers.json"' in body
     assert f">&2 echo {telemetry_token.HELPER_REFUSAL}\r\nexit /b 1" in body
     assert str(home) not in body
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ("https://A.EXAMPLE.COM:443/api/otlp/v1/logs", True),
+        ("https://a.example.com/api/otlp/v1/../v1/logs", False),
+        ("https://a.example.com/api/otlp//evil.example/v1/logs", False),
+        ("https://a.example.com/api/otlp/%2e%2e/v1/logs", False),
+        ("https://a.example.com/api/otlp/\\@evil.example/v1/logs", False),
+        ("https://a.example.com@evil.example/api/otlp/v1/logs", False),
+        ("https://a.example.com.evil.example/api/otlp/v1/logs", False),
+        ("https://a.example.com:8443/api/otlp/v1/logs", False),
+        ("http://a.example.com/api/otlp/v1/logs", False),
+        ("https://a.example.com/api/otlpx/v1/logs", False),
+        ("https://a.example.com:99999/api/otlp/v1/logs", False),
+    ],
+)
+def test_the_header_is_published_only_for_this_servers_otlp_url(home, value, accepted):
+    from cli.lib import telemetry_token
+
+    telemetry_token.save({"token": "t0k", "token_id": "t1", "server": SERVER})
+    ts.install_claude(SERVER, force=False)
+    cfg = json.loads(settings(home).read_text())
+    cfg["env"]["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = value
+    write_settings(home, cfg)
+    withheld = ts.publish_claude_header(SERVER)
+    assert telemetry_token.headers_path().exists() is accepted
+    assert ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in withheld) is not accepted

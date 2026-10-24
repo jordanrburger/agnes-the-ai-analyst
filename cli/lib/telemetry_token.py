@@ -96,12 +96,18 @@ def write_script() -> None:
     _write_if_changed(helper_path(), helper_body(), 0o700)
 
 
-def header_ready() -> bool:
+def _opens(path: Path) -> bool:
     try:
-        with headers_path().open("rb"):
-            return helper_path().is_file()
+        with path.open("rb"):
+            return True
     except OSError:
         return False
+
+
+def header_ready() -> bool:
+    helper = helper_path()
+    runnable = sys.platform == "win32" or os.access(helper, os.X_OK)
+    return _opens(headers_path()) and _opens(helper) and runnable
 
 
 def write_header(server: str) -> bool:

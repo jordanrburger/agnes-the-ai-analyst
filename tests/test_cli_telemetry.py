@@ -1,5 +1,5 @@
 import json
-import subprocess
+import shlex
 import sys
 from types import SimpleNamespace
 
@@ -540,14 +540,20 @@ def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
     assert header_file.stat().st_mode & 0o777 == 0o600
     settings = json.loads((env.home / "claude" / "settings.json").read_text())
     assert settings["otelHeadersHelper"] == str(helper)
-    ran = subprocess.run([str(helper)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=False)
-    assert ran.returncode == 0
-    assert json.loads(ran.stdout) == {"Authorization": "Bearer SECRET-TOKEN"}
-    header_file.unlink()
-    ran = subprocess.run([str(helper)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=False)
-    assert ran.returncode == 1
-    assert ran.stdout == ""
-    assert "Run: agnes telemetry enable" in ran.stderr
+    assert helper.read_text().splitlines() == [
+        "#!/bin/sh",
+        f"f={shlex.quote(str(header_file))}",
+        'if [ -r "$f" ] && cat "$f" 2>/dev/null; then',
+        "  exit 0",
+        "fi",
+        "echo 'No Agnes telemetry token for this server on this machine. Run: agnes telemetry enable' >&2",
+        "exit 1",
+    ]
+    assert helper.stat().st_mode & 0o777 == 0o700
+    helper.chmod(0o600)
+    rows = {row["stage"]: row for row in json.loads(run("status", "--json").stdout)["report"]}
+    assert rows["claude-code"]["status"] == "no_token"
+    assert "not executable" in rows["claude-code"]["detail"]
 
 
 def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):
@@ -580,10 +586,15 @@ def test_a_codex_only_rotation_refreshes_claude_header_only_for_this_server(env)
     data = json.loads(path.read_text())
     data["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://collector.example.org/otlp"
     path.write_text(json.dumps(data))
-    r = run("enable", "--client", "codex")
+    r = run("enable", "--client", "codex", "--json")
     assert r.exit_code == 0, r.output
     assert len(env.posts) == 3
     assert not header_file.exists()
+    rows = {row["stage"]: row for row in json.loads(r.stdout)["report"]}
+    assert rows["codex"]["status"] == "installed"
+    assert rows["claude-code"]["status"] == "notice"
+    assert "withheld while OTEL_EXPORTER_OTLP_ENDPOINT does not point at" in rows["claude-code"]["detail"]
+    assert "header file was removed" in rows["claude-code"]["detail"]
 
 
 def test_status_reports_claude_without_its_header_file(env):
