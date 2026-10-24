@@ -3099,8 +3099,9 @@ async def execute_query(
 
 
 async def _cancel_when_client_disconnects(http_request: Request, cancellation: QueryCancellation) -> None:
-    if (await http_request.receive())["type"] == "http.disconnect":
-        cancellation.cancel()
+    while (await http_request.receive())["type"] != "http.disconnect":
+        pass
+    cancellation.cancel()
 
 
 def _execute_query(
