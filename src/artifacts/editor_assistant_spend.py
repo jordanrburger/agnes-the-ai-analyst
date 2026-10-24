@@ -7,7 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.errors import AssistDailyLimit, AssistInProgress
-from src.llm_pricing import cost_usd
+from src.llm_pricing import cost_usd, costliest_model, known_model
 from src.observability.llm_ledger import expect_attempts, take_attempts
 
 log = logging.getLogger(__name__)
@@ -58,8 +58,9 @@ def worst_case_output_tokens(extractor: Any, max_output_tokens: int) -> int:
 
 def reservation_bound(model: str, input_bytes: int, output_tokens: int, attempts: int) -> Decimal:
     input_tokens = (input_bytes + PROVIDER_OVERHEAD_TOKENS) * max(1, attempts)
-    as_input = cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens)
-    as_cache_write = cost_usd(model=model, cache_creation_tokens=input_tokens, output_tokens=output_tokens)
+    priced = model if known_model(model) else costliest_model()
+    as_input = cost_usd(model=priced, input_tokens=input_tokens, output_tokens=output_tokens)
+    as_cache_write = cost_usd(model=priced, cache_creation_tokens=input_tokens, output_tokens=output_tokens)
     return _money(max(as_input, as_cache_write))
 
 

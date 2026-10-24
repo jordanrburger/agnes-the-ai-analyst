@@ -32,8 +32,15 @@ class AssistSelection(BaseModel):
 
 
 class AssistRequest(BaseModel):
-    action: Literal["rewrite", "shorten", "formal"] | None = Field(
-        default=None, description="A quick action. Send either this or message."
+    action: Literal["rewrite", "shorten", "formal", "comment"] | None = Field(
+        default=None,
+        description="A quick action. Send either this or message. comment needs comment_id.",
+    )
+    comment_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="An open comment thread of this document, with action comment. Its text is read on the server.",
     )
     message: str | None = Field(
         default=None,
@@ -49,6 +56,11 @@ class AssistOperation(BaseModel):
     markdown: str
 
 
+class AssistComment(BaseModel):
+    body: str = Field(description="The comment text exactly as it was sent to the model, after truncation.")
+    truncated: bool
+
+
 class AssistTurnOut(BaseModel):
     turn_id: str
     reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
@@ -56,6 +68,7 @@ class AssistTurnOut(BaseModel):
         default=None, description="The proposed replacement of the selection. Null when the model only answered."
     )
     base_revision: int
+    comment: AssistComment | None = Field(default=None, description="Set when the turn answered a comment.")
     charged: Literal["settled", "unknown"] = Field(
         description="unknown: the cost could not be confirmed and the turn is held at its worst-case amount."
     )
@@ -71,6 +84,7 @@ def _audit(user_id: str, working_copy_id: str, body: AssistRequest, turn_id: str
             "action": body.action or "message",
             "outcome": outcome,
             "model": model,
+            "comment": body.comment_id is not None,
         },
     )
 
@@ -99,6 +113,7 @@ def assist_working_copy(
             selection_markdown=body.selection.markdown,
             context=body.selection.context,
             base_revision=body.base_revision,
+            comment_id=body.comment_id,
         )
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")

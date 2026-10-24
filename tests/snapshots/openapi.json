@@ -15995,6 +15995,25 @@
         "title": "AssignedIdentityResponse",
         "type": "object"
       },
+      "AssistComment": {
+        "properties": {
+          "body": {
+            "description": "The comment text exactly as it was sent to the model, after truncation.",
+            "title": "Body",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "body",
+          "truncated"
+        ],
+        "title": "AssistComment",
+        "type": "object"
+      },
       "AssistOperation": {
         "properties": {
           "kind": {
@@ -16022,7 +16041,8 @@
                 "enum": [
                   "rewrite",
                   "shorten",
-                  "formal"
+                  "formal",
+                  "comment"
                 ],
                 "type": "string"
               },
@@ -16030,7 +16050,7 @@
                 "type": "null"
               }
             ],
-            "description": "A quick action. Send either this or message.",
+            "description": "A quick action. Send either this or message. comment needs comment_id.",
             "title": "Action"
           },
           "base_revision": {
@@ -16038,6 +16058,20 @@
             "minimum": 1.0,
             "title": "Base Revision",
             "type": "integer"
+          },
+          "comment_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open comment thread of this document, with action comment. Its text is read on the server.",
+            "title": "Comment Id"
           },
           "message": {
             "anyOf": [
@@ -16099,6 +16133,17 @@
             ],
             "title": "Charged",
             "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistComment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the turn answered a comment."
           },
           "operation": {
             "anyOf": [

@@ -5,7 +5,7 @@ import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
 import { applyRange, type RangeChange } from '../transaction'
 import { acceptTarget, beginTarget, currentTarget, fillTarget } from './proposal'
-import { readSelection } from './selection'
+import { commentRange, commentTarget, readRange, readSelection } from './selection'
 
 const made: Editor[] = []
 let generation = 0
@@ -134,5 +134,65 @@ describe('what can be selected', () => {
     expect(readSelection(editor).ok).toBe(false)
     editor.commands.selectAll()
     expect(readSelection(editor).ok).toBe(false)
+  })
+})
+
+describe('a commented passage as the target', () => {
+  it('replaces exactly the quoted words as one step that one Undo brings back', () => {
+    const editor = open('# Plan\n\nThe quick brown fox jumps.\n')
+    const before = serializeBody(editor)
+    const range = commentRange(editor, { exact: 'quick brown fox' })
+    if (!range.ok) throw new Error(range.reason)
+    const reading = readRange(editor, range.from, range.to)
+    if (!reading.ok) throw new Error(reading.reason)
+    expect(reading).toMatchObject({ kind: 'inline', markdown: 'quick brown fox' })
+    beginTarget(context(editor), {
+      id: 'c1',
+      kind: reading.kind,
+      from: reading.from,
+      to: reading.to,
+    })
+    fillTarget(editor, 'c1', 'speedy fox')
+    expect(acceptTarget(context(editor), 'c1')).toBe('applied')
+    expect(serializeBody(editor)).toContain('The speedy fox jumps.')
+    editor.commands.undo()
+    expect(serializeBody(editor)).toBe(before)
+  })
+
+  it('widens a quote across paragraphs to whole blocks and refuses text that moved or sits nested', () => {
+    const editor = open('One two three.\n\nFour five six.\n\n- item one\n- item two\n')
+    const across = commentRange(editor, { exact: 'two three. Four five' })
+    expect(across.ok && readRange(editor, across.from, across.to)).toMatchObject({
+      ok: true,
+      kind: 'blocks',
+      markdown: 'One two three.\n\nFour five six.',
+    })
+    expect(commentRange(editor, { exact: 'gone entirely' }).ok).toBe(false)
+    expect(commentRange(editor, { exact: 'item one item two' }).ok).toBe(false)
+  })
+
+  it('falls back to a valid selection when the quote moved, and says so when there is none', () => {
+    const editor = open('One two three.\n\nFour five six.\n')
+    const moved = { exact: 'gone entirely' }
+    expect(commentTarget(editor, moved)).toMatchObject({ ok: false })
+    select(editor, 'five')
+    expect(commentTarget(editor, moved)).toEqual({ ok: true, range: null })
+    expect(commentTarget(editor, { exact: 'One two' })).toMatchObject({
+      ok: true,
+      range: { from: expect.any(Number) },
+    })
+    editor.commands.setTextSelection(1)
+    expect(commentTarget(editor, null)).toMatchObject({ ok: false })
+  })
+
+  it('treats a quote inside one list item like the same words selected by hand', () => {
+    const editor = open('- item one\n- item two\n')
+    const range = commentRange(editor, { exact: 'item two' })
+    if (!range.ok) throw new Error(range.reason)
+    const quoted = readRange(editor, range.from, range.to)
+    select(editor, 'item two')
+    expect(quoted.ok).toBe(true)
+    expect(quoted).toMatchObject({ ok: true, kind: 'inline', markdown: 'item two' })
+    expect(readSelection(editor)).toMatchObject({ ok: true, kind: 'inline', markdown: 'item two' })
   })
 })
