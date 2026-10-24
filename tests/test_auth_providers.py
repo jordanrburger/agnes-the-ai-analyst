@@ -89,8 +89,9 @@ class TestTokenEndpoint:
     )
     def test_token_failure_does_not_reveal_the_account(self, client, body):
         resp = client.post("/auth/token", json=body)
-        assert resp.status_code == 401
-        assert resp.json()["detail"] == "Invalid email or password"
+        baseline = client.post("/auth/token", json={"email": "ghost@test.com", "password": "anything"})
+        assert resp.status_code == baseline.status_code == 401
+        assert resp.json() == baseline.json()
 
 
 class TestPasswordAuth:

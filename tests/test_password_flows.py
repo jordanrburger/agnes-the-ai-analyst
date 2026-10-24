@@ -859,7 +859,7 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
             json={"email": "known@example.com", "token": "x", "password": "brand-new-password"},
         )
         assert unknown.status_code == known.status_code == 400
-        assert unknown.json()["detail"] == known.json()["detail"] == "Invalid setup token"
+        assert unknown.json() == known.json()
 
 
 class TestADeactivatedIdentityShadowsEveryVariant:

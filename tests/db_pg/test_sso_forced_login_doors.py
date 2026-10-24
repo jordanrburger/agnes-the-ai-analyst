@@ -127,8 +127,9 @@ def test_password_login_json_still_works_outside_forced_domains(forced_env):
 def test_auth_token_refused_for_forced_domain(forced_env):
     client, _ = forced_env
     r = client.post("/auth/token", json={"email": FORCED_EMAIL, "password": PASSWORD})
-    assert r.status_code == 401
-    assert r.json()["detail"] == "Invalid email or password"
+    unknown = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
+    assert r.status_code == unknown.status_code == 401
+    assert r.json() == unknown.json()
 
 
 def test_auth_token_still_works_outside_forced_domains(forced_env):
@@ -339,7 +340,7 @@ def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env)
         json={"email": f"ghost@{OTHER_DOMAIN}", "token": "whatever", "password": "brand-new-password-1"},
     )
     assert inside.status_code == outside.status_code == 400
-    assert inside.json()["detail"] == outside.json()["detail"] == "Invalid setup token"
+    assert inside.json() == outside.json()
 
 
 def test_setup_json_still_works_outside_forced_domains(forced_env):
