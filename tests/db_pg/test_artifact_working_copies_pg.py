@@ -444,6 +444,19 @@ def _code_path(env, wc) -> str:
     return f"/w/{wc['id']}/preview?c={_code_of(_mint(env, wc))}"
 
 
+def test_a_page_without_a_heading_keeps_the_artifact_title_in_publish_and_preview(env, reader):
+    from src.artifacts.service import service
+
+    first = _publish(env, _new(env, markdown="## Plan\n\nno top heading", title="Quarterly plan")).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    saved = _save(env, opened, markdown="## Plan\n\nsecond version").json()
+    page = reader.get(_code_path(env, saved))
+    published = _publish(env, saved).json()
+    html = service().read_html_text(first["artifact_id"], published["version"])
+    assert "<title>Quarterly plan</title>" in html
+    assert page.text.startswith(html)
+
+
 def test_preview_renders_exactly_the_saved_revision_with_the_embed_policy(env, reader):
     wc = _new(env, markdown="# Plan\n\nsaved words")
     minted = _mint(env, wc)
