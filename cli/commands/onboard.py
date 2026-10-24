@@ -480,7 +480,7 @@ def _client_command(name: str) -> str | None:
 
         found = codex._codex_cmd()
         if found:
-            return shlex.quote(found[0])
+            return shlex.quote(found[-1])
     return None
 
 

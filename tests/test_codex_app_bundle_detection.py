@@ -1,4 +1,5 @@
 import os
+import shutil
 import stat
 
 import pytest
@@ -8,7 +9,7 @@ from cli.clients import codex
 
 @pytest.fixture
 def no_codex_on_path(monkeypatch):
-    monkeypatch.setattr(codex.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
 
 
 def _executable(path):
@@ -28,7 +29,7 @@ def test_the_chatgpt_app_codex_is_found_when_none_is_on_path(no_codex_on_path, t
 
 def test_codex_on_path_wins_over_the_app(tmp_path, monkeypatch):
     bundled = _executable(tmp_path / "app" / "codex")
-    monkeypatch.setattr(codex.shutil, "which", lambda name: "/usr/local/bin/codex")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/local/bin/codex")
     monkeypatch.setattr(codex, "_app_bundled_codex", lambda: [bundled])
     assert codex._codex_cmd() == ["/usr/local/bin/codex"]
 

@@ -43,6 +43,7 @@ import typer
 
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
+from cli.lib.client_launch import client_argv
 from cli.lib.marketplace import (
     clone_dir,
     configured_marketplace_host,
@@ -215,30 +216,7 @@ def _origin_host_mismatch() -> Optional[tuple[str, str]]:
 
 
 def _claude_base_cmd() -> Optional[list[str]]:
-    """Resolve how to launch the `claude` CLI, or None when it's not on PATH.
-
-    Returns the argv prefix every `claude …` subprocess call should splat in
-    front of its arguments. On POSIX (and for a native `.exe`/no-extension
-    binary on Windows) that's just ``[exe]``. On Windows, npm installs
-    `claude` as a `.cmd`/`.bat` shim, and those cannot be launched via
-    CreateProcess (shell=False) even given their fully-resolved path — they
-    must be routed through `cmd.exe`, so we return ``["cmd", "/c", exe]``.
-
-    A bare ``["claude", …]`` argv (the pre-fix behavior) crashes on Windows
-    with FileNotFoundError [WinError 2]: CreateProcess doesn't apply PATHEXT
-    to a bare name, so the `.cmd` shim is never found. `shutil.which` finds
-    the resolved path (fixing the PATHEXT half), but launching that `.cmd`
-    directly still fails — hence the `cmd /c` wrapper.
-
-    None signals "claude not installed"; callers map that to their existing
-    claude-missing semantics rather than crashing.
-    """
-    exe = shutil.which("claude")
-    if exe is None:
-        return None
-    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
-        return ["cmd", "/c", exe]
-    return [exe]
+    return client_argv("claude")
 
 
 @refresh_marketplace_app.callback(invoke_without_command=True)
