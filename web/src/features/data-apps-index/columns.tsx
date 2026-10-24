@@ -78,7 +78,11 @@ export function plainDescription(source: string | null | undefined): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/[*_`>~]+/g, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+    .replace(/(?<!\*)(\*{1,3})(?![*\s])(.+?)(?<![*\s])\1(?!\*)/g, '$2')
+    .replace(/(^|[^\p{L}\p{N}_])(_{1,3})(?![_\s])(.+?)(?<![_\s])\2(?![\p{L}\p{N}_])/gu, '$1$3')
     .replace(/\s+/g, ' ')
     .trim()
 }
