@@ -4374,7 +4374,9 @@ read time). Both are audited (`directory.import`,
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
 label and the Teams panel come from their `unit` and people the directory does not know are
-"Not in the directory". While the `directory` switch is off the leaderboard uses groups whatever
+"Not in the directory". Either way the Teams panel pools every team under 5 accounts, those two
+buckets included, into one `Other` team, and leaves `Other` out while it holds fewer than 5.
+While the `directory` switch is off the leaderboard uses groups whatever
 the setting says. The directory describes the organization and never grants access; the
 mapping from a customer's own export to these fields is done before the import, outside Agnes.
 

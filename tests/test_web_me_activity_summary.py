@@ -433,30 +433,35 @@ class TestBuildActivityLeaderboard:
         assert row["display_name"] == "nomeaname"
         assert "@" not in row["display_name"]
 
-    def test_team_rollup_covers_named_groups_and_a_no_team_bucket(self, conn, monkeypatch):
+    def test_teams_under_five_members_are_pooled_into_other(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        _seed_user(conn, "u1", "u1@example.com", "U1")
-        _seed_user(conn, "u2", "u2@example.com", "U2")  # in the team, inactive
-        _seed_user(conn, "u3", "u3@example.com", "U3")  # no team
-        _seed_group(conn, "g1", "Data Team")
         _seed_group(conn, "gsys", "Admin", is_system=True)
-        _seed_membership(conn, "u1", "g1")
-        _seed_membership(conn, "u2", "g1")
-        _seed_session(
-            conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=datetime.now(UTC)
-        )
-        _seed_session(
-            conn, session_file="u3.jsonl", username="u3@example.com", user_id="u3", started_at=datetime.now(UTC)
-        )
+        for team, size, tokens in (("Data", 5, 100), ("Sales", 3, 30), ("Ops", 4, 40)):
+            _seed_group(conn, team, team)
+            for i in range(size):
+                uid = f"{team}{i}"
+                _seed_user(conn, uid, f"{uid}@example.com", uid)
+                _seed_membership(conn, uid, team)
+            _seed_session(
+                conn,
+                session_file=f"{team}.jsonl",
+                username=f"{team}0@example.com",
+                user_id=f"{team}0",
+                started_at=datetime.now(UTC),
+                input_tokens=tokens,
+            )
 
-        result = act.build_activity_leaderboard("u1", 30)
-        teams = {t["name"]: t for t in result["teams"]}
-        assert "Admin" not in teams  # system groups are excluded
-        assert teams["Data Team"]["members"] == 2
-        assert teams["Data Team"]["active_members"] == 1  # u2 never showed up
-        assert teams["Data Team"]["participation_pct"] == 50
-        assert teams["No team"]["members"] == 1
-        assert teams["No team"]["active_members"] == 1
+        teams = {t["name"]: t for t in act.build_activity_leaderboard("Data0", 30)["teams"]}
+        assert set(teams) == {"Data", act.OTHER_TEAM}
+        assert (teams["Data"]["members"], teams["Data"]["active_members"], teams["Data"]["tokens"]) == (5, 1, 100)
+        other = teams[act.OTHER_TEAM]
+        assert (other["members"], other["active_members"], other["tokens"], other["participation_pct"]) == (
+            7,
+            2,
+            70,
+            29,
+        )
+        assert act._pooled_small_teams([("Pair", ["p1", "p2"])]) == []
 
 
 def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at, username=None):

@@ -223,7 +223,11 @@ If your admin has turned on the friendly-competition section of the
 sessions used in the selected period, then by their prompt count, then by
 their active days. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
-directory your admin imported. It never shows anyone's prompt text.
+directory your admin imported. The team totals there never single anyone
+out: a team with fewer than 5 people is not listed on its own, its people
+are counted together under **Other**, and when Other itself has fewer than 5
+people it is left out too. The same goes for people the directory does not
+know. It never shows anyone's prompt text.
 
 When your admin has also turned on skills there, the same section lists the
 most used skills with each skill's author and how many people used it, and
