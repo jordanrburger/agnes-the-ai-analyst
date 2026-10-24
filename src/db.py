@@ -3521,10 +3521,11 @@ def _open_private_reader(db_path: Path) -> duckdb.DuckDBPyConnection:
 @contextlib.contextmanager
 def _analytics_materialization_lock(db_path: Path):
     global _analytics_reader_ready_path
-    if _analytics_reader_ready_path == db_path and db_path.exists():
+    if db_path.exists() and _analytics_reader_ready_path == db_path:
         yield
         return
     with _analytics_db_lock:
+        _analytics_reader_ready_path = None
         yield
         _analytics_reader_ready_path = db_path
 

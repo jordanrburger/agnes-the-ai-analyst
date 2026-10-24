@@ -471,8 +471,8 @@ non-positive values use the default. Interrupted DuckDB statements return
 `400` with `Query error: query timed out`. A DuckDB statement whose client
 disconnects is interrupted at once instead of running on to the limit, and
 its audit row says `query cancelled because the client disconnected`; a
-data-app query served through the shared query cache is left to finish,
-because other viewers may be waiting for the same result. Internal queries use the same
+data-app query the shared query cache is computing for several viewers is
+left to finish, because the others are waiting for the same result. Internal queries use the same
 limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.

@@ -10,11 +10,6 @@ Shared by ``app.api.query.run_catalog_query`` (the analytics connection) and
 ``connectors.internal.access.execute_internal_query`` (the internal-tables
 cursor), so a caller-supplied ``timeout_s`` binds whichever engine runs the
 statement.
-
-A :class:`QueryCancellation` made current with :func:`cancelled_by` ends the
-statement early on demand: every deadline armed under it is fired when the
-cancellation is, which is how ``POST /api/query`` stops a statement whose
-client has disconnected.
 """
 
 from __future__ import annotations
@@ -35,8 +30,7 @@ class QueryDeadline:
     unrelated statement. The callback therefore checks ``active`` and calls
     ``interrupt()`` under the same lock ``cancel()`` takes: once ``cancel()``
     returns, the interrupt either already happened (to the statement it
-    belonged to) or never will. The same guard covers an interrupt requested
-    by the :class:`QueryCancellation` the deadline was armed under.
+    belonged to) or never will.
     """
 
     def __init__(self, target: Any, timeout_s: float | None, cancellation: QueryCancellation | None = None) -> None:
@@ -51,8 +45,8 @@ class QueryDeadline:
     def start(self) -> None:
         if self._timer is not None:
             self._timer.start()
-        if self._cancellation is not None and not self._cancellation._track(self):
-            self._fire()
+        if self._cancellation is not None:
+            self._cancellation._track(self)
 
     def _before_interrupt(self) -> None:
         """Seam for tests that pause inside the guarded window."""
@@ -65,6 +59,11 @@ class QueryDeadline:
             self._before_interrupt()
             self._target.interrupt()
 
+    def _interrupt_keeping_deadline(self) -> None:
+        with self._lock:
+            if self._active:
+                self._target.interrupt()
+
     def cancel(self) -> None:
         with self._lock:
             self._active = False
@@ -75,8 +74,6 @@ class QueryDeadline:
 
 
 class QueryCancellation:
-    """Ends every statement armed under it, at once, when ``cancel()`` is called."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cancelled = False
@@ -91,14 +88,11 @@ class QueryCancellation:
             self._cancelled = True
             armed = list(self._armed)
         for deadline in armed:
-            deadline._fire()
+            deadline._interrupt_keeping_deadline()
 
-    def _track(self, deadline: QueryDeadline) -> bool:
+    def _track(self, deadline: QueryDeadline) -> None:
         with self._lock:
-            if self._cancelled:
-                return False
             self._armed.add(deadline)
-            return True
 
     def _untrack(self, deadline: QueryDeadline) -> None:
         with self._lock:
@@ -110,7 +104,6 @@ _current_cancellation: ContextVar[QueryCancellation | None] = ContextVar("query_
 
 @contextmanager
 def cancelled_by(cancellation: QueryCancellation) -> Iterator[None]:
-    """Arm every deadline opened inside the block under ``cancellation``."""
     token = _current_cancellation.set(cancellation)
     try:
         yield
@@ -119,7 +112,6 @@ def cancelled_by(cancellation: QueryCancellation) -> Iterator[None]:
 
 
 def interrupted_reason() -> str:
-    """Why an interrupted statement stopped: its client left, or its deadline passed."""
     cancellation = _current_cancellation.get()
     if cancellation is not None and cancellation.cancelled:
         return "query cancelled because the client disconnected"
@@ -132,8 +124,6 @@ def arm_query_deadline(target: Any, timeout_s: float | None) -> QueryDeadline | 
     ``target`` is anything with an ``interrupt()`` method (a DuckDB
     connection or cursor). The caller cancels the returned deadline on every
     exit path; after ``cancel()`` returns, ``target`` is never interrupted.
-    Inside :func:`cancelled_by` the deadline is armed even without a
-    ``timeout_s``, so the cancellation can still end the statement.
     """
     cancellation = _current_cancellation.get()
     bounded = bool(timeout_s) and timeout_s > 0

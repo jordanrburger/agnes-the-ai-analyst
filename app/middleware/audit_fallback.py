@@ -89,6 +89,7 @@ see its module docstring for why and what that leaves unaudited.
 
 from __future__ import annotations
 
+import anyio
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
@@ -151,6 +152,11 @@ def _log_view_as_read(scope, template: str, status) -> None:
     )
 
 
+async def _off_loop(fn, *args, **kwargs):
+    with anyio.CancelScope(shield=True):
+        return await run_in_threadpool(fn, *args, **kwargs)
+
+
 class AuditFallbackMiddleware:
     def __init__(self, app):
         self.app = app
@@ -182,7 +188,7 @@ class AuditFallbackMiddleware:
 
         if audit_written_count() > 0:
             return
-        if await run_in_threadpool(self._already_covered_by_correlation_id):
+        if await _off_loop(self._already_covered_by_correlation_id):
             return
 
         user_id = self._resolve_user_id(scope)
@@ -201,7 +207,7 @@ class AuditFallbackMiddleware:
             # a runtime concern here.
             return
 
-        await run_in_threadpool(
+        await _off_loop(
             _log_for_request,
             scope,
             user_id=user_id,
@@ -242,14 +248,14 @@ class AuditFallbackMiddleware:
             # route-posture ratchet (tests/test_audit_read_posture.py), not
             # a runtime concern here.
             if READ_POSTURE.get(key) == "exempt:self":
-                await run_in_threadpool(_log_view_as_read, scope, template, status_holder.get("status"))
+                await _off_loop(_log_view_as_read, scope, template, status_holder.get("status"))
             return
 
         user_id = self._resolve_user_id(scope)
         if user_id is None:
             return
 
-        await run_in_threadpool(
+        await _off_loop(
             _log_for_request,
             scope,
             user_id=user_id,

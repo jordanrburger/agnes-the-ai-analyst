@@ -3070,9 +3070,9 @@ async def execute_query(
 
     While the statement runs, the event loop watches the connection: when
     the client disconnects, the statement is interrupted instead of running
-    on to ``query.timeout_s`` for nobody. A statement served through the
-    data-app query cache is never interrupted this way, because other callers
-    may be waiting for the same result.
+    on to ``query.timeout_s`` for nobody. A statement the data-app query cache
+    shares between callers is never interrupted this way, because other
+    callers may be waiting for the same result.
 
     The body lives in :func:`run_catalog_query`, which the artifacts
     live-data runner calls too.
@@ -3116,12 +3116,15 @@ def _execute_query(
             dry_run=request.dry_run,
         )
 
+    def execute_unshared() -> QueryResult:
+        with cancelled_by(cancellation):
+            return execute()
+
     app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
     if app_scope is None:
-        with cancelled_by(cancellation):
-            result = execute()
+        result = execute_unshared()
     else:
-        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
+        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
     if result.dry_run_report is not None:
         return result.dry_run_report
     return QueryResponse(
