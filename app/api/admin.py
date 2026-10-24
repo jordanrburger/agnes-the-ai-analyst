@@ -3721,6 +3721,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "attempts (that statement limit is twice this value). Read on every purge."
             ),
         },
+        "quiet_after_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Window (1-720 hours) for quiet telemetry: a person whose telemetry token is older than this, "
+                "who had a Claude Code or Codex session uploaded within it and from whom no "
+                "session telemetry arrived within it is listed as gone quiet. Needs the quiet_telemetry switch. "
+                "Read on every call."
+            ),
+        },
     },
     "knowledge": {
         "retrieval": {
@@ -6422,6 +6432,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "quiet_telemetry": {
+            "kind": "bool",
+            "default": _flag_default("features", "quiet_telemetry", False),
+            "hint": (
+                "Quiet telemetry: people with a telemetry token who were active within "
+                "session_telemetry.quiet_after_hours but sent no session telemetry in it are listed on the "
+                "Telemetry admin page and by the CLI and MCP; each person sees when their telemetry last arrived "
+                "in their telemetry status. OFF closes both routes and hides the section and tools. Needs a "
+                "Postgres-backed instance."
+            ),
+        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),

@@ -292,6 +292,20 @@ _EXISTING_EVENT_KEYS = sa.text(
     "select event_key from client_session_events "
     "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
 )
+_RECEPTION_SELECT = (
+    "with tokens as (select t.user_id, min(t.created_at) as token_minted_at from personal_access_tokens t "
+    "where t.scopes = :scope and t.revoked_at is null and t.agent_id is null "
+    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
+    "select u.id as user_id, u.email, u.name, k.token_minted_at, "
+    "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
+    "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
+    "and a.timestamp >= :since) as last_upload_at "
+    "from users u left join tokens k on k.user_id = u.id "
+)
+_RECEPTION_OF_HOLDERS = sa.text(
+    _RECEPTION_SELECT + "where k.user_id is not null and u.active and u.kind = 'human' order by u.email"
+)
+_RECEPTION_OF_USERS = sa.text(_RECEPTION_SELECT + "where u.id = any(cast(:ids as text[])) order by u.email")
 _LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
 _REPLACE_EVENT = _with_attrs(
     sa.text(
@@ -1095,6 +1109,29 @@ class ClientSessionsPgRepository:
                 {"ids": ids},
             ).all()
         return {row[0]: row[1] for row in rows}
+
+    def telemetry_reception(
+        self,
+        *,
+        since: datetime,
+        now: datetime,
+        telemetry_scope: str,
+        user_ids: Sequence[str] | None = None,
+    ) -> list[dict]:
+        params: dict[str, Any] = {
+            "since": since,
+            "now": now,
+            "scope": telemetry_scope,
+        }
+        statement = _RECEPTION_OF_HOLDERS
+        if user_ids is not None:
+            params["ids"] = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+            if not params["ids"]:
+                return []
+            statement = _RECEPTION_OF_USERS
+        with self._engine.connect() as conn:
+            rows = conn.execute(statement, params).mappings().all()
+        return [dict(row) for row in rows]
 
     def search_content(self, legacy_keys: Sequence[str], term: str) -> dict[str, tuple[str, str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key]

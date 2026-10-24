@@ -181,6 +181,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
+    "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates

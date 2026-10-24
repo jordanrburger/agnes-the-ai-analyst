@@ -60837,6 +60837,55 @@
         "title": "MyStackResponse",
         "type": "object"
       },
+      "MyTelemetryResponse": {
+        "properties": {
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "quiet": {
+            "title": "Quiet",
+            "type": "boolean"
+          },
+          "quiet_after_hours": {
+            "title": "Quiet After Hours",
+            "type": "integer"
+          },
+          "telemetry_token": {
+            "title": "Telemetry Token",
+            "type": "boolean"
+          },
+          "token_minted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Minted At"
+          }
+        },
+        "required": [
+          "telemetry_token",
+          "token_minted_at",
+          "last_received_at",
+          "quiet",
+          "quiet_after_hours"
+        ],
+        "title": "MyTelemetryResponse",
+        "type": "object"
+      },
       "MyWatchesResponse": {
         "properties": {
           "data": {
@@ -69809,6 +69858,94 @@
           }
         },
         "title": "QuestionAnswerBody",
+        "type": "object"
+      },
+      "QuietMemberRow": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "last_upload_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Upload At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "token_minted_at": {
+            "format": "date-time",
+            "title": "Token Minted At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "name",
+          "token_minted_at",
+          "last_received_at",
+          "last_upload_at"
+        ],
+        "title": "QuietMemberRow",
+        "type": "object"
+      },
+      "QuietTelemetryResponse": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/QuietMemberRow"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "quiet_after_hours": {
+            "title": "Quiet After Hours",
+            "type": "integer"
+          },
+          "token_holders": {
+            "title": "Token Holders",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quiet_after_hours",
+          "token_holders",
+          "members"
+        ],
+        "title": "QuietTelemetryResponse",
         "type": "object"
       },
       "RailConversationOut": {
@@ -137804,6 +137941,62 @@
         ]
       }
     },
+    "/api/admin/telemetry/quiet": {
+      "get": {
+        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
+        "operationId": "quiet_telemetry_api_admin_telemetry_quiet_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuietTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quiet Telemetry",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
     "/api/admin/telemetry/reprocess": {
       "post": {
         "description": "Force re-extraction of all sessions for the usage processor.\n\nDELETEs:\n  - session_processor_state WHERE processor_name='usage' (so the next\n    scheduler tick re-scans every JSONL) + processor_name='marketplace_rollup_30d'\n    (forces 30d window rebuild on the next tick)\n  - usage_events\n  - usage_session_summary\n  - usage_tool_daily (legacy)\n  - usage_marketplace_item_daily\n  - usage_marketplace_item_window\n\nVerification processor's state untouched (composite PK isolates each processor).\nAudit-logged with deleted-row counts.",
@@ -171031,6 +171224,62 @@
           }
         },
         "summary": "Get Tokens",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/telemetry": {
+      "get": {
+        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
+        "operationId": "get_my_telemetry_api_me_telemetry_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Telemetry",
         "tags": [
           "me"
         ]

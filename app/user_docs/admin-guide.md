@@ -1017,6 +1017,25 @@ or unassigned.
   a Codex session that is the whole session; for a Claude Code session only
   telemetry the transcript never covered remains.
 
+### People whose telemetry went quiet
+
+A person can run `agnes telemetry enable`, see it succeed, and still send
+nothing, for example when the helper that adds their token to Claude Code's
+requests cannot start on their machine. With the `quiet_telemetry` switch on
+in [Instance settings](/admin/server-config), the
+[Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
+everyone who holds a telemetry token minted before the quiet window, had a
+Claude Code or Codex session uploaded within it and from whom no telemetry
+arrived in it, with when their telemetry last arrived (None retained when none of
+their retained sessions carries telemetry)
+and when their last session was uploaded. Using the CLI alone does not count. The
+window is 24 hours; change it with `session_telemetry.quiet_after_hours`.
+The person sees the same in `agnes telemetry status`, with what to check.
+
+Being listed shows that a session was uploaded while no telemetry arrived, not
+why: telemetry switched off, a broken helper or a blocked network all look the
+same. Use the list to ask, not to conclude.
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -1029,9 +1048,11 @@ or unassigned.
   the groups that must send session telemetry, when each one's last
   telemetry session arrived and whether they hold a telemetry token; a
   member with no session in the window (7 days by default) is marked stale.
+- `agnes admin telemetry quiet`: the people whose telemetry went quiet, as
+  in the section above (needs the `quiet_telemetry` switch).
 
-The same actions are in the admin API under `/api/admin/telemetry/ingest`
-and `/api/admin/telemetry/identities`.
+The same actions are in the admin API under `/api/admin/telemetry/ingest`,
+`/api/admin/telemetry/identities` and `/api/admin/telemetry/quiet`.
 
 ## After setup: keep an eye on things
 
