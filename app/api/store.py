@@ -1815,8 +1815,8 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility = None if is_user_admin(user["id"]) else ["approved"]
-    items, _ = store_entities_repo().list(visibility_status=visibility, limit=100_000)
+    visibility, own = admin_listing_scope(user) if is_user_admin(user["id"]) else (["approved"], None)
+    items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}
     fallback_username: dict[str, str] = {}
@@ -1886,8 +1886,10 @@ async def list_entities(
     include_granted: list[str] = []
     is_admin = is_user_admin(user["id"], conn)
     is_self_owner = bool(owner and owner == user["id"])
-    if is_admin or is_self_owner:
+    if is_self_owner:
         visibility_filter = None
+    elif is_admin:
+        visibility_filter, include_owner_id = admin_listing_scope(user, conn)
     else:
         visibility_filter = ["approved"]
         # ...and so does a group the entity was granted to: an admin who
@@ -1989,11 +1991,32 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
-    if is_user_admin(user["id"], conn):
+    if admin_reads_entity(entity, user, conn):
         return
     if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
+
+
+NOT_PRIVATE_STATUSES = ["pending", "approved", "archived"]
+
+
+def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None, str | None]:
+    from app.auth.super_admin import user_reaches_private_content
+
+    if user_reaches_private_content(user["id"], conn):
+        return None, None
+    return NOT_PRIVATE_STATUSES, user["id"]
+
+
+def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    if not is_user_admin(user["id"], conn):
+        return False
+    if entity.get("visibility_status") != "hidden":
+        return True
+    return admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
 
 
 def entity_detail_payload(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> StoreEntityResponse | None:
@@ -2082,7 +2105,7 @@ async def get_entity_markdown(
     if isinstance(user, PRINCIPAL_TYPES):
         _enforce_visibility(entity, user, conn)
         refuse_principal_read(user)
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
     type_ = str(entity.get("type") or "")
@@ -2233,7 +2256,7 @@ async def get_entity_status(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
         raise HTTPException(status_code=403, detail="not_owner")
 
     sub = store_submissions_repo().latest_for_entity(entity_id)
@@ -5479,7 +5502,7 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     if (
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
-        and not is_user_admin(user["id"], conn)
+        and not admin_reads_entity(entity, user, conn)
         and not (
             _status == "hidden"
             and _is_granted(entity_id, user, conn)
@@ -5803,6 +5826,14 @@ async def export_bundle(
             break
         skip += page
 
+    if is_admin:
+        items = [
+            item
+            for item in items
+            if item.get("visibility_status") == "approved"
+            or item.get("owner_user_id") == user["id"]
+            or admin_reads_entity(item, user, conn)
+        ]
     payload = _build_bundle_zip(conn, items)
     log_safe(
         user_id=user["id"],

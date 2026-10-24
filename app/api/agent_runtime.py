@@ -103,6 +103,7 @@ from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.super_admin import is_super_admin, user_reaches_private_content
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -1662,7 +1663,7 @@ def _run_content_readable(
 
 
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
-    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_super_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -2762,7 +2763,9 @@ async def cancel_agent_run(
     if state not in _CANCEL_STATUS:
         raise _cancel_not_found()
     refreshed = await asyncio.to_thread(runs.get, run_id) or run
-    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    payments = await asyncio.to_thread(
+        _run_payments, refreshed, user["id"], caller_is_admin and user_reaches_private_content(user["id"], conn)
+    )
     response.status_code = _CANCEL_STATUS[state]
     return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 

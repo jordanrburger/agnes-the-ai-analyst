@@ -428,6 +428,16 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 templates.env.globals["pager_href"] = _pager_href
 
+
+def _issue_screenshot_blocked_paths() -> list[str]:
+    from app.auth.super_admin import super_admin_mode
+    from src.issue_privacy import RESTRICTED_PAGES
+
+    return [prefix for prefix, _right in RESTRICTED_PAGES] if super_admin_mode() else []
+
+
+templates.env.globals["issue_screenshot_blocked_paths"] = _issue_screenshot_blocked_paths
+
 _HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
 _MACRO_OWNED_ATTRS = frozenset({"type", "class"})
 

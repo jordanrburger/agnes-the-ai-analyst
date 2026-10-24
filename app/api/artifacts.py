@@ -449,7 +449,7 @@ def _list_filters(
 ) -> dict:
     is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
-    if view == "instance" and not is_admin:
+    if view == "instance" and not pub_access.admin_sees_every_artifact(user):
         raise HTTPException(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
+from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
@@ -84,6 +85,10 @@ class InternalTable:
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
     transcript_derived_rows: str | None = None
+    transcript_derived_columns: tuple[str, ...] = ()
+
+
+_RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
 
 
 def _personal_purpose_rows() -> str:
@@ -156,6 +161,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="usage_events",
         filter_column="user_id",
         filter_kind="user_id",
+        transcript_derived_columns=("cwd", "friction_tags"),
         display_name="Agnes telemetry events",
         description=(
             "One row per tool/skill/sub-agent/MCP/slash-command event from your own "
@@ -393,13 +399,14 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_reports",
         filter_column="created_by",
         filter_kind="user_id",
-        transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}'",
+        transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}' OR {_RESTRICTED_ISSUE_PAGES}",
         display_name="My issue reports",
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
             "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
-            "except the issues session analysis files automatically, which need the transcript access right. "
+            "except the issues session analysis files automatically and reports filed from a transcript or "
+            "audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -453,7 +460,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_comments",
         filter_column="issue_owner_id",
         filter_kind="user_id",
-        transcript_derived_rows=f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}'",
+        transcript_derived_rows=(
+            f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
+            f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
+        ),
         display_name="Comments on my issue reports",
         description=(
             "Public replies on issue reports — by the reporter or an admin. Own rows only: "
@@ -1142,6 +1152,25 @@ def build_filter_clause(
     return f"WHERE {table.filter_column} = '{safe}'"
 
 
+def transcript_column_masks(table: InternalTable, user: dict[str, Any]) -> dict[str, str]:
+    if not table.transcript_derived_columns or not table.filter_column:
+        return {}
+    own = _filter_value(user, table.filter_kind).replace("'", "''") if (user or {}).get("id") else ""
+    return {column: f"{quote_ident(table.filter_column)} = '{own}'" for column in table.transcript_derived_columns}
+
+
+def withhold_transcript_columns(table: InternalTable, user: dict[str, Any], rows: list[dict]) -> list[dict]:
+    if not table.transcript_derived_columns or not table.filter_column:
+        return rows
+    own = (user or {}).get("id")
+    return [
+        row
+        if own and row.get(table.filter_column) == own
+        else {key: (None if key in table.transcript_derived_columns else value) for key, value in row.items()}
+        for row in rows
+    ]
+
+
 def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> list[dict[str, Any]]:
     """Read up to ``n`` rows from an internal table's physical source on the
     ACTIVE state backend (DuckDB or Postgres), applying the RBAC ``where_clause``.
@@ -1281,7 +1310,9 @@ def find_internal_refs(sql: str) -> list[str]:
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
 
 
-def _select_list_with_json_as_text(source_table: str, physical_columns: list[str] | None) -> str:
+def _select_list_with_json_as_text(
+    source_table: str, physical_columns: list[str] | None, masks: Mapping[str, str] | None = None
+) -> str:
     """Column list for ``SELECT <list> FROM source_table`` that casts every
     JSON-family column (per the SQLAlchemy model's declared type) to text.
 
@@ -1325,6 +1356,7 @@ def _select_list_with_json_as_text(source_table: str, physical_columns: list[str
 
     if not physical_columns:
         return "*"
+    masks = masks or {}
     table = Base.metadata.tables.get(source_table)
     # `sa.JSON` is the generic base of both the dialect-agnostic and the
     # Postgres-specific `JSON`/`JSONB` column types, so one isinstance check
@@ -1334,14 +1366,16 @@ def _select_list_with_json_as_text(source_table: str, physical_columns: list[str
     parts = []
     for name in physical_columns:
         ident = quote_ident(name)
-        if name in json_cols:
-            parts.append(f"CAST({ident} AS VARCHAR) AS {ident}")
-        else:
-            parts.append(ident)
+        expr = f"CAST({ident} AS VARCHAR)" if name in json_cols else ident
+        if name in masks:
+            expr = f"CASE WHEN {masks[name]} THEN {expr} END"
+        parts.append(f"{expr} AS {ident}" if expr != ident else ident)
     return ", ".join(parts)
 
 
-def _materialized_internal_duckdb(refs, where_clauses: Mapping[str, str]):
+def _materialized_internal_duckdb(
+    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
     from Postgres. Returns ``(connection, close_callable)``.
@@ -1377,7 +1411,8 @@ def _materialized_internal_duckdb(refs, where_clauses: Mapping[str, str]):
                         "ORDER BY ordinal_position"
                     ).fetchall()
                 ]
-                select_list = _select_list_with_json_as_text(table.source_table, phys_cols)
+                masks = (column_masks or {}).get(table_id)
+                select_list = _select_list_with_json_as_text(table.source_table, phys_cols, masks)
                 q = (
                     f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
                     f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
@@ -1403,7 +1438,9 @@ def _materialized_internal_duckdb(refs, where_clauses: Mapping[str, str]):
         raise
 
 
-def _materialized_internal_duckdb_from_duckdb(refs, where_clauses: Mapping[str, str]):
+def _materialized_internal_duckdb_from_duckdb(
+    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+):
     """DuckDB-backend analog of :func:`_materialized_internal_duckdb`.
 
     Reads the caller's RBAC-filtered rows from the shared ``system.duckdb`` and
@@ -1440,7 +1477,8 @@ def _materialized_internal_duckdb_from_duckdb(refs, where_clauses: Mapping[str, 
                     [table.source_table],
                 ).fetchall()
             ]
-            select_list = _select_list_with_json_as_text(table.source_table, phys_cols)
+            masks = (column_masks or {}).get(table_id)
+            select_list = _select_list_with_json_as_text(table.source_table, phys_cols, masks)
             q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
             src_df = src.execute(q).fetch_df()
             if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
@@ -1473,6 +1511,7 @@ def execute_internal_query(
     *,
     unscoped_tables: frozenset[str] | None = None,
     withhold_transcript_derived: bool = False,
+    withhold_transcript_columns: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
 
@@ -1560,7 +1599,12 @@ def execute_internal_query(
     # raw rows, and the filter clause is empty for them anyway.
     if unscoped_tables is None:
         unscoped_tables = frozenset(refs) if is_admin else frozenset()
-    restricted = not is_admin or any(table_id not in unscoped_tables for table_id in refs)
+    column_masks = (
+        {table_id: transcript_column_masks(INTERNAL_TABLES_BY_ID[table_id], user) for table_id in refs}
+        if withhold_transcript_columns
+        else {}
+    )
+    restricted = not is_admin or any(table_id not in unscoped_tables for table_id in refs) or any(column_masks.values())
     if restricted:
         stripped = _strip_sql_noise(sql)
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
@@ -1593,7 +1637,7 @@ def execute_internal_query(
     wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, where_clauses)
+        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so
@@ -1601,7 +1645,7 @@ def execute_internal_query(
         # PRIMARY defense against the SQL-lexer desync class (dollar-quoted / E''
         # escape strings smuggling a base-table reference past the regex
         # denylist above, which is kept only as defense-in-depth).
-        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses)
+        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks)
     else:
         # DuckDB backend, admin: read directly against the shared system.duckdb
         # singleton (authorised to read raw rows; no row-cap materialisation).

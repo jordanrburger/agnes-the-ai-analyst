@@ -27,7 +27,7 @@ from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.auth.super_admin import can_read_audit_log, can_read_transcripts
+from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
 from app.api import app_query_cache
 from app.instance_config import get_value
 from connectors.bigquery.access import (
@@ -937,6 +937,7 @@ def _run_internal_query(
             timeout_s=timeout_s,
             unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
+            withhold_transcript_columns=not reads_transcript_derived(user, conn),
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")

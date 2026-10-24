@@ -208,8 +208,12 @@ def _stamp(row: dict[str, Any]) -> str:
 
 
 def _mirror_report(row: dict[str, Any], *, base_url: str) -> None:
+    from app.auth.super_admin import super_admin_mode
     from app.services.issue_notifier import notify_issue_filed
     from app.services.support_sender import deliver_report
+
+    if super_admin_mode():
+        return
 
     try:
         if notify_issue_filed(row, public_base_url=base_url):

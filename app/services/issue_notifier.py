@@ -18,6 +18,7 @@ import os
 from urllib.parse import urlsplit
 
 from services.telegram_bot.sender import post_webhook
+from src.issue_privacy import withheld_from_sinks
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     meta = _meta_parts(row)
     if meta:
         lines.append("  ·  ".join(meta))
-    if row.get("screenshot_path"):
+    if row.get("screenshot_path") and not withheld_from_sinks(row):
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
     # Both routes on one line, so the message gains a link without gaining a
     # line: the operator reading this in Slack is one click from the queue,
@@ -156,7 +157,7 @@ def build_google_chat_message(row: dict, *, public_base_url: str) -> dict:
     buttons = []
     if _issue_reporting_page_available():
         buttons.append(_button("Open in Agnes (admin)", f"{base}/admin/issues?report={row['number']}"))
-    if row.get("screenshot_path"):
+    if row.get("screenshot_path") and not withheld_from_sinks(row):
         buttons.append(_button("Screenshot", _screenshot_url(row, base)))
     if buttons:
         widgets.append({"buttonList": {"buttons": buttons}})

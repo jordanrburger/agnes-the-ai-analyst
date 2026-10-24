@@ -317,7 +317,7 @@ def next_actions(
         for row in top:
             typer.echo(
                 f"  {row.get('users', 0):>5} {row.get('count', 0):>5}  "
-                f"{str(row.get('source', ''))[:7]:<7} {row.get('text', '')}"
+                f"{str(row.get('source', ''))[:7]:<7} {row.get('text') or '(withheld)'}"
             )
     for note in data.get("notes") or []:
         typer.echo("")

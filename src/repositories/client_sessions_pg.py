@@ -206,14 +206,15 @@ def _email_identities(conn: Connection, email: str) -> list[str]:
 def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
+    if current.user_id is None and current.source is None and current.identity_id is None:
+        return new
+    new_verified = new.source in VERIFIED_SOURCES
+    if new_verified and new.user_id != current.user_id:
+        raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
+    if new_verified and current.source not in VERIFIED_SOURCES:
+        return new
     if current.user_id is None and current.source is None:
         return new
-    current_verified = current.source in VERIFIED_SOURCES
-    new_verified = new.source in VERIFIED_SOURCES
-    if not current_verified and new_verified:
-        return new
-    if current_verified and new_verified and new.user_id != current.user_id:
-        raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
     return current
 
 

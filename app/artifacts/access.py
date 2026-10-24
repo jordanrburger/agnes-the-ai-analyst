@@ -192,11 +192,24 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return level
 
 
+def admin_sees_every_artifact(user: Any) -> bool:
+    from app.auth.super_admin import admin_reaches_private_content
+
+    return _is_admin(user) and admin_reaches_private_content(user)
+
+
 def _live_level(user: Any, artifact: dict) -> str | None:
     if isinstance(user, PRINCIPAL_TYPES):
         return _principal_level(user, artifact)
-    if _is_admin(user):
+    if admin_sees_every_artifact(user):
         return "admin"
+    level = _person_level(user, artifact)
+    if level is not None and _is_admin(user):
+        return "admin"
+    return level
+
+
+def _person_level(user: Any, artifact: dict) -> str | None:
     uid = human_id(user)
     if artifact["owner_user_id"] == uid:
         return "owner"

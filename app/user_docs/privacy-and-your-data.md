@@ -203,7 +203,9 @@ that only a **super admin** can hand out:
 
 A Content admin without them still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit
-entries. The rights usually belong to a small group, such as a compliance
+entries. Your private artifacts, collections, uploaded files, data apps,
+private skills and agents are then opened only by you, the people you share
+them with, and a super admin. The rights usually belong to a small group, such as a compliance
 group; a super admin gives them to anyone, admin or not. Every read of a
 transcript is still recorded in the audit log.
 
