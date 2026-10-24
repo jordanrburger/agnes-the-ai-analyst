@@ -118,12 +118,25 @@
 }
 
 .chat-answer-frame:hover .chat-answer-actions,
-.chat-answer-frame:focus-within .chat-answer-actions,
-.chat-answer-frame[data-latest] .chat-answer-actions {
+.chat-answer-frame:focus-within .chat-answer-actions {
   opacity: 1;
 }
 
+.chat-answer-actions button {
+  color: var(--ds-text-muted);
+}
+
+.chat-answer-actions button:hover {
+  color: var(--ds-text-primary);
+}
+
+.chat-answer-actions button svg {
+  width: 15px;
+  height: 15px;
+}
+
 .chat-answer-actions__time {
+  order: 1;
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
   font-variant-numeric: tabular-nums;

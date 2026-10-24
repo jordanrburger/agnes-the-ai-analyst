@@ -479,7 +479,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 - [x] Reading column 720px, shared by the thread, its notices and the composer (`chatColumn`)
 - [x] No avatar on each answer; the header carries who answers
-- [x] Answer actions show on hover or keyboard focus and stay visible on the latest answer and on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`); the answer's time is the bubble's tooltip
+- [x] Answer actions, muted, then the answer's time, show on hover or keyboard focus on every answer and stay visible on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`)
 - [x] Suggested actions are quiet full-width rows under the latest answer only (`ChatSuggestions`)
 - [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
 - [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
