@@ -13667,6 +13667,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/slides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Split Slides
+         * @description Ask the editor assistant where a document should be split into slides.
+         *
+         *     Only the type and the start of each top-level block is sent. Nothing is
+         *     written: the proposed breaks come back for the person to accept in the
+         *     editor. The request is held against the person's daily limit like any
+         *     assistant turn.
+         */
+        post: operations["assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": {
         parameters: {
             query?: never;
@@ -62131,6 +62156,20 @@ export interface components {
             /** Secrets */
             secrets: components["schemas"]["SlackSecretStatus"][];
         };
+        /** SlideBlock */
+        SlideBlock: {
+            /**
+             * Text
+             * @description The start of the block's text; empty for images and opaque blocks.
+             * @default
+             */
+            text: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "heading" | "paragraph" | "list" | "table" | "image" | "diagram" | "html" | "code" | "rule" | "quote" | "other";
+        };
         /**
          * SlidePreview
          * @description One slide of a ``.pptx`` preview — see ``src/office_preview.Slide``.
@@ -62148,6 +62187,47 @@ export interface components {
              * @default
              */
             title: string;
+        };
+        /** SlidesRequest */
+        SlidesRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Blocks
+             * @description Every top-level block of the document, in order, each with its type and the start of its text.
+             */
+            blocks: components["schemas"]["SlideBlock"][];
+        };
+        /** SlidesTurnOut */
+        SlidesTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Breaks
+             * @description Zero-based indices into the request's blocks where a new slide starts. Empty when the model only answered.
+             */
+            breaks: number[];
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Slides
+             * @description The number of slides the document would have, existing rules included.
+             */
+            slides: number;
+            /** Turn Id */
+            turn_id: string;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -95068,6 +95148,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlidesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlidesTurnOut"];
                 };
             };
             /** @description Not authenticated */

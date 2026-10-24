@@ -1,8 +1,10 @@
 import type { Editor } from '@tiptap/core'
+import type { Node as PmNode } from '@tiptap/pm/model'
 import { Selection } from '@tiptap/pm/state'
 import { ApiError } from '../../../api/errors'
 import { toast } from '../../../patterns/toast'
 import { errorBody, errorCode, isNetworkError, readableError } from '../api'
+import { withMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import {
   acceptTarget,
@@ -13,6 +15,7 @@ import {
   fitsTarget,
 } from './proposal'
 import { readRange, readSelection } from './selection'
+import { buildOutline, clearSlideBreaks, showSlideBreaks, slideBreaksShown } from './slides'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -38,8 +41,13 @@ export interface SentComment {
   truncated: boolean
 }
 
+export interface SlidesProposal {
+  breaks: number
+  slides: number
+}
+
 export interface AssistantState {
-  phase: 'idle' | 'pending' | 'proposal' | 'reply' | 'failed' | 'dropped' | 'applied'
+  phase: 'idle' | 'pending' | 'proposal' | 'slides' | 'reply' | 'failed' | 'dropped' | 'applied'
   requestId: string | null
   asked: string
   reply: string
@@ -49,6 +57,8 @@ export interface AssistantState {
   failure: AssistantFailure | null
   comment: SentComment | null
   viaComment: boolean
+  slides: SlidesProposal | null
+  appliedSlides: boolean
 }
 
 const IDLE: AssistantState = {
@@ -62,6 +72,8 @@ const IDLE: AssistantState = {
   failure: null,
   comment: null,
   viaComment: false,
+  slides: null,
+  appliedSlides: false,
 }
 
 export interface AssistantStore {
@@ -71,6 +83,7 @@ export interface AssistantStore {
     ctx: EditorSlotContext,
     input: { action?: QuickAction; message?: string; comment?: CommentAsk },
   ) => void
+  sendSlides: (ctx: EditorSlotContext) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
   reject: (editor: Editor) => void
@@ -170,6 +183,73 @@ function create(): AssistantStore {
 
   const fail = (failure: AssistantFailure) => set({ ...IDLE, phase: 'failed', failure })
 
+  let pendingSlides: {
+    doc: PmNode
+    positions: number[]
+    generation: number
+    frontMatter: string
+  } | null = null
+
+  const clearAll = (editor: Editor) => {
+    pendingSlides = null
+    clearTarget(editor)
+    clearSlideBreaks(editor)
+  }
+
+  const refuseSlides = (ctx: EditorSlotContext, note: string) => {
+    pendingSlides = null
+    clearSlideBreaks(ctx.editor)
+    set({ ...state, canApply: false, applyNote: note })
+  }
+
+  const acceptSlides = (ctx: EditorSlotContext) => {
+    const data = pendingSlides
+    const editor = ctx.editor
+    if (!data || state.phase !== 'slides' || editor.isDestroyed) return
+    const previous = ctx.getFrontMatter()
+    const next = withMode(previous, 'slides')
+    if (next === null) {
+      refuseSlides(
+        ctx,
+        'The document header is unusual, so Agnes could not switch the page to Slides. Nothing was changed.',
+      )
+      return
+    }
+    if (
+      data.generation !== ctx.getGeneration() ||
+      ctx.getReadiness() !== 'ready' ||
+      !editor.state.doc.eq(data.doc) ||
+      previous !== data.frontMatter
+    ) {
+      refuseSlides(
+        ctx,
+        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+      )
+      return
+    }
+    if (!ctx.setFrontMatter(next)) {
+      refuseSlides(ctx, 'Agnes could not switch the page to Slides. Nothing was changed.')
+      return
+    }
+    if (ctx.insertSlideBreaks(data.positions) !== 'applied') {
+      if (!ctx.setFrontMatter(previous)) {
+        toast.error(
+          'The page is now in Slides mode. Use the Document / Slides toggle to switch it back.',
+        )
+      }
+      refuseSlides(
+        ctx,
+        'Agnes could not apply the page breaks safely. Nothing in the text was changed.',
+      )
+      return
+    }
+    pendingSlides = null
+    clearSlideBreaks(editor)
+    editor.view.focus()
+    set({ ...IDLE, phase: 'applied', appliedSlides: true })
+    toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
+  }
+
   return {
     get: () => state,
     subscribe: (listener) => {
@@ -199,7 +279,7 @@ function create(): AssistantStore {
       }
       const id = nextId()
       const revision = ctx.getRevision()
-      clearTarget(ctx.editor)
+      clearAll(ctx.editor)
       beginTarget(ctx, { id, kind: reading.kind, from: reading.from, to: reading.to })
       abort()
       controller = new AbortController()
@@ -287,12 +367,86 @@ function create(): AssistantStore {
           fail(describe(error))
         })
     },
+    sendSlides: (ctx) => {
+      if (state.phase === 'pending') return
+      if (ctx.getReadiness() !== 'ready') {
+        fail({
+          message: 'Wait until the document has finished saving, then ask again.',
+          tone: 'warn',
+        })
+        return
+      }
+      const doc = ctx.editor.state.doc
+      const outline = buildOutline(doc)
+      if (!outline.ok) {
+        fail({ message: outline.reason, tone: 'warn' })
+        return
+      }
+      const id = nextId()
+      const revision = ctx.getRevision()
+      const generation = ctx.getGeneration()
+      const frontMatter = ctx.getFrontMatter()
+      clearAll(ctx.editor)
+      abort()
+      controller = new AbortController()
+      const mine = controller
+      set({ ...IDLE, phase: 'pending', requestId: id, asked: 'Split into slides' })
+      void ctx.api
+        .assistSlides(
+          ctx.workingCopyId,
+          { blocks: outline.blocks, base_revision: revision },
+          mine.signal,
+        )
+        .then((turn) => {
+          if (state.requestId !== id || mine.signal.aborted) return
+          if (
+            ctx.editor.isDestroyed ||
+            !ctx.editor.state.doc.eq(doc) ||
+            generation !== ctx.getGeneration()
+          ) {
+            set({
+              ...IDLE,
+              phase: 'dropped',
+              failure: {
+                message:
+                  'The document changed while Agnes was working, so the proposal was dropped. Ask again.',
+                tone: 'warn',
+              },
+            })
+            return
+          }
+          if (turn.breaks.length === 0) {
+            set({ ...IDLE, phase: 'reply', requestId: id, asked: state.asked, reply: turn.reply })
+            return
+          }
+          const positions = turn.breaks.map((index) => outline.starts[index] ?? -1)
+          pendingSlides = { doc, positions, generation, frontMatter }
+          showSlideBreaks(ctx.editor, positions)
+          set({
+            ...IDLE,
+            phase: 'slides',
+            requestId: id,
+            asked: state.asked,
+            reply: turn.reply,
+            canApply: true,
+            slides: { breaks: turn.breaks.length, slides: turn.slides },
+          })
+        })
+        .catch((error: unknown) => {
+          if (state.requestId !== id || mine.signal.aborted) return
+          fail(describe(error))
+        })
+    },
     cancel: (editor) => {
       abort()
-      clearTarget(editor)
+      clearAll(editor)
       set(IDLE)
     },
     accept: (ctx) => {
+      if (state.phase === 'slides') {
+        acceptSlides(ctx)
+        return
+      }
       if (state.phase !== 'proposal' || !state.requestId || !state.canApply) return
       const target = currentTarget(ctx.editor)
       const sizeBefore = ctx.editor.state.doc.content.size
@@ -321,18 +475,18 @@ function create(): AssistantStore {
       })
     },
     reject: (editor) => {
-      clearTarget(editor)
+      clearAll(editor)
       set(IDLE)
     },
     drop: (editor, message) => {
-      if (state.phase === 'idle' && !currentTarget(editor)) return
+      if (state.phase === 'idle' && !currentTarget(editor) && !slideBreaksShown(editor)) return
       abort()
-      clearTarget(editor)
+      clearAll(editor)
       set({ ...IDLE, phase: 'dropped', failure: { message, tone: 'warn' } })
     },
     reset: (editor) => {
       abort()
-      clearTarget(editor)
+      clearAll(editor)
       set(IDLE)
     },
   }

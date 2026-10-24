@@ -27,7 +27,9 @@ export interface EditorSlotContext {
   onInvalidate: (listener: () => void) => () => void
   openPanel: (tab: string) => void
   frontMatter: string
+  getFrontMatter: () => string
   setFrontMatter: (next: string) => boolean
   snapshot: () => EditorSnapshot
   applyRange: (change: RangeChange) => ApplyResult
+  insertSlideBreaks: (positions: number[]) => ApplyResult
 }

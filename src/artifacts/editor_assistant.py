@@ -62,7 +62,7 @@ OUTPUT_SCHEMA: dict = {
     "additionalProperties": False,
 }
 
-_OWN_TAG = re.compile(r"<(/?)(selection|context|request|comment|quote)\b", re.IGNORECASE)
+_OWN_TAG = re.compile(r"<(/?)(selection|context|request|comment|quote|outline)\b", re.IGNORECASE)
 _DATA_DESTINATION = re.compile(r"\]\(\s*<?\s*data:|^\s*\[[^\]]*\]:\s*<?\s*data:", re.IGNORECASE | re.MULTILINE)
 
 
@@ -248,36 +248,12 @@ def _parse_result(result: Any, *, needs_proposal: bool) -> tuple[str, str]:
     return reply, markdown
 
 
-def assist(
-    svc: Any,
-    *,
-    user_id: str,
-    working_copy_id: str,
-    action: str | None,
-    message: str | None,
-    selection_markdown: str,
-    context: str,
-    base_revision: int,
-    comment_id: str | None = None,
-) -> dict:
-    from app.instance_config import artifacts_config
-    from connectors.llm.exceptions import LLMError, LLMTimeoutError
-    from src.observability import llm_context
+def encoded_size(system: str, schema: dict, prompt: str) -> int:
+    return len(json.dumps(system)) + len(json.dumps(schema)) + len(json.dumps(prompt))
 
-    row = _authorize(svc, user_id, working_copy_id)
-    if int(row["revision"]) != int(base_revision):
-        raise StaleRevision(
-            f"the working copy is at revision {row['revision']}, not {base_revision}",
-            hint="the document changed since the request was made; ask again",
-            extra={"current_revision": row["revision"]},
-        )
-    instruction = _instruction(action, message, comment_id)
-    _check_selection(selection_markdown, context)
-    comment: str | None = None
-    comment_truncated = False
-    quote: str | None = None
-    if comment_id is not None:
-        comment, comment_truncated, quote = _comment_texts(_open_comment(row, user_id, comment_id))
+
+def _model_client() -> tuple[Any, str]:
+    from app.instance_config import artifacts_config
 
     override = artifacts_config().get("editor_assistant_model")
     try:
@@ -287,21 +263,33 @@ def assist(
             "no server-side model is configured",
             hint="an admin sets one in the AI settings",
         ) from exc
-    model = str(override or getattr(extractor, "_model", None) or "")
-    prompt = build_prompt(
-        instruction=instruction,
-        selection_markdown=selection_markdown,
-        context=context,
-        comment=comment,
-        quote=quote,
-    )
-    input_bytes = len((SYSTEM_PROMPT + json.dumps(OUTPUT_SCHEMA) + prompt).encode("utf-8"))
-    bound = spend.reservation_bound(
-        model,
-        input_bytes,
-        spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS),
-        spend.max_attempts(extractor),
-    )
+    return extractor, str(override or getattr(extractor, "_model", None) or "")
+
+
+def rejection(exc: ProposalRejected, detail: dict, model: str) -> ProposalRejected:
+    rejected = ProposalRejected(exc.message, hint="nothing was changed; ask again or edit by hand", extra=detail)
+    rejected.model = model  # type: ignore[attr-defined]
+    return rejected
+
+
+def run_turn(
+    svc: Any,
+    *,
+    user_id: str,
+    working_copy_id: str,
+    extractor: Any,
+    model: str,
+    bound: Any,
+    system: str,
+    prompt: str,
+    schema: dict,
+    schema_name: str,
+    max_output_tokens: int,
+    recheck: Any = None,
+) -> tuple[Any, dict]:
+    from connectors.llm.exceptions import LLMError, LLMTimeoutError
+    from src.observability import llm_context
+
     turn_id = spend.reserve(user_id, working_copy_id, model, bound)
 
     submitted = False
@@ -318,10 +306,10 @@ def assist(
             submitted = True
             result = extractor.extract_json(
                 prompt=prompt,
-                max_tokens=MAX_OUTPUT_TOKENS,
-                json_schema=OUTPUT_SCHEMA,
-                schema_name="editor_assistant_turn",
-                system=SYSTEM_PROMPT,
+                max_tokens=max_output_tokens,
+                json_schema=schema,
+                schema_name=schema_name,
+                system=system,
                 timeout_s=TIMEOUT_SECONDS,
             )
     except LLMTimeoutError as exc:
@@ -344,9 +332,9 @@ def assist(
         gone.extra.update(detail)
         gone.model = model  # type: ignore[attr-defined]
         raise gone from None
-    if comment_id is not None:
+    if recheck is not None:
         try:
-            _open_comment(row, user_id, comment_id)
+            recheck()
         except ArtifactError:
             lost: ArtifactError = NotFound("no such comment thread")
             lost.extra.update(detail)
@@ -361,14 +349,77 @@ def assist(
         )
         failed.model = model  # type: ignore[attr-defined]
         raise failed
+    return result, detail
+
+
+def assist(
+    svc: Any,
+    *,
+    user_id: str,
+    working_copy_id: str,
+    action: str | None,
+    message: str | None,
+    selection_markdown: str,
+    context: str,
+    base_revision: int,
+    comment_id: str | None = None,
+) -> dict:
+    row = _authorize(svc, user_id, working_copy_id)
+    if int(row["revision"]) != int(base_revision):
+        raise StaleRevision(
+            f"the working copy is at revision {row['revision']}, not {base_revision}",
+            hint="the document changed since the request was made; ask again",
+            extra={"current_revision": row["revision"]},
+        )
+    instruction = _instruction(action, message, comment_id)
+    _check_selection(selection_markdown, context)
+    comment: str | None = None
+    comment_truncated = False
+    quote: str | None = None
+    if comment_id is not None:
+        comment, comment_truncated, quote = _comment_texts(_open_comment(row, user_id, comment_id))
+
+    extractor, model = _model_client()
+    prompt = build_prompt(
+        instruction=instruction,
+        selection_markdown=selection_markdown,
+        context=context,
+        comment=comment,
+        quote=quote,
+    )
+    bound = spend.reservation_bound(
+        model,
+        encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, prompt),
+        spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS),
+        spend.max_attempts(extractor),
+    )
+
+    def still_open() -> None:
+        if comment_id is not None:
+            _open_comment(row, user_id, comment_id)
+
+    result, detail = run_turn(
+        svc,
+        user_id=user_id,
+        working_copy_id=working_copy_id,
+        extractor=extractor,
+        model=model,
+        bound=bound,
+        system=SYSTEM_PROMPT,
+        prompt=prompt,
+        schema=OUTPUT_SCHEMA,
+        schema_name="editor_assistant_turn",
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        recheck=still_open,
+    )
+    charged = detail["charged"]
+    turn_id = detail["turn_id"]
     try:
         reply, markdown = _parse_result(result, needs_proposal=bool(action))
         if markdown:
             validate_proposal(selection_markdown, markdown)
     except ProposalRejected as exc:
-        rejected = ProposalRejected(exc.message, hint="nothing was changed; ask again or edit by hand", extra=detail)
-        rejected.model = model  # type: ignore[attr-defined]
-        raise rejected from None
+        raise rejection(exc, detail, model) from None
     return {
         "model": model,
         "turn_id": turn_id,

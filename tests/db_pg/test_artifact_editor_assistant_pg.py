@@ -405,3 +405,124 @@ def test_losing_access_during_the_call_keeps_the_turn_id_and_the_charge(env, swi
     assert answer.status_code == 404
     detail = answer.json()["detail"]
     assert detail["turn_id"] and detail["charged"] == "settled"
+
+
+SLIDE_BLOCKS = [
+    {"type": "heading", "text": "Quarterly plan"},
+    {"type": "paragraph", "text": "Revenue grew"},
+    {"type": "heading", "text": "Risks"},
+    {"type": "list", "text": "Supply, hiring"},
+    {"type": "rule", "text": ""},
+    {"type": "heading", "text": "Next steps"},
+]
+
+
+def _split(env, *, who="owner", revision=None, blocks=None):
+    return env["c"].post(
+        f"{BASE}/{env['wc']['id']}/assist/slides",
+        json={
+            "blocks": SLIDE_BLOCKS if blocks is None else blocks,
+            "base_revision": env["wc"]["revision"] if revision is None else revision,
+        },
+        headers=env[who],
+    )
+
+
+def test_a_split_returns_validated_breaks_and_audits_without_document_text(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "Two sections.", "breaks": [2]})
+    answer = _split(env)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["breaks"] == [2] and body["slides"] == 3 and body["charged"] == "settled"
+    assert "2 heading Risks" in env["holder"]["extractor"].prompts[0]
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist", limit=10)
+    mine = [row for row in rows if body["turn_id"] in str(row)]
+    assert mine and "Quarterly" not in str(mine) and "Risks" not in str(mine)
+
+
+@pytest.mark.parametrize(
+    "breaks",
+    [[2, 2], [3, 2], [0], [6], [-1], [1.5], [True], ["2"], [4], [5], list(range(1, 3)) * 31, "2", None],
+)
+def test_breaks_the_server_cannot_trust_are_refused_but_charged(env, breaks):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "breaks": breaks})
+    answer = _split(env)
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()["detail"]
+    assert detail["error"] == "proposal_rejected" and detail["charged"] == "settled" and detail["turn_id"]
+
+
+def test_more_than_sixty_slides_are_refused(env):
+    blocks = [{"type": "paragraph", "text": f"p{i}"} for i in range(80)]
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "breaks": list(range(1, 61))})
+    answer = _split(env, blocks=blocks)
+    assert answer.status_code == 422 and answer.json()["detail"]["error"] == "proposal_rejected"
+
+
+def test_a_document_changed_since_the_request_never_reaches_the_model(env):
+    assert _split(env, revision=env["wc"]["revision"] + 1).status_code == 409
+    assert _split(env, who="other").status_code == 404
+    assert env["holder"]["extractor"].calls == 0
+
+
+def test_the_outline_that_would_cost_more_than_a_dollar_is_refused_before_anything_is_reserved(env):
+    from src.artifacts import editor_assistant_slides as slides
+
+    extractor = FakeExtractor({"reply": "ok", "breaks": []})
+    env["holder"]["extractor"] = extractor
+    before = _outstanding()
+    for text in ("a", "ž", "𝒜"):
+        blocks = [{"type": "paragraph", "text": text * 120} for _ in range(300)]
+        answer = _split(env, blocks=blocks)
+        assert answer.status_code == 400 and "too long" in answer.json()["detail"]["message"], text
+    assert extractor.calls == 0 and _outstanding() == before
+
+    compact = [{"type": "paragraph", "text": "word " * 4} for _ in range(20)]
+    assert slides.worst_case_bound(extractor, slides.build_prompt(compact)) <= slides.MAX_BOUND_USD
+    assert _split(env, blocks=compact).status_code == 200
+
+
+def test_unicode_escaping_counts_towards_the_bound():
+    from src.artifacts import editor_assistant_slides as slides
+
+    plain = [{"type": "paragraph", "text": "a" * 60} for _ in range(60)]
+    accented = [{"type": "paragraph", "text": "ž" * 60} for _ in range(60)]
+    extractor = FakeExtractor({"reply": "ok", "breaks": []})
+    assert slides.worst_case_bound(extractor, slides.build_prompt(accented)) > slides.worst_case_bound(
+        extractor, slides.build_prompt(plain)
+    )
+
+
+def test_losing_access_during_a_split_keeps_the_turn_id_and_the_charge(env, switches):
+    def flip():
+        switches["artifact_editor_assistant"] = False
+
+    extractor = FakeExtractor({"reply": "ok", "breaks": [2]})
+    extractor.during = flip
+    env["holder"]["extractor"] = extractor
+    answer = _split(env)
+    assert answer.status_code == 404
+    detail = answer.json()["detail"]
+    assert detail["turn_id"] and detail["charged"] == "settled"
+
+
+def test_the_outline_the_editor_sends_at_most_stays_under_a_dollar_for_the_openai_compatible_client():
+    from src.artifacts import editor_assistant_slides as slides
+
+    class Compat:
+        def _get_strategies(self):
+            return ["json_schema", "json_object", "plain"]
+
+    blocks = [{"type": "paragraph", "text": "w" * 40} for _ in range(62)]
+    assert slides.worst_case_bound(Compat(), slides.build_prompt(blocks)) <= slides.MAX_BOUND_USD
+
+
+def test_an_excerpt_of_120_emoji_is_accepted(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "breaks": [1]})
+    blocks = [{"type": "paragraph", "text": "😀" * 120}, {"type": "heading", "text": "Next"}]
+    answer = _split(env, blocks=blocks)
+    assert answer.status_code == 200, answer.text
+    assert "😀" * 120 in env["holder"]["extractor"].prompts[0]

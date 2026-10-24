@@ -1,6 +1,7 @@
 import { Editor, type AnyExtension } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Node as PmNode, Slice } from '@tiptap/pm/model'
+import type { Transaction } from '@tiptap/pm/state'
 import { serializeBody, verifyRoundTrip } from './document'
 import { findRefusal } from './guard'
 
@@ -65,9 +66,49 @@ export function applyRange(
     if (!tr.docChanged) return 'refused'
     tr.doc.check()
     if (!candidateHolds(tr.doc, extensions)) return 'refused'
-    tr.setMeta('addToHistory', true)
-    editor.view.dispatch(closeHistory(tr))
-    editor.view.dispatch(closeHistory(editor.view.state.tr))
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}
+
+function commit(editor: Editor, tr: Transaction): void {
+  tr.setMeta('addToHistory', true)
+  editor.view.dispatch(closeHistory(tr))
+  editor.view.dispatch(closeHistory(editor.view.state.tr))
+}
+
+export function topLevelStarts(doc: PmNode): number[] {
+  const starts: number[] = []
+  doc.forEach((_node, offset) => starts.push(offset))
+  return starts
+}
+
+export function insertSlideBreaks(
+  editor: Editor,
+  positions: number[],
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  const rule = schema.nodes.horizontalRule
+  if (!rule || positions.length === 0) return 'refused'
+  const starts = topLevelStarts(doc)
+  let previous = 0
+  for (const position of positions) {
+    const index = starts.indexOf(position)
+    if (!Number.isInteger(position) || position <= previous || index < 1) return 'refused'
+    if (doc.child(index).type === rule || doc.child(index - 1).type === rule) return 'refused'
+    previous = position
+  }
+  try {
+    const tr = editor.state.tr
+    for (const position of [...positions].reverse()) tr.insert(position, rule.create())
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
     return 'applied'
   } catch {
     return 'refused'
