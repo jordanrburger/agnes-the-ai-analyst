@@ -28,3 +28,7 @@
   instead of making the sender its owner, so the session cannot be downloaded
   through `/profile/sessions`. The owner confirming their own session, and an
   upload of the session's own transcript, still adopt it.
+- **An admin who paused their elevation no longer reads another person's
+  unpublished store item or its markdown.** The store's admin pass-through now
+  honours the pause like every other admin gate, in both states of super admin
+  mode.

@@ -808,6 +808,11 @@ are:
   verified owners already were. The owner confirming their own claimed session
   still upgrades it to verified, and uploading a session's own transcript file
   still adopts it, because the upload is the evidence of ownership.
+- **Paused admin elevation and store items**, a fix that applies in both
+  states: an admin who paused their elevation reads another person's
+  unpublished store item or template, and its authored markdown, like anyone
+  else (`404 entity_not_found`), as every other admin gate already treats a
+  paused session.
 
 Developer notes: the gates and guards live in `app/auth/super_admin.py`
 (`require_super_admin`, `require_transcript_access`, `require_audit_log_access`,

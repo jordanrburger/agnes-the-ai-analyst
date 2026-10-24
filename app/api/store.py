@@ -2010,9 +2010,10 @@ def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None,
 
 
 def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
+    from app.auth.elevation import elevation_paused
     from app.auth.super_admin import admin_reaches_item
 
-    if not is_user_admin(user["id"], conn):
+    if not is_user_admin(user["id"], conn) or elevation_paused(user["id"]):
         return False
     return admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
 
@@ -2103,10 +2104,8 @@ async def get_entity_markdown(
     if isinstance(user, PRINCIPAL_TYPES):
         _enforce_visibility(entity, user, conn)
         refuse_principal_read(user)
-    from app.auth.super_admin import admin_reaches_item
-
     if entity["owner_user_id"] != user["id"] and not (
-        is_user_admin(user["id"], conn) and admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
+        is_user_admin(user["id"], conn) and admin_reads_entity(entity, user, conn)
     ):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
