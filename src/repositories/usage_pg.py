@@ -470,11 +470,11 @@ class UsagePgRepository:
             FROM summaries s
             CROSS JOIN LATERAL (
                 SELECT CAST(g AS DATE) AS day
-                FROM generate_series(
+                FROM unnest(ARRAY(SELECT generate_series(
                     CAST(GREATEST(s.start_day, CAST(:since_day AS DATE)) AS TIMESTAMP),
                     CAST(s.end_day AS TIMESTAMP),
                     INTERVAL '1 day'
-                ) AS g
+                ))) AS g
             ) d
             WHERE NOT s.has_turns
         ),
@@ -501,7 +501,8 @@ class UsagePgRepository:
         ``prompted_sessions`` stay keyed on session start: ``usage_turns``
         holds assistant turns only."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
             rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
         return _activity_rows(rows)
 
@@ -509,7 +510,8 @@ class UsagePgRepository:
         """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
             rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
         return _activity_days(rows)
 

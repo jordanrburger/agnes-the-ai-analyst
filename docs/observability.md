@@ -223,7 +223,13 @@ the numbers never depend on how far the rollup has been filled. Migration
 most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
 safe to re-run while sessions are processed). The leaderboard's per-person
-rows are cached for 10 minutes per period and day, in each app process.
+rows are cached per period, for the current day, in the coordination store (shared by every
+app process when `coordination.backend` is `redis`, per process otherwise). A
+view of rows older than 10 minutes returns them and starts one background
+refresh, guarded by a coordination lease; only a view with no cached rows for
+that period and day computes them in the request. The activity read runs with
+`jit = off` for its transaction: its plan cost is far above `jit_above_cost`,
+and compiling the plan took longer than running it.
 
 **A message copied into a second session file is counted in one of them.**
 Forking a Claude Code session (`--fork-session`, or the desktop app's fork)

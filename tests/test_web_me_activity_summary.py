@@ -358,6 +358,30 @@ class TestBuildActivityLeaderboard:
         monkeypatch.setattr(usage_stats, "datetime", _Tomorrow)
         assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
 
+    def test_stale_rows_are_served_while_one_refresh_recomputes_them(self, conn, monkeypatch):
+        import json
+        import threading
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        key = act._leaderboard_rows_key(30)
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        for thread in threading.enumerate():
+            if thread.name == "leaderboard-refresh":
+                thread.join(timeout=30)
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)
