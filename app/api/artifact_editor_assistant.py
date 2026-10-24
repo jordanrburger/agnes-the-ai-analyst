@@ -38,6 +38,7 @@ class AssistRequest(BaseModel):
     )
     comment_id: str | None = Field(
         default=None,
+        min_length=1,
         max_length=100,
         description="An open comment thread of this document, with action comment. Its text is read on the server.",
     )
@@ -83,7 +84,7 @@ def _audit(user_id: str, working_copy_id: str, body: AssistRequest, turn_id: str
             "action": body.action or "message",
             "outcome": outcome,
             "model": model,
-            "comment": bool(body.comment_id),
+            "comment": body.comment_id is not None,
         },
     )
 

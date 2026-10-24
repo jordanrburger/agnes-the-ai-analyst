@@ -226,7 +226,7 @@ export function AssistantPanel({
                   size="small"
                   onClick={() => {
                     store.accept(context)
-                    focusInput()
+                    if (store.get().phase !== 'applied') focusInput()
                   }}
                 >
                   Accept
@@ -263,7 +263,9 @@ export function AssistantPanel({
         {state.phase === 'applied' && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Applied. Undo brings the original text back.
-            {state.viaComment ? " Resolve the comment in the Comments tab when you're happy." : ''}
+            {state.viaComment
+              ? " Mark the comment as Addressed on the published page when you're happy."
+              : ''}
           </span>
         )}
       </div>

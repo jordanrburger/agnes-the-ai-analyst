@@ -110,8 +110,7 @@ export type CommentRange = { ok: true; from: number; to: number } | { ok: false;
 
 export function commentRange(editor: Editor, selector: QuoteSelector): CommentRange {
   const found = locateQuote(editor.state.doc, selector)
-  if (!found)
-    return { ok: false, reason: 'The commented text changed. Select the passage and ask.' }
+  if (!found) return { ok: false, reason: 'The commented text changed.' }
   const $from = editor.state.doc.resolve(found.from)
   const $to = editor.state.doc.resolve(found.to)
   if ($from.sameParent($to) && $from.parent.isTextblock) {
@@ -125,8 +124,20 @@ export function commentRange(editor: Editor, selector: QuoteSelector): CommentRa
   ) {
     return {
       ok: false,
-      reason: 'The commented text sits inside a list or table. Select the passage and ask.',
+      reason: 'The commented text sits inside a list or table.',
     }
   }
   return { ok: true, from: $from.start(), to: $to.end() }
+}
+
+export type CommentTarget =
+  | { ok: true; range: { from: number; to: number } | null }
+  | { ok: false; reason: string }
+
+export function commentTarget(editor: Editor, quote: QuoteSelector | null): CommentTarget {
+  if (!quote)
+    return readSelection(editor).ok ? { ok: true, range: null } : { ok: false, reason: '' }
+  const located = commentRange(editor, quote)
+  if (located.ok) return { ok: true, range: { from: located.from, to: located.to } }
+  return readSelection(editor).ok ? { ok: true, range: null } : located
 }

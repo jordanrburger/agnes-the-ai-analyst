@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core'
+import { Selection } from '@tiptap/pm/state'
 import { ApiError } from '../../../api/errors'
 import { toast } from '../../../patterns/toast'
 import { errorBody, errorCode, isNetworkError, readableError } from '../api'
@@ -209,7 +210,7 @@ function create(): AssistantStore {
         requestId: id,
         viaComment: Boolean(comment),
         asked: comment
-          ? 'Fix the comment'
+          ? 'Fix this comment'
           : input.action
             ? (QUICK_ACTIONS.find((item) => item.value === input.action)?.label ?? '')
             : (message ?? ''),
@@ -293,8 +294,21 @@ function create(): AssistantStore {
     },
     accept: (ctx) => {
       if (state.phase !== 'proposal' || !state.requestId || !state.canApply) return
+      const target = currentTarget(ctx.editor)
+      const sizeBefore = ctx.editor.state.doc.content.size
       const result = acceptTarget(ctx, state.requestId)
       if (result === 'applied') {
+        if (target && !ctx.editor.isDestroyed) {
+          const { doc, tr } = ctx.editor.state
+          const end = Math.max(
+            0,
+            Math.min(doc.content.size, target.to + doc.content.size - sizeBefore),
+          )
+          ctx.editor.view.dispatch(
+            tr.setSelection(Selection.near(doc.resolve(end), -1)).setMeta('addToHistory', false),
+          )
+          ctx.editor.view.focus()
+        }
         set({ ...IDLE, phase: 'applied', viaComment: state.viaComment })
         toast.success('Applied. Undo brings the original text back.')
         return

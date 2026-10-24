@@ -169,7 +169,7 @@ goes away when you publish or discard the working copy.
   under an open comment. {{ brand }} revises the commented passage and shows the comment
   text it was given (cut to 2,000 characters) above the proposal. For a comment on the
   whole document, select the passage first, then choose the button. Accepting never
-  resolves the comment: resolve it yourself when you are happy.
+  changes the comment's status: mark it **Addressed** on the published page when you are happy.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text (**Default**, **Serif** or **Sans**) and the width
   of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice

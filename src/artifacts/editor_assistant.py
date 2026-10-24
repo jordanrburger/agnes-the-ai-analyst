@@ -182,7 +182,7 @@ def _instruction(action: str | None, message: str | None, comment_id: str | None
     has_message = bool(message and message.strip())
     if has_action == has_message:
         raise InvalidContent("send either an action or a message, not both and not neither")
-    if comment_id and action != COMMENT_ACTION:
+    if comment_id is not None and action != COMMENT_ACTION:
         raise InvalidContent("a comment goes with the comment action only")
     if action == COMMENT_ACTION:
         if not comment_id:
@@ -276,7 +276,7 @@ def assist(
     comment: str | None = None
     comment_truncated = False
     quote: str | None = None
-    if comment_id:
+    if comment_id is not None:
         comment, comment_truncated, quote = _comment_texts(_open_comment(row, user_id, comment_id))
 
     override = artifacts_config().get("editor_assistant_model")
@@ -344,7 +344,7 @@ def assist(
         gone.extra.update(detail)
         gone.model = model  # type: ignore[attr-defined]
         raise gone from None
-    if comment_id:
+    if comment_id is not None:
         try:
             _open_comment(row, user_id, comment_id)
         except ArtifactError:
