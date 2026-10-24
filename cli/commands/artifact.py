@@ -2105,7 +2105,10 @@ def cover_set(
 
 @cover_app.command("clear")
 def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
-    """Remove an uploaded cover image; the document's own link-preview image or the generated card takes over."""
+    """Remove an uploaded cover image.
+
+    The document's own link-preview image, or else the generated card, takes over.
+    """
     resp = api_delete(f"{_BASE}/{artifact_id}/cover")
     if resp.status_code != 204:
         _fail(resp, ref=artifact_id)
