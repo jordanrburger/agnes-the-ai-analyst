@@ -3302,12 +3302,13 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's usage",
+        "label": "Everyone sees everyone's sessions",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions, tool use, tokens and "
-        "costs, not only their own. The audit log, issue reports and conversations stay private.",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
+        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
+        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {

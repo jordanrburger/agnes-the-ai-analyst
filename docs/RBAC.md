@@ -101,10 +101,10 @@ table for the visibility half, and forks in two for the row half:
   unscoped table. There is no "grantee sees everyone" tier — granting the
   package never widens row scope. The one instance-wide widening
   is the `usage_visible_to_everyone` rollout switch: with it on, every
-  signed-in person reads everyone's rows of `agnes_sessions`,
-  `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (never
-  `agnes_audit`, the issue tables or another person's personal-memory LLM
-  calls); principals, service accounts and system identities are not covered
+  signed-in person reads everyone's rows of `agnes_sessions` except the
+  sessions another person marked private (never `agnes_telemetry`,
+  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
+  principals, service accounts and system identities are not covered
   ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows

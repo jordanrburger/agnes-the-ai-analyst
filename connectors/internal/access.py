@@ -84,6 +84,7 @@ class InternalTable:
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
     transcript_derived_rows: str | None = None
+    private_rows: str | None = None
 
 
 def _personal_purpose_rows() -> str:
@@ -118,10 +119,16 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per Claude Code or chat session with activity counters and "
             "summed token usage. You see your own sessions only (an admin sees all from the browser or `agnes init --as-admin`). "
-            "With the `usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows. "
+            "With the `usage_visible_to_everyone` switch on, every signed-in person also sees other people's sessions, "
+            "except the ones their owner marked private. "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
+        private_rows=(
+            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
+            "(usage_session_summary.session_id, "
+            "regexp_replace(regexp_replace(usage_session_summary.session_file, '^.*/', ''), '[.]jsonl$', '')))"
+        ),
         column_descriptions={
             "session_file": "Storage key of the session transcript (`<dir>/<file>.jsonl`; chat sessions use `chat-<id>.jsonl`). Joins to agnes_turns.session_file by basename.",
             "session_id": "The session's UUID as assigned by Claude Code / the chat runtime.",
@@ -160,8 +167,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per tool/skill/sub-agent/MCP/slash-command event from your own "
             "sessions (an admin sees all users from the browser or `agnes init --as-admin`). No token columns — token usage lives "
-            "in agnes_sessions (per session) and agnes_turns (per turn). With the "
-            "`usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows. "
+            "in agnes_sessions (per session) and agnes_turns (per turn). "
             "Server-side only; query with `agnes query`."
         ),
         legacy_username_column="username",
@@ -233,8 +239,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "One row per assistant turn with its exact token usage incl. prompt "
             "cache, across Claude Code and every chat surface — your own rows only "
             "(an admin sees all from the browser or `agnes init --as-admin`). The finest token granularity available; sums roll up "
-            "to agnes_sessions. With the `usage_visible_to_everyone` switch on, every "
-            "signed-in person sees everyone's rows. Postgres-backed instances only. "
+            "to agnes_sessions. Postgres-backed instances only. "
             "Server-side only; query with `agnes query`."
         ),
         column_descriptions={
@@ -493,9 +498,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
             "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
-            "for another person's own memory, which only that person sees). With the "
-            "`usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows, "
-            "with the same exception. "
+            "for another person's own memory, which only that person sees). "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
         owner_only_rows=_personal_purpose_rows(),
@@ -1034,7 +1037,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
 
-USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions", "agnes_telemetry", "agnes_turns", "agnes_llm_calls"})
+SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions"})
 
 
 def is_internal_table(table_id: str) -> bool:
@@ -1096,6 +1099,7 @@ def build_filter_clause(
     is_admin: bool,
     *,
     withhold_transcript_derived: bool = False,
+    shared: bool = False,
 ) -> str:
     """Return the WHERE clause for one internal table.
 
@@ -1119,6 +1123,11 @@ def build_filter_clause(
 
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
+
+    ``shared`` also returns other people's rows, but not the ones
+    ``private_rows`` marks. That predicate reads a Postgres table, so the
+    clause is for the Postgres read only; on the DuckDB backend, which keeps
+    no private-session marks, a shared read is unfiltered.
     """
     if table.filter_kind == "aggregate":
         return ""
@@ -1137,9 +1146,20 @@ def build_filter_clause(
 
     if table.legacy_username_column:
         legacy = _filter_value(user, "username").replace("'", "''")
-        return f"WHERE ({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
+        own = f"({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
+    else:
+        own = f"{table.filter_column} = '{safe}'"
+    if shared:
+        return _shared_filter_clause(table, own)
+    return f"WHERE {own}"
 
-    return f"WHERE {table.filter_column} = '{safe}'"
+
+def _shared_filter_clause(table: InternalTable, own: str) -> str:
+    from src.repositories import use_pg
+
+    if table.private_rows is None or not use_pg():
+        return ""
+    return f"WHERE {own} OR NOT COALESCE({table.private_rows}, FALSE)"
 
 
 def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> list[dict[str, Any]]:
@@ -1472,14 +1492,17 @@ def execute_internal_query(
     timeout_s: float | None = None,
     *,
     unscoped_tables: frozenset[str] | None = None,
+    shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
 
     ``unscoped_tables`` names the tables read without the row filter; left out,
     that is every table for an admin and none otherwise. A statement that names
-    any other table runs with the non-admin guards. ``withhold_transcript_derived``
-    is passed on to :func:`build_filter_clause`.
+    any other table runs with the non-admin guards. ``shared_tables`` names the
+    tables read with :func:`build_filter_clause`'s ``shared`` clause, which is
+    applied when the rows are copied, not again in DuckDB.
+    ``withhold_transcript_derived`` is passed on to :func:`build_filter_clause`.
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
@@ -1575,13 +1598,14 @@ def execute_internal_query(
             user,
             table_id in unscoped_tables,
             withhold_transcript_derived=withhold_transcript_derived,
+            shared=table_id in shared_tables,
         )
         for table_id in refs
     }
     cte_parts = []
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
-        where_clause = where_clauses[table_id]
+        where_clause = "" if table_id in shared_tables else where_clauses[table_id]
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),

@@ -234,6 +234,18 @@ removed or re-added. Explicitly deleting the marketplace registration clears its
 contribution history; registering the same slug again starts a new history.
 Changes between syncs cannot be reconstructed.
 
+### Your session list
+
+Your admin can let everyone see everyone's sessions. Then everyone who can open
+{{ brand }}'s usage tables can list your Claude Code, Codex and web chat
+sessions: your e-mail, the exact time each session started and ended, how long
+you were active, how many messages, tool calls, skills, subagents and MCP calls
+it had, the main model and the tokens it used. So they can see when you worked.
+They do not see what you typed or got back, your folders, which tools or skills
+you used by name, your per-turn record or your costs; those stay yours and your
+admins'. A session you marked private with `/agnes-private` (Codex:
+`agnes mark-private`) is left out of what others see; you still see it.
+
 ## Your conversations and shared knowledge
 
 When your admin has turned on corporate memory, session analysis notes the

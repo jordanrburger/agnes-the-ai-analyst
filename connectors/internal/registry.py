@@ -69,7 +69,7 @@ USAGE_PACKAGE_DESCRIPTION = (
     "telemetry, and the audit trail of actions performed against this "
     "instance — plus, for admins, the extraction and fact-ingest pipelines' "
     "own operational history. Members see only their own rows on the "
-    "usage tables, or everyone's sessions, telemetry, turns and LLM calls when "
+    "usage tables, or also other people's sessions (not the ones marked private) when "
     "the instance turns on usage_visible_to_everyone; admins see everything, including the two admin-only "
     "operational tables no member row ever appears on."
 )
@@ -98,9 +98,10 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "`agnes_facts_ingest_runs` (one row per fact-graph ingest batch, "
     "including the real LLM spend ledger; Postgres-backed instances only). "
     "The first seven are filtered to YOUR rows — admins see everyone. When "
-    "the instance turns on usage_visible_to_everyone, agnes_sessions, "
-    "agnes_turns, agnes_telemetry and agnes_llm_calls show everyone's rows "
-    "too; agnes_audit and the two issue tables stay yours. The "
+    "the instance turns on usage_visible_to_everyone, agnes_sessions also "
+    "shows other people's sessions, except the ones their owner marked private; "
+    "agnes_turns, agnes_telemetry, agnes_llm_calls, agnes_audit and the two "
+    "issue tables stay yours. The "
     "last two are admin/operator data, not a per-user table: they carry no "
     "row for anyone (not even an admin's own activity) unless the caller is "
     "an admin, because a run belongs to a connection or a set of "
@@ -119,8 +120,10 @@ USAGE_PACKAGE_WHEN_TO_USE = [
     "Admins: auditing an extraction run's or a fact-ingest batch's true LLM cost (agnes_extraction_runs.usage, agnes_facts_ingest_runs.llm_usage) instead of trusting one dashboard's arithmetic",
 ]
 USAGE_PACKAGE_WHEN_NOT_TO_USE = [
-    "Team- or instance-wide reporting — you only see your own rows unless the instance turns on "
-    "usage_visible_to_everyone; admins use /admin/telemetry and /admin/adoption",
+    (
+        "Team- or instance-wide reporting — you only see your own rows (with usage_visible_to_everyone on, "
+        "everyone's non-private sessions in agnes_sessions); admins use /admin/telemetry and /admin/adoption"
+    ),
     "Local analysis of these tables via `agnes pull` — they are server-side only; use `agnes query` instead",
     "Reading conversation content — transcripts are admin-only; these tables hold metadata and token counts",
     "A non-admin looking for extraction/ingest run history — agnes_extraction_runs and agnes_facts_ingest_runs return zero rows for anyone who is not an admin, regardless of this grant",
