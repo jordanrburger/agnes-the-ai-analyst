@@ -2103,7 +2103,11 @@ async def get_entity_markdown(
     if isinstance(user, PRINCIPAL_TYPES):
         _enforce_visibility(entity, user, conn)
         refuse_principal_read(user)
-    if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
+    from app.auth.super_admin import admin_reaches_item
+
+    if entity["owner_user_id"] != user["id"] and not (
+        is_user_admin(user["id"], conn) and admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
+    ):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
     type_ = str(entity.get("type") or "")
