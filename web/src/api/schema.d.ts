@@ -25989,14 +25989,7 @@ export interface paths {
         };
         /**
          * Get Entity Photo
-         * @description Serve a flea-market entity's cover photo.
-         *
-         *     **Auth model: login-only, no per-entity visibility check.** Cover
-         *     photos are uploader-designed showcase images — they exist to be seen
-         *     and carry no PII / source / secrets. The previous
-         *     ``_enforce_visibility`` check serialized every request through a DB
-         *     join (same ``_system_db_lock`` rationale as
-         *     ``app/api/marketplace.py:curated_asset``). Login still required.
+         * @description Serve a flea-market entity's cover photo to a caller who can see the entity.
          *
          *     Cache: bytes change exactly when ``store_entities.version_no`` bumps,
          *     and listing endpoints append ``?v=<version_no>`` to the photo URL,
