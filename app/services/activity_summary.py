@@ -88,6 +88,9 @@ _TOOLS_SCAN_LIMIT = 200
 #: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
 
+_TEAM_MIN_MEMBERS = 5
+OTHER_TEAM = "Other"
+
 _SKILLS_TOP_N = 10
 _SKILLS_MIN_USERS = 3
 _CONTRIBUTORS_TOP_N = 10
@@ -496,6 +499,21 @@ def _group_teams(
     return teams
 
 
+def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    kept: list[tuple[str, list[str]]] = []
+    small: list[str] = []
+    for name, member_ids in teams:
+        if name == OTHER_TEAM or len(member_ids) < _TEAM_MIN_MEMBERS:
+            small.extend(member_ids)
+        else:
+            kept.append((name, member_ids))
+    counted = {uid for _, member_ids in kept for uid in member_ids}
+    pooled = [uid for uid in dict.fromkeys(small) if uid not in counted]
+    if len(pooled) >= _TEAM_MIN_MEMBERS:
+        kept.append((OTHER_TEAM, pooled))
+    return kept
+
+
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
     from app.switches import switch_value
 
@@ -555,7 +573,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams]
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in _pooled_small_teams(teams)]
 
     return {
         "state": "ready",
