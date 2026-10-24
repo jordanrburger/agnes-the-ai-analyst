@@ -98,14 +98,6 @@ test_cli.py::test_pull_outside_a_workspace_names_the_problem:
   finding: C6-008
   issue: ''
   note: ''
-ui/test_pages.py::test_no_horizontal_scroll[chromium-375-whats_new]:
-  finding: W2B-14
-  issue: ''
-  note: what's new page scrolls sideways
-ui/test_pages.py::test_no_horizontal_scroll[webkit-375-whats_new]:
-  finding: W2B-14
-  issue: ''
-  note: what's new page scrolls sideways
 test_content_store.py::test_put_replaces_docs:
   finding: N07
   issue: ''
