@@ -102182,7 +102182,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -175781,7 +175781,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nThe statement runs on the anyio thread pool, never on the event loop:\n``analytics.execute(sql)`` blocks for the whole statement (including the\nfull BQ jobs.query wait when a referenced view resolves through the BQ\nextension), and holding the single uvicorn event loop that long would\nfreeze every other request (UI, /api/health, auth). See PR #188's\nCHANGELOG entry for the Tier 1 event-loop unblocking rollout.\n\nWhile the statement runs, the event loop watches the connection: when\nthe client disconnects, the statement is interrupted instead of running\non to ``query.timeout_s`` for nobody. A data-app statement that enters the\nshared query cache's single flight is never interrupted this way, because\nother callers may join it and wait for the same result.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {

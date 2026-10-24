@@ -24330,15 +24330,18 @@ export interface paths {
          * Execute Query
          * @description Execute SQL against the server analytics DuckDB.
          *
-         *     Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-         *     to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-         *     synchronously, which blocks for the full BQ jobs.query wait when a
-         *     referenced view resolves through the BQ extension. Under ``async def``
-         *     that block holds the single uvicorn event loop, freezing every other
-         *     request (UI, /api/health, auth) until the query returns. Plain ``def``
-         *     runs each invocation on its own thread, so heavy queries no longer
-         *     starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-         *     Tier 1 event-loop unblocking rollout.
+         *     The statement runs on the anyio thread pool, never on the event loop:
+         *     ``analytics.execute(sql)`` blocks for the whole statement (including the
+         *     full BQ jobs.query wait when a referenced view resolves through the BQ
+         *     extension), and holding the single uvicorn event loop that long would
+         *     freeze every other request (UI, /api/health, auth). See PR #188's
+         *     CHANGELOG entry for the Tier 1 event-loop unblocking rollout.
+         *
+         *     While the statement runs, the event loop watches the connection: when
+         *     the client disconnects, the statement is interrupted instead of running
+         *     on to ``query.timeout_s`` for nobody. A data-app statement that enters the
+         *     shared query cache's single flight is never interrupted this way, because
+         *     other callers may join it and wait for the same result.
          *
          *     The body lives in :func:`run_catalog_query`, which the artifacts
          *     live-data runner calls too.

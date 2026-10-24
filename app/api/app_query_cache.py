@@ -256,13 +256,16 @@ def run_for_app(
     limit: int,
     scope: str,
     compute: Callable[[], Any],
+    *,
+    solo: Callable[[], Any] | None = None,
 ) -> Any:
+    alone = solo or compute
     ttl = cache_seconds()
     if ttl <= 0:
-        return compute()
+        return alone()
     deterministic, tables = analyse_statement(sql)
     if not deterministic:
-        return compute()
+        return alone()
     versions = table_versions(tables) if tables else None
     key = (scope, sql, limit, versions)
     return app_query_cache.run(key, ttl, versions is not None, compute)
