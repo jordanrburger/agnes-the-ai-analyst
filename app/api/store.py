@@ -1998,7 +1998,7 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     raise HTTPException(status_code=404, detail="entity_not_found")
 
 
-NOT_PRIVATE_STATUSES = ["pending", "approved", "archived"]
+NOT_PRIVATE_STATUSES = ["approved"]
 
 
 def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None, str | None]:
@@ -2014,8 +2014,6 @@ def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
 
     if not is_user_admin(user["id"], conn):
         return False
-    if entity.get("visibility_status") != "hidden":
-        return True
     return admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
 
 

@@ -205,12 +205,13 @@ With it on:
   sources that start a command on the server, and do not read other people's
   conversations or the audit log unless they hold a right.
 - **Other people's private things are a super admin's.** A Content admin opens
-  someone else's artifact, collection, uploaded file, data app, private skill
-  or template, or agent (its instructions, notes and runs) only the way anyone
-  else does: as its owner, through a share, or as a collaborator. They cannot
-  share or grant such a thing to a group, transfer it, or grant the curation of
-  a memory domain; a super admin can. Things owned by a service account or the
-  platform stay manageable by every admin.
+  someone else's artifact, collection, uploaded file, data app, unpublished
+  skill or template, or agent (its instructions, notes and runs) only the way
+  anyone else does: as its owner, through a share, or as a collaborator. They
+  cannot share or grant such a thing to a group, add a table made from it to a
+  data package, transfer it, or grant the curation of a memory domain; a super
+  admin can. Things owned by a service account or the platform stay manageable
+  by every admin.
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session
   analysis, the conversation export, other people's agent runs, the evidence
@@ -234,8 +235,9 @@ holds both rights without being granted them.
 What you see when something is refused is a plain message: *super admin
 required*, *transcript access required* or *audit log access required*. The
 pages and menu entries a Content admin cannot use are hidden. **Report a
-problem** on a transcript or audit log page sends no screenshot, and such a
-report is visible only to holders of the matching right.
+problem** on a transcript or audit log page sends no screenshot, such a report
+is visible only to holders of the matching right, and it leaves {{ brand }} only
+as a "restricted report" notice without its text.
 
 How a super admin is named: the operator lists the first ones, by email, in the
 instance configuration file (`access.super_admins`), and switches the mode on

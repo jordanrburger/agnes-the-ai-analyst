@@ -467,7 +467,7 @@ def _list_filters(
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
         "view": view,
-        "is_admin": is_admin,
+        "is_admin": pub_access.admin_sees_every_artifact(user),
         "tag": _normalized_tag_or_400(tag) if tag else None,
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
@@ -600,7 +600,7 @@ def list_artifacts(
     )
     from app.instance_config import artifact_chat_enabled
 
-    is_admin = pub_access._is_admin(user)
+    is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
     for row in rows:

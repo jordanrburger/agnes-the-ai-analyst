@@ -655,7 +655,7 @@ does not close them for a super admin's implicit right.
 | Area | Content admin without the rights | Needs |
 |---|---|---|
 | Agnes usage: `/admin/telemetry`, adoption, costs, leaderboard, `agnes admin telemetry …`, `agnes admin ask` (`usage_*` tables only), internal tables other than `agnes_audit` | unchanged | none |
-| Issue reports and user feedback comments | unchanged, except reports filed from a transcript or audit log page (`/admin/sessions`, `/admin/session-analysis`, `/admin/chat/…`, `/admin/improvement/questions`, `/admin/activity`): hidden in the queue, in `agnes_issues` and `agnes_issue_comments`; their screenshot never reaches the operator webhook, the public screenshot link or the support tracker; and the dialog offers no screenshot on those pages | Transcript access (Audit log access for audit pages) |
+| Issue reports and user feedback comments | unchanged, except reports filed from a transcript or audit log page (`/admin/sessions`, `/admin/session-analysis`, `/admin/chat/…`, `/admin/improvement/questions`, `/admin/activity`): hidden in the queue, in `agnes_issues` and `agnes_issue_comments`; the operator webhook gets a neutral "restricted report" line without title, text, page or screenshot, the public screenshot link answers 404, the support tracker gets nothing; and the dialog offers no screenshot on those pages | Transcript access (Audit log access for audit pages) |
 | Job payloads (`GET /api/jobs`, `admin_jobs_list`, `agnes admin jobs`) | listed; `prompt`, `effective_input`, `input`, `result` and `metadata` read `withheld` | Transcript access |
 | Starting or following an `agent_response` job (`POST /api/jobs`) for another person or another person's chat | refused | Super admin |
 | Suggested-action texts (`/api/admin/telemetry/next-actions`), `cwd` and `friction_tags` of other people's telemetry rows | withheld (`null`); `agnes admin ask` refuses SQL that reads them | Transcript access |
@@ -663,7 +663,7 @@ does not close them for a super admin's implicit right.
 | The transcript surfaces in the table above | refused (`403 transcript_access_required`) and hidden in navigation | Transcript access |
 | View-as: entering it at all, and never into a protected account | refused | Transcript access, and an admin; a super admin may view a protected account |
 | Reassigning unassigned telemetry sessions (`PUT /api/admin/telemetry/identities/{id}`) | refused | Transcript access |
-| Issues that session analysis files automatically | hidden, in the issue queue and in `agnes_issues` and `agnes_issue_comments`, and never mirrored to the operator webhook or the support tracker | Transcript access |
+| Issues that session analysis files automatically | hidden, in the issue queue and in `agnes_issues` and `agnes_issue_comments`, and never mirrored to the operator webhook or the support tracker (a queued one is taken out of the queue with the reason recorded) | Transcript access |
 | The audit surfaces in the table above | refused (`403 audit_log_access_required`) and hidden; their own audit rows stay readable | Audit log access |
 | History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
 | Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
@@ -673,7 +673,7 @@ does not close them for a super admin's implicit right.
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
 | Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
-| Other people's private content: artifacts the admin cannot read through ownership, a grant or instance-wide visibility (and the `view=instance` list), collections and their files, collection- and data-app-derived tables, data apps (tables, files, logs, repository), private store items and agent templates, another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
+| Other people's private content: artifacts (no admin level on someone else's artifact, so no readership, no every comment thread and no `view=instance` list), collections and their files, collection- and data-app-derived tables (and adding such a table to a data package), data apps (tables, files, logs, repository), store items and agent templates that are not approved (private, pending or archived), another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
 | Ownership transfer of an agent, artifact or data app | refused | Super admin |
 | Ops export setup and its Storage token | refused | Super admin |
 | Grants of `memory_domain_curation`, and the members of a group that holds one | refused | Super admin |
@@ -763,9 +763,16 @@ choice. It does not cover:
   delete or rename another person's collection, delete a data app, stop a run,
   delete a chat channel, erase a person's personal memory or kill a live chat
   sandbox. None of these returns the content.
-- **Metadata.** Agent names and owners in the admin agent inventory, the
-  per-caller token counts of agent usage and the titles of pending store
-  submissions stay visible to a content admin.
+- **Metadata.** Agent names and owners in the admin agent inventory and the
+  per-caller token counts of agent usage stay visible to a content admin.
+- **Store review queue.** `/admin/store/submissions` still lets a content admin
+  review what an author submitted for publication, bundle included: the author
+  asked for that review. Store items that are not approved are otherwise
+  closed to them.
+- **Data packages that already hold a derived table.** Adding a table derived
+  from another person's collection or data app to a package is super admin
+  only, but a package someone already put such a table in stays grantable like
+  any other package: the owner or a super admin shared it on purpose.
 
 ### Behaviour with the switch off
 

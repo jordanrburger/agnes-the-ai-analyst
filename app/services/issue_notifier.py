@@ -18,7 +18,7 @@ import os
 from urllib.parse import urlsplit
 
 from services.telegram_bot.sender import post_webhook
-from src.issue_privacy import withheld_from_sinks
+from src.issue_privacy import RESTRICTED_REPORT_LINE, withheld_from_sinks
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +66,18 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     # message — a classification nobody chose, in the one place an operator
     # would read it as one. The tracker's own category, applied at triage, is
     # what classifies a report now; it does not exist yet when this fires.
-    lines = [f"New issue #{row['number']} from {who}", str(row.get("title", "")).strip()]
-    excerpt = _excerpt(row.get("body"))
+    restricted = withheld_from_sinks(row)
+    if restricted:
+        lines = [f"New issue #{row['number']}", RESTRICTED_REPORT_LINE]
+    else:
+        lines = [f"New issue #{row['number']} from {who}", str(row.get("title", "")).strip()]
+    excerpt = None if restricted else _excerpt(row.get("body"))
     if excerpt:
         lines.append(f"> {excerpt}")
-    meta = _meta_parts(row)
+    meta = [] if restricted else _meta_parts(row)
     if meta:
         lines.append("  ·  ".join(meta))
-    if row.get("screenshot_path") and not withheld_from_sinks(row):
+    if row.get("screenshot_path") and not restricted:
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
     # Both routes on one line, so the message gains a link without gaining a
     # line: the operator reading this in Slack is one click from the queue,
@@ -146,30 +150,32 @@ def _button(label: str, url: str) -> dict:
 def build_google_chat_message(row: dict, *, public_base_url: str) -> dict:
     base = public_base_url.rstrip("/")
     who = row.get("created_by_email") or row.get("created_by") or "unknown"
-    headline = f"New issue #{row['number']} from {who}"
+    restricted = withheld_from_sinks(row)
+    headline = f"New issue #{row['number']}" if restricted else f"New issue #{row['number']} from {who}"
     widgets: list[dict] = []
-    excerpt = _excerpt(row.get("body"))
+    excerpt = RESTRICTED_REPORT_LINE if restricted else _excerpt(row.get("body"))
     if excerpt:
         widgets.append(_paragraph(excerpt))
-    meta = _meta_parts(row)
+    meta = [] if restricted else _meta_parts(row)
     if meta:
         widgets.append(_paragraph("  ·  ".join(meta)))
     buttons = []
     if _issue_reporting_page_available():
         buttons.append(_button("Open in Agnes (admin)", f"{base}/admin/issues?report={row['number']}"))
-    if row.get("screenshot_path") and not withheld_from_sinks(row):
+    if row.get("screenshot_path") and not restricted:
         buttons.append(_button("Screenshot", _screenshot_url(row, base)))
     if buttons:
         widgets.append({"buttonList": {"buttons": buttons}})
     widgets.append(_paragraph(f"agnes admin issue show {row['number']}  (admin)"))
-    title = " ".join(str(row.get("title", "")).split())
+    title = "Restricted report" if restricted else " ".join(str(row.get("title", "")).split())
+    subtitle = "" if restricted else f"from {who}"
     return {
         "text": headline,
         "cardsV2": [
             {
                 "cardId": f"issue-{row['id']}",
                 "card": {
-                    "header": {"title": f"#{row['number']} {title}", "subtitle": f"from {who}"},
+                    "header": {"title": f"#{row['number']} {title}", "subtitle": subtitle},
                     "sections": [{"widgets": widgets}],
                 },
             }

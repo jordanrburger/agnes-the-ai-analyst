@@ -92,7 +92,7 @@ metadata. To be replaced once ``marketplace_plugins.curator_owner`` lands."""
 # anyone; an admin who needs them has the Archived tab on
 # ``/admin/store/submissions``.
 ADMIN_BROWSE_VISIBILITY = ["pending", "approved", "hidden"]
-_ADMIN_NOT_PRIVATE_VISIBILITY = ["pending", "approved"]
+_ADMIN_NOT_PRIVATE_VISIBILITY = ["approved"]
 
 # ---------------------------------------------------------------------------
 # Pydantic response models

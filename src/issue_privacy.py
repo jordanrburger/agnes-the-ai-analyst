@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
 TRANSCRIPT_RIGHT = "transcript_access"
+RESTRICTED_REPORT_LINE = "Restricted report: it was filed from a page that needs a right. Open it in Agnes."
 AUDIT_RIGHT = "audit_log_access"
 
 RESTRICTED_PAGES: tuple[tuple[str, str], ...] = (

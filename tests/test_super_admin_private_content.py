@@ -98,7 +98,7 @@ def test_admin_pass_through_to_a_private_artifact_needs_a_super_admin(seeded_app
     assert access.effective_level(admin, private) == "admin"
     mode()
     assert access.effective_level(admin, private) is None
-    assert access.effective_level(admin, everyone) == "admin"
+    assert access.effective_level(admin, everyone) == "read"
     assert not access.admin_sees_every_artifact(admin)
     assert access.effective_level(root, private) == "admin"
 
@@ -119,6 +119,16 @@ def test_admin_pass_through_to_a_private_collection_needs_a_super_admin(seeded_a
     assert not can_access_table(admin, "col_table")
     assert "col_table" not in (get_accessible_tables(admin) or ())
     assert can_access_collection(ROOT_ID, collection) and can_access_table(root, "col_table")
+    from src.repositories import data_packages_repo
+
+    package = data_packages_repo().create(
+        name="Pkg", slug="pkg", description=None, icon=None, color=None, created_by="admin1"
+    )
+    package_id = package["id"] if isinstance(package, dict) else package
+    added = seeded_app["client"].post(
+        f"/api/admin/data-packages/{package_id}/tables", headers=ADMIN, json={"table_id": "col_table"}
+    )
+    assert added.status_code == 403 and added.json()["detail"] == "super_admin_required", added.text
     response = seeded_app["client"].get(f"/api/collections/{collection}", headers=ADMIN)
     assert response.status_code in (403, 404), response.text
 
@@ -179,7 +189,7 @@ def test_a_private_store_item_needs_a_super_admin(seeded_app, mode):
     assert admin_reads_entity(hidden, {"id": "admin1"})
     mode()
     assert not admin_reads_entity(hidden, {"id": "admin1"})
-    assert admin_reads_entity(pending, {"id": "admin1"})
+    assert not admin_reads_entity(pending, {"id": "admin1"})
     assert admin_reads_entity(hidden, {"id": ROOT_ID})
 
 
@@ -260,7 +270,8 @@ def test_an_issue_filed_from_a_transcript_page_stays_with_the_right(seeded_app, 
     assert _is_withheld(row, {"id": "admin1"})
     assert not _is_withheld(row, {"id": ROOT_ID})
     assert not _is_withheld({**row, "page_url": "/catalog"}, {"id": "admin1"})
-    assert "Screenshot:" not in build_text(row, public_base_url="https://agnes.test")
+    text = build_text({**row, "body": "Jane's salary"}, public_base_url="https://agnes.test")
+    assert "Screenshot:" not in text and "Broken" not in text and "salary" not in text and "jane" not in text
 
 
 def test_transcript_derived_usage_columns_are_withheld_from_other_peoples_rows():

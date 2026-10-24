@@ -203,10 +203,7 @@ def _live_level(user: Any, artifact: dict) -> str | None:
         return _principal_level(user, artifact)
     if admin_sees_every_artifact(user):
         return "admin"
-    level = _person_level(user, artifact)
-    if level is not None and _is_admin(user):
-        return "admin"
-    return level
+    return _person_level(user, artifact)
 
 
 def _person_level(user: Any, artifact: dict) -> str | None:

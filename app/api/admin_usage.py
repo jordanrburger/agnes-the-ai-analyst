@@ -116,7 +116,7 @@ def export_usage(
 
     cols, rows = repo.export_events(filters)
     if not reads_transcript_derived(user):
-        rows = _without_transcript_columns(cols, rows, user.get("id"))
+        rows = list(_without_transcript_columns(cols, rows, user.get("id")))
     if format == "csv":
         return _stream_csv(cols, rows)
     elif format == "json":

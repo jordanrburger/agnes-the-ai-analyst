@@ -324,32 +324,42 @@ def can_access_table(
             conn.close()
 
 
-def _derived_table_owner(row: dict) -> Optional[str]:
+_DERIVED_SOURCE_TYPES = ("collection", "data_app")
+_OWNER_SCAN_LIMIT = 100_000
+
+
+def _derived_owners() -> dict[tuple[str, str], Optional[str]]:
     from src.repositories import data_apps_repo, file_corpora_repo
 
-    bucket = row.get("bucket") or ""
-    if row.get("source_type") == "collection":
-        corpus = file_corpora_repo().get(bucket)
-        return corpus.get("created_by") if corpus else None
-    app = data_apps_repo().get(bucket)
-    return app.get("owner_user_id") if app else None
+    owners: dict[tuple[str, str], Optional[str]] = {}
+    for corpus in file_corpora_repo().list(limit=_OWNER_SCAN_LIMIT):
+        owners[("collection", corpus["id"])] = corpus.get("created_by")
+    for app in data_apps_repo().list(include_drafts=True, limit=_OWNER_SCAN_LIMIT):
+        owners[("data_app", app["id"])] = app.get("owner_user_id")
+    return owners
 
 
 def _hidden_derived_ids(user_id: str, rows: list[dict]) -> frozenset[str]:
-    from app.auth.access import can_access_collection, is_data_app_owner
+    from app.auth.access import accessible_collection_ids, owned_data_app_ids
     from app.auth.super_admin import owned_by_another_person
+    from src.request_memo import memoized
 
+    derived = [row for row in rows if row.get("id") and (row.get("source_type") or "") in _DERIVED_SOURCE_TYPES]
+    if not derived:
+        return frozenset()
+    caller = {"id": user_id}
+    reachable = memoized(
+        ("derived_sources_reachable", user_id),
+        lambda: {
+            "collection": frozenset(accessible_collection_ids(caller, admin_sees_all=False) or ()),
+            "data_app": frozenset(owned_data_app_ids(caller, admin_sees_all=False) or ()),
+        },
+    )
+    owners = memoized(("derived_source_owners",), _derived_owners)
     hidden: set[str] = set()
-    for row in rows:
-        source_type = row.get("source_type") or ""
-        if source_type not in ("collection", "data_app") or not row.get("id"):
-            continue
-        if not owned_by_another_person(_derived_table_owner(row), user_id):
-            continue
-        bucket = row.get("bucket") or ""
-        if source_type == "collection" and can_access_collection(user_id, bucket, admin_sees_all=False):
-            continue
-        if source_type == "data_app" and is_data_app_owner(user_id, bucket):
+    for row in derived:
+        key = (row["source_type"], row.get("bucket") or "")
+        if key[1] in reachable[key[0]] or not owned_by_another_person(owners.get(key), user_id):
             continue
         hidden.add(row["id"])
     return frozenset(hidden)
@@ -367,10 +377,16 @@ def hidden_from_admin(user_id: str, table_ids: list[str]) -> frozenset[str]:
 
 def _admin_table_ids(user_id: str) -> Optional[list[str]]:
     from app.auth.super_admin import user_reaches_private_content
-    from src.repositories import table_registry_repo
+    from src.request_memo import memoized
 
     if user_reaches_private_content(user_id):
         return None
+    return memoized(("admin_table_ids", user_id), lambda: _admin_table_ids_uncached(user_id))
+
+
+def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
+    from src.repositories import table_registry_repo
+
     rows = table_registry_repo().list_all()
     hidden = _hidden_derived_ids(user_id, rows)
     if not hidden:
