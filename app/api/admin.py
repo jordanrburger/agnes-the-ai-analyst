@@ -6893,9 +6893,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Every signed-in person reads everyone's rows of agnes_sessions, agnes_telemetry, agnes_turns and "
-                "agnes_llm_calls, not only their own. The audit log, issue reports and transcripts stay as they are. "
-                "OFF by default. Takes effect on the next query."
+                "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
+                "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
+                "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "artifact_static_previews": {

@@ -39,7 +39,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
-    USAGE_TABLE_IDS,
+    SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
@@ -925,6 +925,7 @@ def _run_internal_query(
     # (co-sessions should not see any single user's internal rows).
     is_admin = is_unrestricted_admin(user, conn)
     scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
+    shared_refs = [ref for ref in internal_refs if internal_rows_shared(user, ref, conn)]
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -935,7 +936,8 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
-            unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
+            shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
         )
     except InternalAccessError as exc:
@@ -992,9 +994,15 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
             and _credential_surface(user) == "all"
             and can_read_audit_log(user["id"], conn)
         )
-    if table_id in USAGE_TABLE_IDS and _usage_visible_to(user):
-        return True
     return is_unrestricted_admin(user, conn)
+
+
+def internal_rows_shared(user, table_id: str, conn) -> bool:
+    return (
+        table_id in SHARED_USAGE_TABLE_IDS
+        and _usage_visible_to(user)
+        and not internal_rows_unscoped(user, table_id, conn)
+    )
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
@@ -1016,7 +1024,11 @@ def _usage_visible_to(user) -> bool:
 
 
 def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
-    return [ref for ref in internal_refs if not internal_rows_unscoped(user, ref, conn)]
+    return [
+        ref
+        for ref in internal_refs
+        if not internal_rows_unscoped(user, ref, conn) and not internal_rows_shared(user, ref, conn)
+    ]
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict | None:
