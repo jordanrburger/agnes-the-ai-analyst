@@ -2284,7 +2284,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
-        "to the leaderboard on the Activity center.",
+        "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {

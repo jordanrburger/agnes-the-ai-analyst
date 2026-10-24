@@ -941,8 +941,8 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
       meta,
       body:
         skills.top_skills.length === 0 ? (
-          <Note tone="neutral" heading="No skill has been used yet">
-            {`No session called a skill in the last ${days} days.`}
+          <Note tone="neutral" heading="No skill used by 3 or more people yet">
+            {`A skill appears here once at least 3 people have used it in the last ${days} days.`}
           </Note>
         ) : (
           <SearchableRows
@@ -954,7 +954,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           />
         ),
       footer:
-        'The top 10 skills by invocations. Author is the store publisher, or the plugin author (else its marketplace) for git marketplaces; "Unknown" when the skill cannot be traced to one.',
+        'The top 10 skills by invocations among those at least 3 people used in this period. Author is the store publisher, or the plugin author (else its marketplace) for git marketplaces; "Unknown" when the skill cannot be traced to one.',
     },
     {
       id: 'skill-contribution',

@@ -3614,7 +3614,7 @@ def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_r
         processor_version=14,
     )
 
-    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10)
+    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10, min_users=1)
 
     assert rows == [
         {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},

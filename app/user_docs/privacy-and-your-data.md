@@ -228,7 +228,9 @@ directory your admin imported. It never shows anyone's prompt text.
 When your admin has also turned on skills there, the same section lists the
 most used skills with each skill's author and how many people used it, and
 who published or updated skills each week, in the store or in a git
-marketplace the instance syncs. It shows names and counts,
+marketplace the instance syncs. A skill is listed only once at least 3 people
+used it in the selected period, so a skill only you or one colleague use never
+appears there. It shows names and counts,
 never what a skill contains. Git-marketplace contribution history is available on
 Postgres: tracking begins with an uncounted import, and later additions and
 observed version changes remain in their original weeks even if a plugin is
