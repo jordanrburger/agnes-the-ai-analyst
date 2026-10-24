@@ -29,9 +29,6 @@ SUPER_ADMIN_ACCOUNT_ROUTES: list[tuple[str, str]] = [
     ("DELETE", "/api/admin/sso/identities/{user_id}"),
     ("DELETE", "/api/admin/group-sources/okta/bindings/{user_id}"),
     ("DELETE", "/api/admin/group-sources/entra/bindings/{user_id}"),
-    ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
-    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
-    ("POST", "/api/admin/data-apps/{slug}/transfer-ownership"),
 ]
 
 PROTECTED_ACCOUNT_WRITES: dict[tuple[str, str], int] = {

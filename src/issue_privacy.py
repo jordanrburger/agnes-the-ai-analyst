@@ -34,8 +34,10 @@ def issue_right(row: Mapping[str, Any]) -> str | None:
 
 
 def restricted_page_sql(rights: tuple[str, ...], column: str = "page_url") -> str:
-    likes = [f"{column} LIKE '%{prefix}%'" for prefix, right in RESTRICTED_PAGES if right in rights]
-    return "(" + " OR ".join(likes) + ")" if likes else "FALSE"
+    matches = [
+        f"position('{prefix}' in CAST({column} AS VARCHAR)) > 0" for prefix, right in RESTRICTED_PAGES if right in rights
+    ]
+    return "(" + " OR ".join(matches) + ")" if matches else "FALSE"
 
 
 def withheld_from_sinks(row: Mapping[str, Any]) -> bool:

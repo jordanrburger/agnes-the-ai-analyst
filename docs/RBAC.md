@@ -801,12 +801,13 @@ are:
   while off), `is_super_admin` on `GET /api/me` (equal to `is_admin` while off)
   and `super_admin` on `GET /api/health`.
 - **Telemetry session ownership**, a security fix that applies in both states:
-  a verified telemetry sender (a personal access token or an upload) can no
-  longer take over a session claimed by, assigned to or recorded for another
-  person, or an unassigned one that carries a client identity. The batch is
-  refused for that session as a conflict, exactly as two verified owners
-  already were; the owner confirming their own claimed session still upgrades
-  it to verified.
+  telemetry sent with a personal access token can no longer take over a
+  session that already exists for someone else, on its session id alone:
+  claimed, assigned, or unassigned (unless its client identity is the sender's
+  own). The batch is refused for that session as a conflict, exactly as two
+  verified owners already were. The owner confirming their own claimed session
+  still upgrades it to verified, and uploading a session's own transcript file
+  still adopts it, because the upload is the evidence of ownership.
 
 Developer notes: the gates and guards live in `app/auth/super_admin.py`
 (`require_super_admin`, `require_transcript_access`, `require_audit_log_access`,

@@ -1642,7 +1642,7 @@ def execute_internal_query(
     cte_parts = []
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
-        where_clause = "" if table_id in shared_tables else where_clauses[table_id]
+        where_clause = "" if pg or table_id in shared_tables else where_clauses[table_id]
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),

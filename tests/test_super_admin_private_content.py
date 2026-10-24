@@ -6,6 +6,9 @@ from app.auth.jwt import create_access_token
 from app.resource_types import ResourceType
 
 PRIVATE_CONTENT_SUPER_ADMIN_ROUTES: list[tuple[str, str]] = [
+    ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
+    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
+    ("POST", "/api/admin/data-apps/{slug}/transfer-ownership"),
     ("POST", "/api/admin/ops-export/setup"),
     ("PUT", "/api/admin/ops-export/token"),
     ("DELETE", "/api/admin/ops-export/token"),

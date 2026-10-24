@@ -22,7 +22,9 @@
 
 ### Fixed
 - **A personal access token can no longer take over someone else's telemetry
-  session.** A verified sender posting another person's claimed, assigned or
-  unassigned session id is refused as an owner conflict instead of becoming its
-  owner, so the session cannot be downloaded through `/profile/sessions`. The
-  owner confirming their own claimed session still upgrades it to verified.
+  session by its id.** Telemetry posted with a token for a session that
+  already exists for another person (claimed, assigned, or unassigned with a
+  client identity that is not the sender's) is refused as an owner conflict
+  instead of making the sender its owner, so the session cannot be downloaded
+  through `/profile/sessions`. The owner confirming their own session, and an
+  upload of the session's own transcript, still adopt it.
