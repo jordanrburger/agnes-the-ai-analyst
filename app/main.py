@@ -44,6 +44,7 @@ import gc
 import logging
 import math
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -1553,8 +1554,13 @@ def _register_ducklake_readyz_check() -> None:
     register_readiness_check("ducklake", _ducklake_readyz_check)
 
 
-@functools.cache
 def _freeze_startup_heap() -> None:
+    if threading.current_thread() is threading.main_thread():
+        _freeze_heap_once()
+
+
+@functools.cache
+def _freeze_heap_once() -> None:
     gc.collect()
     gc.freeze()
 
