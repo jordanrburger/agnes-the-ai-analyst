@@ -3466,7 +3466,7 @@ provider. An allowed external href is stored but never emitted: the starter,
 the style guide, the Systems tab preview and a published page all leave it
 (and its `preconnect`) out, so what you preview is what readers get, and
 validation returns a warning that names each family in it and whether Agnes
-bundles it. A family Agnes does not bundle falls back to Inter. Limits: `artifacts.design_systems.*` in
+bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).

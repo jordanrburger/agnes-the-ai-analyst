@@ -192,7 +192,7 @@ goes away when you publish or discard the working copy.
   changed.
 - **Design system.** Under **Page**, **Design system** gives the document the
   colours of one of your organization's design systems, and its fonts when they
-  are among the fonts Agnes bundles (otherwise the text stays in Inter, and a font
+  are among the fonts Agnes bundles (otherwise Markdown pages use Inter, and a font
   stylesheet linked from another website is not loaded; a font you pick under
   **Page** always wins). The picker pins the version it
   shows, so the look does not change when the design system is updated; when a

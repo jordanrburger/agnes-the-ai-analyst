@@ -45236,7 +45236,7 @@ export interface components {
             description?: string | null;
             /**
              * Font Links
-             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
              */
             font_links?: string[] | null;
             /** Forked From */
@@ -45298,7 +45298,7 @@ export interface components {
             description?: string | null;
             /**
              * Font Links
-             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
              */
             font_links?: string[] | null;
             /** Forked From */

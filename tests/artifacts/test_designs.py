@@ -210,15 +210,24 @@ def test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist(limits):
 
 
 def test_an_external_font_href_validates_but_warns_and_is_never_emitted(limits):
+    import copy
+
     from src.artifacts.designkit import _font_links
 
-    href = "https://fonts.googleapis.com/css2?family=Inter:wght@400&family=Comic+Neue&display=swap"
+    v1 = "https://fonts.googleapis.com/css?family=Inter|Comic+Neue"
+    bare = "https://fonts.googleapis.com/css2"
     raw = good()
-    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": href}]
+    raw["tokens"] = copy.deepcopy(TOKENS)
+    raw["tokens"]["font"]["display"] = {"$value": ["Comic Neue", "cursive"]}
+    raw["roles"]["font_heading"] = "{font.display}"
+    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": v1}, {"href": bare}]
     out, warnings = validate_bundle(raw, limits=limits)
-    assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}, {"href": href}]
-    message = next(w["message"] for w in warnings if w["path"] == "/bundle/fonts/1/href")
-    assert "Inter is bundled" in message and "Comic Neue is not bundled" in message and "fallback is Inter" in message
+    assert out["fonts"] == raw["fonts"]
+    for index in (1, 2):
+        message = next(w["message"] for w in warnings if w["path"] == f"/bundle/fonts/{index}/href")
+        assert "the heading font Comic Neue is not bundled" in message
+        assert "the body font Inter is bundled" in message
+        assert "Markdown pages fall back to Inter" in message
     assert _font_links(out) == '<link rel="stylesheet" href="/_static/fonts/fonts.css">'
 
 

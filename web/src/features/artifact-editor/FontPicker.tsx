@@ -9,7 +9,7 @@ interface FontOption {
 }
 
 interface FontGroup {
-  label: string
+  label?: string
   items: FontOption[]
 }
 
@@ -43,7 +43,7 @@ export function FontPicker({
       items: namedFamilies(category).map(({ key, name }) => ({ value: key, label: name })),
     }))
     return {
-      items: [...head, ...groups] as (FontOption | FontGroup)[],
+      items: [{ items: head }, ...groups] as FontGroup[],
       options: [...head, ...groups.flatMap((group) => group.items)],
     }
   }, [designFamily, value])
@@ -54,6 +54,8 @@ export function FontPicker({
       items={items}
       value={options.find((option) => option.value === value) ?? options[0] ?? null}
       allowClear={false}
+      empty="No font matches"
+      groupToLabel={(group) => group.label ?? null}
       filter={(item, query) => matchesAllTerms(item.label, query)}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) => a.value === b.value}

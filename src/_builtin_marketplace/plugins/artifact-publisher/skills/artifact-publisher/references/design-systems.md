@@ -186,7 +186,7 @@ artifact. A bundle may also list Google Fonts stylesheets
 (`fonts.googleapis.com` is the default allowed host); validation accepts them
 with a warning that names each family and whether Agnes bundles it, but they
 are never loaded, in a published artifact or in the preview, so the document
-falls back to the font stack's next family (Inter).
+falls back to the next family in the font stack (Markdown pages fall back to Inter).
 
 Default limits: 20 systems per owner, 50 versions per system (20 per UTC
 day), 5000 tokens, 100 components, a 12-colour palette, 4 font links.
