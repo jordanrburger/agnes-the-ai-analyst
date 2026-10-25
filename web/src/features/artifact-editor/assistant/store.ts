@@ -604,7 +604,13 @@ function create(): AssistantStore {
       abort()
       controller = new AbortController()
       const mine = controller
-      set({ ...IDLE, phase: 'pending', requestId: id, asked: 'Split into slides' })
+      set({
+        ...IDLE,
+        phase: 'pending',
+        requestId: id,
+        asked: 'Split into slides',
+        startedAt: Date.now(),
+      })
       void ctx.api
         .assistSlides(
           ctx.workingCopyId,

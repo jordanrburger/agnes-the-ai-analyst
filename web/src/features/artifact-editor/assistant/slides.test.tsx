@@ -90,6 +90,8 @@ describe('splitting into slides', () => {
     const before = serializeBody(editor)
     const { ctx, header, store } = harness(editor, [2, 4])
     store.sendSlides(ctx)
+    expect(store.get().phase).toBe('pending')
+    expect(store.get().startedAt).toBeGreaterThan(0)
     await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
     expect(slideBreaksShown(editor)).toBe(true)
     const starts: number[] = []
