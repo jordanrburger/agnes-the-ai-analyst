@@ -144,7 +144,15 @@ def test_long_message_is_truncated_and_markup_is_neutralised(
     assert len(line.split(": ", 1)[1]) == 40
 
 
-@pytest.mark.parametrize("content", ["- a\n- b\n", '"x.py::t": {"issue": ""}\n', "a: [\n"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "- a\n- b\n",
+        '"x.py::t": {"issue": ""}\n',
+        "a: [\n",
+        '"x.py::t": {"issue": "TEAG-1", "note": "n", "match": "("}\n',
+    ],
+)
 def test_invalid_known_file_exits_two(
     junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
 ) -> None:
@@ -488,3 +496,13 @@ def test_unreadable_baseline_exits_two(
     assert code == 2
     assert out == ""
     assert "bad_baseline.xml" in err
+
+
+def test_a_known_test_failing_outside_its_match_regresses_against_a_known_baseline_xfail() -> None:
+    known = {"test_k.py::test_known": summ.KnownIssue(issue="TEAG-1", note="n")}
+    rc = [summ.Case("test_k.py::test_known", "failed", "RuntimeError: database unavailable")]
+    baseline = [summ.Case("test_k.py::test_known", "xfailed", "known: TEAG-1 | AssertionError: expected 403")]
+    summary = summ.summarize(rc, known)
+    assert _ids(summ.compare(summary, rc, baseline).regressions) == ["test_k.py::test_known"]
+    retuned = summ.compare(summary, rc, baseline, frozenset({"known_issues.yaml"}))
+    assert _ids(retuned.pre_existing) == ["test_k.py::test_known"]

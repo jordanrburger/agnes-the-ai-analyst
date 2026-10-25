@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -20,6 +21,8 @@ BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
+KNOWN_ISSUES_FILE = "known_issues.yaml"
+TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 INFO_LINE = "Informational: this regression never blocks the release."
 
 
@@ -64,6 +67,7 @@ class Summary:
     new_failures: list[Case] = field(default_factory=list)
     known_failing: list[tuple[Case, str]] = field(default_factory=list)
     known_passing: list[tuple[Case, KnownIssue]] = field(default_factory=list)
+    outside_known: set[str] = field(default_factory=set)
     skipped: Counter[str] = field(default_factory=Counter)
 
 
@@ -129,8 +133,22 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
         issue, finding = _text(value.get("issue")), _text(value.get("finding"))
         if not issue and not finding:
             raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
+        if not finding:
+            _check_tracked_entry(path, key, value)
         known[key] = KnownIssue(issue=issue, note=str(value.get("note") or ""), finding=finding)
     return known
+
+
+def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
+    if not TRACKER_ID.match(_text(value.get("issue"))) or not _text(value.get("note")).strip():
+        raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
+    pattern = value.get("match")
+    if pattern is None:
+        return
+    try:
+        re.compile(_text(pattern) or "(")
+    except re.error as exc:
+        raise InputError(f"{path}: entry {key!r} has an invalid `match`") from exc
 
 
 def _text(value: object) -> str:
@@ -181,6 +199,15 @@ def load_changed_tests(path: Path | None) -> frozenset[str]:
     return frozenset(changed)
 
 
+def failed_outside_known_issue(summary: Summary, nid: str, baseline_outcome: str, changed: frozenset[str]) -> bool:
+    return (
+        nid in summary.outside_known
+        and baseline_outcome == "xfailed"
+        and module_of(nid) not in changed
+        and KNOWN_ISSUES_FILE not in changed
+    )
+
+
 def compare(
     summary: Summary,
     rc_cases: Sequence[Case],
@@ -190,7 +217,7 @@ def compare(
     comparison = Comparison(baseline=baseline_outcomes(baseline_cases))
     for case in summary.new_failures:
         outcome = comparison.outcome(case.node_id)
-        if outcome == "passed":
+        if outcome == "passed" or failed_outside_known_issue(summary, case.node_id, outcome, changed_tests):
             comparison.regressions.append(case)
         elif outcome in BASELINE_FAILING and module_of(case.node_id) not in changed_tests:
             comparison.pre_existing.append(case)
@@ -228,6 +255,8 @@ def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
             summary.known_failing.append((case, label or "xfail"))
         else:
             summary.new_failures.append(case)
+            if entry is not None:
+                summary.outside_known.add(case.node_id)
     return summary
 
 
