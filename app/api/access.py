@@ -2155,7 +2155,7 @@ def _missing_resource_items(
     named = [(index, request) for index, request in candidates if f"=({request.resource_id})" in detail]
     return [
         _batch_item_error(index, _resource_not_found(resource_type, request.resource_id))
-        for index, request in (named or candidates)
+        for index, request in named
     ]
 
 
