@@ -9494,6 +9494,12 @@ A policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `500 policy_error` carries `table` only when the caller is granted it.
 
+The rows of one answer are capped by `query.max_result_bytes` (approximate
+bytes, default 256 MiB) as well as by `limit`: once the next row would pass
+the cap, the answer holds the rows that fit and `truncated: true`, so
+`row_count` can be lower than `limit` on a truncated answer. The same cap
+applies to `POST /api/query/hybrid`.
+
 A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
 is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 `max_sql_bytes`, before it is parsed. The same cap and answer apply to

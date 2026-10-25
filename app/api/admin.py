@@ -4971,6 +4971,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request; a save applies without a restart."
             ),
         },
+        "max_result_bytes": {
+            "kind": "int",
+            "default": 268_435_456,
+            "hint": (
+                "Approximate size, in bytes, of the rows one /api/query or /api/query/hybrid answer may "
+                "carry. Rows stop being read once the next one would pass it; the answer holds the rows "
+                "that fit and says truncated: true, as when the row limit is reached. Default 268435456 "
+                "(256 MiB); a non-positive or invalid value uses the default. Read on every request; a "
+                "save applies without a restart."
+            ),
+        },
     },
     "agent_runtime": {
         "file_link_ttl_s": {

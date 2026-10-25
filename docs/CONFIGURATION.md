@@ -446,6 +446,25 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
+### Query answer size
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+The cap covers `POST /api/query` (and every caller of the same code: the MCP
+`query` tool, `agnes query` on the server, artifact live data, certified
+query checks) and `POST /api/query/hybrid`, on every engine: local DuckDB,
+internal tables, BigQuery and Databricks. Rows are read in batches and
+measured as they arrive (a text cell counts its length, any other cell a
+fixed 24 bytes); once the next row would pass the cap, reading stops and the
+answer holds the rows that fit with `truncated: true`, the same flag the row
+limit sets. `agnes query` then says the result reached the server's size
+limit. A single row larger than the cap gives an empty, truncated answer.
+Read on every request, so a change in `/admin/server-config` applies without
+a restart. A non-positive or non-numeric value falls back to the default.
+`/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
+
 ### CLAUDE.local.md uploads
 
 `upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.

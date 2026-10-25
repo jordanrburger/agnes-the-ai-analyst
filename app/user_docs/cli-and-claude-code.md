@@ -274,7 +274,10 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
-narrow the `--where` or switch to a snapshot.
+narrow the `--where` or switch to a snapshot. A server-side answer also has a
+size limit (256 MB unless your admin changed it): when the rows reach it, you
+get the rows that fit and a note saying the result was truncated at the
+server's size limit. Select fewer columns or filter the rows.
 
 **See what a query would cost before you run it.** `agnes query --dry-run
 "SELECT …"` runs nothing. It prints where the statement would run, how much

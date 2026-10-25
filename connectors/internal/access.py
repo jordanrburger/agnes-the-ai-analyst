@@ -32,7 +32,7 @@ from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
-from src.result_rows import fetch_rows
+from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
@@ -1525,6 +1525,7 @@ def execute_internal_query(
     limit: int = 1000,
     timeout_s: float | None = None,
     *,
+    max_bytes: int = 0,
     unscoped_tables: frozenset[str] | None = None,
     shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
@@ -1688,10 +1689,9 @@ def execute_internal_query(
 
     deadline = arm_query_deadline(cursor, timeout_s)
     try:
-        rows = fetch_rows(cursor.execute(wrapped), limit + 1)
+        rows, truncated = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
         cols = [d[0] for d in cursor.description] if cursor.description else []
-        truncated = len(rows) > limit
-        return cols, rows[:limit], truncated
+        return cols, rows, truncated
     except duckdb.Error as exc:
         unwrapped = error_without_prefix(exc, wrapper_prefix, body)
         if unwrapped is exc:
