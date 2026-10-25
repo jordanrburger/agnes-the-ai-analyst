@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { captureCover, publishWithCover, type CoverRender } from './coverCapture'
+import { COVER_FLOW_WIDTH, captureCover, publishWithCover, type CoverRender } from './coverCapture'
 
-function rect(top: number, width = 720, height = 40): DOMRect {
+function rect(top: number, width: number, height: number): DOMRect {
   return {
     top,
     left: 0,
@@ -16,20 +16,36 @@ function rect(top: number, width = 720, height = 40): DOMRect {
   } as DOMRect
 }
 
+function number(el: Element, name: string, fallback: number): number {
+  const value = el.getAttribute(name)
+  return value === null ? fallback : Number(value)
+}
+
 function page(html: string, tops: Record<string, number> = {}): HTMLElement {
   const root = document.createElement('div')
   root.innerHTML = html
   document.body.appendChild(root)
   root.getBoundingClientRect = () => rect(0, 720, 2000)
   root.querySelectorAll<HTMLElement>('[id]').forEach((el) => {
-    el.getBoundingClientRect = () => rect(tops[el.id] ?? 0)
+    el.setAttribute('data-top', String(tops[el.id] ?? 0))
   })
   return root
 }
 
 const clean = () => true
 
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return rect(
+      number(this, 'data-top', 0),
+      number(this, 'data-width', COVER_FLOW_WIDTH),
+      number(this, 'data-height', 40),
+    )
+  })
+})
+
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   vi.useRealTimers()
@@ -64,6 +80,77 @@ describe('captureCover', () => {
     const render = vi.fn<CoverRender>()
     expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
     expect(render).not.toHaveBeenCalled()
+  })
+
+  it('uses the narrow layout to decide whether an opaque block is in the crop', async () => {
+    const inside = page('<p id="a">Hello</p><pre id="o" data-opaque="html">x</pre>', { o: 260 })
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(
+      await captureCover({ root: inside, mode: 'document', isClean: clean, render }),
+    ).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    document.body.innerHTML = ''
+    const outside = page('<p id="a">Hello</p><pre id="o" data-opaque="html">x</pre>', { o: 300 })
+    await captureCover({ root: outside, mode: 'document', isClean: clean, render })
+    expect(render).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips the cover when a table cannot fit the narrow layout', async () => {
+    const root = page('<table id="t" data-width="900"><tr><td>wide</td></tr></table>')
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    expect(document.body.children).toHaveLength(1)
+  })
+
+  it('shrinks an over-wide image to the narrow layout and produces a cover', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillStyle: '',
+      fillRect: () => undefined,
+      drawImage: () => undefined,
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
+      'data:image/jpeg;base64,AAAA',
+    )
+    const root = page(
+      '<p id="a">Text</p><img id="i" alt="" width="900" height="300" style="width:900px" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
+    )
+    let rendered: HTMLElement | null = null
+    let scale = 0
+    const render: CoverRender = (node, options) => {
+      rendered = node
+      scale = options.scale ?? 0
+      return Promise.resolve(document.createElement('canvas'))
+    }
+    const cover = await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(cover).toBe('data:image/jpeg;base64,AAAA')
+    expect(scale).toBeCloseTo((1200 - 96) / COVER_FLOW_WIDTH)
+    const image = (rendered as HTMLElement | null)?.querySelector('img')
+    expect(image?.style.maxWidth).toBe('100%')
+    expect(image?.style.height).toBe('auto')
+  })
+
+  it('lays out a separate copy and leaves the live editor untouched', async () => {
+    const root = page(
+      '<p id="a">Hello</p><img id="i" alt="" width="900" src="https://example.test/x.png">',
+    )
+    root.style.fontFamily = 'serif'
+    const before = root.outerHTML
+    const parentChildren = document.body.children.length
+    let rendered: HTMLElement | null = null
+    let during = 0
+    const render: CoverRender = (node) => {
+      rendered = node
+      during = document.body.children.length
+      return Promise.resolve(document.createElement('canvas'))
+    }
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(rendered).not.toBe(root)
+    expect(rendered).not.toBeNull()
+    expect((rendered as unknown as HTMLElement).style.width).toBe(`${COVER_FLOW_WIDTH}px`)
+    expect(during).toBe(parentChildren + 1)
+    expect(root.outerHTML).toBe(before)
+    expect(document.body.children).toHaveLength(parentChildren)
   })
 
   it('does not capture when the document changed during the capture', async () => {

@@ -85,11 +85,44 @@ describe('where the summary goes', () => {
     )
   })
 
-  it('does not treat a level-two heading as the title', () => {
+  it('goes after a leading heading of any level', () => {
     const editor = open('## Plan\n\nText.\n')
     const { ctx } = harness(editor)
     ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
-    expect(serializeBody(editor).startsWith(`${SUMMARY}\n\n## Plan`)).toBe(true)
+    expect(serializeBody(editor)).toBe(`## Plan\n\n${SUMMARY}\n\nText.\n`)
+  })
+
+  it('skips rules and empty paragraphs in any order before the heading', () => {
+    const editor = open('Text.\n')
+    editor.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'horizontalRule' },
+        { type: 'paragraph' },
+        { type: 'horizontalRule' },
+        { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Plan' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Text.' }] },
+      ],
+    })
+    const { ctx } = harness(editor)
+    ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
+    const names = editor.state.doc.content.content.map((node) => node.type.name)
+    expect(names).toEqual([
+      'horizontalRule',
+      'paragraph',
+      'horizontalRule',
+      'heading',
+      'paragraph',
+      'paragraph',
+    ])
+    expect(editor.state.doc.child(4).textContent).toBe(SUMMARY)
+  })
+
+  it('goes at the top when a paragraph comes first', () => {
+    const editor = open('Text.\n\n## Plan\n')
+    const { ctx } = harness(editor)
+    ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
+    expect(serializeBody(editor).startsWith(`${SUMMARY}\n\nText.`)).toBe(true)
   })
 
   it('stays inside the first slide and never lands before a slide break', () => {

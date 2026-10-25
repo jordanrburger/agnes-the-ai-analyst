@@ -131,12 +131,18 @@ function plainSummary(paragraph: PmNode): boolean {
 }
 
 export function summaryPosition(doc: PmNode): number {
-  let index = 0
-  while (index < doc.childCount && doc.child(index).type.name === 'horizontalRule') index += 1
-  let title = index
-  while (title < doc.childCount && isBlankParagraph(doc.child(title))) title += 1
+  let title = 0
+  while (
+    title < doc.childCount &&
+    (doc.child(title).type.name === 'horizontalRule' || isBlankParagraph(doc.child(title)))
+  )
+    title += 1
   const first = title < doc.childCount ? doc.child(title) : null
-  if (first?.type.name === 'heading' && first.attrs.level === 1) index = title + 1
+  let index = 0
+  if (first?.type.name === 'heading') index = title + 1
+  else {
+    while (index < doc.childCount && doc.child(index).type.name === 'horizontalRule') index += 1
+  }
   let position = 0
   for (let i = 0; i < index; i += 1) position += doc.child(i).nodeSize
   return position
