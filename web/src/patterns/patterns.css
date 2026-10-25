@@ -3090,6 +3090,9 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   padding-left: 0;
 }
 .settings__history ul a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   text-decoration: none;
 }
 .settings__history ul a:hover,
