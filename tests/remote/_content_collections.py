@@ -3,7 +3,6 @@ from __future__ import annotations
 import email
 import email.policy
 import json
-import re
 import time
 import weakref
 from collections.abc import Callable, Iterable
@@ -54,7 +53,8 @@ GROUP_GRANTEE = "A"
 DERIVED_TABLE_KEY = "derived_table_id"
 UNSUPPORTED_TYPE = "unsupported_type"
 TABULAR_NOT_SEARCHED_NOTE = "not in collection text search"
-ATTACHMENTS_SKIPPED_NOTE = re.compile(r"\bSkipped \d+ attachment\(s\)")
+ATTACHMENT_NAMES_SHOWN = 10
+ATTACHMENT_NAME_CHARS = 80
 
 
 def entry_id(entry: dict) -> str:
@@ -118,13 +118,14 @@ def disclosure(row: dict | None) -> str:
 
 def eml_attachment_names(entry: dict) -> list[str]:
     message = email.message_from_bytes(_corpus.corpus_path(entry["path"]).read_bytes(), policy=email.policy.default)
-    return [name for part in message.iter_attachments() if (name := part.get_filename())]
+    return [name for part in message.walk() if (name := part.get_filename())]
 
 
 def attachments_skip_disclosed(row: dict | None, entry: dict) -> bool:
     told = disclosure(row)
     names = eml_attachment_names(entry)
-    return bool(names) and bool(ATTACHMENTS_SKIPPED_NOTE.search(told)) and all(name in told for name in names)
+    shown = [name[:ATTACHMENT_NAME_CHARS] for name in names[:ATTACHMENT_NAMES_SHOWN]]
+    return bool(names) and f"Skipped {len(names)} attachment(s)" in told and all(name in told for name in shown)
 
 
 def awaiting_vision(row: dict) -> bool:
