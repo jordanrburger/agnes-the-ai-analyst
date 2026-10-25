@@ -203,7 +203,7 @@ describe('the composer always sends when message routing is on', () => {
     const assistMessage = vi.fn()
     mount(editor, { assistMessage })
     act(() => {
-      editor.commands.selectAll()
+      editor.commands.setTextSelection({ from: 2, to: editor.state.doc.content.size - 2 })
     })
     await send('tighten this')
     expect(assistMessage).not.toHaveBeenCalled()
