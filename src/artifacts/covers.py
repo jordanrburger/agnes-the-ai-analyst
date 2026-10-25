@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import re
 import string
 import warnings
@@ -30,6 +31,7 @@ ALLOWED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
 MAX_EXTRACT_CANDIDATES = 8
 CARD_RENDERER_VERSION = 1
 CARD_SUMMARY_CHARS = 200
+log = logging.getLogger(__name__)
 SOURCES = ("author", "extracted", "generated")
 
 _FONT_DIR = Path(__file__).resolve().parent / "fonts"
@@ -214,6 +216,20 @@ def normalize_image(data_url: Any) -> NormalizedCover:
     loaded = _load_first_frame(image)
     data, ext = _encode(loaded)
     return NormalizedCover(data=data, ext=ext, sha256=hashlib.sha256(data).hexdigest(), source_size=source_size)
+
+
+def normalize_snapshot(value: Any) -> tuple[NormalizedCover | None, str | None]:
+    if value is None:
+        return None, None
+    try:
+        return normalize_image(value), None
+    except CoverImageInvalid as exc:
+        return None, exc.reason
+    except CoverImageTooLarge:
+        return None, "too_large"
+    except Exception:
+        log.warning("artifacts: snapshot cover could not be decoded", exc_info=True)
+        return None, "error"
 
 
 def _tags(html: str, lowered: str, name: str) -> Iterator[str]:

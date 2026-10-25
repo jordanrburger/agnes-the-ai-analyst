@@ -116,6 +116,10 @@ class WorkingCopyPublish(BaseModel):
     revision: int = Field(ge=1)
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    snapshot_cover: Any = Field(
+        default=None,
+        description="Optional image data URL of the top of the document, captured by the editor. Any problem with it discards it; the publish still succeeds.",
+    )
 
 
 class WorkingCopyPublished(BaseModel):
@@ -291,6 +295,7 @@ def publish_working_copy(
             revision=body.revision,
             summary=body.summary if "summary" in body.model_fields_set else OMITTED,
             keywords=body.keywords if "keywords" in body.model_fields_set else OMITTED,
+            snapshot_cover=body.snapshot_cover,
         )
     )
     artifact, version = result["artifact"], result["version"]

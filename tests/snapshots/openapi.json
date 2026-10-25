@@ -101045,6 +101045,10 @@
             "title": "Revision",
             "type": "integer"
           },
+          "snapshot_cover": {
+            "description": "Optional image data URL of the top of the document, captured by the editor. Any problem with it discards it; the publish still succeeds.",
+            "title": "Snapshot Cover"
+          },
           "summary": {
             "anyOf": [
               {

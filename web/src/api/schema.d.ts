@@ -67577,6 +67577,11 @@ export interface components {
             keywords?: string[] | null;
             /** Revision */
             revision: number;
+            /**
+             * Snapshot Cover
+             * @description Optional image data URL of the top of the document, captured by the editor. Any problem with it discards it; the publish still succeeds.
+             */
+            snapshot_cover?: unknown;
             /** Summary */
             summary?: string | null;
         };

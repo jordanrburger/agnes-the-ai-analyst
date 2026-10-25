@@ -283,7 +283,9 @@ what the link shows. The cover comes from one of three places, in this order:
 2. **extracted** — the image the document itself names for link previews
    (an embedded `og:image`). Other pictures in the document are never used.
    A version published before {{ brand }} stopped using other pictures keeps
-   the cover it had until you publish a new version or upload a cover.
+   the cover it had until you publish a new version or upload a cover. When
+   the document names none and you publish from the web editor, {{ brand }}
+   uses a picture of the top of your document as it looks in the editor.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
@@ -298,6 +300,13 @@ agnes artifact create --html report.html --cover cover.png
 agnes artifact cover set <id> cover.png
 agnes artifact cover clear <id>
 ```
+
+The editor's picture is taken when you press Publish and is skipped, without
+stopping the publish, when the document starts with an HTML or diagram block,
+an Agnes suggestion is open or the picture takes too long. Each version has its
+own: a new version published without one shows the generated card, and an
+uploaded cover always wins. The picture shows the text at the top of the
+document, so check it before you make a link public.
 
 Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
