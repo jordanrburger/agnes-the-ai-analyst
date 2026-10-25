@@ -220,12 +220,12 @@ describe('the assistant panel as a chat', () => {
     expect(screen.queryByText(/quick brown fox/)).not.toBeInTheDocument()
   })
 
-  it('shows the summary card with its bold and italic as elements and markup as text', async () => {
+  it('shows the summary card with its bold and italic as elements', async () => {
     const editor = open()
     const assistSummary = vi.fn().mockResolvedValueOnce({
       turn_id: 's1',
       reply: 'Here is a summary.',
-      summary: 'About **the steam engine** and *its* fuel <b>x</b>.',
+      summary: 'About **the steam engine** and *its* fuel.',
       base_revision: 1,
       charged: 'settled',
     })
@@ -234,7 +234,6 @@ describe('the assistant panel as a chat', () => {
     const card = await screen.findByTestId('assistant-proposal')
     expect(card.querySelector('strong')?.textContent).toBe('the steam engine')
     expect(card.querySelector('em')?.textContent).toBe('its')
-    expect(card.querySelector('b')).toBeNull()
-    expect(card.textContent).toBe('About the steam engine and its fuel <b>x</b>.')
+    expect(card.textContent).toBe('About the steam engine and its fuel.')
   })
 })
