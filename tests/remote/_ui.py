@@ -156,7 +156,6 @@ HSCROLL_OFFENDERS_JS = """(args) => {
 
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
-_CSS_STRING = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.DOTALL)
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
 
@@ -288,7 +287,25 @@ def scrub(text: str, base_url: str) -> str:
 
 
 def redact_query_strings(selector: str) -> str:
-    return _CSS_STRING.sub(lambda m: '"REDACTED"' if "=" in unescape_css(m.group(0)) else m.group(0), selector)
+    out: list[str] = []
+    i = 0
+    while i < len(selector):
+        char = selector[i]
+        if char == "\\":
+            out.append(selector[i : i + 2])
+            i += 2
+        elif char in "\"'":
+            end = i + 1
+            while end < len(selector) and selector[end] != char:
+                end += 2 if selector[end] == "\\" else 1
+            literal = selector[i : end + 1]
+            closed = end < len(selector)
+            out.append(literal if closed and "=" not in unescape_css(literal) else '"REDACTED"')
+            i = end + 1
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
 
 
 def unescape_css(selector: str) -> str:
