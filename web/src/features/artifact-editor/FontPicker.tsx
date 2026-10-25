@@ -1,5 +1,5 @@
 import { Combobox } from '@keboola/design'
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo, type SyntheticEvent } from 'react'
 import { matchesAllTerms } from '../../patterns'
 import { familyByKey, familyOf, namedFamilies, type FontChoice } from './typography'
 
@@ -15,6 +15,11 @@ interface FontGroup {
 
 const LEGACY: Record<string, string> = { serif: 'Serif', sans: 'Sans' }
 
+function selectText(event: SyntheticEvent) {
+  const el = event.target
+  if (el instanceof HTMLInputElement) el.setSelectionRange(0, el.value.length)
+}
+
 export function FontPicker({
   labelledBy,
   value,
@@ -26,20 +31,6 @@ export function FontPicker({
   designFamily: string | null
   onPick: (choice: FontChoice) => void
 }) {
-  const input = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    const el = input.current
-    if (!el) return
-    const selectAll = () => el.setSelectionRange(0, el.value.length)
-    el.addEventListener('focus', selectAll)
-    el.addEventListener('click', selectAll)
-    return () => {
-      el.removeEventListener('focus', selectAll)
-      el.removeEventListener('click', selectAll)
-    }
-  }, [])
-
   const { items, options } = useMemo(() => {
     const defaultName =
       (designFamily ? familyByKey(designFamily)?.name : undefined) ?? familyOf('default').name
@@ -63,20 +54,21 @@ export function FontPicker({
   }, [designFamily, value])
 
   return (
-    <Combobox<FontOption, FontGroup>
-      aria-labelledby={labelledBy}
-      inputRef={input}
-      items={items}
-      value={options.find((option) => option.value === value) ?? options[0] ?? null}
-      allowClear={false}
-      empty="No font matches"
-      groupToLabel={(group) => group.label ?? null}
-      filter={(item, query) => matchesAllTerms(item.label, query)}
-      itemToStringLabel={(item) => item.label}
-      isItemEqualToValue={(a, b) => a.value === b.value}
-      onValueChange={(next) => {
-        if (next) onPick(next.value)
-      }}
-    />
+    <div style={{ display: 'contents' }} onFocusCapture={selectText} onClickCapture={selectText}>
+      <Combobox<FontOption, FontGroup>
+        aria-labelledby={labelledBy}
+        items={items}
+        value={options.find((option) => option.value === value) ?? options[0] ?? null}
+        allowClear={false}
+        empty="No font matches"
+        groupToLabel={(group) => group.label ?? null}
+        filter={(item, query) => matchesAllTerms(item.label, query)}
+        itemToStringLabel={(item) => item.label}
+        isItemEqualToValue={(a, b) => a.value === b.value}
+        onValueChange={(next) => {
+          if (next) onPick(next.value)
+        }}
+      />
+    </div>
   )
 }
