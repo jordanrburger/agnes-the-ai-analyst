@@ -39,6 +39,7 @@ except ImportError:
 
 import asyncio
 import contextlib
+import functools
 import gc
 import logging
 import math
@@ -1552,6 +1553,7 @@ def _register_ducklake_readyz_check() -> None:
     register_readiness_check("ducklake", _ducklake_readyz_check)
 
 
+@functools.cache
 def _freeze_startup_heap() -> None:
     gc.collect()
     gc.freeze()

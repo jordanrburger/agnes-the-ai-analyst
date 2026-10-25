@@ -13,7 +13,7 @@ import time
 from typing import Any, Literal, NoReturn
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, TypeAdapter, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -32,6 +32,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
 from app.api import app_query_cache
 from app.instance_config import get_value
+from app.serialization import AgnesJSONResponse
 from connectors.bigquery.access import (
     BqAccessError,
     BqQueryTimeout,
@@ -3128,9 +3129,10 @@ def _serialized_query_response(
     user: dict,
     conn: duckdb.DuckDBPyConnection,
     cancellation: QueryCancellation,
-) -> Response:
-    body = _execute_query(request, http_request, user, conn, cancellation)
-    return Response(content=_query_response_adapter().dump_json(body, by_alias=True), media_type="application/json")
+) -> AgnesJSONResponse:
+    adapter = _query_response_adapter()
+    body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
+    return AgnesJSONResponse(adapter.dump_python(body, mode="json", by_alias=True))
 
 
 @functools.cache
