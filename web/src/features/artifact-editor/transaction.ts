@@ -114,3 +114,40 @@ export function insertSlideBreaks(
     return 'refused'
   }
 }
+
+export function summaryPosition(doc: PmNode): number {
+  let index = 0
+  while (index < doc.childCount && doc.child(index).type.name === 'horizontalRule') index += 1
+  const first = index < doc.childCount ? doc.child(index) : null
+  if (first?.type.name === 'heading' && first.attrs.level === 1) index += 1
+  let position = 0
+  for (let i = 0; i < index; i += 1) position += doc.child(i).nodeSize
+  return position
+}
+
+export function insertSummary(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  if (position !== summaryPosition(doc)) return 'refused'
+  const text = markdown.replace(/\r\n/g, '\n')
+  if (!text.trim() || findRefusal(text) !== null) return 'refused'
+  const manager = editor.markdown
+  if (!manager) return 'refused'
+  try {
+    const parsed = PmNode.fromJSON(schema, manager.parse(text))
+    if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== 'paragraph') return 'refused'
+    const tr = editor.state.tr.insert(position, parsed.content)
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}

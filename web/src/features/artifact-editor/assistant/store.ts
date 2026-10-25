@@ -6,6 +6,7 @@ import { toast } from '../../../patterns/toast'
 import { type AssistOutcome, errorBody, errorCode, isNetworkError, readableError } from '../api'
 import { withMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
+import { summaryPosition } from '../transaction'
 import {
   acceptTarget,
   beginTarget,
@@ -17,6 +18,7 @@ import {
 } from './proposal'
 import { readRange, readSelection, type SelectionReading } from './selection'
 import { buildOutline, clearSlideBreaks, showSlideBreaks, slideBreaksShown } from './slides'
+import { clearSummary, documentText, showSummary, summaryShown } from './summary'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -90,7 +92,16 @@ interface Thread {
 }
 
 export interface AssistantState {
-  phase: 'idle' | 'pending' | 'proposal' | 'slides' | 'reply' | 'failed' | 'dropped' | 'applied'
+  phase:
+    | 'idle'
+    | 'pending'
+    | 'proposal'
+    | 'slides'
+    | 'summary'
+    | 'reply'
+    | 'failed'
+    | 'dropped'
+    | 'applied'
   requestId: string | null
   targetId: string | null
   turnId: string | null
@@ -108,6 +119,7 @@ export interface AssistantState {
   viaComment: boolean
   slides: SlidesProposal | null
   appliedSlides: boolean
+  appliedSummary: boolean
 }
 
 const IDLE: AssistantState = {
@@ -129,6 +141,7 @@ const IDLE: AssistantState = {
   viaComment: false,
   slides: null,
   appliedSlides: false,
+  appliedSummary: false,
 }
 
 export interface AssistantStore {
@@ -145,6 +158,8 @@ export interface AssistantStore {
   docChanged: () => void
   syncThread: (ctx: EditorSlotContext) => void
   sendSlides: (ctx: EditorSlotContext) => void
+  sendSummary: (ctx: EditorSlotContext) => void
+  followUpSummary: (ctx: EditorSlotContext, input: { message?: string }) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
   reject: (ctx: EditorSlotContext) => void
@@ -276,8 +291,21 @@ function create(): AssistantStore {
     frontMatter: string
   } | null = null
 
+  interface PendingSummary {
+    doc: PmNode
+    text: string
+    position: number
+    generation: number
+    revision: number
+    turns: HistoryTurn[]
+  }
+
+  let pendingSummary: PendingSummary | null = null
+
   const clearAll = (editor: Editor) => {
     pendingSlides = null
+    pendingSummary = null
+    clearSummary(editor)
     thread = null
     held = null
     baseRevision = null
@@ -356,6 +384,133 @@ function create(): AssistantStore {
     reportOutcome(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedSlides: true })
     toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
+  }
+
+  const refuseSummary = (ctx: EditorSlotContext, note: string) => {
+    pendingSummary = null
+    clearSummary(ctx.editor)
+    set({ ...state, canApply: false, applyNote: note })
+  }
+
+  const summaryStale = (ctx: EditorSlotContext, data: PendingSummary) =>
+    ctx.editor.isDestroyed ||
+    data.generation !== ctx.getGeneration() ||
+    data.revision !== ctx.getRevision() ||
+    !ctx.editor.state.doc.eq(data.doc)
+
+  const acceptSummary = (ctx: EditorSlotContext) => {
+    const data = pendingSummary
+    const editor = ctx.editor
+    if (!data || state.phase !== 'summary' || !state.canApply || state.proposal === null) return
+    if (
+      ctx.getReadiness() !== 'ready' ||
+      summaryStale(ctx, data) ||
+      !summaryShown(editor)
+    ) {
+      refuseSummary(
+        ctx,
+        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+      )
+      return
+    }
+    if (ctx.insertSummary(data.position, state.proposal) !== 'applied') {
+      refuseSummary(ctx, 'Agnes could not add the summary safely. Nothing was changed.')
+      return
+    }
+    pendingSummary = null
+    clearSummary(editor)
+    editor.view.focus()
+    reportOutcome(ctx, state.turnId, 'accepted')
+    set({ ...IDLE, phase: 'applied', appliedSummary: true })
+    toast.success('Summary added. Undo removes it.')
+  }
+
+  const SUMMARY_LABEL = 'Add a summary at the top'
+
+  const runSummary = (
+    ctx: EditorSlotContext,
+    data: PendingSummary,
+    message: string | null,
+    previous: AssistantState | null,
+  ) => {
+    const id = nextId()
+    const asked = message ?? SUMMARY_LABEL
+    abort()
+    controller = new AbortController()
+    const mine = controller
+    held = previous
+    set({ ...IDLE, phase: 'pending', requestId: id, asked, startedAt: Date.now() })
+    const history = message === null ? [] : fitHistory(data.turns)
+    void ctx.api
+      .assistSummary(
+        ctx.workingCopyId,
+        {
+          markdown: data.text,
+          base_revision: data.revision,
+          ...(message === null ? {} : { message, history }),
+        },
+        mine.signal,
+      )
+      .then((turn) => {
+        if (state.requestId !== id || mine.signal.aborted) return
+        if (
+          ctx.editor.isDestroyed ||
+          data.generation !== ctx.getGeneration() ||
+          !ctx.editor.state.doc.eq(data.doc)
+        ) {
+          held = null
+          clearAll(ctx.editor)
+          set({
+            ...IDLE,
+            phase: 'dropped',
+            failure: {
+              message:
+                'The document changed while Agnes was working, so the summary was dropped. Ask again.',
+              tone: 'warn',
+            },
+          })
+          return
+        }
+        held = null
+        if (!turn.summary) {
+          if (previous) {
+            data.turns.push({
+              instruction: asked,
+              reply: turn.reply,
+              proposal_markdown: previous.proposal ?? '',
+            })
+            pendingSummary = data
+            set({ ...previous, answer: turn.reply, failure: null })
+            return
+          }
+          clearAll(ctx.editor)
+          set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
+          return
+        }
+        data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: turn.summary })
+        pendingSummary = data
+        showSummary(ctx.editor, data.position, turn.summary)
+        set({
+          ...IDLE,
+          phase: 'summary',
+          requestId: id,
+          turnId: turn.turn_id,
+          asked,
+          reply: turn.reply,
+          proposal: turn.summary,
+          canApply: true,
+        })
+      })
+      .catch((error: unknown) => {
+        if (state.requestId !== id || mine.signal.aborted) return
+        held = null
+        if (previous) {
+          set({ ...previous, failure: describe(error), answer: null })
+          return
+        }
+        clearAll(ctx.editor)
+        fail(describe(error))
+      })
   }
 
   const askLabel = (input: { action?: QuickAction; message?: string }, comment: boolean) =>
@@ -658,6 +813,54 @@ function create(): AssistantStore {
           fail(describe(error))
         })
     },
+    sendSummary: (ctx) => {
+      if (state.phase === 'pending') return
+      if (ctx.getReadiness() !== 'ready') {
+        fail({
+          message: 'Wait until the document has finished saving, then ask again.',
+          tone: 'warn',
+        })
+        return
+      }
+      const body = documentText(ctx.editor)
+      if (!body.ok) {
+        fail({ message: body.reason, tone: 'warn' })
+        return
+      }
+      const data: PendingSummary = {
+        doc: ctx.editor.state.doc,
+        text: body.text,
+        position: summaryPosition(ctx.editor.state.doc),
+        generation: ctx.getGeneration(),
+        revision: ctx.getRevision(),
+        turns: [],
+      }
+      clearAll(ctx.editor)
+      runSummary(ctx, data, null, null)
+    },
+    followUpSummary: (ctx, input) => {
+      const message = input.message?.trim()
+      const data = pendingSummary
+      if (!message || !data || state.phase !== 'summary' || !state.canApply) return
+      if (ctx.getReadiness() !== 'ready') {
+        set({
+          ...state,
+          failure: {
+            message: 'Wait until the document has finished saving, then ask again.',
+            tone: 'warn',
+          },
+        })
+        return
+      }
+      if (summaryStale(ctx, data)) {
+        refuseSummary(
+          ctx,
+          'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+        )
+        return
+      }
+      runSummary(ctx, data, message, state)
+    },
     cancel: (editor) => {
       abort()
       const previous = held
@@ -672,6 +875,10 @@ function create(): AssistantStore {
     accept: (ctx) => {
       if (state.phase === 'slides') {
         acceptSlides(ctx)
+        return
+      }
+      if (state.phase === 'summary') {
+        acceptSummary(ctx)
         return
       }
       if (state.phase !== 'proposal' || !state.targetId || !state.canApply) return
@@ -715,14 +922,23 @@ function create(): AssistantStore {
       })
     },
     reject: (ctx) => {
-      if ((state.phase === 'proposal' || state.phase === 'slides') && state.canApply) {
+      if (
+        (state.phase === 'proposal' || state.phase === 'slides' || state.phase === 'summary') &&
+        state.canApply
+      ) {
         reportOutcome(ctx, state.turnId, 'rejected')
       }
       clearAll(ctx.editor)
       set(IDLE)
     },
     drop: (editor, message) => {
-      if (state.phase === 'idle' && !currentTarget(editor) && !slideBreaksShown(editor)) return
+      if (
+        state.phase === 'idle' &&
+        !currentTarget(editor) &&
+        !slideBreaksShown(editor) &&
+        !summaryShown(editor)
+      )
+        return
       abort()
       clearAll(editor)
       set({ ...IDLE, phase: 'dropped', failure: { message, tone: 'warn' } })
