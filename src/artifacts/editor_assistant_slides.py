@@ -136,7 +136,6 @@ def split(
         action="slides",
         from_comment=False,
         followup=False,
-        base_revision=int(base_revision),
     )
     try:
         reply, breaks = _parse(result, blocks)

@@ -1,6 +1,6 @@
 ### Added
-- **Ask Agnes to fix an open comment in the browser editor.** With the editor assistant on
-  (`artifact_editor_assistant`), the Comments tab shows **Ask Agnes to fix this** under an open
+- **Ask Agnes to fix an open comment in the browser editor.** With the browser editor on
+  (`artifact_web_editor`), the Comments tab shows **Ask Agnes to fix this** under an open
   comment. Agnes proposes a revision of the commented passage, shows the exact comment text it
   was given, and you Accept or Reject as with any proposal. The comment is never resolved for you.
 

@@ -4,7 +4,8 @@ import { opaqueRawAt, opaqueStartIndex, type OpaqueKind } from './opaque'
 
 const FRAME =
   'margin:0;padding:8px;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken)'
-const CAPTION = 'margin:0 0 6px;font-weight:600;color:var(--ds-text-primary);overflow-wrap:anywhere'
+const CAPTION =
+  'margin:0 0 6px;font-family:inherit;font-weight:600;color:var(--ds-text-primary);overflow-wrap:anywhere'
 const PICTURE =
   'display:block;width:100%;max-width:100%;height:auto;background:#ffffff;border-radius:var(--ds-radius-md)'
 

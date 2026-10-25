@@ -37411,6 +37411,38 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentSnapshot": {
+        "properties": {
+          "excluded": {
+            "description": "The kinds of content left out of markdown.",
+            "items": {
+              "enum": [
+                "code",
+                "diagrams",
+                "images",
+                "link_targets",
+                "embedded",
+                "rest_of_document"
+              ],
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Excluded",
+            "type": "array"
+          },
+          "markdown": {
+            "description": "The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left out. Over 16000 characters it is refused before any model call.",
+            "maxLength": 100000,
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "title": "DocumentSnapshot",
+        "type": "object"
+      },
       "DocumentationEntry": {
         "properties": {
           "audience": {
@@ -59395,6 +59427,94 @@
         "title": "MessageFile",
         "type": "object"
       },
+      "MessageInsertion": {
+        "properties": {
+          "anchor_kind": {
+            "enum": [
+              "after_selection",
+              "after_cursor",
+              "end"
+            ],
+            "title": "Anchor Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown",
+          "anchor_kind"
+        ],
+        "title": "MessageInsertion",
+        "type": "object"
+      },
+      "MessageRequest": {
+        "properties": {
+          "anchor_kind": {
+            "description": "Where new content would go: after the selection, after the paragraph with the cursor, or at the end.",
+            "enum": [
+              "after_selection",
+              "after_cursor",
+              "end"
+            ],
+            "title": "Anchor Kind",
+            "type": "string"
+          },
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "document_snapshot": {
+            "$ref": "#/components/schemas/DocumentSnapshot"
+          },
+          "history": {
+            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "message": {
+            "description": "What the person typed in the composer.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The selected text, when the person marked some. Untrusted input."
+          },
+          "summary_history": {
+            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "Summary History",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "document_snapshot",
+          "anchor_kind",
+          "base_revision"
+        ],
+        "title": "MessageRequest",
+        "type": "object"
+      },
       "MessageSources": {
         "properties": {
           "claims": {
@@ -59502,6 +59622,111 @@
           "state"
         ],
         "title": "MessageToolPart",
+        "type": "object"
+      },
+      "MessageTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "figure_html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind diagram: the sanitised figure.",
+            "title": "Figure Html"
+          },
+          "insertion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageInsertion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind insert."
+          },
+          "kind": {
+            "enum": [
+              "reply",
+              "rewrite",
+              "insert",
+              "diagram",
+              "summary"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistOperation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind rewrite."
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "routing_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For kind diagram, the turn that chose to draw.",
+            "title": "Routing Turn Id"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind summary: the revised summary paragraph.",
+            "title": "Summary"
+          },
+          "turn_id": {
+            "description": "The turn that carries the proposal; for a diagram, the drawing turn.",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "turn_id",
+          "reply",
+          "base_revision",
+          "charged"
+        ],
+        "title": "MessageTurnOut",
         "type": "object"
       },
       "MessagesPage": {
@@ -142823,7 +143048,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
       "post": {
-        "description": "Ask the editor assistant to draw a diagram to insert into the document.\n\nThe request, the selected text if any, and up to 2000 characters of nearby\ntext are sent to the configured model. The drawing it returns is checked\non the server against a strict allowlist and rebuilt from the parsed tree,\nnever passed through. Nothing is written: the figure comes back for the\nperson to accept in the editor. Needs the artifact_editor_diagrams switch.\nThe request is held against the person's daily limit like any assistant turn.",
+        "description": "Ask the editor assistant to draw a diagram to insert into the document.\n\nThe request, the selected text if any, and up to 2000 characters of nearby\ntext are sent to the configured model. The drawing it returns is checked\non the server against a strict allowlist and rebuilt from the parsed tree,\nnever passed through. Nothing is written: the figure comes back for the\nperson to accept in the editor.\nThe request is held against the person's daily limit like any assistant turn.",
         "operationId": "assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post",
         "parameters": [
           {
@@ -142891,6 +143116,81 @@
           }
         },
         "summary": "Assist Diagram",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
+      "post": {
+        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the text of the whole document without code, diagrams, link\ntargets and image contents, and the selection if any are sent to the\nconfigured model. The answer is a reply, a rewrite of the selection, new\ntext to insert, or a diagram. Nothing is written: the proposal comes back\nfor the person to accept in the editor. A diagram costs a second turn.\nHeld against the person's daily limit like any assistant turn.",
+        "operationId": "assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Message",
         "tags": [
           "artifacts"
         ]

@@ -13704,10 +13704,37 @@ export interface paths {
          *     text are sent to the configured model. The drawing it returns is checked
          *     on the server against a strict allowlist and rebuilt from the parsed tree,
          *     never passed through. Nothing is written: the figure comes back for the
-         *     person to accept in the editor. Needs the artifact_editor_diagrams switch.
+         *     person to accept in the editor.
          *     The request is held against the person's daily limit like any assistant turn.
          */
         post: operations["assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Message
+         * @description Send what the person typed in the composer and let Agnes decide what to do with it.
+         *
+         *     The message, the text of the whole document without code, diagrams, link
+         *     targets and image contents, and the selection if any are sent to the
+         *     configured model. The answer is a reply, a rewrite of the selection, new
+         *     text to insert, or a diagram. Nothing is written: the proposal comes back
+         *     for the person to accept in the editor. A diagram costs a second turn.
+         *     Held against the person's daily limit like any assistant turn.
+         */
+        post: operations["assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -45920,6 +45947,19 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DocumentSnapshot */
+        DocumentSnapshot: {
+            /**
+             * Excluded
+             * @description The kinds of content left out of markdown.
+             */
+            excluded?: ("code" | "diagrams" | "images" | "link_targets" | "embedded" | "rest_of_document")[];
+            /**
+             * Markdown
+             * @description The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left out. Over 16000 characters it is refused before any model call.
+             */
+            markdown: string;
+        };
         /** DocumentationEntry */
         DocumentationEntry: {
             /** Audience */
@@ -53941,6 +53981,48 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** MessageInsertion */
+        MessageInsertion: {
+            /**
+             * Anchor Kind
+             * @enum {string}
+             */
+            anchor_kind: "after_selection" | "after_cursor" | "end";
+            /** Markdown */
+            markdown: string;
+        };
+        /** MessageRequest */
+        MessageRequest: {
+            /**
+             * Anchor Kind
+             * @description Where new content would go: after the selection, after the paragraph with the cursor, or at the end.
+             * @enum {string}
+             */
+            anchor_kind: "after_selection" | "after_cursor" | "end";
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            document_snapshot: components["schemas"]["DocumentSnapshot"];
+            /**
+             * History
+             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
+            /**
+             * Message
+             * @description What the person typed in the composer.
+             */
+            message: string;
+            /** @description The selected text, when the person marked some. Untrusted input. */
+            selection?: components["schemas"]["AssistSelection"] | null;
+            /**
+             * Summary History
+             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.
+             */
+            summary_history?: components["schemas"]["AssistHistoryTurn"][];
+        };
         /** MessageSources */
         MessageSources: {
             /** Claims */
@@ -53990,6 +54072,51 @@ export interface components {
             type: "tool";
         } & {
             [key: string]: unknown;
+        };
+        /** MessageTurnOut */
+        MessageTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Figure Html
+             * @description Set for kind diagram: the sanitised figure.
+             */
+            figure_html?: string | null;
+            /** @description Set for kind insert. */
+            insertion?: components["schemas"]["MessageInsertion"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary";
+            /** @description Set for kind rewrite. */
+            operation?: components["schemas"]["AssistOperation"] | null;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Routing Turn Id
+             * @description For kind diagram, the turn that chose to draw.
+             */
+            routing_turn_id?: string | null;
+            /**
+             * Summary
+             * @description Set for kind summary: the revised summary paragraph.
+             */
+            summary?: string | null;
+            /**
+             * Turn Id
+             * @description The turn that carries the proposal; for a diagram, the drawing turn.
+             */
+            turn_id: string;
         };
         /**
          * MessagesPage
@@ -95531,6 +95658,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiagramTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageTurnOut"];
                 };
             };
             /** @description Not authenticated */

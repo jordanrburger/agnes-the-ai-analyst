@@ -10,6 +10,16 @@ import { storeFor } from './store'
 
 const made: Editor[] = []
 
+function removeParagraph(editor: Editor, needle: string) {
+  let range: { from: number; to: number } | null = null
+  editor.state.doc.forEach((node, offset) => {
+    if (node.isTextblock && node.textContent.includes(needle)) {
+      range = { from: offset, to: offset + node.nodeSize }
+    }
+  })
+  if (range) editor.commands.deleteRange(range)
+}
+
 function open(markdown: string): Editor {
   const editor = new Editor({
     extensions: editorExtensions(),
@@ -131,7 +141,7 @@ describe('the anchor', () => {
     expect(body.indexOf(FIGURE)).toBeLessThan(body.indexOf('Second.'))
   })
 
-  it('drops the proposal when the anchor paragraph itself is edited', async () => {
+  it('goes stale when the anchor paragraph itself is deleted', async () => {
     const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
     let at = 0
     editor.state.doc.descendants((node, pos) => {
@@ -141,7 +151,7 @@ describe('the anchor', () => {
     const { ctx, store } = harness(editor)
     store.sendDiagram(ctx, { message: 'x' })
     await settle()
-    editor.commands.insertContentAt(at, 'x')
+    removeParagraph(editor, 'First.')
     expect(store.diagramLive(ctx)).toBe(false)
   })
 
@@ -178,14 +188,14 @@ describe('the anchor paragraph and the nearby text', () => {
     return at
   }
 
-  it('goes stale when text is typed inside the anchor paragraph', async () => {
+  it('stays valid when text is typed inside the anchor paragraph', async () => {
     const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
     place(editor, textAt(editor, 'First.') + 2)
     const { ctx, store } = harness(editor)
     store.sendDiagram(ctx, { message: 'x' })
     await settle()
     editor.commands.insertContentAt(textAt(editor, 'First.') + 3, 'z')
-    expect(store.diagramLive(ctx)).toBe(false)
+    expect(store.diagramLive(ctx)).toBe(true)
   })
 
   it('stays valid when text is typed in the next paragraph and still lands after the anchor', async () => {
@@ -296,12 +306,12 @@ describe('the diagram proposal', () => {
     expect(store.get().canApply).toBe(false)
   })
 
-  it('refuses to insert after the document changed and says so', async () => {
+  it('refuses to insert after its anchor paragraph was deleted and says so', async () => {
     const editor = open('# Plan\n\nFirst.\n')
     const { ctx, store, assistOutcome } = harness(editor)
     store.sendDiagram(ctx, { message: 'x' })
     await settle()
-    editor.commands.insertContentAt(editor.state.doc.content.size - 1, 'more')
+    removeParagraph(editor, 'First.')
     expect(store.diagramLive(ctx)).toBe(false)
     store.accept(ctx)
     expect(serializeBody(editor)).not.toContain('agnes-diagram')
@@ -309,13 +319,14 @@ describe('the diagram proposal', () => {
     expect(assistOutcome).not.toHaveBeenCalled()
   })
 
-  it('drops an answer that arrives after the document changed', async () => {
+  it('keeps an answer that arrives after its paragraph was deleted and marks it stale', async () => {
     const editor = open('# Plan\n\nFirst.\n')
     const { ctx, store } = harness(editor)
     store.sendDiagram(ctx, { message: 'x' })
-    editor.commands.insertContentAt(editor.state.doc.content.size - 1, 'more')
+    removeParagraph(editor, 'First.')
     await settle()
-    expect(store.get().phase).toBe('dropped')
+    expect(store.get().phase).toBe('diagram')
+    expect(store.diagramLive(ctx)).toBe(false)
   })
 
   it('shows nothing when the figure fails the editor check', async () => {
