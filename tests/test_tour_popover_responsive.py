@@ -91,17 +91,17 @@ def test_centering_survives_as_the_last_resort_only():
 # --- Compact breakpoint --------------------------------------------------
 
 
-def _rules_with_ancestors(css: str) -> list[tuple[str, list[str]]]:
+def _rules_with_ancestors(css: str) -> list[tuple[str, str, list[str]]]:
     rules, stack, start = [], [], 0
     for i, ch in enumerate(css):
         if ch == "{":
-            stack.append(" ".join(css[start:i].split()))
+            stack.append((" ".join(css[start:i].split()), i + 1))
             start = i + 1
         elif ch == "}":
             if stack:
-                prelude = stack.pop()
+                prelude, opened = stack.pop()
                 if not prelude.startswith("@"):
-                    rules.append((prelude, list(stack)))
+                    rules.append((prelude, css[opened:i], [p for p, _ in stack]))
             start = i + 1
         elif ch == ";":
             start = i + 1
@@ -109,8 +109,11 @@ def _rules_with_ancestors(css: str) -> list[tuple[str, list[str]]]:
 
 
 def _width_limited(prelude: str) -> bool:
-    return prelude.startswith("@media ") and all(
-        "max-width" in alternative for alternative in prelude[len("@media ") :].split(",")
+    condition = prelude[len("@media ") :]
+    return (
+        prelude.startswith("@media ")
+        and not re.search(r"\b(or|not)\b", condition)
+        and all("max-width" in alternative for alternative in condition.split(","))
     )
 
 
@@ -122,8 +125,9 @@ def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     target = ".tour-popover--final .tour-actions"
     stacking = [
         ancestors
-        for prelude, ancestors in _rules_with_ancestors(css)
+        for prelude, body, ancestors in _rules_with_ancestors(css)
         if target in (" ".join(selector.split()) for selector in prelude.split(","))
+        and re.search(r"flex-direction:\s*column", body)
     ]
     assert stacking
     assert all(any(_width_limited(a) for a in ancestors) for ancestors in stacking), (

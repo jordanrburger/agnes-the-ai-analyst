@@ -429,4 +429,17 @@ describe('SidePanel docked', () => {
     fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
     expect(onBodyScroll).toHaveBeenCalled()
   })
+
+  it('exposes the scrolling body to a feed in the overlay sheet', async () => {
+    stubDesktop()
+    const onBodyScroll = vi.fn()
+    render(
+      <SidePanel open onOpenChange={() => undefined} title="Feed" onBodyScroll={onBodyScroll}>
+        <p>Body</p>
+      </SidePanel>,
+    )
+    await screen.findByRole('dialog', { name: 'Feed' })
+    fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
+    expect(onBodyScroll).toHaveBeenCalled()
+  })
 })

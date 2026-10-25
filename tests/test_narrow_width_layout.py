@@ -188,6 +188,23 @@ def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
     assert not state["gapTakesTap"], state
 
 
+def test_chat_answer_table_shows_it_scrolls_on_a_tablet(open_page, seeded_app):
+    page = _open_chat_thread(open_page, seeded_app, TABLET)
+    page.evaluate(
+        """() => {
+            const cell = document.createElement('td');
+            cell.style.minWidth = '1200px';
+            cell.textContent = 'Reviewed by the deal team, the tech DD lead and the IC secretary';
+            document.querySelector('.cloud-chat-table-wrap tr').appendChild(cell);
+        }"""
+    )
+    page.wait_for_selector(".cloud-chat-table-wrap.is-cue-right")
+    geometry = page.evaluate(_CHAT_GEOMETRY)
+
+    assert geometry["tableCut"], geometry
+    assert geometry["tableCue"], geometry
+
+
 def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(open_page, seeded_app):
     page = _open_chat_thread(open_page, seeded_app, DESKTOP)
     geometry = page.evaluate(_CHAT_GEOMETRY)

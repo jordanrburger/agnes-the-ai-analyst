@@ -50432,6 +50432,7 @@
     "tests/test_mutation_probe.py::test_probe_fails_loudly_when_the_selector_refuses_the_diff": 0.0355,
     "tests/test_mutation_probe.py::test_probe_reports_the_mutant_only_a_weak_test_misses": 4.6845,
     "tests/test_name_references.py::test_name_references_agree_with_the_per_name_pattern": 21.7055,
+    "tests/test_narrow_width_layout.py::test_chat_answer_table_shows_it_scrolls_on_a_tablet": 1.683,
     "tests/test_narrow_width_layout.py::test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits": 1.65,
     "tests/test_narrow_width_layout.py::test_chat_tablet_header_keeps_one_labelled_row": 1.7235,
     "tests/test_narrow_width_layout.py::test_chat_thread_header_fits_the_room_the_layout_reserves": 1.6505,
