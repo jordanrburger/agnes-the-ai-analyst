@@ -62,6 +62,8 @@ EXCLUDED_FROM_SWEEP = {
     "agent_artifact_reach": "widens what every running agent may read and comment on, an authority surface",
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
+    "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
+    "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -239,7 +241,6 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
     ),
     "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
-    "chat_data_overview": SweptFlag(("features", "chat_data_overview")),
     "chat_user_memory": SweptFlag(("features", "chat_user_memory"), inert_while_off=("personal_memory_capture",)),
     "company_decisions": SweptFlag(
         ("company_decisions", "enabled"),
@@ -294,7 +295,6 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
-    "semantic_annotations": SweptFlag(("semantic_layer", "annotations_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
