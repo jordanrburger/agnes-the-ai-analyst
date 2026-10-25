@@ -19,6 +19,7 @@ Three defects, one root cause each:
    every width despite a comment claiming otherwise.
 """
 
+import re
 from pathlib import Path
 
 TOUR_JS = Path("app/web/static/js/tour.js")
@@ -90,11 +91,25 @@ def test_centering_survives_as_the_last_resort_only():
 # --- Compact breakpoint --------------------------------------------------
 
 
+def _enclosing_at_rule(css: str, at: int) -> str:
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        if css[i] == "}":
+            depth += 1
+        elif css[i] == "{":
+            if depth == 0:
+                return css[css.rfind("}", 0, i) + 1 : i].strip()
+            depth -= 1
+    return ""
+
+
 def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     """Regression guard: `.tour-popover--final .tour-actions { flex-direction:
     column }` used to apply unconditionally, so the final step's buttons
     stacked full-width even on a 1440px screen."""
-    css = _css()
-    assert "\n.tour-popover--final .tour-actions {" not in css, (
+    css = re.sub(r"/\*.*?\*/", "", _css(), flags=re.DOTALL)
+    rules = [m.start() for m in re.finditer(r"\.tour-popover--final \.tour-actions\s*\{", css)]
+    assert rules
+    assert all(_enclosing_at_rule(css, at).startswith("@media (max-width:") for at in rules), (
         "final-step button stacking must live inside the compact media query, not apply at every width"
     )
