@@ -36,4 +36,5 @@ export interface EditorSlotContext {
   insertSlideBreaks: (positions: number[]) => ApplyResult
   insertSummary: (position: number, markdown: string) => ApplyResult
   getMode?: () => EditorMode
+  insertDiagram: (position: number, figureHtml: string) => ApplyResult
 }

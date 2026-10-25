@@ -2315,6 +2315,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_editor_diagrams",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-25",
+        config_keys=("features", "artifact_editor_diagrams"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The editor assistant draws a labelled diagram. In the Agnes tab of the browser artifact editor a "
+            "person chooses Diagram and describes it (or selects text to turn into one); Agnes shows the drawing "
+            "next to the text and the person accepts it as one undoable insertion or rejects it. The request, the "
+            "selected text and up to 2,000 characters of nearby text go to the instance's AI model; each person "
+            "has a daily spend limit. Needs `artifact_web_editor`, `artifact_editor_assistant` and a configured AI "
+            "model. Off: the Diagram button is absent and the diagram route answers 404; diagrams already in a "
+            "document keep rendering."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,

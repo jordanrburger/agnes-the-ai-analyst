@@ -36,7 +36,7 @@ def switches(monkeypatch):
     from app import switches as registry
 
     real = registry.switch_value
-    state = {"artifact_web_editor": True, "artifact_editor_assistant": True}
+    state = {"artifact_web_editor": True, "artifact_editor_assistant": True, "artifact_editor_diagrams": True}
     monkeypatch.setattr(registry, "switch_value", lambda name: state[name] if name in state else real(name))
     return state
 
@@ -52,8 +52,10 @@ class FakeExtractor:
         self.system_seen = []
         self.during = None
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None, **bounds):
         self.calls += 1
+        self.bounds = bounds
+        self.max_tokens_seen = max_tokens
         self.prompts.append(prompt)
         self.system_seen.append(system or "")
         if self.during:
@@ -1087,3 +1089,218 @@ def test_ordinary_prose_with_tildes_abbreviations_and_quotes_is_accepted(env, su
 def test_real_strikethrough_is_still_refused(env, summary):
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
     assert _summarize(env).status_code == 422
+
+
+DIAGRAM_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300">'
+    '<rect x="20" y="20" width="200" height="80" fill="#dbeafe" stroke="#9ca3af"/>'
+    '<text x="120" y="66" text-anchor="middle" font-size="16">Kotel</text></svg>'
+)
+
+
+def _draw(env, *, who="owner", revision=None, **extra):
+    return env["c"].post(
+        f"{BASE}/{env['wc']['id']}/assist/diagram",
+        json={
+            "instruction": "schema parniho stroje",
+            "base_revision": env["wc"]["revision"] if revision is None else revision,
+            **extra,
+        },
+        headers=env[who],
+    )
+
+
+def test_a_diagram_comes_back_as_a_canonical_figure_and_audits_without_content(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "Drew it.", "caption": "Parní stroj", "svg": DIAGRAM_SVG})
+    answer = _draw(env, selection_markdown="Kotel ohřívá vodu.", context_markdown="Plan")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["figure_html"].startswith(
+        '<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>Parní stroj'
+    )
+    assert "\n\n" not in body["figure_html"] and body["charged"] == "settled"
+    prompt = env["holder"]["extractor"].prompts[0]
+    assert "<selection>" in prompt and "<request>" in prompt
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist", limit=10)
+    mine = [row for row in rows if body["turn_id"] in str(row)]
+    assert mine and "Kotel" not in str(mine) and "parniho" not in str(mine) and "diagram" in str(mine)
+    assert (
+        env["c"]
+        .post(
+            f"{BASE}/{env['wc']['id']}/assist/{body['turn_id']}/outcome",
+            json={"outcome": "accepted"},
+            headers=env["owner"],
+        )
+        .status_code
+        == 204
+    )
+
+
+@pytest.mark.parametrize(
+    "svg",
+    [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" onload="alert(1)"><g/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300"><script>alert(1)</script></svg>',
+        '<!DOCTYPE svg [<!ENTITY a "b">]><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300"/>',
+        "not an svg at all",
+    ],
+)
+def test_a_hostile_diagram_is_refused_but_charged_and_is_not_a_proposal(env, svg):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "Drew it.", "caption": "Cap", "svg": svg})
+    answer = _draw(env)
+    assert answer.status_code == 422
+    detail = answer.json()["detail"]
+    assert detail["error"] == "proposal_rejected" and detail["turn_id"] and detail["charged"] == "settled"
+    assert "alert" not in str(detail)
+    assert (
+        env["c"]
+        .post(
+            f"{BASE}/{env['wc']['id']}/assist/{detail['turn_id']}/outcome",
+            json={"outcome": "accepted"},
+            headers=env["owner"],
+        )
+        .status_code
+        == 404
+    )
+
+
+def test_diagrams_off_answers_404_before_any_model_call(env, switches):
+    switches["artifact_editor_diagrams"] = False
+    extractor = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": DIAGRAM_SVG})
+    env["holder"]["extractor"] = extractor
+    answer = _draw(env)
+    assert answer.status_code == 404
+    assert answer.json()["detail"]["error"] == "artifact_editor_diagrams_disabled"
+    assert extractor.calls == 0
+
+
+def test_turning_diagrams_off_during_the_call_keeps_the_turn_id_and_the_charge(env, switches):
+    def flip():
+        switches["artifact_editor_diagrams"] = False
+
+    extractor = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": DIAGRAM_SVG})
+    extractor.during = flip
+    env["holder"]["extractor"] = extractor
+    answer = _draw(env)
+    assert answer.status_code == 404
+    detail = answer.json()["detail"]
+    assert detail["turn_id"] and detail["charged"] == "settled"
+
+
+def test_a_diagram_request_needs_text_to_draw_from(env):
+    extractor = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": DIAGRAM_SVG})
+    env["holder"]["extractor"] = extractor
+    assert _draw(env, instruction="  ").status_code == 400
+    assert extractor.calls == 0
+    assert _draw(env, instruction="", selection_markdown="Kotel ohřívá vodu.").status_code == 200
+
+
+def test_a_diagram_turn_reserves_exactly_two_attempts_at_six_thousand_tokens(env):
+    from src.artifacts import editor_assistant as core
+    from src.artifacts import editor_assistant_diagram as diagram
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    extractor = FakeExtractor({"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG})
+    env["holder"]["extractor"] = extractor
+    body = _draw(env).json()
+    prompt = diagram.build_prompt("schema parniho stroje", "", "")
+    expected = spend.reservation_bound(
+        "claude-sonnet-5-5",
+        core.encoded_size(diagram.SYSTEM_PROMPT, diagram.OUTPUT_SCHEMA, prompt),
+        2 * 6000,
+        2,
+    )
+    row = artifact_editor_assist_spend_repo().get(body["turn_id"])
+    assert Decimal(row["reserved_usd"]) == expected
+    assert extractor.bounds == {"max_attempts": 2}
+    assert extractor.max_tokens_seen == 6000
+
+
+def test_other_assistant_turns_keep_the_default_retry_mechanics(env):
+    extractor = FakeExtractor({"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."})
+    env["holder"]["extractor"] = extractor
+    assert _ask(env).status_code == 200
+    assert extractor.bounds == {}
+
+
+def test_a_diagram_that_cannot_fit_the_daily_limit_is_refused_before_any_call(env, monkeypatch):
+    monkeypatch.setattr(spend, "daily_limit", lambda: Decimal("0.000100"))
+    extractor = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": DIAGRAM_SVG})
+    env["holder"]["extractor"] = extractor
+    answer = _draw(env)
+    assert answer.status_code == 429
+    assert answer.json()["detail"]["error"] == "daily_limit"
+    assert extractor.calls == 0
+
+
+def test_a_diagram_timeout_is_charged_at_the_reserved_amount(env):
+    from connectors.llm.exceptions import LLMTimeoutError
+
+    class Slow(FakeExtractor):
+        def extract_json(self, *args, **kwargs):
+            raise LLMTimeoutError("too slow")
+
+    env["holder"]["extractor"] = Slow({})
+    answer = _draw(env)
+    assert answer.status_code == 502
+    detail = answer.json()["detail"]
+    assert detail["charged"] == "unknown" and detail["turn_id"]
+
+
+def test_a_refused_drawing_is_reported_as_invalid_not_as_a_rejection(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": "<svg/>"})
+    assert _draw(env).status_code == 422
+    assert [(event["agnes.assist.action"], event["agnes.assist.stage"]) for event in events] == [("diagram", "invalid")]
+
+
+def _save_meanwhile(env):
+    from src.repositories import artifact_working_copies_repo
+
+    def save():
+        artifact_working_copies_repo().update_if_revision(
+            env["wc"]["id"],
+            USER,
+            expected_revision=env["wc"]["revision"],
+            title="Plan",
+            markdown="# Plan\n\nChanged meanwhile.\n",
+            mode="document",
+        )
+
+    return save
+
+
+def test_an_autosave_during_a_diagram_does_not_discard_the_paid_drawing(env):
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    extractor = FakeExtractor({"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG})
+    extractor.during = _save_meanwhile(env)
+    env["holder"]["extractor"] = extractor
+    answer = _draw(env)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["figure_html"] and body["charged"] == "settled"
+    assert extractor.calls == 1
+    assert artifact_editor_assist_spend_repo().get(body["turn_id"])["state"] == "settled"
+
+
+def test_a_diagram_still_checks_the_revision_when_the_request_arrives(env):
+    extractor = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": DIAGRAM_SVG})
+    env["holder"]["extractor"] = extractor
+    assert _draw(env, revision=env["wc"]["revision"] + 5).status_code == 409
+    assert extractor.calls == 0
+
+
+def test_a_rewrite_still_goes_stale_when_the_document_is_saved_during_the_call(env):
+    extractor = FakeExtractor({"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."})
+    extractor.during = _save_meanwhile(env)
+    env["holder"]["extractor"] = extractor
+    answer = _ask(env)
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["error"] == "stale_revision"

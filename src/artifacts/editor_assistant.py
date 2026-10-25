@@ -14,6 +14,7 @@ from src.artifacts.errors import (
     AssistantNotConfigured,
     AssistFailed,
     AssistHistoryInvalid,
+    DiagramsDisabled,
     InvalidContent,
     NotFound,
     ProposalRejected,
@@ -179,7 +180,7 @@ def validate_proposal(selection_markdown: str, proposal_markdown: str) -> None:
             raise ProposalRejected("the proposal added a link or image the selection did not have")
 
 
-def _require_switches() -> None:
+def _require_switches(diagrams: bool = False) -> None:
     from app.switches import switch_value
     from src.artifacts.working_copies import WorkingCopies
 
@@ -188,6 +189,11 @@ def _require_switches() -> None:
         raise AssistantDisabled(
             "the editor assistant is not enabled on this instance",
             hint="ask an admin to turn on features.artifact_editor_assistant",
+        )
+    if diagrams and not bool(switch_value("artifact_editor_diagrams")):
+        raise DiagramsDisabled(
+            "diagrams are not enabled on this instance",
+            hint="ask an admin to turn on features.artifact_editor_diagrams",
         )
 
 
@@ -203,12 +209,12 @@ def _fresh_user(user_id: str) -> dict:
     return {**row, "is_admin": admin}
 
 
-def _authorize(svc: Any, user_id: str, working_copy_id: str) -> dict:
+def _authorize(svc: Any, user_id: str, working_copy_id: str, diagrams: bool = False) -> dict:
     from app.artifacts.access import artifacts_enabled
 
     if not artifacts_enabled():
         raise WorkingCopyNotFound("no such working copy")
-    _require_switches()
+    _require_switches(diagrams)
     return svc.readable(_fresh_user(user_id), user_id, working_copy_id)
 
 
@@ -352,6 +358,9 @@ def run_turn(
     from_comment: bool | None = None,
     followup: bool | None = None,
     base_revision: int | None = None,
+    diagrams: bool = False,
+    timeout_s: float = TIMEOUT_SECONDS,
+    call_attempts: int | None = None,
 ) -> tuple[Any, dict]:
     from connectors.llm.exceptions import LLMError, LLMTimeoutError
     from src.observability import llm_context
@@ -370,13 +379,15 @@ def run_turn(
             turn_id=turn_id,
         ):
             submitted = True
+            bounds = {} if call_attempts is None else {"max_attempts": call_attempts}
             result = extractor.extract_json(
                 prompt=prompt,
                 max_tokens=max_output_tokens,
                 json_schema=schema,
                 schema_name=schema_name,
                 system=system,
-                timeout_s=TIMEOUT_SECONDS,
+                timeout_s=timeout_s,
+                **bounds,
             )
     except LLMTimeoutError as exc:
         failure = exc
@@ -392,7 +403,7 @@ def run_turn(
 
     detail = {"turn_id": turn_id, "charged": charged}
     try:
-        current = _authorize(svc, user_id, working_copy_id)
+        current = _authorize(svc, user_id, working_copy_id, diagrams)
     except ArtifactError:
         gone: ArtifactError = WorkingCopyNotFound("no such working copy")
         gone.extra.update(detail)

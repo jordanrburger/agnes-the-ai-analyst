@@ -188,6 +188,7 @@ class OpenAICompatExtractor:
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
     ) -> dict:
         """Extract structured JSON using an OpenAI-compatible API.
 
@@ -239,6 +240,7 @@ class OpenAICompatExtractor:
                     strategy,
                     system,
                     deadline=deadline,
+                    max_attempts=max_attempts,
                 )
             except LLMUnsupportedError:
                 logger.info(
@@ -272,6 +274,7 @@ class OpenAICompatExtractor:
         system: str | None = None,
         *,
         deadline: float | None = None,
+        max_attempts: int | None = None,
     ) -> dict:
         """Execute extraction with a specific structured output strategy.
 
@@ -282,8 +285,9 @@ class OpenAICompatExtractor:
         no-timeout path unchanged.
         """
         last_exception: Exception | None = None
+        attempts = MAX_RETRIES if max_attempts is None else max(1, min(MAX_RETRIES, max_attempts))
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, attempts + 1):
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()
@@ -311,7 +315,7 @@ class OpenAICompatExtractor:
                 raise
             except (LLMRateLimitError, LLMTimeoutError) as e:
                 last_exception = e
-                if attempt < MAX_RETRIES:
+                if attempt < attempts:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()

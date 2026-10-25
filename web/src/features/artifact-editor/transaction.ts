@@ -2,6 +2,7 @@ import { Editor, type AnyExtension } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Node as PmNode, Slice } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
+import { parseFigure } from './diagramSvg'
 import { serializeBody, verifyRoundTrip } from './document'
 import type { EditorMode } from './frontMatter'
 import { findRefusal } from './guard'
@@ -172,6 +173,30 @@ export function insertSummary(
     if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== 'paragraph') return 'refused'
     if (!plainSummary(parsed.firstChild)) return 'refused'
     const tr = editor.state.tr.insert(position, parsed.content)
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}
+
+export function insertDiagram(
+  editor: Editor,
+  position: number,
+  figureHtml: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  const type = schema.nodes.opaqueBlock
+  const raw = figureHtml.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  if (!type || parseFigure(raw) === null || /\n[ \t]*\n/.test(raw)) return 'refused'
+  if (position !== doc.content.size && !topLevelStarts(doc).includes(position)) return 'refused'
+  try {
+    const tr = editor.state.tr.insert(position, type.create({ raw, kind: 'html' }))
     if (!tr.docChanged) return 'refused'
     tr.doc.check()
     if (!candidateHolds(tr.doc, extensions)) return 'refused'

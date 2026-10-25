@@ -160,6 +160,7 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -207,8 +208,10 @@ class AnthropicExtractor:
         # timeout_s, so `remaining` stays `None` on every attempt and
         # `_attempt_extraction` takes today's no-timeout path unchanged.
         deadline = time.monotonic() + timeout_s if timeout_s is not None else None
+        attempts = MAX_RETRIES if max_attempts is None else max(1, min(MAX_RETRIES, max_attempts))
+        truncation_limit = MAX_TRUNCATION_RETRIES if max_attempts is None else 0
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, attempts + 1):
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()
@@ -240,7 +243,7 @@ class AnthropicExtractor:
                 # a doubled budget — capped — instead of giving up.
                 # Other format errors (bad JSON, schema mismatch) won't
                 # benefit from more tokens, so re-raise immediately.
-                if truncation_retries < MAX_TRUNCATION_RETRIES:
+                if truncation_retries < truncation_limit:
                     truncation_retries += 1
                     current_max_tokens *= TRUNCATION_BUDGET_MULTIPLIER
                     logger.warning(
@@ -254,7 +257,7 @@ class AnthropicExtractor:
                 raise
             except (LLMRateLimitError, LLMTimeoutError) as e:
                 last_exception = e
-                if attempt < MAX_RETRIES:
+                if attempt < attempts:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()

@@ -185,6 +185,27 @@ describe('captureCover', () => {
     expect(leftover()).toBe(0)
   })
 
+  it('captures past a diagram picture that decoded and refuses one that did not', async () => {
+    stubCanvas()
+    const html =
+      '<p id="a">Hello</p><div id="d" data-agnes-diagram="1"><img alt="x" src="data:image/svg+xml;charset=utf-8,x"></div>'
+    const render: CoverRender = () => Promise.resolve(document.createElement('canvas'))
+    const decoded = page(html, { d: 100 })
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(760)
+    HTMLImageElement.prototype.decode = () => Promise.resolve()
+    const render1 = vi.fn(render)
+    await captureCover({ root: decoded, mode: 'document', isClean: clean, render: render1 })
+    expect(render1).toHaveBeenCalled()
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(0)
+    const broken = page(html, { d: 100 })
+    const render2 = vi.fn(render)
+    expect(
+      await captureCover({ root: broken, mode: 'document', isClean: clean, render: render2 }),
+    ).toBeNull()
+    expect(render2).not.toHaveBeenCalled()
+  })
+
   it('does not capture when the document changed during the capture', async () => {
     const root = page('<p id="a">Hello</p>')
     stubCanvas()

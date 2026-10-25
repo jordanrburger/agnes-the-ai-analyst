@@ -3283,6 +3283,16 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_editor_diagrams": {
+        "label": "Diagrams from the artifact editor assistant",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People ask the assistant in the browser editor to draw a labelled diagram, then accept or "
+        "reject it. The request, the selected text and a little nearby text go to the AI model. Needs the "
+        "browser editor and the editor assistant.",
+        "control": "toggle",
+    },
     "features.artifact_static_previews": {
         "label": "Static artifact previews",
         "area": "integrations",

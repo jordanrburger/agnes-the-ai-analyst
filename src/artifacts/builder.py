@@ -290,6 +290,9 @@ thead th { background: var(--table-header-bg); font-weight: 600; }
 tbody tr:hover { background: var(--table-hover-bg); }
 img { max-width: 100%; height: auto; }
 figure { margin: 0 0 1.3rem; }
+.agnes-diagram { margin: 1.6rem 0; }
+.agnes-diagram figcaption { font-weight: 600; margin: 0 0 0.6rem; }
+.agnes-diagram svg { display: block; width: 100%; max-width: 100%; height: auto; background: #ffffff; border-radius: 8px; }
 .contains-task-list, ul.contains-task-list { list-style: none; padding-left: 0.4rem; }
 .task-list-item { list-style: none; }
 .task-list-item input[type="checkbox"] {
