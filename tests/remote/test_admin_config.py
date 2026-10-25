@@ -58,6 +58,7 @@ EXCLUDED_FROM_SWEEP = {
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
     "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
+    "agent_conversations": "a scheduled agent run while it is on creates its owner's main conversation",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -187,18 +188,6 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_artifact_reach": SweptFlag(("features", "agent_artifact_reach")),
-    "agent_conversations": SweptFlag(
-        ("features", "agent_conversations_enabled"),
-        (
-            StatusProbe(
-                "analyst_a",
-                "/api/v1/agents/{slug_prefix}none/conversation",
-                (409,),
-                (403, 404),
-                off_code="agent_conversations_disabled",
-            ),
-        ),
-    ),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture")),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
