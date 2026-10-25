@@ -3372,6 +3372,10 @@ def create_app() -> FastAPI:
         enabled=csrf_origin_enforce,
     )
 
+    from app.middleware.nul_character import NulCharacterMiddleware
+
+    app.add_middleware(NulCharacterMiddleware)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -3437,10 +3441,6 @@ def create_app() -> FastAPI:
     from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
 
     app.add_middleware(ArtifactsBodyLimitMiddleware)
-
-    from app.middleware.nul_character import NulCharacterMiddleware
-
-    app.add_middleware(NulCharacterMiddleware)
 
     # Baseline security response headers (non-breaking CSP subset,
     # X-Frame-Options, nosniff, Referrer-Policy, HSTS on https) — set at the app
@@ -4562,6 +4562,12 @@ def create_app() -> FastAPI:
     async def _nul_character_handler(request, exc: _sa_exc.DataError):
         if not is_nul_rejection(exc):
             raise exc
+        logger.warning(
+            "NUL character refused by Postgres on %s %s (%s)",
+            request.method,
+            redact_secret_path(request.url.path),
+            type(exc.orig).__name__,
+        )
         return JSONResponse(status_code=422, content=NUL_REFUSAL)
 
     @app.exception_handler(ServiceAccountAdminGroupForbidden)

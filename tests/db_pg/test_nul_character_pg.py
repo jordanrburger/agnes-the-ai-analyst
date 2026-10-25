@@ -5,9 +5,7 @@ import pytest
 pytestmark = pytest.mark.pg_only
 
 
-def test_nul_in_path_query_and_body_answers_422(state_backend, seeded_app_both):
-    if state_backend != "pg":
-        pytest.skip("Postgres rejects NUL in text; DuckDB stores it")
+def test_nul_in_path_query_and_body_answers_422(seeded_app_both):
     c = seeded_app_both["client"]
     analyst = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
     refused = {"detail": "Text cannot contain the NUL character (U+0000).", "error": "nul_character"}

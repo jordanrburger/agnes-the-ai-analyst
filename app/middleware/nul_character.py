@@ -4,12 +4,20 @@ import json
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.middleware.csrf_origin import _DATA_APP_PROXY_PATH_RE
+
 NUL_REFUSAL = {"detail": "Text cannot contain the NUL character (U+0000).", "error": "nul_character"}
 
 
 def url_has_nul(scope: Scope) -> bool:
+    if scope.get("agnes_artifacts_host"):
+        return False
+    path = scope.get("path", "")
+    proxied = _DATA_APP_PROXY_PATH_RE.match(path)
+    if proxied:
+        return "\x00" in proxied.group(0)
     query = scope.get("query_string") or b""
-    return "\x00" in scope.get("path", "") or b"\x00" in query or b"%00" in query
+    return "\x00" in path or b"\x00" in query or b"%00" in query
 
 
 def is_nul_rejection(exc: BaseException) -> bool:
