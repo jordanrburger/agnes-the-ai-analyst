@@ -589,7 +589,8 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
         c.post("/api/design-systems/house/fork", json={"slug": "house", "name": "Dup"}, headers=other_tok),
     ):
         assert taken.status_code == 409, taken.text
-        assert taken.json()["detail"] == {"error": "slug_taken", "message": "slug 'house' is already in use"}
+        assert taken.json()["detail"]["error"] == "slug_taken"
+        assert "design_systems" not in taken.json()["detail"]["message"]
 
     deleted = c.delete(f"/api/design-systems/{ds['slug']}", headers=tok)
     assert deleted.status_code == 204

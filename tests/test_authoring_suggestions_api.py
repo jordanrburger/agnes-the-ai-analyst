@@ -1,7 +1,6 @@
 """API tests for the authoring_suggestions queue (v77)."""
 
 import pytest
-from sqlalchemy import exc as sa_exc
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +102,7 @@ def test_admin_endpoints_require_admin(seeded_app):
     assert r.status_code in (401, 403)
 
 
-def test_approve_data_package_auto_creates_resource(seeded_app, monkeypatch):
+def test_approve_data_package_auto_creates_resource(seeded_app):
     c = seeded_app["client"]
     sid = _submit(
         c,
@@ -136,12 +135,12 @@ def test_approve_data_package_auto_creates_resource(seeded_app, monkeypatch):
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == {"kind": "create_failed", "hint": "already_exists"}
 
-    class _Unbindable:
-        def create(self, **kwargs):
-            raise sa_exc.ProgrammingError("INSERT INTO data_packages (slug) VALUES (%(slug)s)", kwargs, TypeError())
-
-    monkeypatch.setattr("app.api.authoring_suggestions.data_packages_repo", _Unbindable)
-    odd = _submit(c, seeded_app["analyst_token"], domain="data-package", payload={"name": "Odd", "slug": "odd"})
+    odd = _submit(
+        c,
+        seeded_app["analyst_token"],
+        domain="data-package",
+        payload={"name": "Odd", "slug": "odd", "description": 10**40},
+    )
     failed = c.post(
         f"/api/admin/authoring-suggestions/{odd.json()['id']}/approve",
         headers=_auth(seeded_app["admin_token"]),
