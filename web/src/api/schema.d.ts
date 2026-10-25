@@ -107321,7 +107321,7 @@ export interface operations {
     list_documentation_api_documentation_get: {
         parameters: {
             query?: {
-                /** @description Search terms; omit to list every page */
+                /** @description Search terms, at most 2,000 characters; omit to list every page */
                 q?: string | null;
                 limit?: number;
             };

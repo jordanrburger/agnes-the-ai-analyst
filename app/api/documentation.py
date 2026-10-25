@@ -77,10 +77,17 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
 MAX_LIST_LIMIT = 100
 
 
+MAX_QUERY_LENGTH = 2000
+
+
 @router.get("/api/documentation", response_model=DocumentationList)
-async def list_documentation(
+def list_documentation(
     request: Request,
-    q: str | None = Query(None, description="Search terms; omit to list every page"),
+    q: str | None = Query(
+        None,
+        max_length=MAX_QUERY_LENGTH,
+        description="Search terms, at most 2,000 characters; omit to list every page",
+    ),
     limit: int = Query(50, ge=1, le=MAX_LIST_LIMIT),
     user: dict = Depends(get_current_user),
 ):

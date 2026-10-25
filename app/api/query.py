@@ -10,11 +10,11 @@ import math
 import os
 import re
 import time
-from typing import Literal, NoReturn
+from typing import Any, Literal, NoReturn
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, TypeAdapter, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
@@ -69,6 +69,7 @@ from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
+from src.result_rows import arrow_rows, fetch_rows
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -89,6 +90,7 @@ from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_error_context import explain
 from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
+from src.sql_gate.parse import inspection_scope
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
@@ -1659,7 +1661,19 @@ def _name_looks_like_file(name: str) -> bool:
     return "." in name and name.rsplit(".", 1)[-1].lower() in _FILE_TABLE_EXTS
 
 
-def _has_file_table_source(sql: str) -> bool:
+_NOT_PARSED = object()
+
+
+def _duckdb_statements(sql: str) -> list | None:
+    try:
+        import sqlglot
+
+        return sqlglot.parse(sql, read="duckdb")
+    except Exception:
+        return None
+
+
+def _has_file_table_source(sql: str, statements: Any = _NOT_PARSED) -> bool:
     """True if any FROM/JOIN table source is a file path (a DuckDB replacement
     scan), inspected precisely via sqlglot. This is the PRIMARY and only F8
     check on parseable SQL — it covers the direct ``FROM 'file'``, comma-list
@@ -1674,12 +1688,11 @@ def _has_file_table_source(sql: str) -> bool:
     (``test_f8_sqlglot_models_file_table_source_as_table`` covers direct AND
     comma-list) so a future sqlglot upgrade that changes it fails loudly rather
     than silently regressing detection."""
-    try:
-        import sqlglot
-        from sqlglot import exp
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
@@ -1694,13 +1707,12 @@ def _has_embedded_catalog_statement(sql: str) -> bool:
     return SQL_EMBEDDED_CATALOG_STATEMENT_RE.search(_mask_sql_for_guard(sql.lower(), mask_comments=True)) is not None
 
 
-def _has_introspection_table_source(sql: str) -> bool:
-    try:
-        import sqlglot
-        from sqlglot import exp
+def _has_introspection_table_source(sql: str, statements: Any = _NOT_PARSED) -> bool:
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
@@ -1779,7 +1791,7 @@ def _anonymous_name(node) -> str:
     return name if isinstance(name, str) else ""
 
 
-def _has_sql_string_table_function(sql: str) -> bool:
+def _has_sql_string_table_function(sql: str, statements: Any = _NOT_PARSED) -> bool:
     """True if the SQL calls a table function that takes SQL/table-name as a
     string (see ``_SQL_STRING_TABLE_FUNCTIONS``).
 
@@ -1794,12 +1806,11 @@ def _has_sql_string_table_function(sql: str) -> bool:
     Falls back to a text scan when sqlglot cannot parse the statement, so an
     unparseable query cannot fail open. Tripwire:
     ``test_sqlglot_models_sql_string_table_function_as_anonymous``."""
-    try:
-        import sqlglot
-        from sqlglot import exp
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return bool(_SQL_STRING_FN_RE.search(sql.lower()))
     found_statement = False
     for statement in statements:
@@ -1920,12 +1931,13 @@ def _assert_select_only(sql_lower: str) -> None:
     # glob), detected precisely via sqlglot — the position regex is used only as
     # the parse-failure fallback inside _has_file_table_source, so functional
     # FROM clauses (TRIM/EXTRACT/SUBSTRING) don't false-positive.
-    if _has_file_table_source(body):
+    statements = _duckdb_statements(body)
+    if _has_file_table_source(body, statements):
         raise HTTPException(
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
-    if _has_introspection_table_source(body) or _has_embedded_catalog_statement(body):
+    if _has_introspection_table_source(body, statements) or _has_embedded_catalog_statement(body):
         raise HTTPException(status_code=400, detail=_CATALOG_METADATA_MESSAGE)
     # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
     # very connection this statement runs on, so a caller could otherwise call
@@ -1943,7 +1955,7 @@ def _assert_select_only(sql_lower: str) -> None:
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
-    if _has_sql_string_table_function(body):
+    if _has_sql_string_table_function(body, statements):
         raise HTTPException(
             status_code=400,
             detail=(
@@ -2400,16 +2412,16 @@ def _run_internal_query_without_analytics(
     return internal_result
 
 
-def _within_table_registry_read_scope(fn):
+def _within_request_read_scopes(fn):
     @functools.wraps(fn)
     def scoped(*args, **kwargs):
-        with table_registry_read_scope():
+        with table_registry_read_scope(), inspection_scope():
             return fn(*args, **kwargs)
 
     return scoped
 
 
-@_within_table_registry_read_scope
+@_within_request_read_scopes
 def run_catalog_query(
     sql: str,
     *,
@@ -2834,9 +2846,11 @@ def run_catalog_query(
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
                         _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
-                            result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
+                            result = fetch_rows(
+                                analytics.execute(policy_rewritten_sql, policy_params), request.limit + 1
+                            )
                         else:
-                            result = analytics.execute(policy_rewritten_sql).fetchmany(request.limit + 1)
+                            result = fetch_rows(analytics.execute(policy_rewritten_sql), request.limit + 1)
                         columns = [desc[0] for desc in analytics.description] if analytics.description else []
                         truncated = len(result) > request.limit
                         rows = result[: request.limit]
@@ -3092,7 +3106,7 @@ async def execute_query(
     cancellation = QueryCancellation()
     watcher = asyncio.ensure_future(_cancel_when_client_disconnects(http_request, cancellation))
     try:
-        return await run_in_threadpool(_execute_query, request, http_request, user, conn, cancellation)
+        return await run_in_threadpool(_serialized_query_response, request, http_request, user, conn, cancellation)
     finally:
         watcher.cancel()
         cancellation.close()
@@ -3106,6 +3120,22 @@ async def _cancel_when_client_disconnects(http_request: Request, cancellation: Q
         logger.warning("query: lost track of the client connection; the statement runs to its deadline", exc_info=True)
         return
     cancellation.cancel()
+
+
+def _serialized_query_response(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    cancellation: QueryCancellation,
+) -> Response:
+    body = _execute_query(request, http_request, user, conn, cancellation)
+    return Response(content=_query_response_adapter().dump_json(body, by_alias=True), media_type="application/json")
+
+
+@functools.cache
+def _query_response_adapter() -> TypeAdapter:
+    return TypeAdapter(QueryResponse | QueryDryRunResponse)
 
 
 def _execute_query(
@@ -5642,8 +5672,7 @@ def _arrow_table_to_rows(table, limit: int) -> tuple[list, list, bool]:
     truncated = table.num_rows > limit
     if truncated:
         table = table.slice(0, limit)
-    rows = [[row.get(c) for c in columns] for row in table.to_pylist()]
-    return columns, rows, truncated
+    return columns, arrow_rows(table, columns), truncated
 
 
 def _view_targets_in(dry_run_set: list) -> list[str]:

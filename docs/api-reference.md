@@ -7875,8 +7875,9 @@ The pages in `app/user_docs/` (the same ones `/documentation` renders), with
 the instance's brand and URL substituted. A page whose feature is switched off
 on this instance is neither listed nor served (404). Any authenticated user.
 
-- /api/documentation — list in index order; `?q=` ranks by match and adds
-  `score` + `snippet`; `?limit=` (1–100, default 50).
+- /api/documentation — list in index order; `?q=` (at most 2,000
+  characters, 422 above) ranks by match and adds `score` + `snippet`;
+  `?limit=` (1–100, default 50).
 - /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
   the list fields.
 - /api/documentation/api-reference — this API reference itself as one

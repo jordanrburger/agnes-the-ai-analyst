@@ -160026,20 +160026,21 @@
         "operationId": "list_documentation_api_documentation_get",
         "parameters": [
           {
-            "description": "Search terms; omit to list every page",
+            "description": "Search terms, at most 2,000 characters; omit to list every page",
             "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2000,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Search terms; omit to list every page",
+              "description": "Search terms, at most 2,000 characters; omit to list every page",
               "title": "Q"
             }
           },

@@ -6270,8 +6270,8 @@ def register_foundation_tools(
         ranked when ``query`` is given, in index order when it is empty.
 
         Args:
-            query: Search words (e.g. ``"connect claude desktop"``); empty
-                lists every page.
+            query: Search words (e.g. ``"connect claude desktop"``), at most
+                2,000 characters; empty lists every page.
             limit: Max pages (default 10, at most 100).
 
         Mirrors ``GET /api/documentation`` and ``agnes docs list [TERM]``.

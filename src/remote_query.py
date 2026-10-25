@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.result_rows import fetch_rows
 from src.source_access.refusals import SourceAccessRefusal
 from src.sql_safe import SQL_INTROSPECTION_RE
 
@@ -625,7 +626,7 @@ class RemoteQueryEngine:
         self._run_sql_gate(sql)
 
         try:
-            result = self._conn.execute(sql).fetchmany(self.max_result_rows + 1)
+            result = fetch_rows(self._conn.execute(sql), self.max_result_rows + 1)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
         except (RemoteQueryError, SourceAccessRefusal):
             raise
