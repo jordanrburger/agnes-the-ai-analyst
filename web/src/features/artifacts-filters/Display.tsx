@@ -196,7 +196,9 @@ export function withShown(
     ? CARD_OPT_IN.filter((p) => shown.includes(p) && !(cardTags && p === 'topics'))
     : (prefs.cardShown ?? []).filter((p) => CARD_OPT_IN.includes(p))
   const cardHidden = card
-    ? CARD_OPT_IN.filter((p) => cardTags && p === 'topics' && !shown.includes(p))
+    ? cardTags
+      ? CARD_OPT_IN.filter((p) => p === 'topics' && !shown.includes(p))
+      : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p) && !shown.includes(p))
     : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p))
   const next: DisplayPrefs = { group: prefs.group, hidden }
   if (prefs.layout) next.layout = prefs.layout
