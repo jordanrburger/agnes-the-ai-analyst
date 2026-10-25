@@ -74,7 +74,9 @@ def _known_issue(source: str, node_id: str, entry: object) -> KnownIssue:
 
 
 def load_known_issues(path: Path = KNOWN_ISSUES_PATH) -> dict[str, KnownIssue]:
-    raw = yaml.safe_load(path.read_text()) or {}
+    raw = yaml.safe_load(path.read_text())
+    if raw is None:
+        raw = {}
     if not isinstance(raw, dict):
         raise pytest.UsageError(f"{path.name} must map test node ids to entries")
     return {str(node_id): _known_issue(path.name, str(node_id), entry) for node_id, entry in raw.items()}
