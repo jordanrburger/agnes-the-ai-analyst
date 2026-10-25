@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.password_state import can_change_password, has_password
+from app.auth.super_admin import is_super_admin_session, super_admin_mode
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ def _me_payload(request: Request, user: dict) -> dict:
         "first_name": name.split()[0] if name.split() else "",
         "email": auth.email,
         "is_admin": auth.is_admin,
+        "is_super_admin": is_super_admin_session(user) if super_admin_mode() else auth.is_admin,
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": {**auth.features, **_rail_capabilities(user)},

@@ -1844,6 +1844,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_skills",
+        purpose="rollout",
+        issue=4795,
+        introduced="2026-10-22",
+        config_keys=("features", "activity_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
+            "(`activity_leaderboard`): the top 10 skills by invocations with their author and how many people "
+            "used them, and new and updated skills per week with the top contributors. Off: the page renders no "
+            "Skills section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
+            "is audited without skill contributors. Read on every render."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
         purpose="config",
         config_keys=("acl_sync", "sweep_interval_days"),
@@ -2283,9 +2303,33 @@ SWITCHES: tuple[Switch, ...] = (
             "Write and edit a Markdown artifact in the browser. A person keeps a private working copy of a "
             "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
             "previews it on the reader host and publishes it as a version. A document whose front matter says "
-            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide. "
+            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide, and its `agnes.font`, "
+            "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
+            "the default, the page width, and the colours and fonts of a pinned design system). "
             "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
             "renders as before; the owner can still list and read their existing working copies to recover their text."
+        ),
+    ),
+    Switch(
+        name="artifact_editor_assistant",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-23",
+        config_keys=("features", "artifact_editor_assistant"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An assistant in the browser artifact editor. A person selects text, asks Agnes to rewrite, shorten "
+            "or make it formal (or types a request), reads the proposal next to the text and accepts it as one "
+            "undoable change or rejects it. It also revises a passage to address an open comment and splits a whole "
+            "document into slides by proposing page breaks. The selected text, or the type and first words of each "
+            "block when splitting, goes to the instance's AI model; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
+            "Off: the assistant panel and the selection button are absent and the assistant route answers 404; "
+            "writing, saving and publishing do not depend on it."
         ),
     ),
     Switch(
@@ -2347,6 +2391,31 @@ SWITCHES: tuple[Switch, ...] = (
             "calls and every transcript stay as they are, and chat agents, channels and service accounts keep their "
             "own scope. Who sees the tables at all is still the agnes-usage package grant. "
             "Off: a non-admin reads only their own rows."
+        ),
+    ),
+    Switch(
+        name="super_admin",
+        purpose="rollout",
+        issue=5252,
+        introduced="2026-10-22",
+        config_keys=("access", "super_admin_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="locked",
+        editable=False,
+        lock_reason=(
+            "Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able "
+            "to turn it on after pre-seeding the role or turn it off."
+        ),
+        description=(
+            "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
+            "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
+            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "an admin without those rights no longer reads other people's transcripts or the audit trail of "
+            "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
+            "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
         ),
     ),
 )

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from src.artifacts import ids
-from src.artifacts.builder import slides_mode
+from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
 from src.artifacts.errors import (
     ArtifactError,
@@ -478,7 +478,7 @@ class WorkingCopies:
         stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
         was_slides = slides_mode(stored_base[1] if stored_base else "")
         use_summary = base.get("summary") if summary is OMITTED else summary
-        use_keywords = base.get("keywords") if keywords is OMITTED else keywords
+        use_keywords = None if keywords is OMITTED else keywords
         title = row["title"].strip()
         try:
             written = self.artifacts.submit_version(
@@ -487,7 +487,7 @@ class WorkingCopies:
                 content={"markdown": markdown},
                 note=None,
                 base_version=int(base_number),
-                title=title if title and title != artifact["title"] else None,
+                title=page_title(markdown, title, artifact["title"]),
                 design_system_ref=None,
                 summary=use_summary,
                 keywords=use_keywords,
@@ -596,6 +596,15 @@ class WorkingCopies:
         return row
 
 
+def page_title(markdown: str, title: str, artifact_title: str | None) -> str | None:
+    title = (title or "").strip()
+    if not title:
+        return None
+    if title != artifact_title or derived_markdown_title(markdown) is None:
+        return title
+    return None
+
+
 def working_copies() -> WorkingCopies:
     from app.instance_config import artifacts_config
     from src.artifacts.service import service
@@ -604,4 +613,4 @@ def working_copies() -> WorkingCopies:
     return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
 
 
-__all__ = ["OMITTED", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]
+__all__ = ["OMITTED", "page_title", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]

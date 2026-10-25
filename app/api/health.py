@@ -30,6 +30,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import super_admin_status
 from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
 from src.db import SCHEMA_VERSION, get_system_db
@@ -228,7 +229,8 @@ async def health_check():
     """
     summary = await asyncio.to_thread(health_summary)
     upload_limit = await asyncio.to_thread(local_md_max_bytes)
-    return {**summary, "upload_limits": {"local_md_max_bytes": upload_limit}}
+    super_admin = await asyncio.to_thread(super_admin_status)
+    return {**summary, "upload_limits": {"local_md_max_bytes": upload_limit}, "super_admin": super_admin}
 
 
 @router.get("/api/health/detailed")

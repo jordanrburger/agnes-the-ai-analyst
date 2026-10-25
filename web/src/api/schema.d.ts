@@ -6342,7 +6342,8 @@ export interface paths {
          *     No DB call — these come from the ``ResourceType`` StrEnum. The shape
          *     is ``[{key, display_name, description, id_format}]`` so the admin UI
          *     can render the create-grant form's resource_type dropdown plus a
-         *     placeholder hint for the ``resource_id`` input.
+         *     placeholder hint for the ``resource_id`` input. The Transcript access and
+         *     Audit log access rights are listed only to a super admin.
          */
         get: operations["get_resource_types_api_admin_resource_types_get"];
         put?: never;
@@ -11947,6 +11948,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/super-admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Super Admins
+         * @description Everyone who is a super admin: the addresses listed in ``access.super_admins`` and the members of the
+         *     Super Admin group. A listed address that has no account yet is shown without a ``user_id``.
+         */
+        get: operations["list_super_admins_api_admin_super_admins_get"];
+        put?: never;
+        /**
+         * Add Super Admin
+         * @description Make an existing account a super admin. Only a super admin, and only while super admin mode is on.
+         */
+        post: operations["add_super_admin_api_admin_super_admins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/super-admins/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Super Admin
+         * @description Take the role away from a super admin added here. A listed address can only be removed in instance.yaml.
+         */
+        delete: operations["remove_super_admin_api_admin_super_admins__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/support-secrets": {
         parameters: {
             query?: never;
@@ -12732,7 +12778,8 @@ export interface paths {
          * @description Add a user to a group from the user-centric page.
          *
          *     Mirror of POST /api/admin/groups/{id}/members but keyed on the user.
-         *     Always writes ``source='admin'`` so the row survives Google sync.
+         *     Writes ``source='admin'`` so the row survives Google sync; the Super Admin
+         *     group gets ``source='super_admin'``, the source that confers the role.
          */
         post: operations["add_user_to_group_api_admin_users__user_id__memberships_post"];
         delete?: never;
@@ -13406,7 +13453,11 @@ export interface paths {
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
          *     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
          *     caller's own artifacts made by an agent, ``watching`` the ones the
-         *     caller watches. ``id`` is an exact artifact id, still subject to the
+         *     caller watches. ``report=true`` keeps only reports: artifacts whose
+         *     current version holds at least one query bound to an approved metric or
+         *     a certified query; each row's ``verifiable_numbers`` counts those bound
+         *     queries (0 when the metric governance switch is off, in which case
+         *     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
          *     caller's visibility. A restricted principal gets ``400 person_only_filter``
          *     for ``tag``, ``watching`` and ``made_by_agents``.
          */
@@ -13539,7 +13590,8 @@ export interface paths {
          *     ``status`` counts ignore ``status`` and ``include_trashed`` so every state
          *     shows at once. Topics are the head version's keywords, normalized, top 20,
          *     counted per distinct artifact. ``my_labels`` is the caller's private labels
-         *     and is ``null`` for an agent or shared-session credential.
+         *     and is ``null`` for an agent or shared-session credential. ``report`` keeps
+         *     only reports, as on the list.
          */
         get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
@@ -13636,6 +13688,55 @@ export interface paths {
         post?: never;
         /** Delete Working Copy */
         delete: operations["delete_working_copy_api_artifacts_working_copies__working_copy_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Working Copy
+         * @description Ask the editor assistant for a proposal for the selected text.
+         *
+         *     Nothing is written: the proposal comes back for the person to accept in
+         *     the editor. Every request that reaches the model is held against the
+         *     person's daily limit at its worst-case cost until it settles.
+         */
+        post: operations["assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/slides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Split Slides
+         * @description Ask the editor assistant where a document should be split into slides.
+         *
+         *     Only the type and the start of each top-level block is sent. Nothing is
+         *     written: the proposed breaks come back for the person to accept in the
+         *     editor. The request is held against the person's daily limit like any
+         *     assistant turn.
+         */
+        post: operations["assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -18887,6 +18988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/design-systems/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve Design System */
+        get: operations["resolve_design_system_api_design_systems_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/design-systems/{ref}": {
         parameters: {
             query?: never;
@@ -23233,8 +23351,8 @@ export interface paths {
          *     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
          *     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
          *     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-         *     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
-         *     Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+         *     the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+         *     worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
          *     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
          *     first, for an admin to merge; nothing is merged until they do. Pass
          *     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
@@ -23808,7 +23926,14 @@ export interface paths {
          */
         get: operations["preview_metric_approval_api_metric_approvals__metric_id__preview_get"];
         put?: never;
-        post?: never;
+        /**
+         * Preview Metric Approval Draft
+         * @description Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
+         *
+         *     Same response as the GET preview, but the draft in the body replaces the
+         *     metric row's values. Nothing is saved.
+         */
+        post: operations["preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -33918,6 +34043,11 @@ export interface components {
             name: string;
             /** Origin */
             origin?: unknown;
+            /**
+             * Super Admin Only
+             * @default false
+             */
+            super_admin_only: boolean;
         };
         /** AccessOverviewResource */
         AccessOverviewResource: {
@@ -34498,6 +34628,20 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ActivitySkills */
+        ActivitySkills: {
+            /** Contributors */
+            contributors: components["schemas"]["SkillContributor"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unavailable" | "empty" | "ready";
+            /** Top Skills */
+            top_skills: components["schemas"]["SkillUsageRow"][];
+            /** Weeks */
+            weeks: components["schemas"]["SkillContributionWeek"][];
+        };
         /** ActivityStrip */
         ActivityStrip: {
             /** Active Days */
@@ -34539,6 +34683,7 @@ export interface components {
             leaderboard?: components["schemas"]["ActivityLeaderboard"] | null;
             /** Period Days Choices */
             period_days_choices: number[];
+            skills?: components["schemas"]["ActivitySkills"] | null;
             strip: components["schemas"]["ActivityStrip"];
         };
         /** ActivitySyncResponse */
@@ -34580,6 +34725,11 @@ export interface components {
         };
         /** AddMemberRequest */
         AddMemberRequest: {
+            /** Email */
+            email: string;
+        };
+        /** AddSuperAdminRequest */
+        AddSuperAdminRequest: {
             /** Email */
             email: string;
         };
@@ -37635,6 +37785,12 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url?: string | null;
+            /**
+             * Verifiable Numbers
+             * @description How many queries of the current version are bound to an approved metric or a certified query. A count of bound queries, not of metrics or numbers; it does not say the numbers are currently verified. An artifact with at least one is a report. Always 0 while metric governance is off.
+             * @default 0
+             */
+            verifiable_numbers: number;
             /** Versions Url */
             versions_url?: string | null;
             /** Via Group Ids */
@@ -38477,6 +38633,86 @@ export interface components {
             user_id: string | null;
             /** Value */
             value: string;
+        };
+        /** AssistComment */
+        AssistComment: {
+            /**
+             * Body
+             * @description The comment text exactly as it was sent to the model, after truncation.
+             */
+            body: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** AssistOperation */
+        AssistOperation: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "replace";
+            /** Markdown */
+            markdown: string;
+        };
+        /** AssistRequest */
+        AssistRequest: {
+            /**
+             * Action
+             * @description A quick action. Send either this or message. comment needs comment_id.
+             */
+            action?: ("rewrite" | "shorten" | "formal" | "comment") | null;
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Comment Id
+             * @description An open comment thread of this document, with action comment. Its text is read on the server.
+             */
+            comment_id?: string | null;
+            /**
+             * Message
+             * @description A free-text request. Send either this or action.
+             */
+            message?: string | null;
+            selection: components["schemas"]["AssistSelection"];
+        };
+        /** AssistSelection */
+        AssistSelection: {
+            /**
+             * Context
+             * @description The text around the selection, for tone only.
+             * @default
+             */
+            context: string;
+            /**
+             * Markdown
+             * @description The selected text as Markdown, with images already replaced by a placeholder.
+             */
+            markdown: string;
+        };
+        /** AssistTurnOut */
+        AssistTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /** @description Set when the turn answered a comment. */
+            comment?: components["schemas"]["AssistComment"] | null;
+            /** @description The proposed replacement of the selection. Null when the model only answered. */
+            operation?: components["schemas"]["AssistOperation"] | null;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** AttachUploadRequest */
         AttachUploadRequest: {
@@ -45114,6 +45350,27 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** DesignSystemResolved */
+        DesignSystemResolved: {
+            /** Head Version */
+            head_version?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Page Fonts
+             * @description Bundled font families the page takes from this version, by role (heading, body); a role the design system does not name in a bundled family is absent and the page uses its default.
+             */
+            page_fonts?: {
+                [key: string]: string;
+            };
+            /**
+             * Ref
+             * @description The canonical, immutable reference: the design system's id and a version number.
+             */
+            ref: string;
+            /** Version */
+            version: number;
+        };
         /** DesignSystemUpdate */
         DesignSystemUpdate: {
             /** Description */
@@ -48176,6 +48433,11 @@ export interface components {
             /** Description */
             description?: string | null;
             /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
              * Grant Count
              * @default 0
              */
@@ -48206,6 +48468,11 @@ export interface components {
              * @default custom
              */
             origin: string;
+            /**
+             * Super Admin Only
+             * @default false
+             */
+            super_admin_only: boolean;
         };
         /** GuardrailThresholds */
         GuardrailThresholds: {
@@ -56402,6 +56669,22 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** PreviewDraft */
+        PreviewDraft: {
+            /** Dimensions */
+            dimensions?: string[];
+            /** Grains */
+            grains?: string[];
+            /** Required Predicates */
+            required_predicates?: string[];
+            /**
+             * Time Column
+             * @default
+             */
+            time_column: string;
+            /** Time Column Cast */
+            time_column_cast?: ("DATE" | "TIMESTAMP") | null;
+        };
         /**
          * PreviewFieldIssue
          * @description One reason the accompanying form fields would be refused on save.
@@ -58258,10 +58541,12 @@ export interface components {
         };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
+            /** Email */
+            email: string;
             /** Email Sent */
             email_sent: boolean;
             /** Reset Url */
-            reset_url: string;
+            reset_url?: string | null;
         };
         /** ResolveBody */
         ResolveBody: {
@@ -61861,6 +62146,26 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SkillContributionWeek */
+        SkillContributionWeek: {
+            /** Label */
+            label: string;
+            /** New */
+            new: number;
+            /** Updates */
+            updates: number;
+            /** Week Start */
+            week_start: string;
+        };
+        /** SkillContributor */
+        SkillContributor: {
+            /** Author */
+            author: string;
+            /** New */
+            new: number;
+            /** Updates */
+            updates: number;
+        };
         /** SkillEntry */
         SkillEntry: {
             /** Body */
@@ -61877,6 +62182,17 @@ export interface components {
             plugin_name: string;
             /** Skill Name */
             skill_name: string;
+        };
+        /** SkillUsageRow */
+        SkillUsageRow: {
+            /** Author */
+            author: string;
+            /** Invocations */
+            invocations: number;
+            /** Skill */
+            skill: string;
+            /** Users */
+            users: number;
         };
         /** SkillsResponse */
         SkillsResponse: {
@@ -61929,6 +62245,20 @@ export interface components {
             /** Secrets */
             secrets: components["schemas"]["SlackSecretStatus"][];
         };
+        /** SlideBlock */
+        SlideBlock: {
+            /**
+             * Text
+             * @description The start of the block's text; empty for images and opaque blocks.
+             * @default
+             */
+            text: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "heading" | "paragraph" | "list" | "table" | "image" | "diagram" | "html" | "code" | "rule" | "quote" | "other";
+        };
         /**
          * SlidePreview
          * @description One slide of a ``.pptx`` preview — see ``src/office_preview.Slide``.
@@ -61946,6 +62276,47 @@ export interface components {
              * @default
              */
             title: string;
+        };
+        /** SlidesRequest */
+        SlidesRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Blocks
+             * @description Every top-level block of the document, in order, each with its type and the start of its text.
+             */
+            blocks: components["schemas"]["SlideBlock"][];
+        };
+        /** SlidesTurnOut */
+        SlidesTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Breaks
+             * @description Zero-based indices into the request's blocks where a new slide starts. Empty when the model only answered.
+             */
+            breaks: number[];
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Slides
+             * @description The number of slides the document would have, existing rules included.
+             */
+            slides: number;
+            /** Turn Id */
+            turn_id: string;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -63318,6 +63689,34 @@ export interface components {
             suggestion_token?: string | null;
             /** Summary */
             summary?: string | null;
+        };
+        /** SuperAdminResponse */
+        SuperAdminResponse: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Email */
+            email: string;
+            /**
+             * Listed
+             * @default false
+             */
+            listed: boolean;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** SuperAdminsResponse */
+        SuperAdminsResponse: {
+            /** Mode */
+            mode: string;
+            /** Super Admins */
+            super_admins: components["schemas"]["SuperAdminResponse"][];
         };
         /** SupportSecretBody */
         SupportSecretBody: {
@@ -66028,6 +66427,11 @@ export interface components {
             added_at?: string | null;
             /** Added By */
             added_by?: string | null;
+            /**
+             * Group Display Name
+             * @default
+             */
+            group_display_name: string;
             /** Group Id */
             group_id: string;
             /** Group Name */
@@ -90905,6 +91309,145 @@ export interface operations {
             };
         };
     };
+    list_super_admins_api_admin_super_admins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_super_admin_api_admin_super_admins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddSuperAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_super_admin_api_admin_super_admins__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_support_secrets_api_admin_support_secrets_get: {
         parameters: {
             query?: never;
@@ -94119,6 +94662,7 @@ export interface operations {
                 agent?: string | null;
                 id?: string | null;
                 made_by_agents?: boolean;
+                report?: boolean;
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
@@ -94473,6 +95017,7 @@ export interface operations {
                 owner?: string | null;
                 agent?: string | null;
                 made_by_agents?: boolean;
+                report?: boolean;
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
@@ -94829,6 +95374,108 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlidesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlidesTurnOut"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -106016,6 +106663,7 @@ export interface operations {
         parameters: {
             query?: {
                 owner?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -106081,6 +106729,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_design_system_api_design_systems_resolve_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemResolved"];
                 };
             };
             /** @description Not authenticated */
@@ -116395,6 +117090,57 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewDraft"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

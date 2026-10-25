@@ -2,7 +2,9 @@
 
 Every gate on this router uses ``require_admin`` from ``app.auth.access``,
 which checks Admin user_group membership for both OAuth session and PAT
-callers via the same ``_user_group_ids`` lookup.
+callers via the same ``_user_group_ids`` lookup. The server-configuration
+writes use ``require_super_admin`` from ``app.auth.super_admin``, which
+behaves as ``require_admin`` until super admin mode is on.
 """
 
 import contextlib
@@ -37,6 +39,7 @@ from app.api.server_config_settings import ServerConfigSettingsResponse, ServerC
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.instance_overlay import deep_merge as _deep_merge
@@ -1198,6 +1201,7 @@ _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
     {
         "code_review",
+        "editor_assistant",
         "status_bars",
         "expiry_reminders",
         "usage_telemetry",
@@ -1210,6 +1214,8 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "follows",
     }
 )
+
+_ARTIFACTS_EDITABLE_EDITOR_ASSISTANT_KEYS: frozenset[str] = frozenset({"model", "daily_limit_usd"})
 
 _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
     "max_per_user": (1, 100000),
@@ -1249,7 +1255,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
-                "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
+                "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
@@ -1282,6 +1288,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     "artifacts.code_review.model is blank; send an empty value to use the model in the AI settings"
                 ),
             )
+    if "editor_assistant" in patch:
+        _validate_artifacts_editor_assistant(patch["editor_assistant"])
     if "status_bars" in patch:
         status_bars = patch["status_bars"]
         # Same null-replaces-the-subtree hazard as code_review above.
@@ -1482,6 +1490,33 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_follows(patch["follows"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_editor_assistant(editor_assistant: Any) -> None:
+    if not isinstance(editor_assistant, dict):
+        raise HTTPException(status_code=422, detail="artifacts.editor_assistant must be an object")
+    extra = sorted(k for k in editor_assistant if k not in _ARTIFACTS_EDITABLE_EDITOR_ASSISTANT_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.editor_assistant.{extra[0]} cannot be changed here; only model and daily_limit_usd are."
+            ),
+        )
+    model = editor_assistant.get("model")
+    if model is not None and (not isinstance(model, str) or (model and not model.strip())):
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.editor_assistant.model must be a model id, or empty to use the AI settings model",
+        )
+    limit = editor_assistant.get("daily_limit_usd")
+    if limit is not None and (
+        isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 < limit <= 10000
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.editor_assistant.daily_limit_usd must be a number above 0 and at most 10000",
+        )
 
 
 def _validate_artifacts_follows(follows: Any) -> None:
@@ -2528,6 +2563,9 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    replay_ttl = chat.get("replay_stream_ttl_hours")
+    if replay_ttl is not None and (not isinstance(replay_ttl, int) or isinstance(replay_ttl, bool) or replay_ttl <= 0):
+        raise HTTPException(status_code=422, detail="chat.replay_stream_ttl_hours must be a positive integer (hours)")
     from app.instance_config import SLACK_RECHECK_MAX_SECONDS
 
     recheck = chat.get("slack_recheck_seconds")
@@ -3188,6 +3226,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("editor_assistant", "model"),
+        ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
         ("follows", "max_per_user"),
@@ -3402,6 +3442,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
 }
 
@@ -3891,6 +3932,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "How long an in-flight chunked-delivery cursor survives with no "
                 "further progress before it is treated as abandoned."
+            ),
+        },
+        "replay_stream_ttl_hours": {
+            "kind": "int",
+            "default": _chat_config_default("replay_stream_ttl_hours"),
+            "hint": (
+                "Hours (at least 1) a chat's reconnect buffer is kept after its last message. "
+                "A client that reconnects later reloads the conversation instead."
             ),
         },
         "pdf_conversion": {
@@ -4905,6 +4954,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "model in the AI settings. Use Test model to check it answers; a "
                         "model that fails the test is not saved. Applies to the next check, "
                         "no restart."
+                    ),
+                },
+            },
+        },
+        "editor_assistant": {
+            "kind": "object",
+            "hint": "The assistant in the browser editor: which model answers and how much one person may spend a day.",
+            "fields": {
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Which AI model the editor assistant uses. Empty uses the model in the AI settings. "
+                        "Read on every request, so a save applies immediately."
+                    ),
+                },
+                "daily_limit_usd": {
+                    "kind": "float",
+                    "default": 2.0,
+                    "hint": (
+                        "The most one person can spend on the editor assistant per UTC day, in USD. A request "
+                        "is held at its worst-case cost until it settles. Read on every request, so a save "
+                        "applies immediately."
                     ),
                 },
             },
@@ -6410,6 +6482,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "activity_skills": {
+            "kind": "bool",
+            "default": _flag_default("features", "activity_skills", False),
+            "hint": (
+                "Add a Skills section to the Activity center leaderboard: the most used skills with their "
+                "author, and new and updated skills per week with the top contributors. Shown only while "
+                "instance.activity_leaderboard is on. OFF renders no Skills section."
+            ),
+        },
         "directory": {
             "kind": "bool",
             "default": _flag_default("features", "directory", False),
@@ -6833,8 +6914,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifact_web_editor", False),
             "hint": (
-                "Write and edit Markdown artifacts in the browser, with private working copies, a preview and "
-                "slides from front matter. OFF by default. Takes effect on the next request."
+                "Write and edit Markdown artifacts in the browser, with private working copies, a preview, "
+                "slides from front matter and page settings (fonts, width, Inter by default). OFF by default. "
+                "Takes effect on the next request."
+            ),
+        },
+        "artifact_editor_assistant": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_editor_assistant", False),
+            "hint": (
+                "An assistant in the browser editor that proposes a rewrite of the selected text, which the "
+                "person accepts or rejects. Needs the browser editor and a configured AI model. OFF by default. "
+                "Takes effect on the next request."
             ),
         },
         "usage_visible_to_everyone": {
@@ -9027,7 +9118,9 @@ async def get_connection_tests(user: dict = Depends(require_admin)) -> Connectio
 
 
 @router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
-async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+async def post_connection_test(
+    body: ConnectionTestRecord, user: dict = Depends(require_super_admin)
+) -> ConnectionTestResult:
     """Record the result of a connection test run from the page (audited as
     ``connection.test``; the plain result only, never a key)."""
     from app.api.server_config_overview import record_connection_test
@@ -9197,7 +9290,7 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
@@ -16887,7 +16980,7 @@ def unregister_table(
 def configure_instance(
     request: ConfigureRequest,
     background: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Configure data source and instance settings via API.
 

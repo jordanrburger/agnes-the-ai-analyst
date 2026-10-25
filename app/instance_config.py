@@ -3510,6 +3510,14 @@ def _positive_int(value: Any, default: int) -> int:
     return number if number >= 1 else default
 
 
+def _positive_float(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if 0 < number < float("inf") else default
+
+
 def artifacts_config() -> dict:
     """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
 
@@ -3520,6 +3528,7 @@ def artifacts_config() -> dict:
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
     _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
     _status_bars_raw = raw.get("status_bars") if isinstance(raw.get("status_bars"), dict) else {}
+    _editor_assistant_raw = raw.get("editor_assistant") if isinstance(raw.get("editor_assistant"), dict) else {}
     _expiry_warning_days_raw = _status_bars_raw.get("expiry_warning_days")
     try:
         _expiry_warning_days = int(_expiry_warning_days_raw)
@@ -3571,6 +3580,8 @@ def artifacts_config() -> dict:
         # an admin to approve each version. The deterministic scan runs
         # either way. `model` overrides the `ai:` block's model for this job
         # only; the timeout is the whole review's budget (all chunks).
+        "editor_assistant_model": str(_editor_assistant_raw.get("model") or "").strip() or None,
+        "editor_assistant_daily_limit_usd": _positive_float(_editor_assistant_raw.get("daily_limit_usd"), 2.0),
         "code_review_enabled": coerce_flag_value(_code_review_raw.get("enabled"), default=True),
         "code_review_model": str(_code_review_raw.get("model") or "").strip() or None,
         "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),

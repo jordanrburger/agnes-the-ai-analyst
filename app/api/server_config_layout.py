@@ -2340,6 +2340,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.activity_skills": {
+        "label": "Show skills on the leaderboard",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
+        "to the leaderboard on the Activity center.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -3359,9 +3368,35 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
-        "and slides. Agents keep publishing as before.",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
+        "slides and page settings (fonts and width). Agents keep publishing as before.",
         "control": "toggle",
+    },
+    "features.artifact_editor_assistant": {
+        "label": "Assistant in the artifact editor",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People select text in the browser editor and ask Agnes to rewrite, shorten or formalize it, "
+        "then accept or reject the proposal. Needs the browser editor and an AI model.",
+        "control": "toggle",
+    },
+    "artifacts.editor_assistant.model": {
+        "label": "Editor assistant model",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The AI model behind the editor assistant. Leave empty to use the main AI model.",
+    },
+    "artifacts.editor_assistant.daily_limit_usd": {
+        "label": "Editor assistant daily limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "USD/day",
+        "help": "The most one person can spend on the editor assistant per day. A request is held at its "
+        "worst-case cost until it settles, so a low limit can refuse requests earlier than the total suggests.",
+        "control": "number",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
@@ -3730,6 +3765,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
+    "chat.replay_stream_ttl_hours": {
+        "label": "Keep a chat's reconnect buffer for",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long after its last message a chat keeps what it sent, so a browser that reconnects can catch up. A later reconnect reloads the conversation.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
@@ -4228,6 +4271,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

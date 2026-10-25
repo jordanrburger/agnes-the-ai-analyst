@@ -130,12 +130,15 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
+  joinValues,
+  splitValues,
   tagsOf,
   isFiltered,
   isSentToMe,
   listQuery,
   ownerIdsToNames,
   YOU,
+  REPORT,
   placeOf,
   placeSearch,
   searchHref,
@@ -163,7 +166,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
   watch: 'watched',
-  tag: 'tagged',
+  tag: 'labelled',
   trash: 'moved to trash',
   restore: 'restored',
 }
@@ -180,9 +183,9 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
 }
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
-  return Object.fromEntries(
-    Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting'),
-  )
+  const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
+  return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
 function readableError(error: unknown): string {
@@ -257,13 +260,14 @@ export interface ArtifactSettings {
   host: string | null
   origin?: string | null
   apps?: boolean
+  metric_governance?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
 
 export function ArtifactsFiltersPage({
   client,
-  search,
+  search: routedSearch,
   currentUserId: me,
   isAdmin,
   instanceName,
@@ -272,6 +276,16 @@ export function ArtifactsFiltersPage({
   canChat = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
+  const reportsOn = instanceSettings?.metric_governance === true
+  const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
+  const search = useMemo<FiltersSearch>(() => {
+    if (!staleReport) return routedSearch
+    const kept = splitValues(routedSearch.kind).filter((kind) => kind !== REPORT)
+    return { ...routedSearch, kind: joinValues(kept) }
+  }, [staleReport, routedSearch])
+  useEffect(() => {
+    if (staleReport) onSearch(search, { replace: true })
+  }, [staleReport, search, onSearch])
   const api = useMemo(() => artifactsFiltersApi(client), [client])
   const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
@@ -533,6 +547,7 @@ export function ArtifactsFiltersPage({
   const appsOff = !appsMerged || apps.data?.enabled === false
   const itemNoun = appsMerged ? 'page' : 'artifact'
   const kinds = lookNext || appsMerged
+  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
   const facets = rowFacets(
     me,
     place,
@@ -546,11 +561,13 @@ export function ArtifactsFiltersPage({
     },
     undefined,
     lookNext,
-  ).filter(
-    (f) =>
-      !(appsOff && f.key === 'kind') &&
-      !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
   )
+    .filter(
+      (f) =>
+        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
+    )
+    .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
     const name = ownerName(row, me, lookNext)
@@ -564,7 +581,7 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
-        report: PAGE,
+        report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
         doc: PAGE,
@@ -615,7 +632,9 @@ export function ArtifactsFiltersPage({
   useReturnScroll(settled && !apps.isPending, !isLibrary)
 
   const serverNarrowed =
-    listQuery(search).tag !== undefined || listQuery(search).keyword !== undefined
+    listQuery(search).tag !== undefined ||
+    listQuery(search).keyword !== undefined ||
+    listQuery(search).report !== undefined
   const placeTotal =
     sharedPlace || serverNarrowed || list.isPlaceholderData || listTotal === undefined
       ? undefined
@@ -920,7 +939,7 @@ export function ArtifactsFiltersPage({
         final: 'Marked as final',
         draft: 'Reopened as draft',
         watch: 'Watching',
-        tag: `Tagged “${tag ?? ''}”`,
+        tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
       }[action]
@@ -996,6 +1015,7 @@ export function ArtifactsFiltersPage({
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
+    activeTopics: splitValues(search.topic),
     unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,
@@ -1499,7 +1519,7 @@ export function ArtifactsFiltersPage({
                       size="small"
                       disabled={bulk.isPending || !canBulk('tag')}
                     >
-                      Add tag…
+                      Add my label…
                     </Button>
                   }
                 />
@@ -1604,7 +1624,7 @@ export function ArtifactsFiltersPage({
                     size="small"
                     disabled={bulk.isPending || !canBulk('tag')}
                   >
-                    Add tag…
+                    Add my label…
                   </Button>
                 }
               />

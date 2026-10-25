@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import can_read_transcripts
 from app.file_response import DisconnectAwareFileResponse
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.issue_file_links import (
@@ -57,6 +58,7 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
+from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["issues"])
@@ -540,11 +542,23 @@ def _is_admin(user: Any) -> bool:
     return bool(is_user_admin(user.get("id")))
 
 
+def _reads_session_analysis_issues(user: Any) -> bool:
+    return isinstance(user, dict) and can_read_transcripts(user["id"])
+
+
+def _withheld_surface(user: Any) -> str | None:
+    return None if _reads_session_analysis_issues(user) else SESSION_ANALYSIS_SURFACE
+
+
+def _is_withheld(row: dict, user: Any) -> bool:
+    return row.get("source_surface") == SESSION_ANALYSIS_SURFACE and not _reads_session_analysis_issues(user)
+
+
 def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     """404 (not 403) for someone else's issue: ids must not be probeable."""
     reporter_id, _ = _reporter(user)
     row = repo.get(issue_ref)
-    if row is None or (row["created_by"] != reporter_id and not _is_admin(user)):
+    if row is None or (row["created_by"] != reporter_id and not _is_admin(user)) or _is_withheld(row, user):
         raise _err(404, "issue_not_found", f"No issue {issue_ref!r} you can see.", hint="List yours: agnes issue list")
     return row
 
@@ -1760,7 +1774,12 @@ async def list_issue_queue(
     from app.web.router import _support_mirror_gap, _support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
-    envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    withheld = _withheld_surface(_admin)
+    envelope = _envelope(
+        repo.list_all(status=st, limit=lim, exclude_surface=withheld),
+        repo.count_all(status=st, exclude_surface=withheld),
+        lim,
+    )
     return {
         **envelope,
         "categorizes": _support_tracker_categorizes(),
@@ -1785,7 +1804,7 @@ async def resolve_issue(
     from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
 
     row = repo.get(issue_id)
-    if row is None:
+    if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
     try:
         done = repo.resolve(
@@ -1881,7 +1900,7 @@ async def unlink_external(
     if not reason:
         raise _err(400, "missing_reason", "reason is required — it is what the audit trail records")
     row = repo.get(issue_id)
-    if row is None:
+    if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
     try:
         done = repo.clear_external_link(row["id"])

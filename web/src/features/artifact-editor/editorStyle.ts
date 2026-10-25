@@ -3,28 +3,30 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { EditorMode } from './frontMatter'
+import { PARAGRAPH_MARGIN, headingStyle } from './typography'
 
 const MONO = 'var(--ds-font-mono, monospace)'
 const BORDER = '1px solid var(--ds-border)'
-const HEADING = {
-  1: 'font-size:1.875rem;line-height:1.25;font-weight:700;margin:1.5rem 0 .75rem',
-  2: 'font-size:1.5rem;line-height:1.3;font-weight:650;margin:1.5rem 0 .5rem',
-  3: 'font-size:1.25rem;line-height:1.35;font-weight:600;margin:1.25rem 0 .5rem',
-  4: 'font-size:1.0625rem;line-height:1.4;font-weight:600;margin:1rem 0 .5rem',
-  5: 'font-size:1rem;line-height:1.4;font-weight:600;margin:1rem 0 .5rem',
-  6: 'font-size:.9375rem;line-height:1.4;font-weight:600;margin:1rem 0 .5rem',
-} as const
+
+export const SLIDE_BREAK_STYLE =
+  'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
+export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-primary)'
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 
-function nodeStyle(node: PmNode, mode: EditorMode, parent: PmNode | null): string | null {
+function nodeStyle(
+  node: PmNode,
+  mode: EditorMode,
+  parent: PmNode | null,
+  pos: number,
+): string | null {
   switch (node.type.name) {
     case 'paragraph':
       return TIGHT_PARENTS.has(parent?.type.name ?? '')
-        ? 'margin:0;line-height:1.65'
-        : 'margin:0 0 .75rem;line-height:1.65'
+        ? 'margin:0'
+        : `margin:0 0 ${PARAGRAPH_MARGIN}`
     case 'heading':
-      return HEADING[(node.attrs.level as keyof typeof HEADING) ?? 1] ?? HEADING[3]
+      return `${headingStyle(Number(node.attrs.level) || 1, pos === 0)};font-family:var(--agnes-heading-font)`
     case 'bulletList':
       return 'list-style:disc;padding-left:1.5rem;margin:0 0 .75rem'
     case 'orderedList':
@@ -44,7 +46,7 @@ function nodeStyle(node: PmNode, mode: EditorMode, parent: PmNode | null): strin
         ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
         : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
     case 'table':
-      return 'overflow-x:auto;margin:0 0 .75rem'
+      return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'
     case 'tableHeader':
       return `border:${BORDER};padding:.375rem .625rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
@@ -98,7 +100,7 @@ export const EditorStyle = Extension.create<{ getMode: () => EditorMode }>({
             if (cache && cache.doc === state.doc && cache.mode === mode) return cache.set
             const decorations: Decoration[] = []
             state.doc.descendants((node, pos, parent) => {
-              const style = nodeStyle(node, mode, parent)
+              const style = nodeStyle(node, mode, parent, pos)
               if (style) {
                 decorations.push(Decoration.node(pos, pos + node.nodeSize, { style }))
               }
