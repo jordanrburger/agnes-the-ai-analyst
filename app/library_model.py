@@ -912,22 +912,33 @@ class LibraryRowModel:
     page: dict
 
 
-def _package_table_terms() -> dict[str, str]:
+def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
     from src.registry_view_name import display_name_for_registry_row
     from src.repositories import data_packages_repo, table_registry_repo
 
-    members = data_packages_repo().list_member_ids_bulk()
+    if not package_ids:
+        return {}
+    members = {
+        pkg_id: table_ids
+        for pkg_id, table_ids in data_packages_repo().list_member_ids_bulk().items()
+        if pkg_id in package_ids
+    }
     if not members:
         return {}
-    rows = {r["id"]: r for r in table_registry_repo().list_all()}
+    registry = table_registry_repo()
+    names = dict(registry.list_name_index())
     terms: dict[str, str] = {}
     for pkg_id, table_ids in members.items():
         words: list[str] = []
         for table_id in table_ids:
-            row = rows.get(table_id)
-            if row is None:
+            if table_id not in names:
                 continue
-            words.extend((table_id, str(row.get("name") or ""), display_name_for_registry_row(row)))
+            name = str(names[table_id] or "")
+            words.extend((table_id, name))
+            if not name or name == table_id:
+                row = registry.get(table_id)
+                if row is not None:
+                    words.append(display_name_for_registry_row(row))
         terms[pkg_id] = " ".join(w for w in dict.fromkeys(words) if w)
     return terms
 
@@ -2228,12 +2239,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {}
     from app.auth.session_principal import PRINCIPAL_TYPES
 
+    index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
     pkg_table_terms: dict[str, str] = {}
-    if not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES):
-        try:
-            pkg_table_terms = _package_table_terms()
-        except Exception as exc:
-            logger.warning("/library: could not index data-package tables for search: %s", exc)
     try:
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
@@ -2263,7 +2270,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
     ):
         try:
-            for e in resolver.browse(uid, rt):
+            entries = list(resolver.browse(uid, rt))
+            if type_key == "data_package" and index_package_tables:
+                try:
+                    pkg_table_terms = _package_table_terms({e.id for e in entries})
+                except Exception as exc:
+                    logger.warning("/library: could not index data-package tables for search: %s", exc)
+            for e in entries:
                 if type_key == "data_package":
                     slug = pkg_slugs.get(e.id)
                     href = f"/catalog/p/{slug}" if slug else "/catalog"
