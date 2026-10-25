@@ -4,7 +4,15 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
 
-export const MAX_DOCUMENT_CHARS = 16000
+let documentCharLimit = 16000
+
+export function setDocumentCharLimit(limit: number): void {
+  if (Number.isInteger(limit) && limit > 0) documentCharLimit = limit
+}
+
+export function maxDocumentChars(): number {
+  return documentCharLimit
+}
 export const TOO_LONG =
   'This document is too long for a summary. Select a part and use the selection actions.'
 export const NOTHING_TO_SUMMARIZE = 'Write something first, then ask Agnes for a summary.'
@@ -80,7 +88,7 @@ export function documentText(editor: Editor): DocumentText {
   const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node))
   const text = serializeContent(editor, { type: 'doc', content })
   if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
-  if (Array.from(text).length > MAX_DOCUMENT_CHARS) return { ok: false, reason: TOO_LONG }
+  if (Array.from(text).length > documentCharLimit) return { ok: false, reason: TOO_LONG }
   return { ok: true, text }
 }
 

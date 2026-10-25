@@ -1615,7 +1615,9 @@ def _editor_assistant_settings() -> dict[str, bool]:
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
 
-    return {"enabled": True, "configured": llm_configured()}
+    from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
+
+    return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
 
 
 def _artifact_settings() -> dict[str, Any]:

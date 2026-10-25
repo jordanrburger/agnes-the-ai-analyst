@@ -12,6 +12,7 @@ import { DiagramAnchor } from './assistant/diagram'
 import { SlideBreaks } from './assistant/slides'
 import { SummaryPreview } from './assistant/summary'
 import { storeFor } from './assistant/store'
+import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
@@ -26,8 +27,17 @@ function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   }
 }
 
+function useDocumentLimit(): void {
+  const limit = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
+    ?.max_document_chars
+  useEffect(() => {
+    if (limit !== undefined) setDocumentCharLimit(limit)
+  }, [limit])
+}
+
 export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
   const { enabled, configured } = useAssistantSettings()
+  useDocumentLimit()
   const editor = context?.editor ?? null
   const subscribe = context?.onInvalidate
   useEffect(() => {

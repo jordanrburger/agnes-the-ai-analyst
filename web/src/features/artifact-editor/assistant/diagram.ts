@@ -41,19 +41,16 @@ export function anchorBlock(doc: PmNode, position: number): AnchorBlock {
   return { from: before ? position - before.nodeSize : position, to: position, invalid: false }
 }
 
-export function followAnchor(anchor: AnchorBlock, transaction: Transaction): AnchorBlock {
-  let { from, to, invalid } = anchor
+export function followAnchor(
+  anchor: AnchorBlock,
+  transaction: Transaction,
+  trailing = false,
+): AnchorBlock {
+  let { from, to } = anchor
+  let invalid = anchor.invalid
   for (const map of transaction.mapping.maps) {
-    let overlap = false
-    map.forEach((oldStart: number, oldEnd: number) => {
-      const insertion = oldStart === oldEnd
-      if (insertion ? oldStart > from && oldStart < to : oldStart < to && oldEnd > from) {
-        overlap = true
-      }
-    })
-    if (overlap) invalid = true
     from = map.map(from, 1)
-    to = map.map(to, -1)
+    to = map.map(to, trailing ? 1 : -1)
   }
   if (from >= to) invalid = true
   return { from, to, invalid }

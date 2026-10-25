@@ -9103,6 +9103,8 @@ async def get_server_config_overlay(
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
+    _hide_retired_keys(sections)
+    sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -9113,6 +9115,7 @@ async def get_server_config_overlay(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
+        "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
     }
 
 

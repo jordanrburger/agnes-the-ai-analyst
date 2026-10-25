@@ -1737,3 +1737,38 @@ def test_the_drawing_turn_carries_the_routing_turn_in_its_audit_and_telemetry(en
     rows, _ = audit_repo().query(action="artifact.working_copy.assist", limit=20)
     mine = [row for row in rows if body["turn_id"] in str(row)]
     assert mine and body["routing_turn_id"] in str(mine)
+
+
+def test_a_delimited_destination_must_match_exactly_and_prose_punctuation_is_forgiven(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="See [it](https://x.example/T=AbC)."))
+    refused = _route(env, "add a line for <https://x.example/T=AbC!>")
+    assert refused.status_code == 422
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="See [it](https://x.example/T=AbC!)."))
+    assert _route(env, "add a line for <https://x.example/T=AbC!>").status_code == 200
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="See [it](https://x.example/page)."))
+    assert _route(env, "add a line pointing to https://x.example/page.").status_code == 200
+
+
+def test_a_hook_that_fails_before_anything_was_sent_settles_nothing(env, monkeypatch):
+    from src.artifacts import editor_assistant as core
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    real = core._authorize
+    calls = []
+
+    def authorize(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("database down")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(core, "_authorize", authorize)
+    extractor = Retrying(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    with pytest.raises(RuntimeError):
+        _route(env, "what is this?")
+    repo = artifact_editor_assist_spend_repo()
+    with repo.engine.begin() as conn:
+        totals = repo.totals(conn, USER, spend.today())
+    assert totals["settled"] == 0 and totals["outstanding"] == 0
+    assert extractor.calls == 0

@@ -182,6 +182,26 @@ describe('the assistant panel as a chat', () => {
     expect(Boolean(accept)).toBe(Boolean(text))
   })
 
+  it('keeps the proposal text beside Accept when the selection moves during a follow-up', async () => {
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    await proposal(assist)
+    let resolve!: (value: ReturnType<typeof answer>) => void
+    assist.mockReturnValueOnce(
+      new Promise((res) => {
+        resolve = res
+      }),
+    )
+    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
+    select(editor, 'lazy dog')
+    resolve(answer('Shorter.', 'swifter fox'))
+    const log = within(screen.getByRole('log'))
+    expect(await log.findByText('swifter fox')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+
   it('names the open summary, not the selection, as what a message acts on', async () => {
     const editor = open()
     const assistSummary = vi.fn().mockResolvedValueOnce({

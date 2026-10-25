@@ -112,6 +112,12 @@ export const AssistantTarget = Extension.create({
   },
 })
 
+export function targetFresh(editor: Editor, target: Target): boolean {
+  return (
+    target.valid && !target.gone && sliceKey(editor, target.from, target.to) === target.sliceKey
+  )
+}
+
 export function currentTarget(editor: Editor): Target | null {
   return editor.isDestroyed ? null : (targetKey.getState(editor.state) ?? null)
 }

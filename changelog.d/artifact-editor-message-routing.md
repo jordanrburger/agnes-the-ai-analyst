@@ -14,5 +14,8 @@
 ### Changed
 - **One switch for the browser editor and everything Agnes does in it.** `artifact_web_editor` now also covers
   the assistant, diagrams and the message box; `artifact_editor_assistant` and `artifact_editor_diagrams` are
-  gone (they never shipped as defaults). A leftover key in `instance.yaml` or the admin overlay is ignored and
-  does not break loading the configuration or `agnes admin config apply`.
+  gone. **Turning on the web editor now also turns on the Agnes assistant, which sends the document text and
+  what people type to the configured AI model provider; instances that had the editor on but
+  `artifact_editor_assistant` off should review this before upgrading.** A leftover key in `instance.yaml` or the
+  admin overlay is ignored; `agnes admin config export` leaves it out, `agnes admin config apply` skips it with a
+  warning, and a direct API write of it answers `422 retired_key` (send null to remove it).

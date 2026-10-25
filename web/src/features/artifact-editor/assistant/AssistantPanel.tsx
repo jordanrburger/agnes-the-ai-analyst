@@ -334,8 +334,6 @@ export function AssistantPanel({
     const flat = chipText(reading.text)
     const shown = flat.length > CONTEXT_CHARS ? `${flat.slice(0, CONTEXT_CHARS)}…` : flat
     contextLine = `On “${shown}” (${words} ${words === 1 ? 'word' : 'words'})`
-  } else if (hasSelection) {
-    contextLine = reading.reason
   }
 
   const label = summarizing

@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_diagram as diagram
 from src.artifacts import editor_assistant_spend as spend
+from src.artifacts import editor_assistant_summary
 from src.artifacts.errors import (
     ArtifactError,
     AssistDailyLimit,
@@ -17,7 +18,7 @@ from src.artifacts.errors import (
 )
 
 ACTION = "message"
-MAX_DOCUMENT_CHARS = 16000
+MAX_DOCUMENT_CHARS = editor_assistant_summary.MAX_DOCUMENT_CHARS
 MAX_INSERT_CHARS = 6000
 MAX_INSERT_BLOCKS = 12
 ANCHORS = ("after_selection", "after_cursor", "end")
@@ -142,9 +143,12 @@ def normalize_url(value: str) -> str:
 def allowed_urls(message: str, reference: str) -> set[str]:
     found: set[str] = set()
     for text in (message, reference):
-        for match in _URL.findall(text):
-            found.add(normalize_url(match))
-            found.add(normalize_url(match.rstrip(".,;:!?")))
+        for match in _URL.finditer(text):
+            raw = match.group(0)
+            found.add(normalize_url(raw))
+            delimited = match.start() > 0 and text[match.start() - 1] in "<("
+            if not delimited:
+                found.add(normalize_url(raw.rstrip(".,;:!?")))
     return found
 
 

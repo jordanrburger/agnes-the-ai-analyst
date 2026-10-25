@@ -354,12 +354,17 @@ def run_turn(
 
     submitted = False
     sent = 0
+    hook_raised = False
     result: Any = None
     failure: Exception | None = None
 
     def before_attempt() -> None:
-        nonlocal sent
-        _authorize(svc, user_id, working_copy_id)
+        nonlocal sent, hook_raised
+        try:
+            _authorize(svc, user_id, working_copy_id)
+        except BaseException:
+            hook_raised = True
+            raise
         sent += 1
 
     try:
@@ -396,7 +401,7 @@ def run_turn(
         refused.model = model  # type: ignore[attr-defined]
         raise refused from None
     except BaseException:
-        spend.finish(turn_id, submitted=submitted, uncertain=True)
+        spend.finish(turn_id, submitted=sent > 0 if hook_raised else submitted, uncertain=True)
         raise
     else:
         charged = spend.finish(turn_id, submitted=True, uncertain=False)

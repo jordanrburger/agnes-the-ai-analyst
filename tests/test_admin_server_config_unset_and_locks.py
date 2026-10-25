@@ -62,12 +62,16 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
     assert "skip_unchanged" not in (_overlay().get("data_source") or {}).get("keboola", {})
 
 
-@pytest.mark.parametrize("key", ["artifact_editor_assistant", "artifact_editor_diagrams", "artifact_editor_message_routing"])
+@pytest.mark.parametrize(
+    "key", ["artifact_editor_assistant", "artifact_editor_diagrams", "artifact_editor_message_routing"]
+)
 def test_a_folded_editor_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
     path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"features": {key: True}}))
     assert key not in _get(seeded_app)["sections"].get("features", {})
+    exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
+    assert key not in exported["sections"].get("features", {}) and f"features.{key}" in exported["retired_keys"]
     refused = _post(seeded_app, {"features": {key: True}})
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
     assert _post(seeded_app, {"features": {key: None}}).status_code == 200
@@ -415,3 +419,19 @@ def test_the_locked_inbound_triggers_switch_stays_refused_inside_the_agents_sect
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["error"] == "switch_locked"
     assert "agents" not in _overlay()
+
+
+def test_apply_skips_retired_keys_with_their_siblings_kept():
+    from cli.commands.admin_config import _drop_retired_keys
+
+    sections = {"features": {"artifact_editor_assistant": True, "artifact_editor_diagrams": None, "news_enabled": True}}
+    skipped = _drop_retired_keys(
+        sections,
+        [
+            "features.artifact_editor_assistant",
+            "features.artifact_editor_diagrams",
+            "data_source.keboola.skip_unchanged",
+        ],
+    )
+    assert skipped == ["features.artifact_editor_assistant"]
+    assert sections == {"features": {"artifact_editor_diagrams": None, "news_enabled": True}}

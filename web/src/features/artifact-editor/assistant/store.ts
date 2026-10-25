@@ -37,6 +37,7 @@ import {
   currentTarget,
   fillTarget,
   fitsTarget,
+  targetFresh,
   type TargetKind,
 } from './proposal'
 import { readRange, readSelection, type SelectionReading } from './selection'
@@ -46,7 +47,7 @@ import {
   documentSnapshot,
   documentText,
   type DocumentSnapshot,
-  MAX_DOCUMENT_CHARS,
+  maxDocumentChars,
   showSummary,
   summaryShown,
 } from './summary'
@@ -224,7 +225,7 @@ export interface AssistantStore {
   rewriteStatus: (editor: Editor) => 'live' | 'edited' | 'deleted' | 'none'
   askRewriteAgain: (ctx: EditorSlotContext) => void
   insertInstead: (ctx: EditorSlotContext) => void
-  docChanged: () => void
+  docChanged: (editor: Editor) => void
   syncThread: (ctx: EditorSlotContext) => void
   sendSlides: (ctx: EditorSlotContext) => void
   sendSummary: (ctx: EditorSlotContext) => void
@@ -346,7 +347,12 @@ function create(): AssistantStore {
 
   let thread: Thread | null = null
   let held: AssistantState | null = null
-  let lastRewrite: { input: AskInput; routedMessage: string | null } | null = null
+  let lastRewrite: {
+    first: AskInput
+    last: AskInput
+    routedMessage: string | null
+    turns: HistoryTurn[]
+  } | null = null
 
   let log: TranscriptEntry[] = []
   let lastAsked = ''
@@ -533,21 +539,20 @@ function create(): AssistantStore {
   }
 
   const summaryStale = (ctx: EditorSlotContext, data: PendingSummary) =>
-    ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()
+    ctx.editor.isDestroyed ||
+    data.generation !== ctx.getGeneration() ||
+    !ctx.editor.state.doc.eq(data.doc)
 
   const acceptSummary = (ctx: EditorSlotContext) => {
     const data = pendingSummary
     const editor = ctx.editor
     if (!data || state.phase !== 'summary' || !state.canApply || state.proposal === null) return
     if (ctx.getReadiness() !== 'ready' || summaryStale(ctx, data)) {
-      refuseSummary(
-        ctx,
-        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
-      )
+      refuseSummary(ctx, 'The document changed — Ask again. Nothing was changed.')
       return
     }
-    const position = summaryPosition(editor.state.doc, ctx.getMode?.() ?? 'document')
-    if (ctx.insertSummary(position, state.proposal) !== 'applied') {
+    pendingSummary = null
+    if (ctx.insertSummary(data.position, state.proposal) !== 'applied') {
       refuseSummary(ctx, 'Agnes could not add the summary safely. Nothing was changed.')
       return
     }
@@ -808,13 +813,11 @@ function create(): AssistantStore {
       return
     }
     const editor = ctx.editor
-    const reading = editor.state.selection.empty ? null : readSelection(editor)
-    if (reading && !reading.ok) {
-      fail({ message: reading.reason, tone: 'warn' })
-      return
-    }
+    const marked = !editor.state.selection.empty
+    const attempted = marked ? readSelection(editor) : null
+    const reading = attempted && attempted.ok ? attempted : null
     let snapshot = documentSnapshot(editor)
-    if (Array.from(snapshot.text).length > MAX_DOCUMENT_CHARS) {
+    if (Array.from(snapshot.text).length > maxDocumentChars()) {
       if (reading) {
         snapshot = { text: '', excluded: ['rest_of_document'] }
       } else {
@@ -837,7 +840,7 @@ function create(): AssistantStore {
     lastDiagram = null
     const routed: Routed = {
       snapshot,
-      kind: reading ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
+      kind: marked ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
       position: diagramAnchor(editor),
       onAccepted: input.onAccepted,
     }
@@ -886,7 +889,7 @@ function create(): AssistantStore {
       )
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        if (summaryStale(ctx, data)) {
+        if (ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()) {
           held = null
           clearAll(ctx.editor)
           set({
@@ -894,13 +897,14 @@ function create(): AssistantStore {
             phase: 'dropped',
             failure: {
               message:
-                'The document changed while Agnes was working, so the summary was dropped. Ask again.',
+                'The document was replaced while Agnes was working, so the summary was dropped. Ask again.',
               tone: 'warn',
             },
           })
           return
         }
         held = null
+        const fresh = ctx.editor.state.doc.eq(data.doc)
         if (!turn.summary) {
           if (previous) {
             data.turns.push({
@@ -921,7 +925,7 @@ function create(): AssistantStore {
         data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: turn.summary })
         record(asked, turn.reply, turn.summary)
         pendingSummary = data
-        showSummary(ctx.editor, data.position, turn.summary)
+        if (fresh) showSummary(ctx.editor, data.position, turn.summary)
         set({
           ...IDLE,
           phase: 'summary',
@@ -930,7 +934,8 @@ function create(): AssistantStore {
           asked,
           reply: turn.reply,
           proposal: turn.summary,
-          canApply: true,
+          canApply: fresh,
+          applyNote: fresh ? null : 'The document changed while Agnes worked — Ask again.',
         })
       })
       .catch((error: unknown) => {
@@ -958,10 +963,16 @@ function create(): AssistantStore {
   const canFollowUp = (ctx: EditorSlotContext) => {
     if (!thread || state.phase !== 'proposal' || !threadLive(ctx, thread)) return false
     const target = currentTarget(ctx.editor)
-    return Boolean(target && target.id === thread.id && target.valid)
+    return Boolean(target && target.id === thread.id && targetFresh(ctx.editor, target))
   }
 
-  const ask = (ctx: EditorSlotContext, input: AskInput, follow: boolean, routed?: Routed) => {
+  const ask = (
+    ctx: EditorSlotContext,
+    input: AskInput,
+    follow: boolean,
+    routed?: Routed,
+    seed?: HistoryTurn[],
+  ) => {
     if (state.phase === 'pending') return
     const message = input.message?.trim()
     const comment = input.comment
@@ -1009,7 +1020,7 @@ function create(): AssistantStore {
         context: reading.context,
         generation: ctx.getGeneration(),
         commentId: comment?.id ?? null,
-        turns: [],
+        turns: seed ? [...seed] : [],
         seen: selectionKey(ctx.editor, started),
       }
       beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
@@ -1019,7 +1030,17 @@ function create(): AssistantStore {
     const id = nextId()
     const asked = askLabel(input, Boolean(comment))
     const revision = ctx.getRevision()
-    lastRewrite = { input, routedMessage: routed && message ? message : null }
+    if (follow && lastRewrite) {
+      lastRewrite = { ...lastRewrite, last: input, turns: t.turns }
+    } else {
+      const seeded = seed ? lastRewrite : null
+      lastRewrite = {
+        first: seeded ? seeded.first : input,
+        last: input,
+        routedMessage: seeded ? seeded.routedMessage : routed && message ? message : null,
+        turns: t.turns,
+      }
+    }
     abort()
     controller = new AbortController()
     const mine = controller
@@ -1036,7 +1057,7 @@ function create(): AssistantStore {
       answer: null,
       viaComment: t.commentId !== null,
     })
-    const history = follow ? fitHistory(t.turns) : []
+    const history = follow || seed ? fitHistory(t.turns) : []
     const request = comment
       ? { action: 'comment' as const, comment_id: comment.id }
       : {
@@ -1176,7 +1197,7 @@ function create(): AssistantStore {
     const target = currentTarget(editor)
     if (!target || target.id !== state.targetId) return 'none'
     if (target.gone) return 'deleted'
-    return target.valid ? 'live' : 'edited'
+    return targetFresh(editor, target) ? 'live' : 'edited'
   }
 
   const insertProposal = (ctx: EditorSlotContext, mode: 'below' | 'instead') => {
@@ -1228,8 +1249,16 @@ function create(): AssistantStore {
       return
     }
     editor.commands.setTextSelection({ from: target.from, to: target.to })
-    if (previous.routedMessage !== null) sendRouted(ctx, { message: previous.routedMessage })
-    else ask(ctx, previous.input, false)
+    const single = previous.turns.length <= 1
+    const base = single ? previous.first : previous.last
+    const input: AskInput = base.comment
+      ? { ...base, comment: { id: base.comment.id, range: null } }
+      : base
+    if (single && previous.routedMessage !== null) {
+      sendRouted(ctx, { message: previous.routedMessage })
+      return
+    }
+    ask(ctx, input, false, undefined, single ? undefined : previous.turns.slice(0, -1))
   }
 
   return {
@@ -1271,7 +1300,11 @@ function create(): AssistantStore {
     syncThread: (ctx) => {
       if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread()
     },
-    docChanged: () => {
+    docChanged: (editor) => {
+      if (pendingSummary && state.phase === 'summary' && !editor.state.doc.eq(pendingSummary.doc)) {
+        clearSummary(editor)
+        set({ ...state, canApply: false, applyNote: 'The document changed — Ask again.' })
+      }
       if (!thread || state.phase === 'pending') return
       thread = null
       set({ ...state })
@@ -1419,6 +1452,7 @@ function create(): AssistantStore {
         )
         return
       }
+      data.revision = ctx.getRevision()
       runSummary(ctx, data, message, state)
     },
     sendDiagram: (ctx, input) => {
@@ -1461,6 +1495,7 @@ function create(): AssistantStore {
       const next = followAnchor(
         { from: pendingDiagram.from, to: pendingDiagram.position, invalid: pendingDiagram.invalid },
         transaction,
+        pendingDiagram.kind === 'end',
       )
       pendingDiagram.from = next.from
       pendingDiagram.position = next.to
@@ -1571,7 +1606,7 @@ export function storeFor(editor: Editor): AssistantStore {
     const created = create()
     store = created
     stores.set(editor, created)
-    editor.on('update', () => created.docChanged())
+    editor.on('update', () => created.docChanged(editor))
     editor.on('transaction', ({ transaction }) => created.transacted(transaction))
     editor.on('destroy', () => created.reset(editor))
   }

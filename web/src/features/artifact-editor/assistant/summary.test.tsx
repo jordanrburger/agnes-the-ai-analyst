@@ -7,7 +7,7 @@ import { insertSummary, summaryPosition } from '../transaction'
 import {
   documentText,
   hasSummarizableText,
-  MAX_DOCUMENT_CHARS,
+  maxDocumentChars,
   summaryPreview,
   summaryShown,
 } from './summary'
@@ -320,7 +320,7 @@ describe('what is sent', () => {
     expect(store.get().phase).toBe('failed')
     expect(store.get().failure?.message).toBeTruthy()
     expect(assistSummary).not.toHaveBeenCalled()
-    expect(MAX_DOCUMENT_CHARS).toBe(16000)
+    expect(maxDocumentChars()).toBe(16000)
   })
 
   it('treats a document with nothing but code or an empty page as nothing to summarize', async () => {
@@ -437,7 +437,7 @@ describe('proposing and accepting a summary', () => {
 })
 
 describe('when the document changes', () => {
-  it('keeps the summary when the document changed elsewhere while the model was working', async () => {
+  it('shows the summary as stale with Ask again when the document changed while the model was working', async () => {
     const editor = open('# Plan\n\nWhy.\n')
     const { ctx, store, assistSummary } = harness(editor)
     assistSummary.mockImplementation(async () => {
@@ -446,9 +446,40 @@ describe('when the document changes', () => {
     })
     store.sendSummary(ctx)
     await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
-    expect(summaryShown(editor)).toBe(true)
+    expect(store.get().canApply).toBe(false)
+    expect(summaryShown(editor)).toBe(false)
+    const typed = serializeBody(editor)
     store.accept(ctx)
-    expect(serializeBody(editor)).toContain(SUMMARY)
+    expect(serializeBody(editor)).toBe(typed)
+  })
+
+  it('refuses to accept after a late edit and touches nothing', async () => {
+    const editor = open('# Plan\n\nWhy.\n')
+    const { ctx, store, assistOutcome } = harness(editor)
+    store.sendSummary(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    editor.commands.insertContentAt(editor.state.doc.content.size, '<p>late edit</p>')
+    const typed = serializeBody(editor)
+    expect(summaryShown(editor)).toBe(false)
+    expect(store.get().canApply).toBe(false)
+    store.accept(ctx)
+    expect(serializeBody(editor)).toBe(typed)
+    expect(assistOutcome).not.toHaveBeenCalled()
+  })
+
+  it('sends the current revision with a follow-up after the document was saved again', async () => {
+    const editor = open('# Plan\n\nWhy.\n')
+    let revision = 1
+    const { ctx, store, assistSummary } = harness(editor, [turn(SUMMARY), turn(SUMMARY)], {
+      revision: () => revision,
+    })
+    store.sendSummary(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    revision = 4
+    store.followUpSummary(ctx, { message: 'shorter' })
+    await vi.waitFor(() => expect(assistSummary).toHaveBeenCalledTimes(2))
+    const body = (assistSummary.mock.calls[1] as unknown[])[1] as { base_revision: number }
+    expect(body.base_revision).toBe(4)
   })
 
   it('keeps the proposal and says so when the insert is refused', async () => {
