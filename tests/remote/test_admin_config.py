@@ -59,6 +59,9 @@ EXCLUDED_FROM_SWEEP = {
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
     "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
     "agent_conversations": "a scheduled agent run while it is on creates its owner's main conversation",
+    "agent_artifact_reach": "widens what every running agent may read and comment on, an authority surface",
+    "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
+    "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -188,7 +191,6 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
-    "agent_artifact_reach": SweptFlag(("features", "agent_artifact_reach")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -224,9 +226,13 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
-    "artifact_editor_assistant": SweptFlag(("features", "artifact_editor_assistant")),
+    "artifact_editor_assistant": SweptFlag(
+        ("features", "artifact_editor_assistant"), inert_while_off=("artifact_web_editor",)
+    ),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
-    "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
+    "artifact_web_editor": SweptFlag(
+        ("features", "artifact_web_editor"), inert_while_off=("artifact_editor_assistant",)
+    ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -280,7 +286,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
-    "plugins_destination": SweptFlag(("features", "plugins_destination_enabled")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
@@ -295,7 +300,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "session_analysis_hierarchy": SweptFlag(("session_analysis", "hierarchy", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
-    "voice_calls": SweptFlag(("voice", "enabled")),
 }
 
 
