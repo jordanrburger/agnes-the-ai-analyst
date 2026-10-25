@@ -205,6 +205,8 @@ def fetch(keys: list[str]) -> None:
         stage = Path(tmp)
         results = {key: fetch_family(manifest, key, stage) for key in targets}
         swapped: list[tuple[Path, Path | None]] = []
+        files = [MANIFEST_PATH, *expected_outputs(manifest)]
+        saved = {path: path.read_bytes() if path.exists() else None for path in files}
         try:
             for key, result in results.items():
                 directory = manifest["families"][key]["directory"]
@@ -227,6 +229,11 @@ def fetch(keys: list[str]) -> None:
                     shutil.rmtree(target)
                 if kept is not None:
                     kept.rename(target)
+            for path, data in saved.items():
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(data)
             raise
         for _, kept in swapped:
             if kept is not None:

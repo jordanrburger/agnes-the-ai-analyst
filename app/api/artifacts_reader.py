@@ -1495,6 +1495,8 @@ def static_font_asset(path: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
+    if path == "fonts.css":
+        response.headers["cache-control"] = "public, max-age=300"
     response.headers["access-control-allow-origin"] = "*"
     return response
 

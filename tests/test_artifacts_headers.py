@@ -186,7 +186,7 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     css = reader_client.get("/_static/fonts/fonts.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert css.headers["cache-control"] == "public, max-age=86400"
+    assert css.headers["cache-control"] == "public, max-age=300"
     assert css.headers["access-control-allow-origin"] == "*"
 
     woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
