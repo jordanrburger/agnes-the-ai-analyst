@@ -872,7 +872,10 @@ def test_a_document_over_the_cap_is_refused_before_anything_is_reserved(env):
 
 
 def test_a_document_whose_worst_case_cost_is_over_a_dollar_is_refused_before_the_model_is_called(env):
+    from src.llm_pricing import costliest_model
+
     extractor = FakeExtractor({"reply": "ok", "summary": SUMMARY_OK})
+    extractor._model = costliest_model()
     env["holder"]["extractor"] = extractor
     answer = _summarize(env, markdown="ž" * 15000)
     assert answer.status_code == 400, answer.text
@@ -899,6 +902,18 @@ def test_a_document_whose_worst_case_cost_is_over_a_dollar_is_refused_before_the
         "| a | b |\n| - | - |\n| 1 | 2 |",
         "x" * 601,
         "line one  \nline two",
+        "![chart](javascript:alert)",
+        "[x](javascript:alert(1))",
+        "javascript:alert(1)",
+        "~struck~ text",
+        "see https&#58;//evil.com",
+        "visit evil&period;com",
+        "&lt;script&gt;alert(1)&lt;/script&gt;",
+        "a &amp;lt; b",
+        "text\n\n- item",
+        "text\u202eevil",
+        "text\x00more",
+        "text \u200b more",
         ["not", "text"],
         None,
     ],
@@ -1012,3 +1027,44 @@ def test_losing_access_during_a_summary_keeps_the_turn_id_and_the_charge(env, sw
     assert answer.status_code == 404
     detail = answer.json()["detail"]
     assert detail["turn_id"] and detail["charged"] == "settled"
+
+
+def test_entities_for_ampersand_and_angle_brackets_are_decoded_once(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": "Fish &amp; chips cost 5 &gt; 3."})
+    answer = _summarize(env)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["summary"] == "Fish & chips cost 5 > 3."
+
+
+CZECH = "Příliš žluťoučký kůň úpěl ďábelské ódy. "
+
+
+def test_czech_prose_at_the_cap_is_accepted_for_both_client_kinds(env):
+    from src.artifacts import editor_assistant_summary as summary
+
+    text = (CZECH * 500)[: summary.MAX_DOCUMENT_CHARS]
+    extractor = FakeExtractor({"reply": "ok", "summary": SUMMARY_OK})
+    env["holder"]["extractor"] = extractor
+    assert _summarize(env, markdown=text).status_code == 200
+    assert extractor.calls == 1
+
+    class Compat(FakeExtractor):
+        def _get_strategies(self):
+            return ["json_schema", "json_object", "plain"]
+
+    compat = Compat({"reply": "ok", "summary": SUMMARY_OK})
+    env["holder"]["extractor"] = compat
+    assert _summarize(env, markdown=text).status_code == 200
+    assert compat.calls == 1
+
+
+def test_the_pre_check_prices_the_configured_model_not_the_dearest(env):
+    from src.artifacts import editor_assistant_summary as summary
+    from src.llm_pricing import costliest_model
+
+    extractor = FakeExtractor({"reply": "ok", "summary": SUMMARY_OK})
+    prompt = summary.build_prompt("a" * summary.MAX_DOCUMENT_CHARS, summary.REQUEST)
+    configured = summary.pre_check_bound(extractor, "claude-sonnet-5-5", summary.SYSTEM_PROMPT, prompt)
+    dearest = summary.pre_check_bound(extractor, costliest_model(), summary.SYSTEM_PROMPT, prompt)
+    assert configured < dearest
+    assert configured <= summary.MAX_BOUND_USD

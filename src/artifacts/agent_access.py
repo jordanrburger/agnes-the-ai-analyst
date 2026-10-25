@@ -105,12 +105,12 @@ def fence_comment_thread(thread: dict) -> dict:
         if isinstance(out.get(key), str) and out[key]:
             out[key] = fence_untrusted(out[key])
     if isinstance(out.get("selector"), dict):
-        out["selector"] = {
-            k: fence_untrusted(v) if isinstance(v, str) and v else v for k, v in out["selector"].items()
-        }
+        out["selector"] = {k: fence_untrusted(v) if isinstance(v, str) and v else v for k, v in out["selector"].items()}
     if isinstance(out.get("mentions"), list):
         out["mentions"] = [
-            {**m, "name": fence_untrusted(m["name"])} if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] else m
+            {**m, "name": fence_untrusted(m["name"])}
+            if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]
+            else m
             for m in out["mentions"]
         ]
     if isinstance(out.get("replies"), list):

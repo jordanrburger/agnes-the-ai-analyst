@@ -84,7 +84,7 @@ export function AssistantPanel({
     editor: context.editor,
     selector: ({ editor }) => summaryShown(editor),
   })
-  const canSummarise = useEditorState({
+  const canSummarize = useEditorState({
     editor: context.editor,
     selector: ({ editor }) => hasSummarizableText(editor.state.doc),
   })
@@ -113,8 +113,8 @@ export function AssistantPanel({
 
   const pending = state.phase === 'pending'
   const conversing = state.inThread && state.proposal !== null
-  const summarising = state.phase === 'summary'
-  const canAsk = summarising
+  const summarizing = state.phase === 'summary'
+  const canAsk = summarizing
     ? summaryOpen && state.canApply && !pending
     : conversing
       ? followUps && !pending
@@ -124,7 +124,7 @@ export function AssistantPanel({
   const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
-    if (summarising) store.followUpSummary(context, { message })
+    if (summarizing) store.followUpSummary(context, { message })
     else if (conversing) store.followUp(context, { message })
     else store.send(context, { message })
     setMessage('')
@@ -148,19 +148,24 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={pending || !canSummarise}
+            disabled={pending || !canSummarize}
             onClick={() => store.sendSummary(context)}
           >
             Add a summary at the top
           </Button>
         </div>
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          Agnes only picks where each slide starts. Your text is not changed.
+          Split into slides: Agnes only picks where each slide starts. Your text is not changed.
         </span>
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          For a summary, the whole document is sent to the AI model, without code, images and
-          embedded blocks.
+          Add a summary at the top: the document is sent to the AI model without code, images or
+          embedded blocks. You accept the text before it is added.
         </span>
+        {!canSummarize && (
+          <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+            Write something first, then ask Agnes for a summary.
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -183,7 +188,7 @@ export function AssistantPanel({
         )}
       </div>
 
-      {!conversing && !summarising && (
+      {!conversing && !summarizing && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {QUICK_ACTIONS.map((item) => (
             <Button
@@ -202,7 +207,7 @@ export function AssistantPanel({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <Label htmlFor={messageId}>
-          {summarising
+          {summarizing
             ? 'Ask for a change to this summary'
             : conversing
               ? 'Ask for a change to this proposal'
@@ -216,7 +221,7 @@ export function AssistantPanel({
           maxRows={6}
           maxLength={500}
           placeholder={
-            summarising
+            summarizing
               ? 'For example: make it shorter, or less formal.'
               : 'For example: make it friendlier, or explain it to a new colleague.'
           }

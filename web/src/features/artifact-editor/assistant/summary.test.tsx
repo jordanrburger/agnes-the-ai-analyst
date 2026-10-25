@@ -116,7 +116,63 @@ describe('where the summary goes', () => {
   })
 })
 
+describe('what the editor will insert', () => {
+  it('refuses links, images, strikethrough and other formatting a summary may not hold', () => {
+    const editor = open('# Plan\n\nText.\n')
+    const position = summaryPosition(editor.state.doc)
+    for (const bad of [
+      '[x](javascript:alert(1))',
+      '[x](https://example.com)',
+      '![a](b)',
+      '~struck~ words',
+      '`code` words',
+      '# Heading',
+    ]) {
+      expect(insertSummary(editor, position, bad, editorExtensions)).toBe('refused')
+    }
+    expect(serializeBody(editor)).toBe('# Plan\n\nText.\n')
+    expect(insertSummary(editor, position, 'Plain **bold** and *italic* words.', editorExtensions)).toBe(
+      'applied',
+    )
+  })
+
+  it('puts the summary under the title even when the page starts with an empty line', () => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: '<p></p><h1>Plan</h1><p>Text</p>',
+    })
+    made.push(editor)
+    const position = summaryPosition(editor.state.doc)
+    expect(insertSummary(editor, position, SUMMARY, editorExtensions)).toBe('applied')
+    const names: string[] = []
+    editor.state.doc.forEach((node) => names.push(node.type.name))
+    expect(names).toEqual(['paragraph', 'heading', 'paragraph', 'paragraph'])
+    expect(editor.state.doc.child(2).textContent).toBe(SUMMARY)
+  })
+})
+
 describe('what is sent', () => {
+  it('removes web addresses from the text, in paragraphs and in table cells', () => {
+    const editor = open(
+      [
+        'Visit https://private.example/reset?token=SECRET and www.internal.example/x now.',
+        '',
+        '| Link | Note |',
+        '| ---- | ---- |',
+        '| https://cell.example/a?k=SECRET | fine |',
+        '',
+      ].join('\n'),
+    )
+    const result = documentText(editor)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.text).toContain('Visit')
+    expect(result.text).toContain('fine')
+    for (const hidden of ['SECRET', 'private.example', 'internal.example', 'cell.example']) {
+      expect(result.text).not.toContain(hidden)
+    }
+  })
+
   it('leaves out code, embedded blocks, image sources and link addresses, and keeps table cells', () => {
     const editor = open(
       [
@@ -178,7 +234,7 @@ describe('what is sent', () => {
     expect(MAX_DOCUMENT_CHARS).toBe(16000)
   })
 
-  it('treats a document with nothing but code or an empty page as nothing to summarise', async () => {
+  it('treats a document with nothing but code or an empty page as nothing to summarize', async () => {
     expect(hasSummarizableText(open('').state.doc)).toBe(false)
     expect(hasSummarizableText(open('```\ncode\n```\n').state.doc)).toBe(false)
     expect(hasSummarizableText(open('<div>x</div>\n').state.doc)).toBe(false)

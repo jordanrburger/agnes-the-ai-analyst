@@ -231,7 +231,13 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
         ):
             result = extractor.extract_json(
                 prompt=build_prompt(
-                    str(version.get("title") or ""), number, note=note, diff=diff, document=document, threads=threads, recorded=recorded
+                    str(version.get("title") or ""),
+                    number,
+                    note=note,
+                    diff=diff,
+                    document=document,
+                    threads=threads,
+                    recorded=recorded,
                 ),
                 max_tokens=MAX_OUTPUT_TOKENS,
                 json_schema=DECISION_SCHEMA,

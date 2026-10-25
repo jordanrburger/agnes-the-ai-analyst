@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import json
 import re
+import unicodedata
 from decimal import Decimal
 from typing import Any
 
 from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import InvalidContent, ProposalRejected, StaleRevision
-from src.llm_pricing import costliest_model
 
 MAX_DOCUMENT_CHARS = 16000
 MAX_SUMMARY_CHARS = 600
@@ -45,7 +46,11 @@ OUTPUT_SCHEMA: dict = {
 }
 
 _ALLOWED_INLINE = frozenset({"text", "softbreak", "em_open", "em_close", "strong_open", "strong_close"})
-_URLISH = re.compile(r"://|\bwww\.", re.IGNORECASE)
+_URLISH = re.compile(r"://|\bwww\.|\b(?:javascript|data|vbscript|mailto):|\]\(|!\[", re.IGNORECASE)
+_ENTITY = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+_STRIKE = re.compile(r"~[^~]+~")
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
+_PLAIN_ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 _DESCRIPTIONS = {
     "link_open": "a link",
     "image": "an image",
@@ -67,25 +72,24 @@ def _system(followup: bool) -> str:
     return SYSTEM_PROMPT + HISTORY_RULES if followup else SYSTEM_PROMPT
 
 
-def _bound(model: str, extractor: Any, system: str, prompt: str) -> Decimal:
+def _size(system: str, prompt: str) -> int:
+    return (
+        len(json.dumps(system, ensure_ascii=False).encode())
+        + len(json.dumps(OUTPUT_SCHEMA).encode())
+        + len(json.dumps(prompt, ensure_ascii=False).encode())
+    )
+
+
+def pre_check_bound(extractor: Any, model: str, system: str, prompt: str) -> Decimal:
     return spend.reservation_bound(
         model,
-        core.encoded_size(system, OUTPUT_SCHEMA, prompt),
+        _size(system, prompt),
         spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS),
         spend.max_attempts(extractor),
     )
 
 
-def worst_case_bound(extractor: Any, system: str, prompt: str) -> Decimal:
-    return _bound(costliest_model(), extractor, system, prompt)
-
-
-def validate_summary(raw: Any) -> str:
-    if not isinstance(raw, str):
-        raise ProposalRejected("the model did not answer in the expected shape")
-    text = raw.replace("\r\n", "\n").strip()
-    if not text:
-        return ""
+def _single_paragraph(text: str) -> None:
     from src.artifacts.builder import make_markdown
 
     tokens = make_markdown().parse(text)
@@ -95,9 +99,37 @@ def validate_summary(raw: Any) -> str:
         if child.type not in _ALLOWED_INLINE:
             kind = _DESCRIPTIONS.get(child.type, "formatting")
             raise ProposalRejected(f"the summary contained {kind}, which a summary may not hold")
-    flat = " ".join(text.split())
+
+
+def _decoded(text: str) -> str:
+    refusal = "the summary contained a character reference, which a summary may not hold"
+    if any(entity not in _PLAIN_ENTITIES for entity in _ENTITY.findall(text)):
+        raise ProposalRejected(refusal)
+    for entity, plain in _PLAIN_ENTITIES.items():
+        text = text.replace(entity, plain)
+    if _ENTITY.search(text):
+        raise ProposalRejected(refusal)
+    return text
+
+
+def validate_summary(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ProposalRejected("the model did not answer in the expected shape")
+    text = raw.replace("\r\n", "\n").strip()
+    if not text:
+        return ""
+    for char in text:
+        if char not in "\n\t" and unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co", "Cn"):
+            raise ProposalRejected("the summary contained a control character")
+    if _BLANK_LINE.search(text):
+        raise ProposalRejected("the summary was not a single plain paragraph")
+    _single_paragraph(text)
+    flat = _decoded(" ".join(text.split()))
+    _single_paragraph(flat)
     if _URLISH.search(flat):
-        raise ProposalRejected("the summary contained a web address")
+        raise ProposalRejected("the summary contained a link or web address")
+    if _STRIKE.search(flat):
+        raise ProposalRejected("the summary contained strikethrough, which a summary may not hold")
     if len(flat) > MAX_SUMMARY_CHARS:
         raise ProposalRejected(f"the summary is longer than {MAX_SUMMARY_CHARS} characters")
     core.validate_proposal("", flat)
@@ -154,7 +186,7 @@ def summarize(
     extractor, model = core._model_client()
     system = _system(followup)
     prompt = build_prompt(markdown, request or REQUEST, turns)
-    if worst_case_bound(extractor, system, prompt) > MAX_BOUND_USD:
+    if pre_check_bound(extractor, model, system, prompt) > MAX_BOUND_USD:
         raise _too_long("document_too_costly")
     result, detail = core.run_turn(
         svc,
@@ -162,7 +194,7 @@ def summarize(
         working_copy_id=working_copy_id,
         extractor=extractor,
         model=model,
-        bound=_bound(model, extractor, system, prompt),
+        bound=pre_check_bound(extractor, model, system, prompt),
         system=system,
         prompt=prompt,
         schema=OUTPUT_SCHEMA,

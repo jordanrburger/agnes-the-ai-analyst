@@ -3457,8 +3457,10 @@ text beside it, and Accept replaces the range as one undoable step.
   document as Markdown, and sent to the configured model provider. The browser leaves out
   code (blocks and inline code), Mermaid and other embedded or raw HTML blocks, and images
   (only the alt text is kept); tables are sent as their cell text and links as their
-  text, without the address. Over 16,000 characters after that, or when the dearest-tier
-  worst-case cost of the whole prompt exceeds `$1.00`, the request answers `400
+  text, without the address, and web addresses typed as text are removed. Over 16,000
+  characters after that, or when the worst-case cost of the whole prompt (sized in UTF-8
+  bytes and priced at the configured model, the dearest tier when it is unknown) exceeds
+  `$1.00`, which only happens on the dearest models, the request answers `400
   invalid_content` ("too long for a summary", with `reason` `document_too_long` or
   `document_too_costly`) before anything is reserved: a prefix is never summarised. A
   blank document answers `400 invalid_content`. The text travels as data inside
@@ -3466,7 +3468,10 @@ text beside it, and Accept replaces the range as one undoable step.
   summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
   formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
   (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
-  image, code, HTML or hard line break; soft line wraps become spaces. An empty `summary`
+  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
+  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
+  become spaces and those three references are decoded. The editor also refuses to insert a
+  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
   is a reply only (the model is told to reply instead when the document already opens
   with a summary). A refinement ("shorter") sends `message` with the earlier turns in
   `history` (both or neither), checked like `/assist` history. The summary goes at the

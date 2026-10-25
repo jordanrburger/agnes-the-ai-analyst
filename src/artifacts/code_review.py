@@ -880,9 +880,7 @@ def available_chat_models() -> dict:
     }
     try:
         credentials = instance_credentials()
-        client, _ = build_messages_client(
-            wake_default, credentials, timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0
-        )
+        client, _ = build_messages_client(wake_default, credentials, timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0)
     except Exception:  # noqa: BLE001 - "no provider" is an answer
         return curated
     provider = "vertex" if credentials.vertex is not None else "anthropic"

@@ -7,7 +7,7 @@ import { serializeContent } from '../document'
 export const MAX_DOCUMENT_CHARS = 16000
 export const TOO_LONG =
   'This document is too long for a summary. Select a part and use the selection actions.'
-export const NOTHING_TO_SUMMARISE = 'Write something first, then ask Agnes for a summary.'
+export const NOTHING_TO_SUMMARIZE = 'Write something first, then ask Agnes for a summary.'
 
 const DROPPED: ReadonlySet<string> = new Set(['codeBlock', 'opaqueBlock', 'horizontalRule'])
 const KEEP_EMPTY: ReadonlySet<string> = new Set(['paragraph', 'heading'])
@@ -22,10 +22,16 @@ function imageAlt(node: JSONContent): string {
   return String(node.attrs?.alt ?? '').trim()
 }
 
+const WEB_ADDRESS = /\b(?:(?:https?|ftp):\/\/|www\.|mailto:)\S*/gi
+
+function scrub(text: string): string {
+  return text.replace(WEB_ADDRESS, '')
+}
+
 function plainOf(node: JSONContent): string {
   const type = String(node.type)
   if (DROPPED.has(type)) return ''
-  if (type === 'text') return isCode(node) ? '' : String(node.text ?? '')
+  if (type === 'text') return isCode(node) ? '' : scrub(String(node.text ?? ''))
   if (type === 'image') return imageAlt(node)
   return (node.content ?? [])
     .map(plainOf)
@@ -52,8 +58,10 @@ function visible(node: JSONContent): JSONContent[] {
   if (DROPPED.has(type)) return []
   if (type === 'text') {
     if (isCode(node)) return []
+    const text = scrub(String(node.text ?? ''))
+    if (!text.trim()) return []
     const marks = (node.marks ?? []).filter((mark) => mark.type !== 'link')
-    return [marks.length > 0 ? { ...node, marks } : { type: 'text', text: node.text }]
+    return [marks.length > 0 ? { ...node, text, marks } : { type: 'text', text }]
   }
   if (type === 'image') {
     const alt = imageAlt(node)
@@ -69,7 +77,7 @@ function visible(node: JSONContent): JSONContent[] {
 export function documentText(editor: Editor): DocumentText {
   const content = (editor.getJSON().content ?? []).flatMap(visible)
   const text = serializeContent(editor, { type: 'doc', content })
-  if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARISE }
+  if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
   if (Array.from(text).length > MAX_DOCUMENT_CHARS) return { ok: false, reason: TOO_LONG }
   return { ok: true, text }
 }
