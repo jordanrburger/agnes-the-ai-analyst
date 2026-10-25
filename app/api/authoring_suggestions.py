@@ -80,9 +80,13 @@ logger = logging.getLogger(__name__)
 # moderation UI renders the COMPLETE payload before the admin clicks approve:
 # approval is informed consent, not a silent replay.
 def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
+    name = (payload["name"] or "").strip()
+    slug = (payload["slug"] or "").strip()
+    if not name or not slug:
+        raise KeyError("name" if not name else "slug")
     return data_packages_repo().create(
-        name=payload["name"],
-        slug=payload["slug"],
+        name=name,
+        slug=slug,
         description=payload.get("description"),
         icon=None,
         color=None,
