@@ -1474,11 +1474,13 @@ execution profile sets `run_budget_usd` reaches the engine as the
 per-turn spend fuse ($15, `ENGINE_TURN_SPEND_FUSE_USD` in
 `app/agent_execution_policy.py` mirrors it), usually before the broker's own
 `run_budget_exhausted` refusal can fire. When the paused turn's session
-belongs to an agent whose run budget is at or below that fuse, the pause can
-only mean the run reached its budget, and the provider ends it as a
-run-budget refusal rather than a pause. A larger run budget leaves the pause
-as `turn_paused`: it was the engine's own fuse, and the run budget is
-enforced by the broker's refusal and the pre-turn check. It posts a best-effort stop to the engine (whether that clears
+belongs to an agent whose run budget is at or below that fuse, the pause is
+taken to mean the run reached its budget (by the engine's own cost estimate,
+which can be a little ahead of the recorded spend), and the provider ends it
+as a run-budget refusal rather than a pause. A larger run budget leaves the
+pause as `turn_paused`: it was the engine's own fuse, and the run budget is
+enforced by the broker's refusal and the pre-turn check. For a run-budget
+refusal the provider posts a best-effort stop to the engine (whether that clears
 the engine's paused state is the engine's behaviour; once the recorded spend
 reaches the budget, the pre-turn budget check refuses the next message
 anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
