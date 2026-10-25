@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 import typer
 
@@ -201,17 +202,17 @@ def lint_dismiss(
 
 @admin_store_app.command("pull")
 def pull_bundle(
-    type: str | None = typer.Option(None, "--type", help="skill | agent | plugin"),
-    category: str | None = typer.Option(None, "--category"),
-    owner: str | None = typer.Option(None, "--owner", help="Filter by owner user_id"),
-    search: str | None = typer.Option(None, "--search", "-q"),
+    type: Optional[str] = typer.Option(None, "--type", help="skill | agent | plugin"),
+    category: Optional[str] = typer.Option(None, "--category"),
+    owner: Optional[str] = typer.Option(None, "--owner", help="Filter by owner user_id"),
+    search: Optional[str] = typer.Option(None, "--search", "-q"),
     out: Path = typer.Option(
         Path("flea.zip"),
         "-o",
         "--out",
         help="Where to save the ZIP (default: ./flea.zip)",
     ),
-    unpack: Path | None = typer.Option(
+    unpack: Optional[Path] = typer.Option(
         None,
         "--unpack",
         help="Instead of saving the ZIP, unpack it into this directory. "
@@ -350,7 +351,7 @@ def push_bundle(
     # If source is a directory, zip it client-side. The expected layout is
     # the same as `agnes store pull --unpack` produces: manifest.json at
     # the top, entities/<id>/ subtrees.
-    cleanup: Path | None = None
+    cleanup: Optional[Path] = None
     try:
         if source.is_dir():
             if not (source / "manifest.json").is_file():
