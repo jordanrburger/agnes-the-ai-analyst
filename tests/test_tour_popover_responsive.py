@@ -109,6 +109,7 @@ def _rules_with_ancestors(css: str) -> list[tuple[str, str, list[str]]]:
 
 
 def _width_limited(prelude: str) -> bool:
+    prelude = prelude.lower()
     condition = prelude[len("@media ") :]
     return (
         prelude.startswith("@media ")
@@ -122,11 +123,11 @@ def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     column }` used to apply unconditionally, so the final step's buttons
     stacked full-width even on a 1440px screen."""
     css = re.sub(r"/\*.*?\*/", "", _css(), flags=re.DOTALL)
-    target = ".tour-popover--final .tour-actions"
+    targets = {".tour-actions", ".tour-popover--final .tour-actions"}
     stacking = [
         ancestors
         for prelude, body, ancestors in _rules_with_ancestors(css)
-        if target in (" ".join(selector.split()) for selector in prelude.split(","))
+        if targets & {" ".join(selector.split()) for selector in prelude.split(",")}
         and re.search(r"(?<![\w-])flex-direction\s*:\s*column\b", body, flags=re.IGNORECASE)
     ]
     assert stacking
