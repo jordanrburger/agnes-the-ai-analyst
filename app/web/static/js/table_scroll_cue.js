@@ -44,8 +44,7 @@
         if (value === null) {
             return true;
         }
-        var order = parseInt(value, 10);
-        return isNaN(order) || order >= 0;
+        return el.tabIndex >= 0;
     }
 
     function hasTabbable(wrap) {
@@ -91,7 +90,7 @@
         }
     }
 
-    function update(wrap) {
+    function updateCue(wrap) {
         var hidden = wrap.scrollWidth - wrap.clientWidth;
         var left = wrap.scrollLeft;
         wrap.classList.toggle("is-cue-left", hidden > EPSILON && left > EPSILON);
@@ -99,6 +98,11 @@
             "is-cue-right",
             hidden > EPSILON && left < hidden - EPSILON,
         );
+        return hidden;
+    }
+
+    function update(wrap) {
+        var hidden = updateCue(wrap);
         setKeyboardReach(wrap, hidden > EPSILON || wrap.scrollHeight - wrap.clientHeight > EPSILON);
     }
 
@@ -109,7 +113,7 @@
         wrap.dataset.cueBound = "1";
 
         wrap.addEventListener("scroll", function () {
-            update(wrap);
+            updateCue(wrap);
         }, { passive: true });
 
         /* The observers are parked ON the element rather than dropped after
