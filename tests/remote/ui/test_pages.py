@@ -15,6 +15,7 @@ from tests.remote._ui import (
     UiCredentials,
     UiRunner,
     UiSetupError,
+    axe_message,
     create_admin_persona,
     hscroll_message,
     load_axe_source,
@@ -107,9 +108,7 @@ def test_no_serious_axe_violations(request, audit: PageAudit, ui_runner):
     assert audit.axe_error is None, f"UI: axe-core did not run: {audit.axe_error}"
     key = request.node.callspec.params["audit"][3]
     known = KNOWN_AXE.get(key, {})
-    blocking = [
-        f"{v['id']}({v['impact']} x{v['count']})"
-        for v in audit.axe or []
-        if v.get("impact") in BLOCKING_IMPACTS and v.get("id") not in known
-    ]
-    assert not blocking, f"UI: axe {'/'.join(BLOCKING_IMPACTS)} violations not in the known list: {blocking}"
+    blocking = [v for v in audit.axe or [] if v.get("impact") in BLOCKING_IMPACTS and v.get("id") not in known]
+    assert not blocking, axe_message(blocking, audit.unsettled, audit.network_busy)
+    notes = [*audit.unsettled, *([audit.network_busy] if audit.network_busy else [])]
+    assert not audit.unsettled, f"UI: axe audited a page that did not settle: {', '.join(notes)}"
