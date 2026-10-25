@@ -3586,8 +3586,10 @@ def _cached_collection_facts_summary(
     ``tests/test_web_library_files_pagination.py``'s ``_FakeFactsRepo``)
     need not implement it, and simply never benefits from write-visible
     invalidation, which does not matter to what that test asserts."""
+    from src.rbac import _credential_surface
+
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
-    key = (corpus_id, user.get("id") or "", offset, version)
+    key = (corpus_id, user.get("id") or "", _credential_surface(user), offset, version)
     if scope.sp_enforced:
         key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S

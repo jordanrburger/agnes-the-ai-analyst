@@ -7,7 +7,8 @@
   `GET /api/collections` and its detail, file list, preview and raw file
   answer 403 or 404, through the CLI and the MCP `collection_get` and
   `collection_file_read` tools as well. Uploading, moving, reingesting or
-  deleting a file in such a collection is refused the same way, the
+  deleting a file in such a collection, and renaming or deleting the
+  collection itself, is refused the same way, the
   collections listed in the workspace prompt `agnes init` writes follow the
   same rule, and on a tiered collection reached through a group the token
   sees the tiers its groups hold. A browser session or a full-surface token

@@ -58,6 +58,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     can_user_access_collection,
+    is_unrestricted_admin,
     is_user_admin,
     require_collection_access,
 )
@@ -976,7 +977,7 @@ async def update_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
@@ -1073,7 +1074,7 @@ async def delete_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)

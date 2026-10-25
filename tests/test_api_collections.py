@@ -783,6 +783,9 @@ class TestNarrowedAdminCredential:
         assert raw.status_code == 404
         assert b"analyst-private-value" not in raw.content
 
+        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 403
+        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 403
+
         full = _auth(seeded_app["admin_token"])
         assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
         assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
