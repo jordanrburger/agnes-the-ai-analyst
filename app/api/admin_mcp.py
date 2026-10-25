@@ -48,6 +48,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_INT4
 from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
@@ -400,7 +401,7 @@ class CreateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool = False
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = None
+    rate_limit_pm: int | None = Field(default=None, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool = True
 
@@ -427,7 +428,7 @@ class UpdateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool | None = None
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = None
+    rate_limit_pm: int | None = Field(default=None, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool | None = None
 

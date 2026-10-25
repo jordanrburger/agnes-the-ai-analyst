@@ -34,6 +34,8 @@ _SEP = "\x1f"
 
 MAX_OFFSET = 2**53 - 1
 
+MAX_INT4 = 2**31 - 1
+
 #: The one `400 invalid_cursor` body every paged route in this family
 #: answers with (task-13 final-review I-3) — `agnes library list` and
 #: `agnes chat sessions`/`transcript` both parse THIS shape
