@@ -222,6 +222,14 @@ def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(open_pag
     assert (focused == "chat-input") is composer_focused, focused
 
 
+def test_chat_header_stays_hidden_without_a_thread(open_page, seeded_app):
+    _enable_chat(seeded_app)
+    page = open_page("/chat", TABLET, seeded_app["admin_token"])
+    page.wait_for_selector("#chat-input")
+    display = page.evaluate("() => getComputedStyle(document.getElementById('chat-thread-header')).display")
+    assert display == "none"
+
+
 _STICKY_PROBE = """(selector) => {
     const bar = document.querySelector('nav.rail').getBoundingClientRect();
     const pinned = document.querySelector(selector).getBoundingClientRect();
