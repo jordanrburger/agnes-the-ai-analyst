@@ -39,9 +39,12 @@ except ImportError:
 
 import asyncio
 import contextlib
+import functools
+import gc
 import logging
 import math
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -1551,6 +1554,17 @@ def _register_ducklake_readyz_check() -> None:
     register_readiness_check("ducklake", _ducklake_readyz_check)
 
 
+def _freeze_startup_heap() -> None:
+    if threading.current_thread() is threading.main_thread():
+        _freeze_heap_once()
+
+
+@functools.cache
+def _freeze_heap_once() -> None:
+    gc.collect()
+    gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app):
     # Refuse to boot an unsafe multi-process topology (role split or
@@ -2811,6 +2825,7 @@ async def lifespan(app):
         selected_lanes()
         _worker_task = asyncio.create_task(worker_loop(worker_id=default_worker_id()), name="worker-loop")
 
+    _freeze_startup_heap()
     async with streamable_session_manager_lifespan(app):
         yield
     # Start the shared drain budget before cancelling anything: the loops

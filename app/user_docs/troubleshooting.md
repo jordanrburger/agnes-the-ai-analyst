@@ -324,7 +324,8 @@ connectors and group membership. To get a quick answer:
 
 ## Tips
 
-- Search this documentation from the terminal with `agnes docs list <term>`,
-  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- Search this documentation from the terminal with `agnes docs list <term>`
+  (a search can be up to 2,000 characters long), or just ask {{ brand }}
+  "How do I…?". It reads these same pages.
 - Check [What's new](/whats-new) if something works differently than you
   remember. It lists what changed in the version your instance runs.
