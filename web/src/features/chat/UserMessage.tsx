@@ -58,13 +58,17 @@ export const UserMessage = ({
       collapseAfterPx={COLLAPSE_AFTER_PX}
       quote={blocks.quote ?? message.quote}
       avatar={
-        <Avatar
-          aria-hidden
-          size={24}
-          user={
-            fromSomeoneElse ? { name: message.senderEmail, email: message.senderEmail } : viewer
-          }
-        />
+        fromSomeoneElse ? (
+          <Avatar
+            aria-hidden
+            size={24}
+            user={{ name: message.senderEmail, email: message.senderEmail }}
+          />
+        ) : (
+          <span role="img" aria-label="You" className="tw:inline-flex">
+            <Avatar aria-hidden size={24} user={viewer} />
+          </span>
+        )
       }
       actions={
         failed ? (
