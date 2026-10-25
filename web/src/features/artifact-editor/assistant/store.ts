@@ -402,11 +402,7 @@ function create(): AssistantStore {
     const data = pendingSummary
     const editor = ctx.editor
     if (!data || state.phase !== 'summary' || !state.canApply || state.proposal === null) return
-    if (
-      ctx.getReadiness() !== 'ready' ||
-      summaryStale(ctx, data) ||
-      !summaryShown(editor)
-    ) {
+    if (ctx.getReadiness() !== 'ready' || summaryStale(ctx, data) || !summaryShown(editor)) {
       refuseSummary(
         ctx,
         'The document changed since Agnes looked at it. Nothing was changed. Ask again.',

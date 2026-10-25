@@ -71,14 +71,18 @@ describe('where the summary goes', () => {
     expect(summaryPosition(editor.state.doc)).toBe(0)
     const { ctx } = harness(editor)
     expect(ctx.insertSummary(0, SUMMARY)).toBe('applied')
-    expect(serializeBody(editor)).toBe(`${SUMMARY}\n\nWhy we do this.\n\n## Risks\n\nSupply and hiring.\n`)
+    expect(serializeBody(editor)).toBe(
+      `${SUMMARY}\n\nWhy we do this.\n\n## Risks\n\nSupply and hiring.\n`,
+    )
   })
 
   it('goes straight after a leading level-one title', () => {
     const editor = open('# Plan\n\nWhy we do this.\n\n# Later\n\nMore.\n')
     const { ctx } = harness(editor)
     expect(ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)).toBe('applied')
-    expect(serializeBody(editor)).toBe(`# Plan\n\n${SUMMARY}\n\nWhy we do this.\n\n# Later\n\nMore.\n`)
+    expect(serializeBody(editor)).toBe(
+      `# Plan\n\n${SUMMARY}\n\nWhy we do this.\n\n# Later\n\nMore.\n`,
+    )
   })
 
   it('does not treat a level-two heading as the title', () => {
