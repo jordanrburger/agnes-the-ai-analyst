@@ -591,8 +591,8 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
         shown = len(data["rows"])
         if shown < limit:
             typer.echo(
-                f"(truncated at {shown} rows: the result reached the server's size limit, "
-                "query.max_result_bytes; select fewer columns or filter the rows)",
+                f"(truncated at {shown} rows: the result reached a server limit, the answer size "
+                "(query.max_result_bytes) or the row ceiling; select fewer columns or filter the rows)",
                 err=True,
             )
         else:

@@ -6,5 +6,5 @@
   (default 256 MiB, editable in `/admin/server-config`), reading stops and the
   answer returns the rows that fit with `truncated: true`. Before, a query of
   wide rows built its whole answer in server memory, up to about 1 GB for the
-  default 1,000 rows. `agnes query` names the size limit when it is the reason
-  a result was cut.
+  default 1,000 rows. `agnes query` names the size limit among the possible
+  reasons when a result has fewer rows than `--limit`.

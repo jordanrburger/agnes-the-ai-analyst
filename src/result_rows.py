@@ -6,14 +6,15 @@ from typing import Any
 
 ROW_BATCH_SIZE = 10_000
 DEFAULT_MAX_RESULT_BYTES = 268_435_456
-_FIRST_BATCH_SIZE = 100
-_NON_TEXT_CELL_BYTES = 24
+_NUMBER_CELL_BYTES = 13
 
 
 def max_result_bytes() -> int:
     from app.instance_config import get_value
 
     raw = get_value("query", "max_result_bytes", default=DEFAULT_MAX_RESULT_BYTES)
+    if isinstance(raw, bool):
+        return DEFAULT_MAX_RESULT_BYTES
     try:
         limit = int(raw)
     except (TypeError, ValueError):
@@ -24,11 +25,15 @@ def max_result_bytes() -> int:
 def _cell_bytes(value: Any) -> int:
     if isinstance(value, str):
         return len(value) + 3
+    if value is None:
+        return 5
+    if isinstance(value, bool):
+        return 6
+    if isinstance(value, (int, float)):
+        return _NUMBER_CELL_BYTES
     if isinstance(value, (bytes, bytearray, memoryview)):
         return 4 * len(value) + 3
-    if isinstance(value, (list, tuple, dict, set)):
-        return len(str(value)) + 3
-    return _NON_TEXT_CELL_BYTES
+    return len(str(value)) + 3
 
 
 def _row_bytes(row: Iterable[Any]) -> int:
@@ -38,7 +43,8 @@ def _row_bytes(row: Iterable[Any]) -> int:
 def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tuple[list, bool]:
     rows: list = []
     size = 0
-    batch_size = _FIRST_BATCH_SIZE if max_bytes > 0 else ROW_BATCH_SIZE
+    widest = 0
+    batch_size = 1 if max_bytes > 0 else ROW_BATCH_SIZE
     while True:
         batch = fetch(max(1, min(batch_size, limit + 1 - len(rows))))
         if not batch:
@@ -47,12 +53,14 @@ def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tup
             if len(rows) == limit:
                 return rows, True
             if max_bytes > 0:
-                size += _row_bytes(row)
+                row_size = _row_bytes(row)
+                size += row_size
                 if size > max_bytes:
                     return rows, True
+                widest = max(widest, row_size)
             rows.append(row)
         if max_bytes > 0:
-            batch_size = min(ROW_BATCH_SIZE, max(1, (max_bytes - size) * len(rows) // max(size, 1)))
+            batch_size = min(ROW_BATCH_SIZE, 2 * len(batch), max(1, (max_bytes - size) // max(widest, 1)))
 
 
 def cursor_rows(cursor: Any, limit: int, max_bytes: int) -> tuple[list, bool]:

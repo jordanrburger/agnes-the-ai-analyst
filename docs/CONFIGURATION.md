@@ -455,14 +455,15 @@ non-positive or non-numeric value falls back to the default.
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified
 query checks) and `POST /api/query/hybrid`, on every engine: local DuckDB,
-internal tables, BigQuery and Databricks. Rows are read in batches and
-measured as they arrive (a text cell counts its length, any other cell a
-fixed 24 bytes); once the next row would pass the cap, reading stops and the
+internal tables, BigQuery and Databricks. Rows are read in batches sized
+from the widest row so far and measured as they arrive, close to their JSON
+size (text by its length, a number as 13 bytes, a date, decimal or list by
+its text form); once the next row would pass the cap, reading stops and the
 answer holds the rows that fit with `truncated: true`, the same flag the row
-limit sets. `agnes query` then says the result reached the server's size
+limit sets. `agnes query` then says the result reached a server
 limit. A single row larger than the cap gives an empty, truncated answer.
 Read on every request, so a change in `/admin/server-config` applies without
-a restart. A non-positive or non-numeric value falls back to the default.
+a restart. A non-positive, non-numeric or boolean value falls back to the default.
 `/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
 
 ### CLAUDE.local.md uploads
