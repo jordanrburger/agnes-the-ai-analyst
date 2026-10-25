@@ -1,6 +1,6 @@
-name: RC nightly
+name: RC acceptance
 
-run-name: RC nightly ${{ inputs.candidate_tag }}
+run-name: RC acceptance ${{ inputs.candidate_tag }}
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rc-nightly
+  group: rc-acceptance
   cancel-in-progress: false
 
 env:
@@ -71,10 +71,10 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          python3 scripts/rc/night_inputs.py --candidate-tag "${CANDIDATE_TAG}" \
+          python3 scripts/rc/candidate_inputs.py --candidate-tag "${CANDIDATE_TAG}" \
             --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" || status=1
           python3 scripts/rc/require_config.py --https-var RC_QA_URL --secret RC_QA_ADMIN_PAT \
-            --purpose "the night run" || status=1
+            --purpose "the acceptance run" || status=1
           exit "${status}"
 
       - name: Require rc-qa to run the candidate
@@ -184,7 +184,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rc-nightly-tests
+          name: rc-acceptance-tests
           path: |
             ${{ env.RESULTS }}/junit.xml
             ${{ env.RESULTS }}/outcome.json
@@ -252,7 +252,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: rc-nightly-tests
+          name: rc-acceptance-tests
           path: tests-artifact
 
       - name: Scan the tests' report before telemetry sees it
@@ -273,7 +273,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: >-
           python scripts/rc/runs.py latest --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}"
-          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --workflow rc-baseline.yml
+          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --workflow rc-acceptance-baseline.yml
           --branch "${DEFAULT_BRANCH}" --event workflow_dispatch --job "Run tests/remote on qa-baseline"
           --max-age-hours "${RC_BASELINE_MAX_AGE_HOURS}"
 
@@ -285,7 +285,7 @@ jobs:
           BASELINE_RUN_ID: ${{ steps.baseline.outputs.run_id }}
         run: |
           set -euo pipefail
-          gh run download "${BASELINE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name rc-baseline --dir baseline-artifact
+          gh run download "${BASELINE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name rc-acceptance-baseline --dir baseline-artifact
           baseline_commit="$(tr -d '[:space:]' < baseline-artifact/test-commit.txt)"
           if [[ ! "${baseline_commit}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::the baseline artifact names no test commit"
@@ -307,7 +307,7 @@ jobs:
             gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" --name rc-last-green --dir previous-last-green
           fi
 
-      - name: Colour the night
+      - name: Colour the run
         id: colour
         env:
           BASELINE_OK: ${{ steps.baseline_artifact.outcome == 'success' }}
@@ -332,7 +332,7 @@ jobs:
             --summary-out semaphore/summary.md --slack-out semaphore/slack.json \
             --result-out semaphore/result.json --last-green-out semaphore/last-green.json
 
-      - name: Write the night run's summary
+      - name: Write the run summary
         if: always()
         run: |
           set -euo pipefail
@@ -340,7 +340,7 @@ jobs:
             cat semaphore/summary.md >> "${GITHUB_STEP_SUMMARY}"
           else
             rm -f semaphore/summary.md
-            echo "## RC nightly ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
+            echo "## RC acceptance ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Send the semaphore to Slack
@@ -356,7 +356,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rc-nightly-semaphore
+          name: rc-acceptance-semaphore
           path: |
             semaphore/summary.md
             semaphore/result.json
@@ -372,14 +372,14 @@ jobs:
           retention-days: ${{ env.RC_LAST_GREEN_RETENTION_DAYS }}
           if-no-files-found: ignore
 
-      - name: Report the night to test telemetry
+      - name: Report the run to test telemetry
         if: always()
         uses: keboola/test-telemetry-action@d9665156e4b9e1dcb6c6fed0aecf780837ad4621 # v0.0.0
         with:
           report-path: tests-artifact/junit.xml
           framework: junit
           scope: e2e
-          suite: rc-nightly
+          suite: rc-acceptance
           service: agnes-rc-regression
           env: rc-qa
           artifacts-safe: ${{ steps.report_scan.outputs.status == 'clean' }}
@@ -401,7 +401,7 @@ jobs:
             status=1
           fi
           if [ "${COLOUR}" != "success" ]; then
-            echo "::error::the semaphore could not colour the night (see its step)"
+            echo "::error::the semaphore could not colour the run (see its step)"
             status=1
           fi
           if [ "${SLACK}" != "success" ]; then

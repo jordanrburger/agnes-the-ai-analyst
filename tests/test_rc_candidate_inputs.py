@@ -18,7 +18,7 @@ def _load(name: str, rel: str):
     return module
 
 
-ni = _load("rc_night_inputs_under_test", "scripts/rc/night_inputs.py")
+ni = _load("rc_candidate_inputs_under_test", "scripts/rc/candidate_inputs.py")
 
 GOOD = {
     "candidate_tag": "v2026.42.0",

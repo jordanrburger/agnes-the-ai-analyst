@@ -220,7 +220,7 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return f"Baseline: no successful rc-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
+        return f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
@@ -255,7 +255,7 @@ def render_summary(
 ) -> str:
     more = "- … and {n} more (see the junit artifact)"
     lines = [
-        f"## RC nightly {summ.clean(candidate.tag)}: {verdict.colour}",
+        f"## RC acceptance {summ.clean(candidate.tag)}: {verdict.colour}",
         "",
         (
             f"Candidate `{summ.clean(candidate.tag)}` · digest `{summ.clean(candidate.digest)}` · "
@@ -317,7 +317,7 @@ def render_slack(
     max_items: int,
     colours: Mapping[str, str],
 ) -> dict[str, Any]:
-    headline = _slack_text(f"{SLACK_EMOJI[verdict.colour]} RC nightly {candidate.tag}: {verdict.colour}")
+    headline = _slack_text(f"{SLACK_EMOJI[verdict.colour]} RC acceptance {candidate.tag}: {verdict.colour}")
     fields = [
         slack.field("Status", f"*{_slack_text(verdict.colour)}*"),
         slack.field("Candidate", f"`{_slack_text(candidate.tag)}`"),
@@ -345,7 +345,7 @@ def render_slack(
             sections.append(
                 f"*{_slack_text(cls.capitalize())}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
             )
-    sections.append(slack.link(candidate.run_url, "RC nightly run"))
+    sections.append(slack.link(candidate.run_url, "RC acceptance run"))
     return slack.message(headline, sections, colour=colours[verdict.colour], fields=fields)
 
 
@@ -430,7 +430,7 @@ def _write_output(values: dict[str, str]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Colour the RC nightly run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "
+            "Colour the RC acceptance run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "
             "the newest successful baseline run, and write the job summary, the Slack message, a result record and the "
             "last green digest. Writes colour and telemetry_status to $GITHUB_OUTPUT. Exit 2 when an "
             "input is unreadable."

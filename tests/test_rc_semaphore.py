@@ -189,7 +189,7 @@ def test_a_passing_suite_without_a_baseline_is_amber_and_keeps_last_green(tmp_pa
     assert verdict.colour == sem.AMBER
     assert sem.next_last_green(verdict.colour, CANDIDATE, previous) is previous
     summary = sem.render_summary(verdict, CANDIDATE, None, previous, max_items=5, max_message_chars=80)
-    assert summary.startswith("## RC nightly v2026.42.0: AMBER\n")
+    assert summary.startswith("## RC acceptance v2026.42.0: AMBER\n")
     assert sem.NO_BASELINE_VERDICT in summary
     slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, None, max_items=5, colours=COLOURS))
     assert sem.NO_BASELINE_VERDICT in slack_blob
@@ -275,7 +275,7 @@ def test_last_green_moves_only_on_green():
 def test_summary_redacts_and_caps(tmp_path):
     verdict, base = _verdict(tmp_path)
     text = sem.render_summary(verdict, CANDIDATE, base, None, max_items=1, max_message_chars=200)
-    assert text.startswith("## RC nightly v2026.42.0: RED\n")
+    assert text.startswith("## RC acceptance v2026.42.0: RED\n")
     assert FAKE_JWT not in text
     assert "**Product regression (RED): 2**" in text
     assert "- … and 1 more (see the junit artifact)" in text
@@ -287,8 +287,8 @@ def test_slack_payload_is_escaped_redacted_and_names_the_run(tmp_path):
     verdict, base = _verdict(tmp_path, outcome={**FINISHED, "pytest_exit": "2"})
     payload = sem.render_slack(verdict, CANDIDATE, base, max_items=10, colours=COLOURS)
     blob = json.dumps(payload)
-    assert payload["text"] == "🔴 RC nightly v2026.42.0: RED"
-    assert "<https://github.com/o/r/actions/runs/9|RC nightly run>" in blob
+    assert payload["text"] == "🔴 RC acceptance v2026.42.0: RED"
+    assert "<https://github.com/o/r/actions/runs/9|RC acceptance run>" in blob
     assert "exit code 2" in blob
     assert FAKE_JWT not in blob
 
@@ -320,6 +320,6 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     assert result["counts"]["total"] == 1
     assert json.loads(out["last_green"].read_text())["tag"] == CANDIDATE.tag
     slack_payload = json.loads(out["slack"].read_text())
-    assert slack_payload["text"] == "🟢 RC nightly v2026.42.0: GREEN"
+    assert slack_payload["text"] == "🟢 RC acceptance v2026.42.0: GREEN"
     assert slack_payload["attachments"][0]["color"] == COLOURS[sem.GREEN]
     assert "Last green: `v2026.42.0`" in out["summary"].read_text()

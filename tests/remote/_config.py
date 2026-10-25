@@ -50,7 +50,7 @@ MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (
 LLM_DISABLED_REASON = f"spends LLM tokens on the target instance; set {ENV_LLM}=1 to run"
 HEAVY_DISABLED_REASON = f"heavy volume only; set {ENV_VOLUME}={VOLUME_HEAVY} to run"
 SADPATH_DISABLED_REASON = (
-    f"unconfirmed sad-path hypothesis, kept out of the nightly lane; set {ENV_SADPATH}=1 for a confirmation run"
+    f"unconfirmed sad-path hypothesis, kept out of the acceptance run; set {ENV_SADPATH}=1 for a confirmation run"
 )
 DISPOSABLE_DISABLED_REASON = (
     "leaves store rows, plugin trees or stub users that cleanup cannot remove; runs only on a throwaway "

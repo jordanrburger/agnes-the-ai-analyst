@@ -29,7 +29,7 @@ def problems(*, candidate_tag: str, candidate_digest: str, candidate_commit: str
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Exit 1 with one ::error:: line per malformed RC nightly input.")
+    parser = argparse.ArgumentParser(description="Exit 1 with one ::error:: line per malformed RC acceptance input.")
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--candidate-digest", required=True)
     parser.add_argument("--candidate-commit", required=True)
