@@ -147,7 +147,7 @@
    no way to scroll or select it back. This block is the one terminal body on the
    page nobody needs to read to the end of, so it wraps instead. */
 .aic-term-body.install-cmd-masked { white-space: pre-wrap; overflow-wrap: anywhere; }
-.aic-term-body:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
+.aic-term-body:focus-visible { outline: var(--ds-focus-outline); outline-offset: calc(-1 * var(--ds-focus-outline-offset)); }
 .install-cmd-masked:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 /* Install steps run in ONE column under the card head. `.aic-sub`'s 34px
    icon gutter is right for the MCP tab, where three sibling sub-steps each
