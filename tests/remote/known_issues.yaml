@@ -113,19 +113,19 @@ test_boundaries.py::test_collection_create_names[R5-C16-name_padded_trimmed_agai
 test_boundaries.py::test_agent_create_names[R5-A13-auto_slug_from_70_char_name]:
   issue: TEAG-788
   note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a \d+-char slug'
+  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
 test_boundaries.py::test_agent_create_names[R5-A14-auto_slug_from_120_char_name]:
   issue: TEAG-788
   note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a \d+-char slug'
+  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
 test_boundaries.py::test_agent_create_names[R5-A17-auto_slug_from_80_char_name]:
   issue: TEAG-788
   note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a \d+-char slug'
+  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
 test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
   issue: TEAG-716
   note: agnes whoami reports a revoked token as expired instead of rejected
-  match: 'whoami must report a revoked token as rejected'
+  match: "whoami must report a revoked token as rejected, got error='credential_expired'"
 test_findings.py::test_whats_new_links_resolve:
   issue: TEAG-541
   note: What's new links to documentation pages that answer 404
