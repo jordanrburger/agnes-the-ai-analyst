@@ -91,16 +91,27 @@ def test_centering_survives_as_the_last_resort_only():
 # --- Compact breakpoint --------------------------------------------------
 
 
-def _enclosing_at_rule(css: str, at: int) -> str:
-    depth = 0
-    for i in range(at - 1, -1, -1):
-        if css[i] == "}":
-            depth += 1
-        elif css[i] == "{":
-            if depth == 0:
-                return css[css.rfind("}", 0, i) + 1 : i].strip()
-            depth -= 1
-    return ""
+def _rules_with_ancestors(css: str) -> list[tuple[str, list[str]]]:
+    rules, stack, start = [], [], 0
+    for i, ch in enumerate(css):
+        if ch == "{":
+            stack.append(" ".join(css[start:i].split()))
+            start = i + 1
+        elif ch == "}":
+            if stack:
+                prelude = stack.pop()
+                if not prelude.startswith("@"):
+                    rules.append((prelude, list(stack)))
+            start = i + 1
+        elif ch == ";":
+            start = i + 1
+    return rules
+
+
+def _width_limited(prelude: str) -> bool:
+    return prelude.startswith("@media ") and all(
+        "max-width" in alternative for alternative in prelude[len("@media ") :].split(",")
+    )
 
 
 def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
@@ -108,8 +119,13 @@ def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     column }` used to apply unconditionally, so the final step's buttons
     stacked full-width even on a 1440px screen."""
     css = re.sub(r"/\*.*?\*/", "", _css(), flags=re.DOTALL)
-    rules = [m.start() for m in re.finditer(r"\.tour-popover--final \.tour-actions\s*\{", css)]
-    assert rules
-    assert all(_enclosing_at_rule(css, at).startswith("@media (max-width:") for at in rules), (
+    target = ".tour-popover--final .tour-actions"
+    stacking = [
+        ancestors
+        for prelude, ancestors in _rules_with_ancestors(css)
+        if target in (" ".join(selector.split()) for selector in prelude.split(","))
+    ]
+    assert stacking
+    assert all(any(_width_limited(a) for a in ancestors) for ancestors in stacking), (
         "final-step button stacking must live inside the compact media query, not apply at every width"
     )

@@ -606,7 +606,7 @@
     "tests/test_tour_dialog_focus_js.py": 29,
     "tests/test_tour_journey_flags.py": 6,
     "tests/test_tour_onboarding_steps.py": 14,
-    "tests/test_tour_popover_responsive.py": 6,
+    "tests/test_tour_popover_responsive.py": 5,
     "tests/test_tour_pure_functions.py": 4,
     "tests/test_tour_rail_spotlight.py": 5,
     "tests/test_tour_step_transitions.py": 24,
