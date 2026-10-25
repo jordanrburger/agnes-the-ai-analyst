@@ -2037,7 +2037,9 @@ def grant_list(
 @grant_app.command("everyone")
 def grant_everyone(
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
     requirement: str = typer.Option(
         "available",
         "--requirement",
@@ -2180,7 +2182,9 @@ def grant_reconcile_everyone(
 def grant_create(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
     requirement: str = typer.Option(
         "available",
         "--requirement",
@@ -2200,7 +2204,7 @@ def grant_create(
     \b
         agnes admin grant create analysts table order_economics
         agnes admin grant create analysts marketplace_plugin foundry-ai/metrics
-        agnes admin grant create critical-ops data_package weekly-revenue --requirement required
+        agnes admin grant create critical-ops data_package pkg_1a2b3c4d5e6f --requirement required
 
     v49: the optional ``--requirement`` flag controls whether the grant
     is opt-in (``available``, default) or always-in-stack (``required``).
@@ -2308,7 +2312,7 @@ def grant_batch(
 
     \b
         [
-          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "weekly-revenue"},
+          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "pkg_1a2b3c4d5e6f"},
           {"op": "delete", "grant_id": "<grant id>"}
         ]
 
