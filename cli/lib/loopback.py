@@ -61,8 +61,7 @@ def issuer_mismatch_message(expected: str, got: str | None) -> str:
     return (
         f"the sign-in callback came from a server other than {expected}, so the sign-in was refused. "
         f"If {expected} is the server you meant, it may be configured with a different public address: "
-        "ask your administrator for that address and sign in with --server set to it, "
-        f"or ask them to set server.public_url to {expected}"
+        "ask your administrator for that address and sign in with --server set to it"
     )
 
 

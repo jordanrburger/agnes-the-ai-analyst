@@ -5,4 +5,4 @@
   message no longer names that other server; it says the callback came from a
   different server and, if your server is the one you meant, to ask your
   administrator for its configured public address and sign in with `--server`
-  set to it, or to set `server.public_url` to the address you used.
+  set to it.
