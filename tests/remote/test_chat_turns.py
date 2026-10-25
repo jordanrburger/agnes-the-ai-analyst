@@ -259,7 +259,7 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
             return next((f for f in list(ws.frames[seen:]) if f.get("type") == "cancel_result"), None)
 
         outcome = wait_until(socket_cancel_result, timeout=WS_ACK_S).get("outcome")
-        time.sleep(LATE_CANCEL_WATCH_S)
+        ws.wait_for(lambda f: f.get("type") in QUIET_FRAME_TYPES, LATE_CANCEL_WATCH_S, after=seen)
         after = [frame_brief(f) for f in ws.frames[seen:] if f.get("type") in QUIET_FRAME_TYPES]
     body = json_or_none(targeted) or {}
     settled = "finished" if body.get("durable") else "requested"
