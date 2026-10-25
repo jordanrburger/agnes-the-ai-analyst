@@ -663,7 +663,8 @@ class TestRemoteFlagSweepCoverage:
         from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
 
         keys = {s.name: s.config_keys for s in SWITCHES}
-        unknown = sorted(name for name in {*SWEEP, *EXCLUDED_FROM_SWEEP} if name not in keys)
+        parents = {parent for flag in SWEEP.values() for parent in flag.inert_while_off}
+        unknown = sorted(name for name in {*SWEEP, *EXCLUDED_FROM_SWEEP, *parents} if name not in keys)
         assert not unknown, f"sweep entries for switches the registry does not have: {unknown}"
         drifted = {name: (flag.path, keys[name]) for name, flag in SWEEP.items() if flag.path != keys[name]}
         assert not drifted, f"SweptFlag path differs from the switch's config_keys: {drifted}"

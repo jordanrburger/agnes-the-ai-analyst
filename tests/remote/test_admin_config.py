@@ -102,6 +102,7 @@ Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe
 class SweptFlag:
     path: ConfigPath
     probes: tuple[Probe, ...] = ()
+    inert_while_off: tuple[str, ...] = ()
 
 
 SWEEP: dict[str, SweptFlag] = {
@@ -188,7 +189,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_artifact_reach": SweptFlag(("features", "agent_artifact_reach")),
-    "agent_memory_capture": SweptFlag(("features", "agent_memory_capture")),
+    "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
         (
@@ -214,7 +215,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "agent_topics": SweptFlag(("features", "agent_topics_enabled")),
+    "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
     "agents_inbox_next": SweptFlag(
         ("features", "agents_inbox_next_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
@@ -227,10 +228,13 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
-    "autonomous_agent": SweptFlag(("features", "autonomous_agent_enabled")),
-    "chat_channels": SweptFlag(("features", "chat_channels_enabled")),
+    "autonomous_agent": SweptFlag(
+        ("features", "autonomous_agent_enabled"),
+        inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
+    ),
+    "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
     "chat_data_overview": SweptFlag(("features", "chat_data_overview")),
-    "chat_user_memory": SweptFlag(("features", "chat_user_memory")),
+    "chat_user_memory": SweptFlag(("features", "chat_user_memory"), inert_while_off=("personal_memory_capture",)),
     "company_decisions": SweptFlag(
         ("company_decisions", "enabled"),
         (StatusProbe("analyst_a", "/api/decisions", (404,), (200,)),),
@@ -266,9 +270,16 @@ SWEEP: dict[str, SweptFlag] = {
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
-    "memory_proposal_merge": SweptFlag(("corporate_memory_v2", "proposal_merge")),
-    "memory_trust_upstream_approval": SweptFlag(("corporate_memory_v2", "trust_upstream_approval")),
-    "personal_memory_capture": SweptFlag(("features", "personal_memory_capture")),
+    "memory_proposal_merge": SweptFlag(
+        ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_trust_upstream_approval": SweptFlag(
+        ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "personal_memory_capture": SweptFlag(
+        ("features", "personal_memory_capture"),
+        inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
+    ),
     "plugins_destination": SweptFlag(("features", "plugins_destination_enabled")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
@@ -279,7 +290,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "semantic_annotations": SweptFlag(("semantic_layer", "annotations_enabled")),
-    "session_analysis_failure_issues": SweptFlag(("session_analysis", "failure_issues", "enabled")),
+    "session_analysis_failure_issues": SweptFlag(
+        ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
+    ),
     "session_analysis_hierarchy": SweptFlag(("session_analysis", "hierarchy", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "voice_calls": SweptFlag(("voice", "enabled")),
@@ -353,6 +366,10 @@ def test_flag_sweep(admin, probe_clients, remote_config, flag):
         pytest.skip(f"{flag} is not an editable live flag here (editable={before.get('editable')})")
     if before.get("effective") is not False:
         pytest.skip(f"{flag} is already on here; its off-state surface cannot be checked")
+    flags = feature_flags(admin)
+    live_parents = [name for name in swept.inert_while_off if (flags.get(name) or {}).get("effective") is not False]
+    if live_parents:
+        pytest.skip(f"{flag} would act on this instance while {live_parents} are on; sweep it where they are off")
     slug_prefix = remote_config.slug_prefix
     off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
     assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"
