@@ -1283,13 +1283,15 @@ the release customers run now).
     passes on the baseline, and its test file and the shared test code are
     the same in both test commits. A known issue that passes on the baseline
     counts here too, and so does a known test that fails outside its
-    `match` while the baseline failed it only the known way.
+    `match` while the baseline failed it only the known way (unless
+    `known_issues.yaml` itself differs between the two test commits).
   - **AMBER**: otherwise, when any other test fails (it fails on the baseline
     too, its test file or the shared test code differs, the baseline skipped
     or lacks it), when a known issue now passes, or when there is no usable
     baseline, even if nothing fails.
-  - **GREEN**: the suite finished, was compared with a baseline and nothing
-    fails outside the known issues.
+  - **GREEN**: none of the above: the suite finished, was compared with a
+    baseline, nothing fails outside the known issues and no known issue
+    passes.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
   listed separately with the failure each one hit. Every entry names its open

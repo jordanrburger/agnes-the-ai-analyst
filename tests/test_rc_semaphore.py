@@ -240,6 +240,9 @@ def test_a_known_test_failing_outside_its_match_is_a_regression(tmp_path):
     assert [(f.node_id, f.cls) for f in verdict.failures] == [("test_auth_guards.py::test_known", sem.CLASS_REGRESSION)]
     assert verdict.known_failing == []
     assert verdict.colour == sem.RED
+    (tmp_path / "retuned").mkdir()
+    retuned, _ = _verdict(tmp_path / "retuned", junit=junit, changed=["tests/remote/known_issues.yaml"])
+    assert [f.cls for f in retuned.failures] == [sem.CLASS_IN_PRODUCTION]
 
 
 def test_a_known_issue_now_passing_is_amber(tmp_path):

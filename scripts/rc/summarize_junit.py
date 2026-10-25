@@ -138,10 +138,7 @@ def _text(value: object) -> str:
 
 
 def match_known(nid: str, known: dict[str, KnownIssue]) -> KnownIssue | None:
-    if nid in known:
-        return known[nid]
-    base = nid.split("[", 1)[0]
-    return known.get(base)
+    return known.get(nid)
 
 
 @dataclass

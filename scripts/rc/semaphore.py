@@ -42,7 +42,8 @@ NO_BASELINE_VERDICT = (
 TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
 TEST_MODULE_SUFFIX = ".py"
-NOT_TEST_CODE = ("tests/remote/known_issues.yaml",)
+KNOWN_ISSUES_FILE = "tests/remote/known_issues.yaml"
+NOT_TEST_CODE = (KNOWN_ISSUES_FILE,)
 FINISHED_JOB_RESULTS = ("success", "failure")
 PYTEST_FINISHED = ("0", "1")
 PYTEST_EXIT = {"2": "interrupted", "3": "internal error", "4": "usage error", "5": "no tests collected"}
@@ -177,7 +178,7 @@ def classify(
             outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
             if outcome == "passed":
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_REGRESSION))
-            elif outcome == "xfailed" and summ.match_known(case.node_id, known) is not None:
+            elif outcome == "xfailed" and case.node_id in known and KNOWN_ISSUES_FILE not in baseline.changed:
                 verdict.failures.append(
                     Failure(case.node_id, case.message, CLASS_REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE)
                 )

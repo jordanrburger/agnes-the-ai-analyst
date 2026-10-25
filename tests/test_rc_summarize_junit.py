@@ -120,10 +120,10 @@ def test_without_known_every_failure_is_new(junit_file: Path, capsys: pytest.Cap
     assert "Run: n/a" in out
 
 
-def test_known_key_without_params_covers_parametrized_case(tmp_path: Path) -> None:
+def test_known_key_names_the_exact_node_like_the_collection_hook(tmp_path: Path) -> None:
     known = {"test_rbac_matrix.py::TestMatrix::test_cell": summ.KnownIssue(finding="C2-F1")}
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is not None
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_other[x]", known) is None
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is None
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell", known) is not None
 
 
 def test_long_message_is_truncated_and_markup_is_neutralised(
