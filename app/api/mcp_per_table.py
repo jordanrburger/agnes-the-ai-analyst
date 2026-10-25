@@ -25,6 +25,7 @@ named tools. For now the REST endpoint is the source of truth.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -45,6 +46,7 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.repositories import table_registry_repo
+from src.result_rows import fetch_records
 from src.source_access.refusals import refuse_materialized_bigquery, refuse_unsupported_bigquery_path
 from src.sql_ident import quote_ident
 
@@ -243,10 +245,7 @@ def query_table(
 
         base_params = relation.params if relation.policied else None
         sql, params = _build_select(from_sql, body.filter, limit, base_params)
-        rows = analytics_conn.execute(sql, params).fetchdf()
-        # Coerce dataframe scalars to native Python types — fastapi's JSON
-        # encoder doesn't know about numpy / pandas scalars.
-        result_records = _coerce_records(rows.to_dict(orient="records"))
+        result_records = _coerce_records(fetch_records(analytics_conn.execute(sql, params)))
 
         # F2c (audit-full-coverage plan, Task 5): filter COLUMN NAMES only,
         # never the filter values — those may be PII/business-sensitive.
@@ -335,6 +334,8 @@ def _coerce_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 row[k] = None
             elif hasattr(v, "isoformat"):  # datetime / pd.Timestamp
                 row[k] = v.isoformat()
+            elif isinstance(v, Decimal):
+                row[k] = float(v)
             elif hasattr(v, "item"):  # numpy scalar
                 try:
                     row[k] = v.item()

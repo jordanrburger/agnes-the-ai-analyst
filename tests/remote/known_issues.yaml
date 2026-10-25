@@ -26,10 +26,6 @@ test_boundaries.py::test_group_rename_collision_wording[R5-G17-rename_collides_w
   issue: TEAG-771
   note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
   match: 'R5a: a group name .*status=409'
-test_findings.py::test_sample_renders_dates_as_dates:
-  issue: TEAG-772
-  note: the table sample shows DATE columns as timestamps
-  match: 'C6-005: a DATE column must render as YYYY-MM-DD'
 test_findings.py::test_graph_off_rest_speaks_graph_vocabulary:
   issue: TEAG-773
   note: with the knowledge graph off, /api/graph answers the legacy facts_disabled code

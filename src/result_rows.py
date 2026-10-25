@@ -119,3 +119,9 @@ def arrow_rows(table: Any, limit: int, max_bytes: int) -> tuple[list[str], list,
 
     rows, truncated = capped_rows(fetch, limit, max_bytes)
     return columns, rows, truncated
+
+
+def fetch_records(cursor: Any) -> list[dict]:
+    rows = cursor.fetchall()
+    columns = [desc[0] for desc in cursor.description or []]
+    return [dict(zip(columns, row)) for row in rows]
