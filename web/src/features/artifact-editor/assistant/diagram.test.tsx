@@ -169,6 +169,58 @@ describe('the anchor', () => {
   })
 })
 
+describe('the anchor paragraph and the nearby text', () => {
+  function textAt(editor: Editor, needle: string): number {
+    let at = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === needle) at = pos
+    })
+    return at
+  }
+
+  it('goes stale when text is typed inside the anchor paragraph', async () => {
+    const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
+    place(editor, textAt(editor, 'First.') + 2)
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    editor.commands.insertContentAt(textAt(editor, 'First.') + 3, 'z')
+    expect(store.diagramLive(ctx)).toBe(false)
+  })
+
+  it('stays valid when text is typed in the next paragraph and still lands after the anchor', async () => {
+    const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
+    place(editor, textAt(editor, 'First.') + 2)
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    editor.commands.insertContentAt(textAt(editor, 'Second.'), 'Very ')
+    expect(store.diagramLive(ctx)).toBe(true)
+    store.accept(ctx)
+    const body = serializeBody(editor)
+    expect(body.indexOf(FIGURE)).toBeGreaterThan(body.indexOf('First.'))
+    expect(body.indexOf(FIGURE)).toBeLessThan(body.indexOf('Very Second.'))
+  })
+
+  it('sends only prose as nearby text, also from lists and quotes', async () => {
+    const editor = open(
+      '- item one\n\n  ```\n  secret code\n  ```\n\n> quoted words\n>\n> ```\n> hidden code\n> ```\n\nTail.\n',
+    )
+    const { ctx, store, assistDiagram } = harness(editor)
+    place(editor, textAt(editor, 'Tail.') + 1)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    const [, body] = assistDiagram.mock.calls[0] as unknown as [
+      string,
+      { context_markdown: string },
+    ]
+    expect(body.context_markdown).toContain('item one')
+    expect(body.context_markdown).toContain('quoted words')
+    expect(body.context_markdown).not.toContain('secret code')
+    expect(body.context_markdown).not.toContain('hidden code')
+  })
+})
+
 describe('the node view', () => {
   it('shows only the canonical figure as a picture and never rewrites the stored source', () => {
     const other = '<div>hello</div>'

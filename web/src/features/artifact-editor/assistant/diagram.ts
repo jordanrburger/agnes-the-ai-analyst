@@ -46,7 +46,10 @@ export function followAnchor(anchor: AnchorBlock, transaction: Transaction): Anc
   for (const map of transaction.mapping.maps) {
     let overlap = false
     map.forEach((oldStart: number, oldEnd: number) => {
-      if (oldStart < to && oldEnd > from) overlap = true
+      const insertion = oldStart === oldEnd
+      if (insertion ? oldStart > from && oldStart < to : oldStart <= to && oldEnd >= from) {
+        overlap = true
+      }
     })
     if (overlap) invalid = true
     from = map.map(from, 1)
@@ -67,6 +70,14 @@ export function isBoundary(doc: PmNode, position: number): boolean {
   return position === doc.content.size || topLevelStarts(doc).includes(position)
 }
 
+function proseLines(node: PmNode): string[] {
+  if (SKIPPED.has(node.type.name)) return []
+  if (node.isTextblock) return [node.textBetween(0, node.content.size, '\n', ' ')]
+  const lines: string[] = []
+  node.forEach((child) => lines.push(...proseLines(child)))
+  return lines
+}
+
 export function nearbyText(doc: PmNode, position: number): string {
   const parts: string[] = []
   let total = 0
@@ -76,8 +87,7 @@ export function nearbyText(doc: PmNode, position: number): string {
   })
   for (let index = blocks.length - 1; index >= 0 && total < MAX_CONTEXT_CHARS; index -= 1) {
     const block = blocks[index] as PmNode
-    if (SKIPPED.has(block.type.name)) continue
-    const text = block.textBetween(0, block.content.size, '\n', ' ').trim()
+    const text = proseLines(block).join('\n').trim()
     if (!text) continue
     parts.unshift(text)
     total += text.length + 2
