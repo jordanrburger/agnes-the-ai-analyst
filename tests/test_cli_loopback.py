@@ -67,7 +67,7 @@ def test_issuer_is_compared_after_canonicalisation(monkeypatch):
     assert loopback.capture_code_via_browser(SERVER + "/", timeout=5).code == "abc123"
 
 
-@pytest.mark.parametrize("iss", [None, "", "http://evil.test", "https://server.test"])
+@pytest.mark.parametrize("iss", [None, "", "http://evil.test", "HTTP://Evil.Test:80/", "https://server.test"])
 def test_missing_or_different_issuer_is_rejected_before_any_exchange(monkeypatch, iss):
     monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(_callback(iss=iss)))
     with pytest.raises(RuntimeError, match="--server") as exc:
