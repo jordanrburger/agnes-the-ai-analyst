@@ -10099,9 +10099,13 @@ breaks, control or invisible formatting characters (`400 invalid_name`), and
 `description` is at most 500 characters (`400 invalid_description`). Update
 checks them only when the value changes, so re-sending an agent's current name
 or description is accepted. `token_budget_monthly` is null (no budget) or an
-integer from 0 to 2^63 - 1; any other value is `422`. A copy made by
-`POST /api/v1/agents/{agent_id}/duplicate` shortens the source name so the
-`(copy)` suffix fits and keeps the first 500 characters of its description.
+integer from 0 to 2^63 - 1; any other value is `422`. A name the caller did
+not type is cleaned rather than refused: a copy made by
+`POST /api/v1/agents/{agent_id}/duplicate` and an agent created from a template
+with an empty `name` take the source name (the agent's, or the template's title)
+with control characters turned into spaces and invisible formatting characters
+removed, shortened to fit (the copy's `(copy)` suffix included). A copy keeps
+the first 500 characters of the source description.
 
 `graph_mode` (create and update, `all` or `none`, default `all`; any other
 value is `400 invalid_mode`) decides whether the agent's runs get the

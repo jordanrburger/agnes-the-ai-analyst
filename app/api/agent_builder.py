@@ -69,7 +69,13 @@ from pydantic import BaseModel, Field
 # /api/v1/agents). The three names this module needs live in the v1
 # router now: `AgentUpdate` -> `UpdateAgentRequest`, and `_writable`'s
 # owner-checked load -> `_load_agent(..., require_owner=True)`.
-from app.api.agents_admin import AGENT_NAME_MAX, UpdateAgentRequest, _load_agent, update_agent
+from app.api.agents_admin import (
+    AGENT_NAME_MAX,
+    UpdateAgentRequest,
+    _load_agent,
+    _validated_agent_name,
+    update_agent,
+)
 from app.api.builder_core import (
     ENGINE_ENGINE,
     ENGINE_MODEL,
@@ -541,6 +547,8 @@ def _sanitize_patch(
                 status_code=422,
                 detail={"kind": "field_too_long", "field": field, "limit": limit},
             )
+    if "name" in patch:
+        _validated_agent_name(patch["name"])
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 

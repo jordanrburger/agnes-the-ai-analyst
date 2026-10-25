@@ -780,8 +780,9 @@ def _validate_status(value: str | None) -> None:
 
 
 def _validated_agent_name(value: Any) -> str:
-    name = value.strip() if isinstance(value, str) else ""
-    if not name or len(name) > AGENT_NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
+    raw = value if isinstance(value, str) else ""
+    name = raw.strip()
+    if not name or len(name) > AGENT_NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",

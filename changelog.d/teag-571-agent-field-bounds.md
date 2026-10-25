@@ -9,7 +9,11 @@
   and `422` for a `token_budget_monthly` below 0 or above 2^63 - 1, which
   used to be stored (a negative budget blocked every run) or answer 500.
   `agnes agent create` and `agnes agent update` check `--budget` against the
-  same range before calling the server.
+  same range before calling the server. Duplicating an agent and creating one
+  from a template clean the copied name instead of refusing it, and a name
+  the agent builder proposes follows the same rule. Schedule names now also
+  refuse the C1 control characters and the Unicode line and paragraph
+  separators.
 - **A second agent with a name of 100 or more characters, or a copy of one, is
   created instead of answering `409 slug_taken`.** The numbered slug
   (`...-2`) now shortens the name part so the number fits in 100 characters.
