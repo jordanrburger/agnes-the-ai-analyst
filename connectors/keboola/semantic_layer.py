@@ -704,10 +704,12 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
     existing_by_slug = {m["slug"]: m for m in repo.list_all(source=source, source_ref=source_ref)}
     keep_slugs: list[str] = []
     parsed_documents: list[tuple[str, dict]] = []
+    any_invalid = False
 
     for text in documents:
         result = validate_document(text)
         if not result.ok:
+            any_invalid = True
             # No slug to key storage on or protect from prune — logged and
             # dropped, consistent with import_documents' own handling of an
             # invalid document.
@@ -763,9 +765,11 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             validated_at=datetime.now(UTC),
         )
 
-    grants = resource_grants_repo()
-    for model_id in repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs):
-        grants.delete_by_resource("semantic_model", model_id)
+    pruned = repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+    if not any_invalid:
+        grants = resource_grants_repo()
+        for model_id in pruned:
+            grants.delete_by_resource("semantic_model", model_id)
     return parsed_documents
 
 

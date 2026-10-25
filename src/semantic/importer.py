@@ -293,9 +293,10 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         )
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
-        grants = resource_grants_repo()
-        for model_id in report.models_pruned:
-            grants.delete_by_resource("semantic_model", model_id)
+        if not report.invalid:
+            grants = resource_grants_repo()
+            for model_id in report.models_pruned:
+                grants.delete_by_resource("semantic_model", model_id)
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
