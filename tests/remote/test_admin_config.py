@@ -64,6 +64,8 @@ EXCLUDED_FROM_SWEEP = {
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
+    "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
+    "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -108,6 +110,7 @@ class SweptFlag:
     path: ConfigPath
     probes: tuple[Probe, ...] = ()
     inert_while_off: tuple[str, ...] = ()
+    surface_needs_on: tuple[str, ...] = ()
 
 
 SWEEP: dict[str, SweptFlag] = {
@@ -205,6 +208,7 @@ SWEEP: dict[str, SweptFlag] = {
                 off_code="agent_panel_disabled",
             ),
         ),
+        surface_needs_on=("agent_profiles",),
     ),
     "agent_run_cancel": SweptFlag(
         ("features", "agent_run_cancel"),
@@ -218,11 +222,13 @@ SWEEP: dict[str, SweptFlag] = {
                 method="POST",
             ),
         ),
+        surface_needs_on=("agent_profiles",),
     ),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
     "agents_inbox_next": SweptFlag(
         ("features", "agents_inbox_next_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
+        surface_needs_on=("agent_profiles",),
     ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
@@ -241,11 +247,6 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
     ),
     "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
-    "chat_user_memory": SweptFlag(("features", "chat_user_memory"), inert_while_off=("personal_memory_capture",)),
-    "company_decisions": SweptFlag(
-        ("company_decisions", "enabled"),
-        (StatusProbe("analyst_a", "/api/decisions", (404,), (200,)),),
-    ),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (
@@ -374,6 +375,9 @@ def test_flag_sweep(admin, probe_clients, remote_config, flag):
     live_parents = [name for name in swept.inert_while_off if (flags.get(name) or {}).get("effective") is not False]
     if live_parents:
         pytest.skip(f"{flag} would act on this instance while {live_parents} are on; sweep it where they are off")
+    off_parents = [name for name in swept.surface_needs_on if (flags.get(name) or {}).get("effective") is not True]
+    if off_parents:
+        pytest.skip(f"{flag}'s probed surface needs {off_parents} on, which is off here")
     slug_prefix = remote_config.slug_prefix
     off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
     assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"
