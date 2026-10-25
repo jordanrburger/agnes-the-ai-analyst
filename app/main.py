@@ -44,6 +44,7 @@ import gc
 import logging
 import math
 import os
+import sys
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -1554,13 +1555,17 @@ def _register_ducklake_readyz_check() -> None:
     register_readiness_check("ducklake", _ducklake_readyz_check)
 
 
-def _freeze_startup_heap() -> None:
+_SERVER_GIL_SWITCH_INTERVAL_S = 0.001
+
+
+def _tune_server_runtime() -> None:
     if threading.current_thread() is threading.main_thread():
-        _freeze_heap_once()
+        _tune_server_runtime_once()
 
 
 @functools.cache
-def _freeze_heap_once() -> None:
+def _tune_server_runtime_once() -> None:
+    sys.setswitchinterval(_SERVER_GIL_SWITCH_INTERVAL_S)
     gc.collect()
     gc.freeze()
 
@@ -2825,7 +2830,7 @@ async def lifespan(app):
         selected_lanes()
         _worker_task = asyncio.create_task(worker_loop(worker_id=default_worker_id()), name="worker-loop")
 
-    _freeze_startup_heap()
+    _tune_server_runtime()
     async with streamable_session_manager_lifespan(app):
         yield
     # Start the shared drain budget before cancelling anything: the loops
