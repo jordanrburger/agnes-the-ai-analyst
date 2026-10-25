@@ -7,7 +7,7 @@ export const MentionRow = ({ option, agentId }: { option: MentionOption; agentId
     {option.kind === 'agent' ? (
       <AgentAvatar seed={agentId} size={20} />
     ) : (
-      <Avatar size={20} user={{ name: option.label, email: option.detail }} />
+      <Avatar aria-hidden size={20} user={{ name: option.label, email: option.detail }} />
     )}
     <span className="tw:truncate tw:font-medium">{option.label}</span>
     <span className="tw:truncate tw:text-xs tw:text-muted-foreground">{`@${option.handle}`}</span>

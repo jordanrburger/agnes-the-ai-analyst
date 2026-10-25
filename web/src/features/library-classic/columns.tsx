@@ -504,7 +504,7 @@ export function cardAttention(entry: Entry): string {
 function WhoMark({ who }: { who: string }) {
   if (who === 'You') return <User {...ICON} />
   if (who === ORGANIZATION_OWNER) return <Building2 {...ICON} />
-  return <Avatar user={{ name: who, email: undefined }} size={20} />
+  return <Avatar aria-hidden user={{ name: who, email: undefined }} size={20} />
 }
 
 function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {
