@@ -34,7 +34,7 @@ def explore(
     scope: str = typer.Option(
         None,
         "--scope",
-        help="Where to look: auto (local first, fall back to server), local, server [default: auto]",
+        help="Where to look: auto (local first, fall back to server), local, server \\[default: auto]",
     ),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
