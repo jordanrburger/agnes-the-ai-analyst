@@ -10,7 +10,7 @@ from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifacts import admin_artifacts_app
-from cli.commands.admin_ask import app as admin_ask_app
+from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
@@ -96,12 +96,11 @@ admin_app.add_typer(
     help="Show the activity timeline, health pulse and sync history.",
     rich_help_panel=_SECTION_MONITORING,
 )
-admin_app.add_typer(
-    admin_ask_app,
-    name="ask",
+admin_app.command(
+    "ask",
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
-)
+)(admin_ask)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
