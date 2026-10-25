@@ -33,6 +33,7 @@ REASON_CHANGED = "test file differs between the baseline and candidate test comm
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
+REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
 NO_BASELINE_VERDICT = (
     "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
 )
@@ -182,14 +183,22 @@ def classify(
             else:
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_ABSENT))
     for case, label in summary.known_failing:
-        baseline_word = (
-            summ.baseline_label(outcomes.get(case.node_id, summ.BASELINE_ABSENT)) if outcomes else "no baseline"
+        outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
+        comparable = (
+            baseline is not None
+            and baseline.cases is not None
+            and test_file(case.node_id) not in baseline.changed
+            and not baseline.shared_changes
         )
+        if comparable and outcome == "passed":
+            verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
+            continue
+        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
-    verdict.known_passing = [(case.node_id, entry.finding) for case, entry in summary.known_passing]
+    verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
         verdict.colour = RED
-    elif verdict.failures or not compared:
+    elif verdict.failures or verdict.known_passing or not compared:
         verdict.colour = AMBER
     return verdict
 
@@ -220,7 +229,9 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
+        return (
+            f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
+        )
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
@@ -282,11 +293,11 @@ def render_summary(
     lines += [
         "</details>",
         "",
-        f"**Known issues now passing (remove from known_issues.yaml?): {len(verdict.known_passing)}**",
+        f"**Known issues now passing (AMBER, remove them from known_issues.yaml): {len(verdict.known_passing)}**",
         "",
     ]
     if verdict.known_passing:
-        items = [f"- `{summ.clean(nid)}` → {summ.clean(finding)}" for nid, finding in verdict.known_passing]
+        items = [f"- `{summ.clean(nid)}` → {summ.clean(label)}" for nid, label in verdict.known_passing]
         lines += [*_capped(items, max_items, more), ""]
     if last_green:
         lines.append(
@@ -328,6 +339,7 @@ def render_slack(
         slack.field("In production", str(len(verdict.of(CLASS_IN_PRODUCTION)))),
         slack.field("Not compared", str(len(verdict.of(CLASS_NOT_COMPARED)))),
         slack.field("Known", str(len(verdict.known_failing))),
+        slack.field("Known now passing", str(len(verdict.known_passing))),
     ]
     sections: list[str] = []
     if baseline is None or baseline.cases is None:
@@ -345,6 +357,12 @@ def render_slack(
             sections.append(
                 f"*{_slack_text(cls.capitalize())}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
             )
+    if verdict.known_passing:
+        items = [f"• `{_slack_text(nid)}` ({_slack_text(label)})" for nid, label in verdict.known_passing]
+        sections.append(
+            "*Known issues now passing: remove them from known_issues.yaml*\n"
+            + "\n".join(_capped(items, max_items, "• … and {n} more"))
+        )
     sections.append(slack.link(candidate.run_url, "RC acceptance run"))
     return slack.message(headline, sections, colour=colours[verdict.colour], fields=fields)
 

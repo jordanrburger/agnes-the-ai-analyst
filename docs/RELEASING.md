@@ -1281,15 +1281,23 @@ the release customers run now).
   baseline run on `main` from the last 24 hours:
   - **RED**: the suite did not finish, or a test fails on the candidate,
     passes on the baseline, and its test file and the shared test code are
-    the same in both test commits.
+    the same in both test commits. A known issue that passes on the baseline
+    counts here too.
   - **AMBER**: otherwise, when any other test fails (it fails on the baseline
     too, its test file or the shared test code differs, the baseline skipped
-    or lacks it), or when there is no usable baseline, even if nothing fails.
+    or lacks it), when a known issue now passes, or when there is no usable
+    baseline, even if nothing fails.
   - **GREEN**: the suite finished, was compared with a baseline and nothing
     fails outside the known issues.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
-  listed separately; they do not change the colour.
+  listed separately with the failure each one hit. Every entry names its open
+  tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`) and a `note`, and
+  usually a `match` regular expression: a failure of that test that the
+  expression does not find is reported as an ordinary failure. PR CI checks
+  the format (`tests/test_rc_known_issues.py`); whether the tracker is still
+  open is checked when an entry is added, and an XPASS turning the night AMBER
+  shows when a fix landed.
 - **Where it goes.** Slack #agnes-release-semafor (secret
   `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
   `rc-acceptance-semaphore` artifact, and test telemetry

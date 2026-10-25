@@ -48,9 +48,13 @@ class Case:
 
 @dataclass(frozen=True)
 class KnownIssue:
-    finding: str
     issue: str = ""
     note: str = ""
+    finding: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.issue or self.finding
 
 
 @dataclass
@@ -117,17 +121,20 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
     if data is None:
         return {}
     if not isinstance(data, dict):
-        raise InputError(f"{path}: must map test node ids to {{finding, issue, note}}")
+        raise InputError(f"{path}: must map test node ids to {{issue, note, match}}")
     known: dict[str, KnownIssue] = {}
     for key, value in data.items():
-        if not isinstance(key, str) or not isinstance(value, dict) or not isinstance(value.get("finding"), str):
-            raise InputError(f"{path}: entry {key!r} needs a string `finding`")
-        known[key] = KnownIssue(
-            finding=value["finding"],
-            issue=str(value.get("issue") or ""),
-            note=str(value.get("note") or ""),
-        )
+        if not isinstance(key, str) or not isinstance(value, dict):
+            raise InputError(f"{path}: entry {key!r} must map issue, note and match")
+        issue, finding = _text(value.get("issue")), _text(value.get("finding"))
+        if not issue and not finding:
+            raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
+        known[key] = KnownIssue(issue=issue, note=str(value.get("note") or ""), finding=finding)
     return known
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def match_known(nid: str, known: dict[str, KnownIssue]) -> KnownIssue | None:
@@ -219,8 +226,8 @@ def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
                 summary.known_passing.append((case, entry))
         elif case.outcome == "skipped":
             summary.skipped[first_line(case.message) or "no reason given"] += 1
-        elif case.outcome == "xfailed" or entry is not None:
-            label = entry.finding if entry is not None else first_line(case.message)
+        elif case.outcome == "xfailed":
+            label = first_line(case.message) or (entry.label if entry is not None else "")
             summary.known_failing.append((case, label or "xfail"))
         else:
             summary.new_failures.append(case)
@@ -277,7 +284,7 @@ def render(
     lines += ["</details>", "", f"**Known issues now passing (remove from list?): {len(summary.known_passing)}**", ""]
     if summary.known_passing:
         items = [
-            f"- `{clean(case.node_id)}` → {clean(entry.finding)}: fixed? remove from known_issues.yaml"
+            f"- `{clean(case.node_id)}` → {clean(entry.label)}: fixed? remove from known_issues.yaml"
             for case, entry in summary.known_passing
         ]
         lines += [*_capped(items, max_items), ""]
@@ -395,7 +402,7 @@ def render_compared(
         (
             [f"**Known issues now passing (remove from list?): {len(summary.known_passing)}**", ""],
             [
-                f"- `{clean(case.node_id)}` → {clean(entry.finding)}: fixed? remove from known_issues.yaml"
+                f"- `{clean(case.node_id)}` → {clean(entry.label)}: fixed? remove from known_issues.yaml"
                 f" · {baseline_label(comparison.outcome(case.node_id))}"
                 for case, entry in summary.known_passing
             ],
@@ -426,9 +433,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     )
     parser.add_argument("--junit", required=True, type=Path, help="junit XML written by pytest --junitxml")
-    parser.add_argument(
-        "--known", type=Path, help="known_issues.yaml (YAML or JSON): node id -> {finding, issue, note}"
-    )
+    parser.add_argument("--known", type=Path, help="known_issues.yaml (YAML or JSON): node id -> {issue, note, match}")
     parser.add_argument("--run-url", help="link to the CI run")
     parser.add_argument("--version", help="version of the instance under test")
     parser.add_argument("--out", type=Path, help="also write the summary to this file")

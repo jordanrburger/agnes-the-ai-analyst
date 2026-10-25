@@ -44,12 +44,15 @@ def _case(module: str, name: str, body: str = "") -> str:
 
 FAIL = '<failure message="assert 200 == 500">trace</failure>'
 SKIP = '<skipped type="pytest.skip" message="not here">skip</skipped>'
+XFAIL_MESSAGE = "known: TEAG-1 | AssertionError: assert 200 == 500"
+XFAIL = f'<skipped type="pytest.xfail" message="{XFAIL_MESSAGE}"/>'
 
 RC_JUNIT = _junit(
     [
         _case("test_smoke", "test_version"),
         _case("test_smoke", "test_health", f'<failure message="503 for Authorization: Bearer {FAKE_JWT}">t</failure>'),
-        _case("test_auth_guards", "test_known", FAIL),
+        _case("test_auth_guards", "test_known", XFAIL),
+        _case("test_auth_guards", "test_known_regressed", XFAIL),
         _case("test_query_guards", "test_both", FAIL),
         _case("test_cli", "test_new", FAIL),
         _case("test_chat_turns", "test_changed", FAIL),
@@ -62,7 +65,8 @@ BASELINE_JUNIT = _junit(
     [
         _case("test_smoke", "test_version"),
         _case("test_smoke", "test_health"),
-        _case("test_auth_guards", "test_known"),
+        _case("test_auth_guards", "test_known", XFAIL),
+        _case("test_auth_guards", "test_known_regressed"),
         _case("test_query_guards", "test_both", FAIL),
         _case("test_chat_turns", "test_changed"),
         _case("test_route_sweep", "test_skipped_there", SKIP),
@@ -71,8 +75,12 @@ BASELINE_JUNIT = _junit(
 )
 KNOWN_YAML = """\
 test_auth_guards.py::test_known:
-  finding: F-1
-  issue: '#1'
+  issue: TEAG-1
+  note: one
+  match: 'assert 200 == 500'
+test_auth_guards.py::test_known_regressed:
+  issue: TEAG-1
+  note: one
 test_boundaries.py::test_fixed:
   finding: F-2
 """
@@ -137,15 +145,16 @@ def test_classes_follow_the_baseline_and_the_test_files(tmp_path):
     assert by_class == {
         ("test_smoke.py::test_health", sem.CLASS_REGRESSION, ""),
         ("ui/test_pages.py::test_page[home]", sem.CLASS_REGRESSION, ""),
+        ("test_auth_guards.py::test_known_regressed", sem.CLASS_REGRESSION, sem.REASON_KNOWN_PASSES_ON_BASELINE),
         ("test_query_guards.py::test_both", sem.CLASS_IN_PRODUCTION, ""),
         ("test_cli.py::test_new", sem.CLASS_NOT_COMPARED, sem.REASON_ABSENT),
         ("test_chat_turns.py::test_changed", sem.CLASS_NOT_COMPARED, sem.REASON_CHANGED),
         ("test_route_sweep.py::test_skipped_there", sem.CLASS_NOT_COMPARED, sem.REASON_SKIPPED),
     }
     assert verdict.colour == sem.RED
-    assert verdict.known_failing == [("test_auth_guards.py::test_known", "F-1", "baseline passed: regression")]
+    assert verdict.known_failing == [("test_auth_guards.py::test_known", XFAIL_MESSAGE, "baseline fails too")]
     assert verdict.known_passing == [("test_boundaries.py::test_fixed", "F-2")]
-    assert (verdict.passed, verdict.total) == (2, 9)
+    assert (verdict.passed, verdict.total) == (2, 10)
     assert verdict.unfinished == []
 
 
@@ -219,10 +228,33 @@ def test_a_regression_stays_red_whatever_the_baseline_says_elsewhere(tmp_path):
 
 
 def test_only_known_failures_is_green(tmp_path):
-    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", XFAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit)
     assert verdict.colour == sem.GREEN
     assert verdict.failures == []
+
+
+def test_a_known_test_failing_outside_its_match_is_a_failure(tmp_path):
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
+    verdict, _ = _verdict(tmp_path, junit=junit)
+    assert [(f.node_id, f.cls) for f in verdict.failures] == [
+        ("test_auth_guards.py::test_known", sem.CLASS_IN_PRODUCTION)
+    ]
+    assert verdict.known_failing == []
+    assert verdict.colour == sem.AMBER
+
+
+def test_a_known_issue_now_passing_is_amber(tmp_path):
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_boundaries", "test_fixed")])
+    verdict, base = _verdict(tmp_path, junit=junit)
+    assert verdict.failures == []
+    assert verdict.known_passing == [("test_boundaries.py::test_fixed", "F-2")]
+    assert verdict.colour == sem.AMBER
+    summary = sem.render_summary(verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80)
+    assert "**Known issues now passing (AMBER, remove them from known_issues.yaml): 1**" in summary
+    assert "- `test_boundaries.py::test_fixed` → F-2" in summary
+    slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, base, max_items=5, colours=COLOURS))
+    assert "test_boundaries.py::test_fixed" in slack_blob
 
 
 @pytest.mark.parametrize(
@@ -253,7 +285,7 @@ def test_an_unreadable_junit_is_unfinished(tmp_path):
 
 
 def test_a_missing_known_issues_file_is_a_note(tmp_path):
-    junit = _junit([_case("test_auth_guards", "test_known", FAIL)])
+    junit = _junit([_case("test_auth_guards", "test_known_regressed", FAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit, known=False)
     assert verdict.colour == sem.RED, "without the list, a failure that passes on the baseline is a regression"
     assert "every failure counts as new" in verdict.notes[0]
@@ -277,8 +309,8 @@ def test_summary_redacts_and_caps(tmp_path):
     text = sem.render_summary(verdict, CANDIDATE, base, None, max_items=1, max_message_chars=200)
     assert text.startswith("## RC acceptance v2026.42.0: RED\n")
     assert FAKE_JWT not in text
-    assert "**Product regression (RED): 2**" in text
-    assert "- … and 1 more (see the junit artifact)" in text
+    assert "**Product regression (RED): 3**" in text
+    assert "- … and 2 more (see the junit artifact)" in text
     assert "1 test files differ" in text
     assert "Last green: none recorded yet." in text
 

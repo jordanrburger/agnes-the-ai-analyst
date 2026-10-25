@@ -60,7 +60,7 @@ JUNIT = f"""<?xml version="1.0" encoding="utf-8"?>
 KNOWN = {
     "test_auth_guards.py::test_known_alpha": {"finding": "F-101", "issue": "", "note": "known alpha"},
     "test_query_guards.py::test_known_beta": {"finding": "F-102", "issue": "https://example.com/i/1"},
-    "test_auth_guards.py::test_known_gamma": {"finding": "F-103"},
+    "test_auth_guards.py::test_known_gamma": {"issue": "TEAG-103", "note": "gamma"},
 }
 
 
@@ -224,8 +224,10 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
     }
     summary = summ.summarize(summ.parse_junit(real_pytest_junit), known)
     assert [case.node_id for case in summary.new_failures] == ["test_sample.py::test_fail"]
-    assert [(case.node_id, label) for case, label in summary.known_failing] == [("test_sample.py::test_xfail", "F-102")]
-    assert [(case.node_id, entry.finding) for case, entry in summary.known_passing] == [
+    assert [(case.node_id, label) for case, label in summary.known_failing] == [
+        ("test_sample.py::test_xfail", "known: F-102")
+    ]
+    assert [(case.node_id, entry.label) for case, entry in summary.known_passing] == [
         ("test_sample.py::test_xpass", "F-103")
     ]
     assert dict(summary.skipped) == {"flag off": 1}
@@ -234,22 +236,22 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
 GOLDEN_WITHOUT_BASELINE = (
     "## RC regression: 1.4.0 · 3/9 passed\n"
     "\n"
-    "**New failures (not in known issues): 2**\n"
+    "**New failures (not in known issues): 3**\n"
     "\n"
     "- `test_smoke.py::test_health`: AssertionError: expected 200, got 503 for Authorization: Bearer [redacted: jwt]\n"
+    "- `test_query_guards.py::test_known_beta`: assert 200 == 403\n"
     '- `test_route_sweep.py::test_routes`: failed on setup with "RuntimeError: seed failed '
     'ticket=[redacted: credential-assignment]"\n'
     "\n"
-    "<details><summary><b>Known issues still failing: 2</b></summary>\n"
+    "<details><summary><b>Known issues still failing: 1</b></summary>\n"
     "\n"
-    "- `test_auth_guards.py::test_known_alpha` → F-101\n"
-    "- `test_query_guards.py::test_known_beta` → F-102\n"
+    "- `test_auth_guards.py::test_known_alpha` → known: F-101\n"
     "\n"
     "</details>\n"
     "\n"
     "**Known issues now passing (remove from list?): 1**\n"
     "\n"
-    "- `test_auth_guards.py::test_known_gamma` → F-103: fixed? remove from known_issues.yaml\n"
+    "- `test_auth_guards.py::test_known_gamma` → TEAG-103: fixed? remove from known_issues.yaml\n"
     "\n"
     "**Skipped: 2**\n"
     "\n"
@@ -402,9 +404,9 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
         "- `test_a.py::test_fixed_known`",
     ]
     assert lines[positions[4] + 2 : positions[4] + 5] == [
-        "- `test_k.py::test_known_reg` → R1 · baseline passed: regression",
-        "- `test_k.py::test_known_pre` → F-102 · baseline fails too",
-        "- `test_k.py::test_known_new` → C4-001 · not on baseline",
+        "- `test_k.py::test_known_reg` → known: R1 · baseline passed: regression",
+        "- `test_k.py::test_known_pre` → known: F-102 · baseline fails too",
+        "- `test_k.py::test_known_new` → known: C4-001 · not on baseline",
     ]
     assert "- `test_a.py::test_fixed_known` → F-103: fixed? remove from known_issues.yaml · baseline fails too" in lines
     assert lines[-2:] == ["Run: https://ci/2", summ.INFO_LINE]
