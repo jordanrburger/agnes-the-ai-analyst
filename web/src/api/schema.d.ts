@@ -13712,6 +13712,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Assist Outcome
+         * @description Record whether the person accepted or rejected an assistant proposal.
+         *
+         *     Measurement only: the first outcome of a turn wins and later calls change
+         *     nothing. The turn must be the caller's, belong to this working copy and
+         *     have produced a proposal.
+         */
+        post: operations["record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": {
         parameters: {
             query?: never;
@@ -38639,6 +38663,15 @@ export interface components {
             kind: "replace";
             /** Markdown */
             markdown: string;
+        };
+        /** AssistOutcomeRequest */
+        AssistOutcomeRequest: {
+            /**
+             * Outcome
+             * @description What the person did with the proposal. The first outcome sent for a turn wins.
+             * @enum {string}
+             */
+            outcome: "accepted" | "rejected";
         };
         /** AssistRequest */
         AssistRequest: {
@@ -95321,6 +95354,56 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SlidesTurnOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -3384,6 +3384,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A person asked the editor assistant for a proposal for selected text (returned, not saved; the model "
         "call itself is in the llm_calls ledger and the daily spend reservation in the assistant's own table).",
     ),
+    "artifact.working_copy.assist_outcome": AuditEvent(
+        "artifact.working_copy.assist_outcome",
+        "mutation",
+        "The browser reported whether the person accepted or rejected an editor assistant proposal "
+        "(measurement only; the first outcome of a turn wins).",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",

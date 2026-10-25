@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifact_working_copies import _person, _wc
@@ -211,3 +211,39 @@ def assist_split_slides(
         result["model"],
     )
     return result
+
+
+class AssistOutcomeRequest(BaseModel):
+    outcome: Literal["accepted", "rejected"] = Field(
+        description="What the person did with the proposal. The first outcome sent for a turn wins."
+    )
+
+
+@router.post("/{working_copy_id}/assist/{turn_id}/outcome", status_code=204, response_class=Response)
+def record_assist_outcome(
+    working_copy_id: str,
+    turn_id: str,
+    body: AssistOutcomeRequest,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> Response:
+    """Record whether the person accepted or rejected an assistant proposal.
+
+    Measurement only: the first outcome of a turn wins and later calls change
+    nothing. The turn must be the caller's, belong to this working copy and
+    have produced a proposal.
+    """
+    _user, user_id = who
+    try:
+        editor_assistant.record_outcome(
+            svc, user_id=user_id, working_copy_id=working_copy_id, turn_id=turn_id, outcome=body.outcome
+        )
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.assist_outcome",
+        resource=working_copy_id,
+        params={"turn_id": turn_id, "outcome": body.outcome},
+    )
+    return Response(status_code=204)

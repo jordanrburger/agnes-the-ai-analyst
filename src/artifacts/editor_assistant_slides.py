@@ -133,11 +133,15 @@ def split(
         schema=OUTPUT_SCHEMA,
         schema_name="editor_assistant_slides",
         max_output_tokens=MAX_OUTPUT_TOKENS,
+        action="slides",
+        from_comment=False,
     )
     try:
         reply, breaks = _parse(result, blocks)
     except ProposalRejected as exc:
         raise core.rejection(exc, detail, model) from None
+    if breaks:
+        core.record_proposal(row, user_id, detail["turn_id"], "slides", False)
     return {
         "model": model,
         "turn_id": detail["turn_id"],

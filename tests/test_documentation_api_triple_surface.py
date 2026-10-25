@@ -4512,6 +4512,11 @@ _EXEMPT: dict[str, str] = {
         "asks the editor assistant where the open document should be split into slides, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
     ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the editor reports whether the person accepted or rejected an assistant proposal, which only the browser knows. "
+        "Agents and scripts have no proposal to accept, so there is nothing for a CLI or MCP tool to wrap"
+    ),
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "mints the single-use code that lets the reader host render one saved revision in the editor's preview frame. Agents and scripts publish a new version with artifact_update, which already takes the "

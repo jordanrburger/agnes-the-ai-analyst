@@ -273,7 +273,7 @@ export function AssistantPanel({
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  store.reject(context.editor)
+                  store.reject(context)
                   focusInput()
                 }}
               >
@@ -314,7 +314,7 @@ export function AssistantPanel({
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  store.reject(context.editor)
+                  store.reject(context)
                   focusInput()
                 }}
               >

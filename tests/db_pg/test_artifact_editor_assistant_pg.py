@@ -526,3 +526,39 @@ def test_an_excerpt_of_120_emoji_is_accepted(env):
     answer = _split(env, blocks=blocks)
     assert answer.status_code == 200, answer.text
     assert "😀" * 120 in env["holder"]["extractor"].prompts[0]
+
+
+def _outcome(env, turn_id, outcome, *, who="owner"):
+    return env["c"].post(
+        f"{BASE}/{env['wc']['id']}/assist/{turn_id}/outcome", json={"outcome": outcome}, headers=env[who]
+    )
+
+
+def test_the_first_outcome_of_a_proposal_wins_and_is_reported_once(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append((name, kw["attributes"])))
+    turn_id = _ask(env).json()["turn_id"]
+    assert events[-1][1]["agnes.assist.stage"] == "proposal"
+    events.clear()
+
+    assert _outcome(env, turn_id, "accepted", who="other").status_code == 404
+    assert _outcome(env, "eas_missing", "accepted").status_code == 404
+    assert _outcome(env, turn_id, "accepted").status_code == 204
+    assert _outcome(env, turn_id, "rejected").status_code == 204
+
+    assert [(name, attrs["agnes.assist.stage"]) for name, attrs in events] == [
+        (usage_telemetry.EVENT_ASSIST, "accepted")
+    ]
+    assert events[0][1]["agnes.assist.action"] == "rewrite"
+    row = artifact_editor_assist_spend_repo().get(turn_id)
+    assert row["outcome"] == "accepted" and row["outcome_at"] is not None and row["proposal_at"] is not None
+
+
+def test_a_reply_without_a_proposal_has_no_outcome(env):
+    env["holder"]["extractor"].result = {"reply": "It reads well already.", "markdown": ""}
+    answer = _ask(env, action=None, message="Is this fine?")
+    assert answer.status_code == 200 and answer.json()["operation"] is None
+    assert _outcome(env, answer.json()["turn_id"], "accepted").status_code == 404
