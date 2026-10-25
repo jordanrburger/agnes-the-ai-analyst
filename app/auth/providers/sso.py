@@ -49,7 +49,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import sso_presets
-from app.auth._common import safe_next_path
+from app.auth._common import login_error_url, safe_next_path
 from app.auth.dependencies import get_optional_user
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.microsoft_group_sync import GRAPH_GROUP_SCOPE, mirror_user_groups
@@ -624,7 +624,7 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
         if not _is_admin_session(user):
             raise HTTPException(status_code=403, detail="Admin access required")
         if not is_configured():
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
         request.session.pop("login_next", None)
     else:
         _normal_mode_gate()
@@ -637,9 +637,9 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
     client = _oauth_client()
     cfg, _secret = _config_state()
     if client is None or cfg is None:
-        return RedirectResponse(url="/login?error=sso_not_configured")
+        return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
     if await _metadata_problem(client, cfg):
-        return RedirectResponse(url="/login?error=sso_oauth_failed")
+        return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
     redirect_uri = str(request.url_for("sso_callback"))
     # prompt=select_account (deliberate difference from the `microsoft`
     # provider): customer users commonly hold several active Entra sessions,
@@ -656,7 +656,7 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
             # Without a state to bind to, the callback could not tell this
             # test flow from a real sign-in — refuse rather than risk one.
             logger.error("SSO test sign-in could not extract the OAuth state from the authorize redirect")
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
         request.session[_TEST_STATE_SESSION_KEY] = state
     return response
 
@@ -678,28 +678,28 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         if not _is_admin_session(user):
             raise HTTPException(status_code=403, detail="Admin access required")
         if not is_configured():
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
     else:
         _normal_mode_gate()
 
     cfg, _secret = _config_state()
     if cfg is None:
-        return RedirectResponse(url="/login?error=sso_not_configured")
+        return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
 
     try:
         client = _oauth_client()
         if client is None:
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
         if await _metadata_problem(client, cfg):
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
         try:
             token = await client.authorize_access_token(request)
         except Exception as exc:
             logger.error("SSO OAuth token exchange failed: %s", type(exc).__name__)
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
         user_info, userinfo_failed = await _claims_with_userinfo(client, cfg, token)
         if userinfo_failed:
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
         error, email, subject, realm = evaluate_claims(user_info, cfg)
         provider_type = str(cfg["provider_type"])
@@ -715,7 +715,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             return _render_test_result(request, cfg, error, email, subject, realm, binding)
 
         if error:
-            return RedirectResponse(url=f"/login?error={error}")
+            return RedirectResponse(url=login_error_url(error, request.session.get("login_next")))
 
         # Synchronous Postgres reads/writes — off the event loop, like the
         # keboola provider's provisioning path.
@@ -728,7 +728,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             name=str(user_info.get("name") or ""),
         )
         if bind_error:
-            return RedirectResponse(url=f"/login?error={bind_error}")
+            return RedirectResponse(url=login_error_url(bind_error, request.session.get("login_next")))
 
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
@@ -775,7 +775,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         raise
     except Exception:
         logger.exception("SSO OAuth callback failed")
-        return RedirectResponse(url="/login?error=sso_oauth_failed")
+        return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
 
 def _render_test_result(
