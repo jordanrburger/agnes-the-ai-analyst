@@ -927,3 +927,27 @@ def test_an_unexpected_decoding_failure_never_fails_the_publish(env, monkeypatch
     published = _publish(env, _new(env), snapshot_cover=_shot())
     assert published.status_code == 200, published.text
     assert _version_cover(published.json()["artifact_id"], 1) == (None, None)
+
+
+def _noise_png(side: int) -> str:
+    import os
+
+    buffer = BytesIO()
+    Image.frombytes("RGB", (side, side), os.urandom(side * side * 3)).save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def test_the_publish_route_has_its_own_small_body_cap(env):
+    from app.middleware.artifacts_body_limit import _body_cap
+
+    wc = _new(env)
+    cap = _body_cap(f"{BASE}/{wc['id']}/publish")
+    assert cap < 5 * 1024 * 1024
+    too_big = _publish(env, wc, snapshot_cover="A" * (cap + 1))
+    assert too_big.status_code == 413
+
+    large = _noise_png(320)
+    assert 250_000 < len(large) < 600_000
+    ok = _publish(env, wc, snapshot_cover=large)
+    assert ok.status_code == 200, ok.text
+    assert _version_cover(ok.json()["artifact_id"], 1)[0] is not None
