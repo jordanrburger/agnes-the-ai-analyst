@@ -19,7 +19,7 @@ Task 7 for the full design rationale):
     token + build spec + hand to the runner sidecar
   - ``POST   /api/data-apps/{slug}/stop``     — runner stop, state -> stopped
   - ``DELETE /api/data-apps/{slug}``          — runner stop + token revoke +
-    row delete (repo directory intentionally left on disk); cascades to any
+    git repo, sharing and row delete; cascades to any
     live drafts
   - ``POST   /api/data-apps/{slug}/drafts``   — create a draft copy on a
     branch (owner/Admin of the parent)
@@ -96,7 +96,7 @@ from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
-from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
+from src.data_apps.git_repos import fast_forward_live, init_app_repo, remove_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import (
     broad_share_confirmation_detail,
@@ -1269,6 +1269,27 @@ def _rmtree_config_dir(slug: str) -> None:
         pass
     except OSError:
         logger.warning("failed to remove config dir %s (continuing)", config_dir)
+
+
+def _drop_slug_grants(slug: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete_by_resource(ResourceType.DATA_APP.value, slug)
+
+
+def _claim_fresh_slug(slug: str) -> None:
+    remove_app_repo(slug)
+    _drop_slug_grants(slug)
+
+
+def _release_slug(slug: str) -> bool:
+    _drop_slug_grants(slug)
+    try:
+        remove_app_repo(slug)
+    except (OSError, ValueError):
+        logger.warning("failed to remove git repo of %s (a new app with this slug resets it)", slug, exc_info=True)
+        return False
+    return True
 
 
 def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
@@ -2902,6 +2923,11 @@ async def create_data_app(
                 )
             except (duckdb.ConstraintException, sa_exc.IntegrityError):
                 raise HTTPException(status_code=409, detail="slug_exists")
+            try:
+                _claim_fresh_slug(payload.slug)
+            except Exception:
+                repo.delete(app_id)
+                raise
             _audit(
                 conn,
                 user["id"],
@@ -2929,6 +2955,11 @@ async def create_data_app(
             app_id = repo.create(**kwargs)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
+        try:
+            _claim_fresh_slug(payload.slug)
+        except Exception:
+            repo.delete(app_id)
+            raise
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
@@ -3461,6 +3492,11 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+    try:
+        _claim_fresh_slug(draft_slug)
+    except Exception:
+        repo.delete(draft_id)
+        raise
 
     if use_pg():
         repo.set_data_identity(draft_slug, data_identity_of(parent))
@@ -3555,6 +3591,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     except Exception as exc:  # noqa: BLE001
         logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
 
+    _release_slug(draft_slug)
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
     await run_in_threadpool(_purge_app_files, draft["id"])
@@ -3642,18 +3679,18 @@ async def delete_data_app(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     delete_tables: bool = True,
 ):
-    """Runner stop + service-token revoke + registry row delete.
+    """Runner stop + service-token revoke + git repo, sharing and registry row delete.
 
     204 No Content, no body (project convention — see
     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-    intentionally left on disk — deletion is a registry-only operation;
-    that fact is recorded in the audit log params, not the response body.
+    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+    ``(data_app, <slug>)`` grants are removed, so an app created later under
+    the same slug starts with an empty repository and is shared with nobody.
     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
     ``services/apps_runner/api.py``) is different: it carries the
     now-revoked service JWT in plaintext, so it's removed best-effort as
-    hygiene rather than kept like the git repo.
+    hygiene.
 
     Cascades to any live drafts: a prod app's drafts share its git repo and
     reference its id as ``parent_app_id``, so deleting the parent without
@@ -3720,6 +3757,7 @@ async def delete_data_app(
 
         _revoke_service_token(row)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
+        repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
@@ -3736,7 +3774,7 @@ async def delete_data_app(
             {
                 "files_deleted": files_outcome["deleted"],
                 "files_left_for_sweep": files_outcome["failed"],
-                "repo_dir_left_on_disk": True,
+                "repo_dir_left_on_disk": not repo_removed,
                 "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },

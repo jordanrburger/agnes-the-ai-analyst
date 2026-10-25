@@ -1081,7 +1081,7 @@ def delete_app(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app (runner stop + service-token revoke + registry row delete)."""
+    """Delete a data app (runner stop + service-token revoke + git repo, sharing and registry row delete)."""
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:

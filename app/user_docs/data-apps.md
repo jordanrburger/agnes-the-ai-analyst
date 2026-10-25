@@ -196,8 +196,9 @@ groups like any other table. It is a server-only table: people who receive the
 package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
-Deleting an app also deletes the tables it collected, so you can later create an app with the same
-name and start fresh. If a table cannot be removed because it is in a data package, it stays until
+Deleting an app also deletes its code with the whole git history, who it is shared with, and the
+tables it collected, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
 ## Query speed
