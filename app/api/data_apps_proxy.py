@@ -187,10 +187,17 @@ _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview")
 
 
-def _sets_agnes_cookie(set_cookie: str) -> bool:
-    pair = set_cookie.split(";", 1)[0].strip().lstrip("=").strip()
-    name = pair.split("=", 1)[0].strip().lower()
-    return name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES)
+def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+    pair, *attributes = set_cookie.split(";")
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
+    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+        return True
+    for attribute in attributes:
+        key, _, value = attribute.partition("=")
+        domain = value.strip().lstrip(".").lower()
+        if key.strip().lower() == "domain" and domain and domain != host:
+            return True
+    return False
 
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
@@ -784,11 +791,16 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
     response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() != "set-cookie"},
+        headers={
+            k: v
+            for k, v in resp.headers.items()
+            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
+        },
         background=BackgroundTask(_close),
     )
+    host = (request.url.hostname or "").lower()
     for set_cookie in resp.headers.get_list("set-cookie"):
-        if not _sets_agnes_cookie(set_cookie):
+        if not _cookie_leaves_app_host(set_cookie, host):
             response.headers.append("set-cookie", set_cookie)
     return response
 
