@@ -290,6 +290,14 @@ def test_a_missing_known_issues_file_is_a_note(tmp_path):
     assert "every failure counts as new" in verdict.notes[0]
 
 
+def test_an_invalid_known_issues_file_is_unfinished(tmp_path):
+    tests = _tests_dir(tmp_path, junit=PASSING_JUNIT)
+    (tests / "known_issues.yaml").write_text("test_smoke.py::test_version:\n  issue: 123\n")
+    verdict = sem.evaluate(CANDIDATE, tests_result="success", tests_dir=tests, baseline=None)
+    assert verdict.colour == sem.RED
+    assert "known_issues.yaml" in verdict.unfinished[0]
+
+
 def test_last_green_moves_only_on_green():
     previous = {"tag": "v2026.41.0"}
     assert sem.next_last_green(sem.AMBER, CANDIDATE, previous) is previous

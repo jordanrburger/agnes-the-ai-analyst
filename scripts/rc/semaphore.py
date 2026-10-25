@@ -419,10 +419,13 @@ def evaluate(
     unfinished = [step for step in [unfinished_step(tests_result, outcome)] if step]
     notes: list[str] = []
     known_path = tests_dir / KNOWN
+    known: dict[str, Any] = {}
     if known_path.is_file():
-        known = summ.load_known(known_path)
+        try:
+            known = summ.load_known(known_path)
+        except summ.InputError as exc:
+            unfinished.append(f"tests: known_issues.yaml is invalid, so every failure counts as new ({exc})")
     else:
-        known = {}
         notes.append("known_issues.yaml was not in the tests artifact: every failure counts as new.")
     cases = None
     junit = tests_dir / JUNIT
