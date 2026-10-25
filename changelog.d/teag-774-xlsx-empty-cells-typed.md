@@ -1,6 +1,7 @@
 ### Fixed
-- **An uploaded `.xlsx` whose column starts with empty cells keeps its number and date columns.** A
-  sheet with a mostly empty column that holds text further down (a notes column) used to be loaded with
-  every column as text, so `SUM` over its numbers failed with `sum(VARCHAR)`. The reader now first retries
-  with empty cells read as text, and loads every column as text only when a column really mixes numbers
-  and text. Applies to collection uploads and chat uploads.
+- **An uploaded `.xlsx` with a text column that starts empty keeps its number and date columns.** A
+  sheet whose notes column is empty in its first data row and holds text further down used to be loaded
+  with every column as text, so `SUM` over its numbers failed with `sum(VARCHAR)`. The reader now retries
+  with empty cells read as text and keeps that result unless it would turn a column of numbers into text;
+  only then is every column loaded as text, with the note saying so, as before. Applies to collection
+  uploads and chat uploads.

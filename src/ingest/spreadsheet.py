@@ -6,6 +6,8 @@ from pathlib import Path
 
 import duckdb
 
+from src.sql_ident import quote_ident
+
 logger = logging.getLogger(__name__)
 
 LEGACY_XLS_REFUSAL = "Old .xls files cannot be loaded as a table; save as .xlsx or .csv"
@@ -49,22 +51,42 @@ def _scan_completes(conn, relation: str) -> None:
     conn.execute(f"SELECT COUNT(*) FROM {relation}").fetchone()
 
 
+def _typed_scan_completes(conn, relation: str) -> bool:
+    try:
+        _scan_completes(conn, relation)
+    except duckdb.InvalidInputException:
+        return False
+    except duckdb.Error as exc:
+        logger.warning("xlsx unreadable: %s", exc)
+        raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
+    return True
+
+
+def _numbers_read_as_text(conn, inferred: str, retried: str) -> bool:
+    inferred_types = {row[0]: row[1] for row in conn.execute(f"DESCRIBE SELECT * FROM {inferred}").fetchall()}
+    as_text = [
+        quote_ident(row[0])
+        for row in conn.execute(f"DESCRIBE SELECT * FROM {retried}").fetchall()
+        if row[1] == "VARCHAR" and inferred_types.get(row[0]) != "VARCHAR"
+    ]
+    if not as_text:
+        return False
+    checks = ", ".join(f"COUNT({col}) > 0 AND COUNT({col}) = COUNT(TRY_CAST({col} AS DOUBLE))" for col in as_text)
+    return any(conn.execute(f"SELECT {checks} FROM {retried}").fetchone())
+
+
 def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader:
     try:
         conn.execute("INSTALL excel; LOAD excel;")
     except Exception as exc:
         raise ExcelExtensionUnavailable(str(exc)) from exc
 
-    for empty_as_varchar in (False, True):
-        typed = _relation(path, all_varchar=False, sheet=sheet, empty_as_varchar=empty_as_varchar)
-        try:
-            _scan_completes(conn, typed)
-            return XlsxReader(relation=typed, columns_read_as_text=False)
-        except duckdb.InvalidInputException:
-            pass
-        except duckdb.Error as exc:
-            logger.warning("xlsx unreadable: %s", exc)
-            raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
+    typed = _relation(path, all_varchar=False, sheet=sheet)
+    if _typed_scan_completes(conn, typed):
+        return XlsxReader(relation=typed, columns_read_as_text=False)
+    retried = _relation(path, all_varchar=False, sheet=sheet, empty_as_varchar=True)
+    if _typed_scan_completes(conn, retried) and not _numbers_read_as_text(conn, typed, retried):
+        return XlsxReader(relation=retried, columns_read_as_text=False)
 
     as_text = _relation(path, all_varchar=True, sheet=sheet)
     try:
