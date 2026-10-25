@@ -318,7 +318,8 @@ def store_info(
     if json_out:
         typer.echo(json.dumps(summary, indent=2))
         return
-    typer.echo(f"Store: {total_entities} entit, {total_size:,} bytes total")
+    noun = "entity" if total_entities == 1 else "entities"
+    typer.echo(f"Store: {total_entities} {noun}, {total_size:,} bytes total (only items visible to you)")
     for t in sorted(by_type):
         typer.echo(f"  {t:8s} {by_type[t]}")
 
