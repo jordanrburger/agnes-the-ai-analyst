@@ -88,25 +88,25 @@ AXE_RUN_JS = """async (args) => {
 SETTLE_JS = """async (args) => {
   const deadline = performance.now() + args.timeoutMs;
   const left = () => deadline - performance.now();
-  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
   const within = (promise) => new Promise(resolve => {
     const timer = setTimeout(() => resolve(false), Math.max(0, left()));
     const done = () => { clearTimeout(timer); resolve(true); };
     promise.then(done, done);
   });
+  const frame = () => within(new Promise(resolve => requestAnimationFrame(() => resolve())));
   if (!(await within(document.fonts.ready))) return 'web fonts still loading';
   for (;;) {
     while (document.querySelector(args.placeholders)) {
-      if (left() <= 0) return 'loading placeholders still shown';
-      await frame();
+      if (left() <= 0 || !(await frame())) return 'loading placeholders still shown';
     }
     const running = document.getAnimations().filter(a => a.playState === 'running' && a.effect
       && Number.isFinite(a.effect.getComputedTiming().endTime));
     if (!running.length) break;
-    if (!(await within(Promise.allSettled(running.map(a => a.finished))))) return 'animations still running';
+    if (left() <= 0 || !(await within(Promise.allSettled(running.map(a => a.finished))))) {
+      return 'animations still running';
+    }
   }
-  await frame();
-  await frame();
+  if (!(await frame()) || !(await frame())) return 'no animation frame rendered';
   return null;
 }"""
 
@@ -148,6 +148,8 @@ HSCROLL_OFFENDERS_JS = """(args) => {
   return records;
 }"""
 
+_CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}) ?")
+_CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
 
@@ -278,14 +280,9 @@ def scrub(text: str, base_url: str) -> str:
     return cleaned.replace(base_url, "")[:MESSAGE_LIMIT]
 
 
-def stable_violations(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    earlier = {v["id"]: {n["target"] for n in v["nodes"]} for v in first}
-    stable = []
-    for violation in second:
-        nodes = [n for n in violation["nodes"] if n["target"] in earlier.get(violation["id"], set())]
-        if nodes:
-            stable.append({**violation, "count": len(nodes), "nodes": nodes})
-    return stable
+def unescape_css(selector: str) -> str:
+    hex_decoded = _CSS_HEX_ESCAPE.sub(lambda m: chr(min(int(m.group(1), 16), 0x10FFFF) or 0xFFFD), selector)
+    return _CSS_CHAR_ESCAPE.sub(r"\1", hex_decoded)
 
 
 def describe_axe_node(node: dict[str, Any]) -> str:
@@ -294,7 +291,7 @@ def describe_axe_node(node: dict[str, Any]) -> str:
     return f"{node['target']}" + (f" [{details}]" if details else "")
 
 
-def axe_message(blocking: list[dict[str, Any]], unsettled: list[str]) -> str:
+def axe_message(blocking: list[dict[str, Any]], unsettled: list[str], network_busy: str | None) -> str:
     parts = []
     for violation in blocking:
         nodes = violation.get("nodes") or []
@@ -302,8 +299,9 @@ def axe_message(blocking: list[dict[str, Any]], unsettled: list[str]) -> str:
         more = f"; +{len(nodes) - AXE_NODES_SHOWN} more" if len(nodes) > AXE_NODES_SHOWN else ""
         parts.append(f"{violation['id']}({violation['impact']} x{violation['count']}): {shown}{more}")
     message = f"UI: axe {'/'.join(BLOCKING_IMPACTS)} violations not in the known list: " + " | ".join(parts)
-    if unsettled:
-        message += f" | page not settled: {', '.join(unsettled)}"
+    notes = [*unsettled, *([network_busy] if network_busy else [])]
+    if notes:
+        message += f" | page not settled: {', '.join(notes)}"
     return message
 
 
@@ -380,6 +378,7 @@ class PageAudit:
     axe: list[dict[str, Any]] | None = None
     axe_error: str | None = None
     unsettled: list[str] = field(default_factory=list)
+    network_busy: str | None = None
 
 
 class UiRunner:
@@ -485,7 +484,7 @@ class UiRunner:
                 try:
                     page.wait_for_load_state("networkidle", timeout=idle_timeout_ms())
                 except PlaywrightTimeout:
-                    result.unsettled.append(f"network not idle after {idle_timeout_ms() / 1000:g}s")
+                    result.network_busy = f"network not idle after {idle_timeout_ms() / 1000:g}s"
                 self._settle(page, result)
                 result.final_path = urlsplit(page.url).path
                 result.hscroll = int(page.evaluate(HSCROLL_JS))
@@ -512,7 +511,7 @@ class UiRunner:
                     result.axe = self._axe(page, base)
                     if any(v.get("impact") in BLOCKING_IMPACTS for v in result.axe):
                         self._settle(page, result)
-                        result.axe = stable_violations(result.axe, self._axe(page, base))
+                        result.axe = self._axe(page, base)
                 except PlaywrightError as exc:
                     result.axe_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
         finally:
@@ -530,5 +529,5 @@ class UiRunner:
         violations = page.evaluate(AXE_RUN_JS, {"tags": list(AXE_TAGS), "dataKeys": list(AXE_NODE_DATA)})
         for violation in violations:
             for node in violation["nodes"]:
-                node["target"] = scrub(node["target"], base)
+                node["target"] = scrub(unescape_css(node["target"]), base)
         return violations

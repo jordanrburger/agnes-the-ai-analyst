@@ -109,4 +109,5 @@ def test_no_serious_axe_violations(request, audit: PageAudit, ui_runner):
     key = request.node.callspec.params["audit"][3]
     known = KNOWN_AXE.get(key, {})
     blocking = [v for v in audit.axe or [] if v.get("impact") in BLOCKING_IMPACTS and v.get("id") not in known]
-    assert not blocking, axe_message(blocking, audit.unsettled)
+    assert not blocking, axe_message(blocking, audit.unsettled, audit.network_busy)
+    assert not audit.unsettled, f"UI: axe audited a page that did not settle: {', '.join(audit.unsettled)}"
