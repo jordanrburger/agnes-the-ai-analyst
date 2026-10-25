@@ -184,6 +184,8 @@ def validate_insert(markdown: str, *, message: str, document: str) -> None:
         raise ProposalRejected("the addition contained a horizontal rule, which would split the page")
     if _top_level_blocks(tokens) > MAX_INSERT_BLOCKS:
         raise ProposalRejected(f"the addition is longer than {MAX_INSERT_BLOCKS} blocks")
+    if re.search(r"(?<![\w/.])www\.", markdown, re.IGNORECASE) and "www." not in message.lower():
+        raise ProposalRejected("the addition contained a web address the person did not give")
     permitted = allowed_urls(message, document)
     for token in core._walk(tokens):
         if token.type == "image":

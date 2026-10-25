@@ -1,4 +1,4 @@
-import { Editor, type AnyExtension } from '@tiptap/core'
+import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Node as PmNode, Slice } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
@@ -183,6 +183,24 @@ export function insertSummary(
   }
 }
 
+function withoutAutolinks(node: JSONContent, source: string): JSONContent {
+  const explicit = new Set(
+    Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
+  )
+  const clean = (item: JSONContent): JSONContent => ({
+    ...item,
+    ...(item.marks
+      ? {
+          marks: item.marks.filter(
+            (mark) => mark.type !== 'link' || explicit.has(String(mark.attrs?.href ?? '')),
+          ),
+        }
+      : {}),
+    ...(item.content ? { content: item.content.map(clean) } : {}),
+  })
+  return clean(node)
+}
+
 export function insertMarkdown(
   editor: Editor,
   position: number,
@@ -197,7 +215,7 @@ export function insertMarkdown(
   const manager = editor.markdown
   if (!manager) return 'refused'
   try {
-    const parsed = PmNode.fromJSON(schema, manager.parse(text))
+    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text))
     if (parsed.childCount === 0) return 'refused'
     const blankOnly = doc.childCount === 1 && isBlankParagraph(doc.child(0))
     const tr = blankOnly

@@ -437,7 +437,7 @@ describe('proposing and accepting a summary', () => {
 })
 
 describe('when the document changes', () => {
-  it('drops the proposal when the document changed while the model was working', async () => {
+  it('keeps the summary when the document changed elsewhere while the model was working', async () => {
     const editor = open('# Plan\n\nWhy.\n')
     const { ctx, store, assistSummary } = harness(editor)
     assistSummary.mockImplementation(async () => {
@@ -445,36 +445,10 @@ describe('when the document changes', () => {
       return turn(SUMMARY)
     })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('dropped'))
-    expect(summaryShown(editor)).toBe(false)
-  })
-
-  it('refuses to accept after a late edit and touches nothing', async () => {
-    const editor = open('# Plan\n\nWhy.\n')
-    const { ctx, store, assistOutcome } = harness(editor)
-    store.sendSummary(ctx)
     await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
-    editor.commands.insertContentAt(editor.state.doc.content.size, '<p>late edit</p>')
-    const typed = serializeBody(editor)
-    expect(summaryShown(editor)).toBe(false)
-
+    expect(summaryShown(editor)).toBe(true)
     store.accept(ctx)
-    expect(store.get().canApply).toBe(false)
-    expect(serializeBody(editor)).toBe(typed)
-    expect(assistOutcome).not.toHaveBeenCalled()
-  })
-
-  it('refuses to accept when the document was saved again since the request', async () => {
-    const editor = open('# Plan\n\nWhy.\n')
-    let revision = 1
-    const { ctx, store } = harness(editor, [turn(SUMMARY)], { revision: () => revision })
-    store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
-    revision = 2
-    const before = serializeBody(editor)
-    store.accept(ctx)
-    expect(store.get().canApply).toBe(false)
-    expect(serializeBody(editor)).toBe(before)
+    expect(serializeBody(editor)).toContain(SUMMARY)
   })
 
   it('keeps the proposal and says so when the insert is refused', async () => {

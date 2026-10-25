@@ -3509,7 +3509,7 @@ text beside it, and Accept replaces the range as one undoable step.
   cases in `tests/fixtures/diagram_svg_cases.json`) before the preview and again before the
   insertion, inserts it after the top-level block holding the cursor or the end of the
   selection (the selection is never replaced; no cursor: the end of the document) as one
-  history step, and drops the proposal when the document changed while it was shown. In
+  history step; the drawing waits in the conversation after a request and is refused only when its anchor paragraph was edited. In
   the editor, only the canonical figure shows as a picture (an `<img>` with a data URI, so
   no script can run, alt text is the caption), every other HTML block stays raw source.
   The reader renders the inline SVG and `src/artifacts/builder.py` scopes
@@ -3517,7 +3517,7 @@ text beside it, and Accept replaces the range as one undoable step.
   diagrams in documents keep rendering. Audit: the same `artifact.working_copy.assist`
   event with `action: "diagram"`, never the request, the text or the drawing.
 - **Send a message**: `POST /api/artifacts/working-copies/{id}/assist/message` (web only;
-  behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the call; same daily limit, one-in-flight
+  behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the call; the document revision is checked when the request arrives only; same daily limit, one-in-flight
   rule and access recheck as `/assist`). The composer always sends: the body is `{message,
   selection?, document_snapshot: {markdown, excluded}, anchor_kind, base_revision}`. The
   snapshot is the text of the whole document the browser read (code, diagrams, link targets
@@ -3539,9 +3539,10 @@ text beside it, and Accept replaces the range as one undoable step.
   the routing turn settled. When the second turn
   cannot be afforded the reply says the routing call was charged and the drawing was not
   made. A refused insert or drawing answers `422 proposal_rejected` (charged; a refused
-  drawing also carries `routing_turn_id`). `insert` and `diagram` skip the post-call revision
-  check because they only add; the browser maps the frozen anchor through later edits and
-  drops the proposal when the anchor block was edited. Only the proposal-bearing turn is
+  drawing also carries `routing_turn_id`). No answer is discarded because the document was saved while the model worked: the browser
+  maps the frozen anchor (insert, diagram) or the selected range (rewrite) through later edits,
+  keeps the proposal visible, and offers Ask again when that text was edited or Insert instead
+  when it was deleted. Only the proposal-bearing turn is
   marked a proposal, so a request counts one proposal: the diagram turn, or the routing turn
   for `rewrite` and `insert`. The browser never retries a request by itself. Audit: the same
   `artifact.working_copy.assist` event with `action: "message"` and `routed` (the kind),
@@ -3580,8 +3581,7 @@ text beside it, and Accept replaces the range as one undoable step.
   turn has been settled; that `404` (and the one for a comment closed during the
   call) still carries `turn_id` and `charged` and is audited.
 - **Errors**: `404 artifact_web_editor_disabled`, `409 llm_not_configured`,
-  `409 stale_revision` (checked when the request arrives and again after the model answered; a turn whose
-  document was saved meanwhile answers it with `turn_id` and `charged` and no proposal), `400 assist_history_invalid`,
+  `409 stale_revision` (checked when the request arrives only; a document saved while the model works does not discard the paid answer, the browser checks the selected text itself before applying), `400 assist_history_invalid`,
   `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
   llm_failed` (both carry `turn_id` and `charged`). Audit:
   `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`

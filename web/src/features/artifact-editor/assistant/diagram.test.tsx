@@ -309,13 +309,14 @@ describe('the diagram proposal', () => {
     expect(assistOutcome).not.toHaveBeenCalled()
   })
 
-  it('drops an answer that arrives after the document changed', async () => {
+  it('keeps an answer that arrives after its paragraph changed and marks it stale', async () => {
     const editor = open('# Plan\n\nFirst.\n')
     const { ctx, store } = harness(editor)
     store.sendDiagram(ctx, { message: 'x' })
     editor.commands.insertContentAt(editor.state.doc.content.size - 1, 'more')
     await settle()
-    expect(store.get().phase).toBe('dropped')
+    expect(store.get().phase).toBe('diagram')
+    expect(store.diagramLive(ctx)).toBe(false)
   })
 
   it('shows nothing when the figure fails the editor check', async () => {

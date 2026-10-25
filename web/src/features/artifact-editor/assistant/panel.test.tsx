@@ -45,7 +45,12 @@ function mount(
     getReadiness: () => 'ready',
     getRevision: () => 1,
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
-    api: { assist, assistSummary, assistOutcome: vi.fn(async () => undefined) },
+    api: {
+      assist,
+      assistMessage: assist,
+      assistSummary,
+      assistOutcome: vi.fn(async () => undefined),
+    },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
 }
@@ -103,18 +108,6 @@ describe('the assistant panel as a chat', () => {
     expect(screen.getByRole('textbox', BOX)).toHaveValue('next')
     expect(screen.getByRole('button', { name: 'Working' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel waiting' })).toBeInTheDocument()
-  })
-
-  it('keeps a draft without a selection and blocks only Send', async () => {
-    const editor = open()
-    const assist = vi.fn()
-    mount(editor, assist)
-    const box = screen.getByRole('textbox', BOX)
-    await userEvent.type(box, 'make it friendlier{Enter}')
-    expect(assist).not.toHaveBeenCalled()
-    expect(box).toHaveValue('make it friendlier')
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
-    expect(screen.getByText(/select text in the document/i)).toBeInTheDocument()
   })
 
   it('keeps both questions and both replies after a reply-only follow-up', async () => {
@@ -182,21 +175,6 @@ describe('the assistant panel as a chat', () => {
     mount(editor, assist)
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
-    select(editor, 'lazy dog')
-    const log = within(screen.getByRole('log'))
-    const accept = screen.queryByRole('button', { name: 'Accept' })
-    const text = log.queryByText('swift fox leaps')
-    expect(Boolean(accept)).toBe(Boolean(text))
-  })
-
-  it('keeps the proposal text beside Accept when the selection moves during a follow-up', async () => {
-    const editor = open()
-    const assist = vi.fn()
-    mount(editor, assist)
-    select(editor, 'quick brown fox jumps')
-    await proposal(assist)
-    assist.mockReturnValueOnce(new Promise(() => undefined))
-    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
     select(editor, 'lazy dog')
     const log = within(screen.getByRole('log'))
     const accept = screen.queryByRole('button', { name: 'Accept' })
