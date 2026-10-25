@@ -1,6 +1,6 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useEditorState } from '@tiptap/react'
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { Note, StateView, Timestamp } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import type { EditorSlotContext } from '../slots'
@@ -22,6 +22,16 @@ async function copyText(text: string): Promise<void> {
   } catch {
     toast.error('Could not copy. Select the text above and copy it by hand.')
   }
+}
+
+function Waiting({ since }: { since: number | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const seconds = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000))
+  return <span>{seconds} s</span>
 }
 
 function SentComment({ comment }: { comment: { body: string; truncated: boolean } }) {
@@ -61,12 +71,27 @@ export function AssistantPanel({
     editor: context.editor,
     selector: ({ editor }) => readSelection(editor),
   })
+  const followUps = useEditorState({
+    editor: context.editor,
+    selector: () => store.canFollowUp(context),
+  })
   const breaksShown = useEditorState({
     editor: context.editor,
     selector: ({ editor }) => slideBreaksShown(editor),
   })
   const [message, setMessage] = useState('')
   const messageId = useId()
+  const editor = context.editor
+
+  useEffect(() => {
+    store.observeSelection(editor, reading)
+  }, [store, editor, reading])
+
+  useEffect(() => () => store.endThread(editor), [store, editor])
+
+  useEffect(() => {
+    store.syncThread(context)
+  })
 
   if (!configured) {
     return (
@@ -78,11 +103,15 @@ export function AssistantPanel({
   }
 
   const pending = state.phase === 'pending'
-  const canAsk = reading.ok && !pending
+  const conversing = state.inThread && state.proposal !== null
+  const canAsk = conversing ? followUps && !pending : reading.ok && !pending
+  const showProposal =
+    state.proposal !== null && (state.phase === 'proposal' || (pending && state.followup))
   const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
-    store.send(context, { message })
+    if (conversing) store.followUp(context, { message })
+    else store.send(context, { message })
     setMessage('')
   }
 
@@ -126,23 +155,27 @@ export function AssistantPanel({
         )}
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {QUICK_ACTIONS.map((item) => (
-          <Button
-            key={item.value}
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={!canAsk}
-            onClick={() => store.send(context, { action: item.value })}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
+      {!conversing && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {QUICK_ACTIONS.map((item) => (
+            <Button
+              key={item.value}
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={!canAsk}
+              onClick={() => store.send(context, { action: item.value })}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <Label htmlFor={messageId}>Or tell Agnes what to do</Label>
+        <Label htmlFor={messageId}>
+          {conversing ? 'Ask for a change to this proposal' : 'Or tell Agnes what to do'}
+        </Label>
         <Textarea
           id={messageId}
           value={message}
@@ -174,32 +207,21 @@ export function AssistantPanel({
 
       <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {pending && (
-          <>
-            <StateView state="loading" message={`Agnes is working on “${chipText(state.asked)}”`} />
-            <div>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                onClick={() => store.cancel(context.editor)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </>
+          <StateView state="loading" message={`Agnes is working on “${chipText(state.asked)}”`} />
         )}
 
-        {(state.phase === 'failed' || state.phase === 'dropped') && state.failure && (
-          <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
-            {state.failure.message}
-            {state.failure.resetsAt ? (
-              <>
-                {' '}
-                It resets <Timestamp value={state.failure.resetsAt} mode="absolute" />.
-              </>
-            ) : null}
-          </Note>
-        )}
+        {(state.phase === 'failed' || state.phase === 'dropped' || state.phase === 'proposal') &&
+          state.failure && (
+            <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
+              {state.failure.message}
+              {state.failure.resetsAt ? (
+                <>
+                  {' '}
+                  It resets <Timestamp value={state.failure.resetsAt} mode="absolute" />.
+                </>
+              ) : null}
+            </Note>
+          )}
 
         {state.phase === 'reply' && (
           <>
@@ -221,7 +243,7 @@ export function AssistantPanel({
           </>
         )}
 
-        {state.phase === 'proposal' && state.proposal !== null && (
+        {showProposal && state.proposal !== null && (
           <>
             {state.comment && <SentComment comment={state.comment} />}
             {state.reply && (
@@ -240,13 +262,35 @@ export function AssistantPanel({
             >
               {state.proposal}
             </div>
+            {state.answer && (
+              <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>
+                Agnes replied: {state.answer}
+              </p>
+            )}
             {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            {conversing && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {QUICK_ACTIONS.map((item) => (
+                  <Button
+                    key={item.value}
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={!canAsk}
+                    onClick={() => store.followUp(context, { action: item.value })}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8 }}>
               {state.canApply && (
                 <Button
                   type="button"
                   variant="primary"
                   size="small"
+                  disabled={pending}
                   onClick={() => {
                     store.accept(context)
                     if (store.get().phase !== 'applied') focusInput()
@@ -260,6 +304,7 @@ export function AssistantPanel({
                   type="button"
                   variant="primary"
                   size="small"
+                  disabled={pending}
                   onClick={() => {
                     void copyText(state.proposal ?? '')
                     focusInput()
@@ -272,6 +317,7 @@ export function AssistantPanel({
                 type="button"
                 variant="secondary"
                 size="small"
+                disabled={pending}
                 onClick={() => {
                   store.reject(context)
                   focusInput()
@@ -340,6 +386,28 @@ export function AssistantPanel({
           </span>
         )}
       </div>
+
+      {pending && (
+        <>
+          <Note tone="neutral">
+            Agnes is still working. If you cancel, the answer may still arrive and count toward your
+            daily limit.
+          </Note>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              onClick={() => store.cancel(context.editor)}
+            >
+              Cancel waiting
+            </Button>
+            <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+              <Waiting since={state.startedAt} />
+            </span>
+          </div>
+        </>
+      )}
     </div>
   )
 }

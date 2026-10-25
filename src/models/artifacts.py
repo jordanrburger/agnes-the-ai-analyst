@@ -1150,6 +1150,7 @@ class ArtifactEditorAssistSpend(Base):
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     action: Mapped[str | None] = mapped_column(String, nullable=True)
     from_comment: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    followup: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     proposal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String, nullable=True)
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

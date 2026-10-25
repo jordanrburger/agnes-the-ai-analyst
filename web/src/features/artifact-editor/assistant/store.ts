@@ -13,8 +13,9 @@ import {
   currentTarget,
   fillTarget,
   fitsTarget,
+  type TargetKind,
 } from './proposal'
-import { readRange, readSelection } from './selection'
+import { readRange, readSelection, type SelectionReading } from './selection'
 import { buildOutline, clearSlideBreaks, showSlideBreaks, slideBreaksShown } from './slides'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
@@ -46,12 +47,59 @@ export interface SlidesProposal {
   slides: number
 }
 
+export interface HistoryTurn {
+  instruction: string
+  reply: string
+  proposal_markdown: string
+}
+
+export const MAX_HISTORY_TURNS = 6
+export const MAX_HISTORY_CHARS = 12000
+
+function turnSize(turn: HistoryTurn): number {
+  return turn.instruction.length + turn.reply.length + turn.proposal_markdown.length
+}
+
+export function fitHistory(turns: HistoryTurn[]): HistoryTurn[] {
+  let kept = turns.slice(-MAX_HISTORY_TURNS)
+  let total = kept.reduce((sum, turn) => sum + turnSize(turn), 0)
+  while (kept.length > 1 && total > MAX_HISTORY_CHARS) {
+    total -= turnSize(kept[0] as HistoryTurn)
+    kept = kept.slice(1)
+  }
+  return kept
+}
+
+function selectionKey(editor: Editor, reading: SelectionReading): string | null {
+  if (reading.ok) return `${reading.from}-${reading.to}`
+  const { empty, from, to } = editor.state.selection
+  return empty ? null : `${from}-${to}`
+}
+
+interface Thread {
+  id: string
+  kind: TargetKind
+  markdown: string
+  context: string
+  revision: number
+  generation: number
+  doc: PmNode
+  commentId: string | null
+  turns: HistoryTurn[]
+  seen: string | null
+}
+
 export interface AssistantState {
   phase: 'idle' | 'pending' | 'proposal' | 'slides' | 'reply' | 'failed' | 'dropped' | 'applied'
   requestId: string | null
+  targetId: string | null
   turnId: string | null
   asked: string
   reply: string
+  answer: string | null
+  startedAt: number | null
+  followup: boolean
+  inThread: boolean
   proposal: string | null
   canApply: boolean
   applyNote: string | null
@@ -65,9 +113,14 @@ export interface AssistantState {
 const IDLE: AssistantState = {
   phase: 'idle',
   requestId: null,
+  targetId: null,
   turnId: null,
   asked: '',
   reply: '',
+  answer: null,
+  startedAt: null,
+  followup: false,
+  inThread: false,
   proposal: null,
   canApply: false,
   applyNote: null,
@@ -85,6 +138,12 @@ export interface AssistantStore {
     ctx: EditorSlotContext,
     input: { action?: QuickAction; message?: string; comment?: CommentAsk },
   ) => void
+  followUp: (ctx: EditorSlotContext, input: { action?: QuickAction; message?: string }) => void
+  canFollowUp: (ctx: EditorSlotContext) => boolean
+  observeSelection: (editor: Editor, reading: SelectionReading) => void
+  endThread: (editor: Editor) => void
+  docChanged: () => void
+  syncThread: (ctx: EditorSlotContext) => void
   sendSlides: (ctx: EditorSlotContext) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
@@ -194,8 +253,12 @@ function create(): AssistantStore {
   let controller: AbortController | null = null
   const listeners = new Set<() => void>()
 
+  let thread: Thread | null = null
+  let held: AssistantState | null = null
+  let baseRevision: number | null = null
+
   const set = (next: AssistantState) => {
-    state = next
+    state = { ...next, inThread: thread !== null }
     for (const listener of Array.from(listeners)) listener()
   }
 
@@ -215,8 +278,29 @@ function create(): AssistantStore {
 
   const clearAll = (editor: Editor) => {
     pendingSlides = null
+    thread = null
+    held = null
+    baseRevision = null
     clearTarget(editor)
     clearSlideBreaks(editor)
+  }
+
+  const endThread = (editor: Editor) => {
+    if (!thread) return
+    thread = null
+    if (state.phase !== 'pending') {
+      set({ ...state })
+      return
+    }
+    abort()
+    const previous = held
+    held = null
+    if (previous) {
+      set(previous)
+      return
+    }
+    clearAll(editor)
+    set(IDLE)
   }
 
   const refuseSlides = (ctx: EditorSlotContext, note: string) => {
@@ -274,19 +358,52 @@ function create(): AssistantStore {
     toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
   }
 
-  return {
-    get: () => state,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
+  const askLabel = (input: { action?: QuickAction; message?: string }, comment: boolean) =>
+    comment
+      ? 'Fix this comment'
+      : input.action
+        ? (QUICK_ACTIONS.find((item) => item.value === input.action)?.label ?? '')
+        : (input.message ?? '')
+
+  const threadLive = (ctx: EditorSlotContext, t: Thread) =>
+    thread === t &&
+    !ctx.editor.isDestroyed &&
+    t.generation === ctx.getGeneration() &&
+    t.revision === ctx.getRevision() &&
+    t.doc.eq(ctx.editor.state.doc)
+
+  const canFollowUp = (ctx: EditorSlotContext) => {
+    if (!thread || state.phase !== 'proposal' || !threadLive(ctx, thread)) return false
+    const target = currentTarget(ctx.editor)
+    return Boolean(target && target.id === thread.id && target.valid)
+  }
+
+  const ask = (
+    ctx: EditorSlotContext,
+    input: { action?: QuickAction; message?: string; comment?: CommentAsk },
+    follow: boolean,
+  ) => {
+    if (state.phase === 'pending') return
+    const message = input.message?.trim()
+    const comment = input.comment
+    if (!input.action && !message && !comment) return
+    let t: Thread
+    let previous: AssistantState | null = null
+    if (follow) {
+      if (!thread || !canFollowUp(ctx)) return
+      if (ctx.getReadiness() !== 'ready') {
+        set({
+          ...state,
+          failure: {
+            message: 'Wait until the document has finished saving, then ask again.',
+            tone: 'warn',
+          },
+        })
+        return
       }
-    },
-    send: (ctx, input) => {
-      if (state.phase === 'pending') return
-      const message = input.message?.trim()
-      const comment = input.comment
-      if (!input.action && !message && !comment) return
+      t = thread
+      previous = state
+    } else {
       const reading = comment?.range
         ? readRange(ctx.editor, comment.range.from, comment.range.to)
         : readSelection(ctx.editor)
@@ -301,96 +418,168 @@ function create(): AssistantStore {
         })
         return
       }
-      const id = nextId()
-      const revision = ctx.getRevision()
+      const started = readSelection(ctx.editor)
       clearAll(ctx.editor)
-      beginTarget(ctx, { id, kind: reading.kind, from: reading.from, to: reading.to })
-      abort()
-      controller = new AbortController()
-      const mine = controller
-      set({
-        ...IDLE,
-        phase: 'pending',
-        requestId: id,
-        viaComment: Boolean(comment),
-        asked: comment
-          ? 'Fix this comment'
-          : input.action
-            ? (QUICK_ACTIONS.find((item) => item.value === input.action)?.label ?? '')
-            : (message ?? ''),
-      })
-      void ctx.api
-        .assist(
-          ctx.workingCopyId,
-          {
-            ...(comment
-              ? { action: 'comment' as const, comment_id: comment.id }
-              : input.action
-                ? { action: input.action }
-                : { message }),
-            selection: { markdown: reading.markdown, context: reading.context },
-            base_revision: revision,
-          },
-          mine.signal,
-        )
-        .then((turn) => {
-          if (state.requestId !== id || mine.signal.aborted) return
-          const target = currentTarget(ctx.editor)
-          if (
-            !target ||
-            target.id !== id ||
-            !target.valid ||
-            target.generation !== ctx.getGeneration()
-          ) {
-            clearTarget(ctx.editor)
-            set({
-              ...IDLE,
-              phase: 'dropped',
-              failure: {
-                message:
-                  'The text changed while Agnes was working, so the proposal was dropped. Select the text and ask again.',
-                tone: 'warn',
-              },
-            })
-            return
-          }
-          const markdown = turn.operation?.markdown ?? null
-          if (markdown === null) {
-            clearTarget(ctx.editor)
-            set({
-              ...IDLE,
-              phase: 'reply',
-              requestId: id,
-              asked: state.asked,
-              reply: turn.reply,
-              comment: turn.comment ?? null,
-              viaComment: state.viaComment,
-            })
-            return
-          }
-          fillTarget(ctx.editor, id, markdown)
-          const fits = fitsTarget(ctx.editor, reading.kind, markdown)
+      t = {
+        id: nextId(),
+        kind: reading.kind,
+        markdown: reading.markdown,
+        context: reading.context,
+        revision: ctx.getRevision(),
+        generation: ctx.getGeneration(),
+        doc: ctx.editor.state.doc,
+        commentId: comment?.id ?? null,
+        turns: [],
+        seen: selectionKey(ctx.editor, started),
+      }
+      beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
+      thread = t
+      baseRevision = t.revision
+    }
+    const id = nextId()
+    const asked = askLabel(input, Boolean(comment))
+    abort()
+    controller = new AbortController()
+    const mine = controller
+    held = previous
+    set({
+      ...(previous ?? IDLE),
+      phase: 'pending',
+      requestId: id,
+      targetId: t.id,
+      asked,
+      startedAt: Date.now(),
+      followup: follow,
+      failure: null,
+      answer: null,
+      viaComment: t.commentId !== null,
+    })
+    const history = follow ? fitHistory(t.turns) : []
+    const request = comment
+      ? { action: 'comment' as const, comment_id: comment.id }
+      : {
+          ...(input.action ? { action: input.action } : { message }),
+          ...(t.commentId ? { comment_id: t.commentId } : {}),
+        }
+    void ctx.api
+      .assist(
+        ctx.workingCopyId,
+        {
+          ...request,
+          ...(history.length > 0 ? { history } : {}),
+          selection: { markdown: t.markdown, context: t.context },
+          base_revision: t.revision,
+        },
+        mine.signal,
+      )
+      .then((turn) => {
+        if (state.requestId !== id || mine.signal.aborted || thread !== t) return
+        const target = currentTarget(ctx.editor)
+        if (
+          !threadLive(ctx, t) ||
+          !target ||
+          target.id !== t.id ||
+          !target.valid ||
+          target.generation !== ctx.getGeneration()
+        ) {
+          clearAll(ctx.editor)
           set({
             ...IDLE,
-            phase: 'proposal',
+            phase: 'dropped',
+            failure: {
+              message:
+                'The text changed while Agnes was working, so the proposal was dropped. Select the text and ask again.',
+              tone: 'warn',
+            },
+          })
+          return
+        }
+        held = null
+        const markdown = turn.operation?.markdown ?? null
+        if (markdown === null) {
+          if (previous) {
+            t.turns.push({
+              instruction: asked,
+              reply: turn.reply,
+              proposal_markdown: previous.proposal ?? '',
+            })
+            set({ ...previous, answer: turn.reply, failure: null })
+            return
+          }
+          clearAll(ctx.editor)
+          set({
+            ...IDLE,
+            phase: 'reply',
             requestId: id,
-            turnId: turn.turn_id,
-            asked: state.asked,
+            asked,
             reply: turn.reply,
             comment: turn.comment ?? null,
-            viaComment: state.viaComment,
-            proposal: markdown,
-            canApply: fits,
-            applyNote: fits
-              ? null
-              : 'This proposal changes the structure of the text, which cannot be applied in place. Copy it instead.',
+            viaComment: Boolean(comment),
           })
+          return
+        }
+        t.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: markdown })
+        fillTarget(ctx.editor, t.id, markdown)
+        const fits = fitsTarget(ctx.editor, t.kind, markdown)
+        set({
+          ...IDLE,
+          phase: 'proposal',
+          requestId: id,
+          targetId: t.id,
+          turnId: turn.turn_id,
+          asked,
+          reply: turn.reply,
+          comment: turn.comment ?? null,
+          viaComment: t.commentId !== null,
+          proposal: markdown,
+          canApply: fits,
+          applyNote: fits
+            ? null
+            : 'This proposal changes the structure of the text, which cannot be applied in place. Copy it instead.',
         })
-        .catch((error: unknown) => {
-          if (state.requestId !== id || mine.signal.aborted) return
-          clearTarget(ctx.editor)
-          fail(describe(error))
-        })
+      })
+      .catch((error: unknown) => {
+        if (state.requestId !== id || mine.signal.aborted || thread !== t) return
+        held = null
+        if (previous) {
+          set({ ...previous, failure: describe(error), answer: null })
+          return
+        }
+        clearAll(ctx.editor)
+        fail(describe(error))
+      })
+  }
+
+  return {
+    get: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    send: (ctx, input) => ask(ctx, input, false),
+    followUp: (ctx, input) => ask(ctx, input, true),
+    canFollowUp,
+    observeSelection: (editor, reading) => {
+      if (!thread) return
+      const key = selectionKey(editor, reading)
+      if (key === null || key === thread.seen) return
+      const target = currentTarget(editor)
+      if (reading.ok && target && target.from === reading.from && target.to === reading.to) {
+        thread.seen = key
+        return
+      }
+      endThread(editor)
+    },
+    endThread: (editor) => endThread(editor),
+    syncThread: (ctx) => {
+      if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread(ctx.editor)
+    },
+    docChanged: () => {
+      if (!thread || state.phase === 'pending') return
+      thread = null
+      set({ ...state })
     },
     sendSlides: (ctx) => {
       if (state.phase === 'pending') return
@@ -415,7 +604,13 @@ function create(): AssistantStore {
       abort()
       controller = new AbortController()
       const mine = controller
-      set({ ...IDLE, phase: 'pending', requestId: id, asked: 'Split into slides' })
+      set({
+        ...IDLE,
+        phase: 'pending',
+        requestId: id,
+        asked: 'Split into slides',
+        startedAt: Date.now(),
+      })
       void ctx.api
         .assistSlides(
           ctx.workingCopyId,
@@ -465,6 +660,12 @@ function create(): AssistantStore {
     },
     cancel: (editor) => {
       abort()
+      const previous = held
+      held = null
+      if (previous && state.phase === 'pending') {
+        set(previous)
+        return
+      }
       clearAll(editor)
       set(IDLE)
     },
@@ -473,10 +674,19 @@ function create(): AssistantStore {
         acceptSlides(ctx)
         return
       }
-      if (state.phase !== 'proposal' || !state.requestId || !state.canApply) return
+      if (state.phase !== 'proposal' || !state.targetId || !state.canApply) return
+      if (baseRevision !== null && ctx.getRevision() !== baseRevision) {
+        set({
+          ...state,
+          canApply: false,
+          applyNote:
+            'The document was saved again since Agnes looked at it. Nothing was changed. Copy the proposal instead, or ask again.',
+        })
+        return
+      }
       const target = currentTarget(ctx.editor)
       const sizeBefore = ctx.editor.state.doc.content.size
-      const result = acceptTarget(ctx, state.requestId)
+      const result = acceptTarget(ctx, state.targetId)
       if (result === 'applied') {
         if (target && !ctx.editor.isDestroyed) {
           const { doc, tr } = ctx.editor.state
@@ -490,7 +700,10 @@ function create(): AssistantStore {
           ctx.editor.view.focus()
         }
         reportOutcome(ctx, state.turnId, 'accepted')
-        set({ ...IDLE, phase: 'applied', viaComment: state.viaComment })
+        const viaComment = state.viaComment
+        thread = null
+        baseRevision = null
+        set({ ...IDLE, phase: 'applied', viaComment })
         toast.success('Applied. Undo brings the original text back.')
         return
       }
@@ -530,6 +743,7 @@ export function storeFor(editor: Editor): AssistantStore {
     const created = create()
     store = created
     stores.set(editor, created)
+    editor.on('update', () => created.docChanged())
     editor.on('destroy', () => created.reset(editor))
   }
   return store

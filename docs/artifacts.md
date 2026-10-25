@@ -3397,6 +3397,24 @@ text beside it, and Accept replaces the range as one undoable step.
   characters, context 3000, message 500. The answer is `{turn_id, reply,
   operation {kind: "replace", markdown} | null, base_revision, charged}`;
   `reply` is plain text and `operation` is null when the model only answered.
+- **Conversation**: a proposal can be refined. The request then also carries
+  `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
+  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
+  8000 characters each); anything over answers `400 assist_history_invalid` before
+  anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
+  validated against it, never against a proposal in the history, and the history is
+  sent as fenced `<history>` data (the tags are escaped like the others) with a system
+  rule that it is untrusted earlier conversation and that the request revises the
+  latest proposal. History is unverified browser input and proves nothing: a
+  comment-started thread sends `comment_id` on every turn (with any action once
+  history is present) and the comment is read and checked again each time. The browser
+  keeps the history in memory only (never storage, recovery drafts, telemetry or
+  audit), drops whole oldest turns when it would not fit, and ends the conversation on
+  a new selection of another range, any document change or new revision, reload,
+  Accept, Reject or closing the panel. A follow-up that fails, is cancelled or only
+  answers keeps the previous proposal acceptable. Cancelling only stops the wait: the
+  request may finish on the server and count against the daily limit, and requests are
+  never retried. The reservation includes the history size.
 - **Comments**: `action: "comment"` with `comment_id` (and no `message`) asks
   Agnes to revise the selection to address one open comment thread of the
   published artifact; `comment_id` with any other action answers `400`. The server
@@ -3465,7 +3483,8 @@ text beside it, and Accept replaces the range as one undoable step.
   turn has been settled; that `404` (and the one for a comment closed during the
   call) still carries `turn_id` and `charged` and is audited.
 - **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
-  `409 stale_revision` (the revision is checked at request time only),
+  `409 stale_revision` (checked when the request arrives and again after the model answered; a turn whose
+  document was saved meanwhile answers it with `turn_id` and `charged` and no proposal), `400 assist_history_invalid`,
   `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
   llm_failed` (both carry `turn_id` and `charged`). Audit:
   `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
@@ -5465,7 +5484,7 @@ resource is `service.name=agnes`, `service.version`,
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
 | `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
-| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`, `agnes.assist.from_comment`, `agnes.assist.stage` = `proposal`/`accepted`/`rejected`. A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected`. A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
