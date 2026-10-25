@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { captureCover, publishWithCover, type CoverRender } from './coverCapture'
+import { COVER_FLOW_WIDTH, captureCover, publishWithCover, type CoverRender } from './coverCapture'
 
-function rect(top: number, width = 720, height = 40): DOMRect {
+function rect(top: number, width: number, height: number): DOMRect {
   return {
     top,
     left: 0,
@@ -16,20 +16,52 @@ function rect(top: number, width = 720, height = 40): DOMRect {
   } as DOMRect
 }
 
+function number(el: Element, name: string, fallback: number): number {
+  const value = el.getAttribute(name)
+  return value === null ? fallback : Number(value)
+}
+
 function page(html: string, tops: Record<string, number> = {}): HTMLElement {
   const root = document.createElement('div')
   root.innerHTML = html
   document.body.appendChild(root)
   root.getBoundingClientRect = () => rect(0, 720, 2000)
   root.querySelectorAll<HTMLElement>('[id]').forEach((el) => {
-    el.getBoundingClientRect = () => rect(tops[el.id] ?? 0)
+    el.setAttribute('data-top', String(tops[el.id] ?? 0))
   })
+  baseline = new Set(document.body.querySelectorAll('*'))
   return root
 }
 
 const clean = () => true
 
+let baseline = new Set<Element>()
+
+function leftover(): number {
+  return [...document.body.querySelectorAll('*')].filter((el) => !baseline.has(el)).length
+}
+
+function stubCanvas(): void {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    fillStyle: '',
+    fillRect: () => undefined,
+    drawImage: () => undefined,
+  } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AAAA')
+}
+
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return rect(
+      number(this, 'data-top', 0),
+      number(this, 'data-width', COVER_FLOW_WIDTH),
+      number(this, 'data-height', 40),
+    )
+  })
+})
+
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   vi.useRealTimers()
@@ -66,10 +98,101 @@ describe('captureCover', () => {
     expect(render).not.toHaveBeenCalled()
   })
 
+  it('uses the narrow layout to decide whether an opaque block is in the crop', async () => {
+    const inside = page('<p id="a">Hello</p><pre id="o" data-opaque="html">x</pre>', { o: 260 })
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(
+      await captureCover({ root: inside, mode: 'document', isClean: clean, render }),
+    ).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    document.body.innerHTML = ''
+    const outside = page('<p id="a">Hello</p><pre id="o" data-opaque="html">x</pre>', { o: 300 })
+    await captureCover({ root: outside, mode: 'document', isClean: clean, render })
+    expect(render).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips the cover when a table cannot fit the narrow layout', async () => {
+    const root = page('<table id="t" data-width="900"><tr><td>wide</td></tr></table>')
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    expect(leftover()).toBe(0)
+  })
+
+  it('skips the cover for a table with too many columns, without any measured widths', async () => {
+    const cells = Array.from({ length: 10 }, (_, i) => `<td>c${i}</td>`).join('')
+    const root = page(`<table id="t"><tr>${cells}</tr></table>`)
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    const few = page('<table id="t"><tr><td>a</td><td>b</td><td>c</td></tr></table>')
+    await captureCover({ root: few, mode: 'document', isClean: clean, render })
+    expect(render).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not clone a document with too many elements', async () => {
+    const root = page(`<p id="a">${'<b>x</b>'.repeat(20001)}</p>`)
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    expect(leftover()).toBe(0)
+  })
+
+  it('removes the capture host when the renderer throws', async () => {
+    const root = page('<p id="a">Hello</p>')
+    const render: CoverRender = () => Promise.reject(new Error('boom'))
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(leftover()).toBe(0)
+  })
+
+  it('removes the capture host when the time budget runs out', async () => {
+    vi.useFakeTimers()
+    const root = page('<p id="a">Hello</p>')
+    const render: CoverRender = () => new Promise(() => undefined)
+    const pending = captureCover({
+      root,
+      mode: 'document',
+      isClean: clean,
+      render,
+      timeoutMs: 3000,
+    })
+    await vi.advanceTimersByTimeAsync(3001)
+    await pending
+    expect(leftover()).toBe(0)
+  })
+
+  it('produces a cover for a document holding an over-wide image', async () => {
+    stubCanvas()
+    const root = page(
+      '<p id="a">Text</p><img id="i" alt="" width="900" height="300" style="width:900px" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
+    )
+    const render: CoverRender = () => Promise.resolve(document.createElement('canvas'))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBe(
+      'data:image/jpeg;base64,AAAA',
+    )
+    expect(leftover()).toBe(0)
+  })
+
+  it('leaves the live editor untouched and nothing behind', async () => {
+    const root = page(
+      '<p id="a">Hello</p><img id="i" alt="" width="900" src="https://example.test/x.png">',
+    )
+    root.style.fontFamily = 'serif'
+    const before = root.outerHTML
+    const render: CoverRender = () => Promise.resolve(document.createElement('canvas'))
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(root.outerHTML).toBe(before)
+    expect(leftover()).toBe(0)
+  })
+
   it('does not capture when the document changed during the capture', async () => {
     const root = page('<p id="a">Hello</p>')
+    stubCanvas()
     let calls = 0
     const render: CoverRender = () => Promise.resolve(document.createElement('canvas'))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBe(
+      'data:image/jpeg;base64,AAAA',
+    )
     expect(
       await captureCover({
         root,

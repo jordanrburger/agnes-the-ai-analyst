@@ -1,7 +1,8 @@
 import { Combobox } from '@keboola/design'
 import { useMemo, useRef, type SyntheticEvent } from 'react'
 import { matchesAllTerms } from '../../patterns'
-import { familyByKey, familyOf, namedFamilies, type FontChoice } from './typography'
+import { ensurePreviewFaces } from './pageFonts'
+import { familyByKey, familyOf, fontStack, namedFamilies, type FontChoice } from './typography'
 
 interface FontOption {
   value: FontChoice
@@ -14,6 +15,17 @@ interface FontGroup {
 }
 
 const LEGACY: Record<string, string> = { serif: 'Serif', sans: 'Sans' }
+
+const LISTED = (['sans', 'serif'] as const).flatMap((category) =>
+  namedFamilies(category).map(({ key }) => key),
+)
+
+const LISTED_KEYS = new Set(LISTED)
+
+function inOwnFace(option: FontOption) {
+  if (!LISTED_KEYS.has(option.value)) return option.label
+  return <span style={{ fontFamily: fontStack(option.value) }}>{option.label}</span>
+}
 
 export function FontPicker({
   labelledBy,
@@ -31,6 +43,7 @@ export function FontPicker({
   const onFocusCapture = (event: SyntheticEvent) => {
     const el = event.target
     if (el instanceof HTMLInputElement) {
+      ensurePreviewFaces(LISTED)
       justFocused.current = true
       el.setSelectionRange(0, el.value.length)
     }
@@ -38,6 +51,7 @@ export function FontPicker({
 
   const onClickCapture = (event: SyntheticEvent) => {
     const el = event.target
+    if (el instanceof HTMLInputElement) ensurePreviewFaces(LISTED)
     if (el instanceof HTMLInputElement && justFocused.current)
       el.setSelectionRange(0, el.value.length)
     justFocused.current = false
@@ -66,7 +80,12 @@ export function FontPicker({
   }, [designFamily, value])
 
   return (
-    <div className="tw:contents" onFocusCapture={onFocusCapture} onClickCapture={onClickCapture}>
+    <div
+      className="tw:contents"
+      onFocusCapture={onFocusCapture}
+      onClickCapture={onClickCapture}
+      onPointerDownCapture={() => ensurePreviewFaces(LISTED)}
+    >
       <Combobox<FontOption, FontGroup>
         aria-labelledby={labelledBy}
         items={items}
@@ -76,6 +95,8 @@ export function FontPicker({
         groupToLabel={(group) => group.label ?? null}
         filter={(item, query) => matchesAllTerms(item.label, query)}
         itemToStringLabel={(item) => item.label}
+        itemToLabel={inOwnFace}
+        itemToSelectedLabel={inOwnFace}
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
           if (next) onPick(next.value)

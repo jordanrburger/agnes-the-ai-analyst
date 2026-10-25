@@ -183,7 +183,8 @@ goes away when you publish or discard the working copy.
   the same daily limit.
   To put a summary at the top of a document, open the **{{ brand }}** tab and choose
   **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
-  paragraph at the top, under the title if there is one (on the first slide in Slides).
+  paragraph at the top, under the first heading if the document starts with one, of any
+  level (on the first slide in Slides).
   The whole text is sent to the AI model your administrator configured, except code,
   images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
   a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
@@ -195,7 +196,7 @@ goes away when you publish or discard the working copy.
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
   the design system's font, otherwise Inter) and 21 bundled families grouped as Sans
   and Serif, such as Roboto, Lato, Open Sans, Playfair Display and Lora; type in the
-  menu to find one. Headings are set in a semibold weight, which Lato does not have,
+  menu to find one. Each family is shown in its own typeface. Headings are set in a semibold weight, which Lato does not have,
   so its headings appear bold. The choice
   is kept in the header of the document, so it travels with the text; change it
   back the same way, it is not part of Undo. A published version keeps the fonts
@@ -298,7 +299,9 @@ what the link shows. The cover comes from one of three places, in this order:
    A version published before {{ brand }} stopped using other pictures keeps
    the cover it had until you publish a new version or upload a cover. When
    the document names none and you publish from the web editor, {{ brand }}
-   uses a picture of the top of your document as it looks in the editor.
+   uses a picture of the top of your document, laid out on a narrow page so the
+   text stays readable at link-preview size; a document whose top part holds a
+   table with more than six columns gets no such picture.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
