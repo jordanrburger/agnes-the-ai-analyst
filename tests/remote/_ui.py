@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import math
 import os
 import re
 import secrets
@@ -156,7 +157,6 @@ HSCROLL_OFFENDERS_JS = """(args) => {
 
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
-_CSS_ESCAPED_EQUALS = re.compile(r"\\(?:=|0{0,4}3[dD](?![0-9a-fA-F]))")
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
 
@@ -183,8 +183,8 @@ def _env_seconds(name: str, default: float) -> float:
         value = float(raw)
     except ValueError as exc:
         raise ValueError(f"{name} must be a number, got {raw!r}") from exc
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a positive finite number, got {raw!r}")
     return value
 
 
@@ -287,8 +287,9 @@ def scrub(text: str, base_url: str) -> str:
     return cleaned.replace(base_url, "")[:MESSAGE_LIMIT]
 
 
-def redact_query_strings(selector: str) -> str:
+def redact_selector(selector: str) -> str:
     out: list[str] = []
+    operators = 0
     i = 0
     while i < len(selector):
         char = selector[i]
@@ -299,15 +300,14 @@ def redact_query_strings(selector: str) -> str:
             end = i + 1
             while end < len(selector) and selector[end] != char:
                 end += 2 if selector[end] == "\\" else 1
-            literal = selector[i : end + 1]
-            closed = end < len(selector)
-            out.append(literal if closed and "=" not in unescape_css(literal) else '"REDACTED"')
+            out.append('"REDACTED"')
             i = end + 1
         else:
+            operators += char == "="
             out.append(char)
             i += 1
     redacted = "".join(out)
-    return '"REDACTED"' if _CSS_ESCAPED_EQUALS.search(redacted) else redacted
+    return "REDACTED" if unescape_css(redacted).count("=") > operators else redacted
 
 
 def unescape_css(selector: str) -> str:
@@ -559,5 +559,5 @@ class UiRunner:
         violations = page.evaluate(AXE_RUN_JS, {"tags": list(AXE_TAGS), "dataKeys": list(AXE_NODE_DATA)})
         for violation in violations:
             for node in violation["nodes"]:
-                node["target"] = scrub(unescape_css(redact_query_strings(node["target"])), base)
+                node["target"] = scrub(unescape_css(redact_selector(node["target"])), base)
         return violations
