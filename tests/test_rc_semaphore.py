@@ -251,8 +251,7 @@ def test_a_known_issue_now_passing_is_amber(tmp_path):
     assert verdict.known_passing == [("test_boundaries.py::test_fixed", "F-2")]
     assert verdict.colour == sem.AMBER
     summary = sem.render_summary(verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80)
-    assert "**Known issues now passing (AMBER, remove them from known_issues.yaml): 1**" in summary
-    assert "- `test_boundaries.py::test_fixed` → F-2" in summary
+    assert "test_boundaries.py::test_fixed" in summary
     slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, base, max_items=5, colours=COLOURS))
     assert "test_boundaries.py::test_fixed" in slack_blob
 

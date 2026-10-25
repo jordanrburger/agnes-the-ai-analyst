@@ -86,7 +86,7 @@ def audit(request, ui_runner, remote_config, ui_credentials) -> PageAudit:
 @pytest.mark.parametrize("audit", MATRIX, ids=MATRIX_IDS, indirect=True)
 def test_no_console_errors(audit: PageAudit):
     errors = audit.console_errors + audit.page_errors
-    assert not errors, f"UI: {len(errors)} console/page error(s), first: {errors[0]!r}"
+    assert not errors, f"UI: {len(errors)} console/page error(s): {errors[:5]!r}"
 
 
 @pytest.mark.parametrize("audit", MATRIX, ids=MATRIX_IDS, indirect=True)

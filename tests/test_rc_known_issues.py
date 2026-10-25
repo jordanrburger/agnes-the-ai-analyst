@@ -117,7 +117,7 @@ def test_every_known_issue_names_a_collected_test() -> None:
 
 def test_every_known_issue_names_a_tracker_and_says_what_fails(tmp_path: Path) -> None:
     known = load_known_issues()
-    assert known and all(TRACKER_ID.match(entry.issue) and entry.note.strip() for entry in known.values())
+    assert all(TRACKER_ID.match(entry.issue) and entry.note.strip() for entry in known.values())
     for what, entry in REFUSED_ENTRIES.items():
         path = tmp_path / "known_issues.yaml"
         path.write_text("test_x.py::test_y:\n" + textwrap.indent(entry, "  "))

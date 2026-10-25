@@ -1,7 +1,7 @@
 test_chat_stream.py::test_long_answer_turn_completes:
   issue: keboola/agnes-the-ai-analyst#3222
   note: long streamed chat answers are cut at about 1.5k chars with engine_error
-  match: 'a long streamed answer must complete .*engine_error'
+  match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
 test_findings.py::test_run_budget_exhaustion_is_refused_by_name:
   issue: TEAG-770
   note: an agent's exhausted run budget answers 502 turn_paused instead of a budget refusal
@@ -41,19 +41,19 @@ test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
 test_content_collections.py::test_tabular_file_becomes_a_queryable_table[kestrel-operations-workbook.xlsx]:
   issue: TEAG-774
   note: an xlsx whose type inference fails is ingested as all text, so SUM(revenue_eur) fails
-  match: 'kestrel-operations-workbook\.xlsx: owner query must answer; .*status=400'
+  match: "kestrel-operations-workbook\\.xlsx: owner query must answer; .*status=400 .*'sum\\(VARCHAR\\)'"
 test_content_store.py::test_upload_keeps_private_item_owner_only[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: 'POST /entities must create the plugin; .*status=422'
+  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed'"
 test_content_store.py::test_bundle_roundtrip_matches_upload[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: 'POST /entities must create the plugin; .*status=422'
+  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed'"
 test_content_store.py::test_archive_delete[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: 'POST /entities must create the plugin; .*status=422'
+  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed'"
 test_findings.py::test_library_search_finds_tables_by_name:
   issue: TEAG-776
   note: Library search does not find a data package by the name of its table
@@ -133,7 +133,7 @@ test_findings.py::test_whats_new_links_resolve:
 ui/test_pages.py::test_no_console_errors[chromium-768-agent_builder]: &teag521_console
   issue: TEAG-521
   note: the agents pages request /api/chat/agents/<ref>/conversation twice and log two 404s
-  match: "UI: \\d+ console/page error\\(s\\), first: 'Failed to load resource: the server responded with a status of 404"
+  match: "UI: 2 console/page error\\(s\\): \\['Failed to load resource: the server responded with a status of 404[^']*', 'Failed to load resource: the server responded with a status of 404[^']*'\\]"
 ui/test_pages.py::test_no_console_errors[chromium-1440-agent_builder]: *teag521_console
 ui/test_pages.py::test_no_console_errors[chromium-1440-agents]: *teag521_console
 ui/test_pages.py::test_no_console_errors[webkit-768-agent_builder]: *teag521_console
@@ -142,7 +142,7 @@ ui/test_pages.py::test_no_console_errors[webkit-1440-agents]: *teag521_console
 ui/test_pages.py::test_no_failed_requests[chromium-768-agent_builder]: &teag521_requests
   issue: TEAG-521
   note: the agents pages request /api/chat/agents/<ref>/conversation twice and log two 404s
-  match: "UI: \\d+ failed request\\(s\\): \\['/api/chat/agents/[^']+/conversation status=404"
+  match: "UI: 2 failed request\\(s\\): \\['/api/chat/agents/[^']+/conversation status=404', '/api/chat/agents/[^']+/conversation status=404'\\]"
 ui/test_pages.py::test_no_failed_requests[chromium-1440-agent_builder]: *teag521_requests
 ui/test_pages.py::test_no_failed_requests[chromium-1440-agents]: *teag521_requests
 ui/test_pages.py::test_no_failed_requests[firefox-768-agent_builder]: *teag521_requests
