@@ -67,7 +67,9 @@ The launcher then:
 
 - leaves `LOCAL_DEV_MODE` unset (with `UVICORN_ENV_FILE`, `SEED_ADMIN_EMAIL`
   and `SEED_ADMIN_PASSWORD`, which would bring it back or create an admin
-  first, and `SMTP_HOST`, so a persona invite is never emailed) and exports a `JWT_SECRET_KEY` generated once
+  first, `SMTP_HOST`, so a persona invite is never emailed, and
+  `AGNES_AUTH_PROVIDERS`, which could close the password door) and exports
+  a `JWT_SECRET_KEY` generated once
   per run into `state/jwt.secret`. `TESTING=1` stays as in dev mode: it skips
   the LLM, chat and sandbox startup checks and forces the scripted builder stub
   (`app/api/builder_core.py`); its fallback JWT key is never used because the
