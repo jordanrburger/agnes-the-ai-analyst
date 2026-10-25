@@ -63,16 +63,20 @@ def _typed_scan_completes(conn, relation: str) -> bool:
 
 
 def _numbers_read_as_text(conn, inferred: str, retried: str) -> bool:
-    inferred_types = {row[0]: row[1] for row in conn.execute(f"DESCRIBE SELECT * FROM {inferred}").fetchall()}
-    as_text = [
-        quote_ident(row[0])
-        for row in conn.execute(f"DESCRIBE SELECT * FROM {retried}").fetchall()
-        if row[1] == "VARCHAR" and inferred_types.get(row[0]) != "VARCHAR"
-    ]
-    if not as_text:
-        return False
-    checks = ", ".join(f"COUNT({col}) > 0 AND COUNT({col}) = COUNT(TRY_CAST({col} AS DOUBLE))" for col in as_text)
-    return any(conn.execute(f"SELECT {checks} FROM {retried}").fetchone())
+    try:
+        inferred_types = {row[0]: row[1] for row in conn.execute(f"DESCRIBE SELECT * FROM {inferred}").fetchall()}
+        as_text = [
+            quote_ident(row[0])
+            for row in conn.execute(f"DESCRIBE SELECT * FROM {retried}").fetchall()
+            if row[1] == "VARCHAR" and inferred_types.get(row[0]) != "VARCHAR"
+        ]
+        if not as_text:
+            return False
+        checks = ", ".join(f"COUNT(TRY_CAST({col} AS DOUBLE)) > 0" for col in as_text)
+        return any(conn.execute(f"SELECT {checks} FROM {retried}").fetchone())
+    except duckdb.Error as exc:
+        logger.warning("xlsx retry with empty cells as text not checked: %s", exc)
+        return True
 
 
 def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader:
