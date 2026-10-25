@@ -12,7 +12,14 @@
     "0385_agent_avatar_shape",
     "0386_home_pins",
     "0387_home_layout",
-    "0388_ops_export_state"
+    "0388_ops_export_state",
+    "0389_artifact_assist_spend",
+    "0390_marketplace_first_sync",
+    "0391_marketplace_history",
+    "0392_marketplace_history_owner",
+    "0393_usage_turn_days",
+    "0394_assist_turn_outcome",
+    "0395_assist_followup"
   ],
-  "stamp": "0389_session_topic_findings"
+  "stamp": "0396_session_topic_findings"
 }
