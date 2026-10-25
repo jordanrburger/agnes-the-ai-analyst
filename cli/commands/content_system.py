@@ -75,9 +75,9 @@ def list_content_systems(
     if not rows:
         typer.echo("No content systems available.")
         return
-    typer.echo(f"{'REF':<44}{'ORIGIN':<10}TITLE")
+    typer.echo(f"{'REF':<44} {'ORIGIN':<10}TITLE")
     for row in rows:
-        typer.echo(f"{row.get('ref', ''):<44}{row.get('kind', ''):<10}{row.get('title', '')}")
+        typer.echo(f"{row.get('ref', ''):<44} {row.get('kind', ''):<10}{row.get('title', '')}")
 
 
 @content_system_app.command("show")
