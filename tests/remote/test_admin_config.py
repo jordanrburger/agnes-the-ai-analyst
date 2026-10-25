@@ -53,6 +53,7 @@ EXCLUDED_FROM_SWEEP = {
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
+    "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -257,7 +258,11 @@ SWEEP: dict[str, SweptFlag] = {
     "corporate_memory_v2": SweptFlag(("corporate_memory_v2", "enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
-        (StatusProbe("analyst_a", "/api/desktop/macos/latest", (404,), (200, 404)),),
+        (
+            StatusProbe(
+                "analyst_a", "/api/desktop/macos/latest", (404,), (200,), off_code="desktop_app_download_disabled"
+            ),
+        ),
     ),
     "directory": SweptFlag(
         ("features", "directory"),
@@ -284,18 +289,6 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
     "memory_proposal_merge": SweptFlag(("corporate_memory_v2", "proposal_merge")),
     "memory_trust_upstream_approval": SweptFlag(("corporate_memory_v2", "trust_upstream_approval")),
-    "personal_artifact_agent": SweptFlag(
-        ("features", "personal_artifact_agent_enabled"),
-        (
-            StatusProbe(
-                "analyst_a",
-                "/api/me/artifact-follows",
-                (409,),
-                (200,),
-                off_code="personal_artifact_agent_disabled",
-            ),
-        ),
-    ),
     "personal_memory_capture": SweptFlag(("features", "personal_memory_capture")),
     "plugins_destination": SweptFlag(("features", "plugins_destination_enabled")),
     "quiet_telemetry": SweptFlag(
