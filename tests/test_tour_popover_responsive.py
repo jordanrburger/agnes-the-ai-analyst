@@ -24,6 +24,7 @@ from pathlib import Path
 
 TOUR_JS = Path("app/web/static/js/tour.js")
 TOUR_CSS = Path("app/web/static/css/tour.css")
+DESKTOP_MIN_PX = 1025
 
 
 def _js() -> str:
@@ -114,7 +115,10 @@ def _width_limited(prelude: str) -> bool:
     return (
         media is not None
         and not re.search(r"\b(or|not)\b", condition)
-        and all("max-width" in alternative for alternative in condition.split(","))
+        and all(
+            (bound := re.search(r"max-width\s*:\s*(\d+)px", alternative)) and int(bound.group(1)) < DESKTOP_MIN_PX
+            for alternative in condition.split(",")
+        )
     )
 
 
