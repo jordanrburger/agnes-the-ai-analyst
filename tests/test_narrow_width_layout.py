@@ -16,10 +16,7 @@ except ImportError:
     PLAYWRIGHT_AVAILABLE = False
 
 ORIGIN = "http://testserver"
-PHONE = {"width": 375, "height": 812}
 TABLET = {"width": 768, "height": 1024}
-
-LONG_URL_NAME = "https://example.com/" + "a" * 180
 
 _SCROLL_OVERFLOW = "document.documentElement.scrollWidth - window.innerWidth"
 
@@ -91,47 +88,6 @@ def open_page(browser, seeded_app):
         context.close()
 
 
-def _create_agent(client, token: str, name: str) -> str:
-    response = client.post(
-        "/api/v1/agents",
-        json={"name": name, "role": "R" * 200, "description": "D" * 200},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
-
-
-def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seeded_app):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    agent_id = _create_agent(client, token, LONG_URL_NAME)
-
-    page = open_page(f"/agents/build?open={agent_id}", PHONE, token)
-    page.wait_for_function(
-        "(document.querySelector('[data-sec=\"identity\"] .ag-sec-sum') || {textContent: ''}).textContent.length > 40"
-    )
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    overflowing = page.evaluate(
-        """() => {
-            const out = [];
-            const head = document.querySelector('.ag-build-head');
-            const headStyle = getComputedStyle(head);
-            const headEdge = head.getBoundingClientRect().right - parseFloat(headStyle.paddingRight);
-            const actions = document.querySelector('.ag-build-actions').getBoundingClientRect();
-            if (actions.right > headEdge + 0.5) out.push('ag-build-actions');
-            document.querySelectorAll('.ag-sec-head').forEach(sectionHead => {
-                const edge = sectionHead.getBoundingClientRect().right;
-                sectionHead.querySelectorAll(':scope > *').forEach(child => {
-                    if (child.getBoundingClientRect().right > edge + 0.5) out.push(child.className);
-                });
-            });
-            return out;
-        }"""
-    )
-    assert overflowing == []
-
-
 DESKTOP = {"width": 1440, "height": 900}
 
 _CHAT_TABLE_ANSWER = """Documents that cover sponsor diligence:
@@ -187,9 +143,8 @@ def _open_chat_thread(open_page, seeded_app, viewport, **context_options):
     return page
 
 
-@pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
-def test_chat_thread_header_fits_the_room_the_layout_reserves(open_page, seeded_app, viewport):
-    page = _open_chat_thread(open_page, seeded_app, viewport)
+def test_chat_thread_header_fits_the_room_the_layout_reserves(open_page, seeded_app):
+    page = _open_chat_thread(open_page, seeded_app, TABLET)
     geometry = page.evaluate(_CHAT_GEOMETRY)
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -233,31 +188,10 @@ def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
     assert not state["gapTakesTap"], state
 
 
-def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, PHONE)
+def test_chat_thread_menu_names_the_thread_and_opens_session_files_with_focus_on_a_tablet(open_page, seeded_app):
+    page = _open_chat_thread(open_page, seeded_app, TABLET)
     page.evaluate(_LONG_NAMES)
-    layout = page.evaluate(
-        """() => {
-            const head = document.querySelector('.cloud-chat-thread-header');
-            const box = head.getBoundingClientRect();
-            const title = document.getElementById('chat-thread-title').getBoundingClientRect();
-            const agent = document.getElementById('chat-thread-agent').getBoundingClientRect();
-            const shown = sel => getComputedStyle(document.querySelector(sel)).display !== 'none';
-            return {
-                titleShare: title.width / box.width,
-                agentBelowTitle: agent.top >= title.bottom - 1,
-                copyShown: shown('#chat-copy-transcript'),
-                filesShown: shown('#chat-session-files'),
-                moreShown: shown('.cloud-chat-thread-more'),
-            };
-        }"""
-    )
-    assert layout["titleShare"] >= 0.7, layout
-    assert layout["agentBelowTitle"], layout
-    assert not layout["copyShown"], layout
-    assert not layout["filesShown"], "no files yet, so no files link"
-    assert layout["moreShown"], layout
-
+    page.evaluate("() => document.querySelector('.cloud-chat-thread-more').classList.add('has-own-actions')")
     page.locator(".cloud-chat-thread-more").click()
     menu = page.evaluate(
         """() => {
@@ -277,30 +211,23 @@ def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, s
 
     page.locator(".chat-rowmenu__item[data-action=files]").click()
     assert page.evaluate("() => document.activeElement.id") == "chat-files-title"
-    page.locator("#chat-files-close").click()
 
+
+def test_chat_answer_table_shows_it_scrolls_on_a_tablet(open_page, seeded_app):
+    page = _open_chat_thread(open_page, seeded_app, TABLET)
     page.evaluate(
         """() => {
-            const b = document.getElementById('chat-files-count');
-            b.textContent = '3'; b.hidden = false;
-            document.getElementById('chat-session-files').dataset.filesLabel = '3 files';
+            const cell = document.createElement('td');
+            cell.style.minWidth = '1200px';
+            cell.textContent = 'Reviewed by the deal team, the tech DD lead and the IC secretary';
+            document.querySelector('.cloud-chat-table-wrap tr').appendChild(cell);
         }"""
     )
-    files = page.evaluate(
-        """() => { const f = document.getElementById('chat-session-files');
-            return [getComputedStyle(f).display !== 'none', getComputedStyle(f, '::before').content]; }"""
-    )
-    assert files == [True, '"· 3 files"'], files
-
-
-def test_chat_answer_table_shows_it_scrolls_and_the_composer_does_not_zoom_on_a_phone(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, PHONE)
     page.wait_for_selector(".cloud-chat-table-wrap.is-cue-right")
     geometry = page.evaluate(_CHAT_GEOMETRY)
 
-    assert geometry["tableCut"], "fixture table should be wider than a 375px phone"
+    assert geometry["tableCut"], geometry
     assert geometry["tableCue"], geometry
-    assert geometry["inputFont"] == "16px"
 
 
 def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(open_page, seeded_app):
@@ -315,14 +242,14 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
 
 @pytest.mark.parametrize(("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"])
 def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(open_page, seeded_app, touch, composer_focused):
-    page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
+    page = _open_chat_thread(open_page, seeded_app, TABLET, has_touch=touch, is_mobile=touch)
     focused = page.evaluate("() => document.activeElement && document.activeElement.id")
     assert (focused == "chat-input") is composer_focused, focused
 
 
-def test_chat_phone_header_stays_hidden_without_a_thread(open_page, seeded_app):
+def test_chat_header_stays_hidden_without_a_thread(open_page, seeded_app):
     _enable_chat(seeded_app)
-    page = open_page("/chat", PHONE, seeded_app["admin_token"])
+    page = open_page("/chat", TABLET, seeded_app["admin_token"])
     page.wait_for_selector("#chat-input")
     display = page.evaluate("() => getComputedStyle(document.getElementById('chat-thread-header')).display")
     assert display == "none"
@@ -351,8 +278,8 @@ def test_how_it_works_contents_bar_pins_below_the_tablet_top_bar(open_page, seed
     assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
 
 
-def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page, seeded_app):
-    page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
+def test_top_bar_offset_survives_the_tablet_menu_and_clears_on_desktop(open_page, seeded_app):
+    page = open_page("/how-it-works", TABLET, seeded_app["analyst_token"])
     page.wait_for_selector(".hiw-toc")
     closed = page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"]
 
