@@ -153,6 +153,7 @@ class MarketplacePluginsPgRepository:
         category: Optional[str] = None,
         skip: int = 0,
         limit: int = 24,
+        exclude_ids: Iterable[str] = (),
     ) -> Tuple[List[Dict[str, Any]], int]:
         # No early return on an empty group set, and the audience test below
         # is the same one `list_granted_for_groups` uses. These two used to
@@ -175,6 +176,13 @@ class MarketplacePluginsPgRepository:
             # too — mirrors the served-feed filter in list_granted_for_groups.
             "mp.admin_disabled = FALSE",
         ]
+        exclude_keys: List[str] = []
+        for i, resource_id in enumerate(exclude_ids):
+            k = f"x_{i}"
+            exclude_keys.append(f":{k}")
+            params[k] = resource_id
+        if exclude_keys:
+            where.append(f"mp.marketplace_id || '/' || mp.name NOT IN ({','.join(exclude_keys)})")
         if search:
             where.append(
                 "(LOWER(mp.name) LIKE :needle OR LOWER(COALESCE(mp.description,'')) LIKE :needle "
@@ -230,6 +238,7 @@ class MarketplacePluginsPgRepository:
         self,
         *,
         group_ids: Iterable[str],
+        exclude_ids: Iterable[str] = (),
     ) -> Dict[str, int]:
         # Same audience test as `list_with_filters` and
         # `list_granted_for_groups` — the category pills must count the set
@@ -241,6 +250,14 @@ class MarketplacePluginsPgRepository:
             k = f"g_{i}"
             gid_keys.append(f":{k}")
             params[k] = gid
+        exclude_keys: List[str] = []
+        for i, resource_id in enumerate(exclude_ids):
+            k = f"x_{i}"
+            exclude_keys.append(f":{k}")
+            params[k] = resource_id
+        exclude_sql = (
+            f"  AND mp.marketplace_id || '/' || mp.name NOT IN ({','.join(exclude_keys)}) " if exclude_keys else ""
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -253,6 +270,7 @@ class MarketplacePluginsPgRepository:
                     f"       OR rg.group_id IN ({','.join(gid_keys) or 'NULL'})) "
                     f"  AND rg.resource_type = 'marketplace_plugin' "
                     f"  AND mp.admin_disabled = FALSE "
+                    f"{exclude_sql}"
                     f"GROUP BY cat"
                 ),
                 params,

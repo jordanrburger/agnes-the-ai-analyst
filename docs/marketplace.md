@@ -188,6 +188,19 @@ modal, where it can be re-enabled. The disabled state survives nightly sync and 
 boot (the `replace_for_marketplace` upsert never resets `admin_disabled`), so a
 disabled plugin stays disabled across restarts.
 
+**A built-in plugin whose feature is off is treated the same way.**
+`agent-wallet`, `artifact-publisher` and `data-app-builder` belong to the
+`wallet`, `artifacts` and `data_apps` switches (`_FEATURE_GATED_PLUGINS` in
+`src/marketplace_filter.py`). While its switch is off, the plugin is neither
+served nor listed: the browse page and its category counts, `agnes marketplace
+search` and MCP `marketplace_search`, the Library and the admin person page's
+"What their Library shows", the v2 `/skills` endpoint and knowledge search
+leave it out, and the per-plugin curated endpoints answer 404. The switch is
+read on every call, so the plugin is listed again as soon as its feature is
+switched on, with its grants untouched. Unlike an admin disable, the
+`/admin/marketplaces` Details modal and the group Access tab's grant UI still
+show it.
+
 Because a disabled plugin is also hidden from the group Access tab's grant UI, its
 existing `resource_grants` rows are preserved but not editable there while it is
 disabled — they are inert (the plugin is filtered out of every served surface
