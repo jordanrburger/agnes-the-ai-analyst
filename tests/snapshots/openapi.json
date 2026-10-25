@@ -28310,6 +28310,8 @@
           "token_budget_monthly": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -95321,6 +95323,8 @@
           "token_budget_monthly": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
