@@ -24,6 +24,7 @@ from scripts.bench_memory.refusal import ProviderRefused, map_until_refused, rai
 CAPTURE_ARM = "b2"
 CAPTURE_DATASETS = ("locomo",)
 NOTEBOOK_ARMS = ("b1", "b1i", CAPTURE_ARM)
+INGEST_ORDER = (CAPTURE_ARM, "b1", "b1i")
 CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i", CAPTURE_ARM)
 E2E_ARM = "b1e2e"
 ALL_ARMS = (*CONTEXT_ARMS, E2E_ARM)
@@ -40,6 +41,7 @@ A2_TOP_K = 10
 RELAY_BACKOFF_S = (30, 60, 0)
 TIERS_FILE = Path(__file__).with_name("tiers.yaml")
 _write_lock = threading.Lock()
+_session_tokens: dict[str, str] = {}
 
 
 @dataclass
@@ -155,16 +157,28 @@ def _e2e_missing(settings: Settings, arm: str, item: Item) -> bool:
     return any(q.question_id not in answered for q in _e2e_questions(settings, item))
 
 
-def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) -> dict[str, Any]:
+def _web_relay_with_retry(chat: agnes.WebChat, send: Callable[[agnes.WebChat], dict[str, Any]]) -> dict[str, Any]:
     for attempt, pause in enumerate(RELAY_BACKOFF_S):
         try:
-            return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
-        except Exception as exc:  # noqa: BLE001
+            return send(chat)
+        except Exception as exc:
             raise_if_refused(exc)
             if attempt == len(RELAY_BACKOFF_S) - 1:
                 raise
             time.sleep(pause)
     raise RuntimeError("unreachable")
+
+
+def _signed_in_chat(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser) -> agnes.WebChat:
+    with _write_lock:
+        token = _session_tokens.get(user.user_id)
+    if token is None:
+        token = admin.sign_in(user.user_id, user.email)
+        with _write_lock:
+            _session_tokens[user.user_id] = token
+    chat = agnes.WebChat(settings.base_url, token)
+    chat.archive_history()
+    return chat
 
 
 def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, arm: str, item: Item) -> None:
@@ -177,13 +191,17 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
     agnes.read_notebook(user)
+    chat = _signed_in_chat(settings, admin, user)
     for session in item.sessions:
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
         before_ids = agnes.note_ids(user.agent_id)
         before_notes = agnes.active_note_count(user.agent_id)
+        prompt = item.relay(session, instructed=arm == "b1i")
         try:
-            result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
+            result = _web_relay_with_retry(
+                chat, lambda c, p=prompt: c.conversation([p], timeout_s=settings.relay_timeout_s)
+            )
             status, error = "ok", None
         except ProviderRefused:
             raise
@@ -206,10 +224,9 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
             return
-    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item, ingest_id):
-        (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
-        return
     _freeze_notebook(directory, user, arm, item, ingest_id)
+    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, chat, item, ingest_id):
+        (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
 
 
 def _freeze_notebook(directory: Path, user: agnes.BenchUser, arm: str, item: Item, ingest_id: str) -> None:
@@ -285,7 +302,7 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
     agnes.reset_notebook(user.agent_id)
     agnes.retire_unrouted_signals(user)
     agnes.read_notebook(user)
-    chat = agnes.WebChat(settings.base_url, admin.sign_in(user.user_id, user.email))
+    chat = _signed_in_chat(settings, admin, user)
     before_ids = agnes.note_ids(user.agent_id)
     conversations: dict[str, Session] = {}
     for session in item.sessions:
@@ -350,7 +367,9 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
     _freeze_notebook(directory, user, CAPTURE_ARM, item, ingest_id)
 
 
-def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item, ingest_id: str) -> bool:
+def _e2e_item(
+    settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, chat: agnes.WebChat, item: Item, ingest_id: str
+) -> bool:
     path = settings.run_dir / E2E_ARM / "answers.jsonl"
     done = {r["question_id"] for r in read_jsonl(path) if not r.get("error") and r.get("notebook_id") == ingest_id}
     ok = True
@@ -359,8 +378,10 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
             continue
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
+        prompt = f"On {question.today}: {question.question}"
+        result: dict[str, Any] = {}
         try:
-            result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
+            result = _web_relay_with_retry(chat, lambda c, p=prompt: c.ask(p, timeout_s=settings.relay_timeout_s))
             response, error = str(result.get("answer") or "").strip(), None
         except ProviderRefused:
             raise
@@ -369,11 +390,15 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
             ok = False
         spent = agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)
         settings.budget.settle("relay", estimate, spent["cost_usd"])
-        session_id = result.get("session_id") if error is None else None
         append_jsonl(
             path,
             _answer_row(item, question, response, error, 0)
-            | {"cost": spent, "notebook_id": ingest_id, "chat_session_id": session_id},
+            | {
+                "cost": spent,
+                "notebook_id": ingest_id,
+                "chat_session_id": result.get("session_id") if error is None else None,
+                "tools": result.get("tools") if error is None else None,
+            },
         )
     return ok
 
@@ -402,7 +427,7 @@ def ingest(settings: Settings, items: list[Item]) -> None:
 
 
 def _ingest_arms(settings: Settings, admin: agnes.Admin, pool: list[agnes.BenchUser], items: list[Item]) -> None:
-    for arm in NOTEBOOK_ARMS:
+    for arm in INGEST_ORDER:
         if arm not in settings.arms:
             continue
         if arm == CAPTURE_ARM:
