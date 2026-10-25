@@ -78,7 +78,7 @@ describe('the assistant panel as a chat', () => {
   it('names the selected text and keeps the whole-document chips', () => {
     const editor = open()
     mount(editor, vi.fn())
-    expect(screen.getByText(/whole document/i)).toBeInTheDocument()
+    expect(screen.getByText(/^on the whole document/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Shorten' })).not.toBeInTheDocument()
     select(editor, 'quick brown fox')
     expect(screen.getByText(/quick brown fox.*3 words/)).toBeInTheDocument()
