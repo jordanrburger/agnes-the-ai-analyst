@@ -10,6 +10,7 @@ import {
   errorCode,
   isNetworkError,
   type MessageTurn,
+  type SummaryTurn,
   readableError,
 } from '../api'
 import { parseFigure } from '../diagramSvg'
@@ -816,23 +817,19 @@ function create(): AssistantStore {
     const marked = !editor.state.selection.empty
     const attempted = marked ? readSelection(editor) : null
     const reading = attempted && attempted.ok ? attempted : null
+    const following = canFollowUp(ctx)
+    const summaryData = state.phase === 'summary' && state.canApply ? pendingSummary : null
+    if (summaryData && summaryStale(ctx, summaryData)) {
+      refuseSummary(ctx, 'The document changed — Ask again. Nothing was changed.')
+      return
+    }
     let snapshot = documentSnapshot(editor)
     if (Array.from(snapshot.text).length > maxDocumentChars()) {
-      if (reading) {
+      if (reading || following) {
         snapshot = { text: '', excluded: ['rest_of_document'] }
       } else {
         lastAsked = message
-        if (!hasOpenProposal()) log = []
-        supersede(ctx)
-        clearAll(editor)
-        record(message, ROUTED_TOO_LONG, null)
-        set({
-          ...IDLE,
-          phase: 'reply',
-          requestId: nextId(),
-          asked: message,
-          reply: ROUTED_TOO_LONG,
-        })
+        set({ ...state, failure: { message: ROUTED_TOO_LONG, tone: 'warn' } })
         return
       }
     }
@@ -840,9 +837,20 @@ function create(): AssistantStore {
     lastDiagram = null
     const routed: Routed = {
       snapshot,
-      kind: marked ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
+      kind:
+        marked || following ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
       position: diagramAnchor(editor),
       onAccepted: input.onAccepted,
+    }
+    if (following) {
+      ask(ctx, { message }, true, routed)
+      return
+    }
+    if (summaryData) {
+      lastAsked = message
+      summaryData.revision = ctx.getRevision()
+      runSummary(ctx, summaryData, message, state, routed)
+      return
     }
     if (reading) {
       ask(ctx, { message }, false, routed)
@@ -867,6 +875,7 @@ function create(): AssistantStore {
     data: PendingSummary,
     message: string | null,
     previous: AssistantState | null,
+    routed?: Routed,
   ) => {
     const id = nextId()
     const asked = message ?? SUMMARY_LABEL
@@ -877,18 +886,27 @@ function create(): AssistantStore {
     held = previous
     set({ ...IDLE, phase: 'pending', requestId: id, asked, startedAt: Date.now() })
     const history = message === null ? [] : fitHistory(data.turns)
-    void ctx.api
-      .assistSummary(
-        ctx.workingCopyId,
-        {
-          markdown: data.text,
-          base_revision: data.revision,
-          ...(message === null ? {} : { message, history }),
-        },
-        mine.signal,
-      )
+    if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
+    const call: Promise<SummaryTurn | MessageTurn> =
+      routed && message !== null
+        ? ctx.api.assistMessage(
+            ctx.workingCopyId,
+            { ...messageBody(message, routed, data.revision), summary_history: history },
+            mine.signal,
+          )
+        : ctx.api.assistSummary(
+            ctx.workingCopyId,
+            {
+              markdown: data.text,
+              base_revision: data.revision,
+              ...(message === null ? {} : { message, history }),
+            },
+            mine.signal,
+          )
+    void call
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
+        routed?.onAccepted?.()
         if (ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()) {
           held = null
           clearAll(ctx.editor)
@@ -904,8 +922,24 @@ function create(): AssistantStore {
           return
         }
         held = null
+        if (
+          routed &&
+          pendingDiagram &&
+          'kind' in turn &&
+          (turn.kind === 'insert' || turn.kind === 'diagram' || turn.kind === 'rewrite')
+        ) {
+          const anchored = pendingDiagram
+          if (previous) reportOutcome(ctx, previous.turnId, 'rejected')
+          pendingSummary = null
+          clearSummary(ctx.editor)
+          presentRouted(ctx, anchored, id, asked, turn)
+          return
+        }
+        pendingDiagram = null
+        const summaryText =
+          'kind' in turn ? (turn.kind === 'summary' ? (turn.summary ?? '') : '') : turn.summary
         const fresh = ctx.editor.state.doc.eq(data.doc)
-        if (!turn.summary) {
+        if (!summaryText) {
           if (previous) {
             data.turns.push({
               instruction: asked,
@@ -922,10 +956,10 @@ function create(): AssistantStore {
           set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
           return
         }
-        data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: turn.summary })
-        record(asked, turn.reply, turn.summary)
+        data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: summaryText })
+        record(asked, turn.reply, summaryText)
         pendingSummary = data
-        if (fresh) showSummary(ctx.editor, data.position, turn.summary)
+        if (fresh) showSummary(ctx.editor, data.position, summaryText)
         set({
           ...IDLE,
           phase: 'summary',
@@ -933,7 +967,7 @@ function create(): AssistantStore {
           turnId: turn.turn_id,
           asked,
           reply: turn.reply,
-          proposal: turn.summary,
+          proposal: summaryText,
           canApply: fresh,
           applyNote: fresh ? null : 'The document changed while Agnes worked — Ask again.',
         })
@@ -994,6 +1028,7 @@ function create(): AssistantStore {
       }
       t = thread
       previous = state
+      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
     } else {
       const reading = comment?.range
         ? readRange(ctx.editor, comment.range.from, comment.range.to)
@@ -1071,6 +1106,7 @@ function create(): AssistantStore {
             {
               ...messageBody(message, routed, revision),
               selection: { markdown: t.markdown, context: t.context },
+              ...(history.length > 0 ? { history } : {}),
             },
             mine.signal,
           )
@@ -1096,6 +1132,7 @@ function create(): AssistantStore {
           turn.kind !== 'reply'
         ) {
           const data = pendingDiagram
+          if (previous) reportOutcome(ctx, previous.turnId, 'rejected')
           thread = null
           held = null
           clearTarget(ctx.editor)

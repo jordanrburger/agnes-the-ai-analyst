@@ -59471,6 +59471,14 @@
           "document_snapshot": {
             "$ref": "#/components/schemas/DocumentSnapshot"
           },
+          "history": {
+            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
+          },
           "message": {
             "description": "What the person typed in the composer.",
             "maxLength": 500,
@@ -59488,6 +59496,14 @@
               }
             ],
             "description": "The selected text, when the person marked some. Untrusted input."
+          },
+          "summary_history": {
+            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "Summary History",
+            "type": "array"
           }
         },
         "required": [
@@ -59651,7 +59667,8 @@
               "reply",
               "rewrite",
               "insert",
-              "diagram"
+              "diagram",
+              "summary"
             ],
             "title": "Kind",
             "type": "string"
@@ -59683,6 +59700,18 @@
             ],
             "description": "For kind diagram, the turn that chose to draw.",
             "title": "Routing Turn Id"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind summary: the revised summary paragraph.",
+            "title": "Summary"
           },
           "turn_id": {
             "description": "The turn that carries the proposal; for a diagram, the drawing turn.",

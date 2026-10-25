@@ -230,6 +230,20 @@ class MessageRequest(BaseModel):
         description="Where new content would go: after the selection, after the paragraph with the cursor, or at the end."
     )
     base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+    history: list[AssistHistoryTurn] = Field(
+        default_factory=list,
+        description=(
+            "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, "
+            "which must be the original text. At most 6 turns and 12000 characters; untrusted input."
+        ),
+    )
+    summary_history: list[AssistHistoryTurn] = Field(
+        default_factory=list,
+        description=(
+            "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. "
+            "At most 6 turns and 12000 characters; untrusted input. Not together with history."
+        ),
+    )
 
 
 class MessageInsertion(BaseModel):
@@ -238,12 +252,13 @@ class MessageInsertion(BaseModel):
 
 
 class MessageTurnOut(BaseModel):
-    kind: Literal["reply", "rewrite", "insert", "diagram"]
+    kind: Literal["reply", "rewrite", "insert", "diagram", "summary"]
     turn_id: str = Field(description="The turn that carries the proposal; for a diagram, the drawing turn.")
     reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
     operation: AssistOperation | None = Field(default=None, description="Set for kind rewrite.")
     insertion: MessageInsertion | None = Field(default=None, description="Set for kind insert.")
     figure_html: str | None = Field(default=None, description="Set for kind diagram: the sanitised figure.")
+    summary: str | None = Field(default=None, description="Set for kind summary: the revised summary paragraph.")
     routing_turn_id: str | None = Field(default=None, description="For kind diagram, the turn that chose to draw.")
     base_revision: int
     charged: Literal["settled", "unknown"] = Field(
@@ -488,6 +503,8 @@ def assist_message(
             document_markdown=body.document_snapshot.markdown,
             excluded=list(body.document_snapshot.excluded),
             anchor_kind=body.anchor_kind,
+            history=[turn.model_dump() for turn in body.history],
+            summary_history=[turn.model_dump() for turn in body.summary_history],
         )
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")

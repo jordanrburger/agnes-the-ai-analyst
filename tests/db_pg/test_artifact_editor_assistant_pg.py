@@ -1772,3 +1772,49 @@ def test_a_hook_that_fails_before_anything_was_sent_settles_nothing(env, monkeyp
         totals = repo.totals(conn, USER, spend.today())
     assert totals["settled"] == 0 and totals["outstanding"] == 0
     assert extractor.calls == 0
+
+
+HISTORY = [{"instruction": "make it shorter", "reply": "Okay.", "proposal_markdown": "A quick fox."}]
+
+
+def test_a_typed_message_with_the_open_proposal_history_can_refine_it_as_a_rewrite(env):
+    extractor = FakeExtractor(_router("rewrite", markdown="A fox."))
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "make it even shorter", selection=SELECTION, anchor="after_selection", history=HISTORY)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "rewrite" and body["operation"]["markdown"] == "A fox."
+    assert "<history>" in extractor.prompts[0] and "A quick fox." in extractor.prompts[0]
+    assert _row(body["turn_id"])["followup"] is True
+
+
+def test_the_same_history_can_instead_return_an_insert(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="- [ ] Call the vendor"))
+    answer = _route(env, "add a checklist below this", selection=SELECTION, anchor="after_selection", history=HISTORY)
+    assert answer.status_code == 200 and answer.json()["kind"] == "insert"
+
+
+def test_a_proposal_history_needs_the_selection_and_cannot_come_with_a_summary_history(env):
+    extractor = FakeExtractor(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    assert _route(env, "shorter", history=HISTORY).status_code == 400
+    both = _route(env, "shorter", selection=SELECTION, history=HISTORY, summary_history=HISTORY)
+    assert both.status_code == 400
+    assert extractor.calls == 0
+
+
+def test_an_open_summary_can_be_refined_through_the_router_and_is_validated(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("summary", markdown="A **short** summary."))
+    answer = _route(env, "make it shorter", summary_history=HISTORY)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["kind"] == "summary" and answer.json()["summary"] == "A **short** summary."
+    env["holder"]["extractor"] = FakeExtractor(_router("summary", markdown="# Not a paragraph"))
+    refused = _route(env, "make it shorter", summary_history=HISTORY)
+    assert refused.status_code == 422 and refused.json()["detail"]["turn_id"]
+
+
+def test_a_summary_kind_without_an_open_summary_is_refused_but_charged(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("summary", markdown="A summary."))
+    answer = _route(env, "summarise")
+    assert answer.status_code == 422
+    assert answer.json()["detail"]["charged"] == "settled"

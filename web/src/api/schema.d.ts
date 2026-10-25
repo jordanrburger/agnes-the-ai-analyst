@@ -54006,12 +54006,22 @@ export interface components {
             base_revision: number;
             document_snapshot: components["schemas"]["DocumentSnapshot"];
             /**
+             * History
+             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
+            /**
              * Message
              * @description What the person typed in the composer.
              */
             message: string;
             /** @description The selected text, when the person marked some. Untrusted input. */
             selection?: components["schemas"]["AssistSelection"] | null;
+            /**
+             * Summary History
+             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.
+             */
+            summary_history?: components["schemas"]["AssistHistoryTurn"][];
         };
         /** MessageSources */
         MessageSources: {
@@ -54084,7 +54094,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "rewrite" | "insert" | "diagram";
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary";
             /** @description Set for kind rewrite. */
             operation?: components["schemas"]["AssistOperation"] | null;
             /**
@@ -54097,6 +54107,11 @@ export interface components {
              * @description For kind diagram, the turn that chose to draw.
              */
             routing_turn_id?: string | null;
+            /**
+             * Summary
+             * @description Set for kind summary: the revised summary paragraph.
+             */
+            summary?: string | null;
             /**
              * Turn Id
              * @description The turn that carries the proposal; for a diagram, the drawing turn.

@@ -3544,7 +3544,7 @@ text beside it, and Accept replaces the range as one undoable step.
   keeps the proposal visible, and offers Ask again when that text was edited or Insert instead
   when it was deleted. Only the proposal-bearing turn is
   marked a proposal, so a request counts one proposal: the diagram turn, or the routing turn
-  for `rewrite` and `insert`. The browser never retries a request by itself. Audit: the same
+  for `rewrite` and `insert`. When a rewrite proposal or a summary is open, a typed message carries its history (`history` with the original selection, or `summary_history`): the router may then answer `rewrite` (a refinement validated against the original selection) or `summary` (a refined paragraph), or any other kind, which supersedes the open proposal. The browser never retries a request by itself. Audit: the same
   `artifact.working_copy.assist` event with `action: "message"` and `routed` (the kind),
   never the message, the document or a brief; a diagram also writes its own `action:
   "diagram"` event for the second turn.

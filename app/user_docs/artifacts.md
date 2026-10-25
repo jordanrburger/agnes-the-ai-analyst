@@ -169,8 +169,10 @@ goes away when you publish or discard the working copy.
   other text, edit the document, accept, reject or close the tab. Nothing changes until you
   accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
   sends the same request on the text as it is now; if you delete that text, **Insert instead**
-  adds the proposal where it was. A new message while a proposal is open counts as rejecting it,
-  and the old proposal stays in the conversation. It does
+  adds the proposal where it was. A message you type while a proposal is open is read by {{ brand }} in
+  that context: "even shorter" refines the proposal, while "add a checklist below this" adds new text and
+  counts as rejecting the open proposal, which stays in the conversation. **Shorter**, **Rewrite** and
+  **More formal** always refine it. It does
   not work on images, tables, code or locked blocks. Each person has a daily spending
   limit; when it is used up the tab says when it resets. The selected text and a little
   of the text around it are sent to the AI model your administrator configured.

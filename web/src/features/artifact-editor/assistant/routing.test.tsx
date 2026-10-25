@@ -653,3 +653,104 @@ describe('a late answer after the follow-up thread ended', () => {
     expect(serializeBody(editor)).toContain('A fox.')
   })
 })
+
+describe('a typed message while a proposal is open goes through the router', () => {
+  it('turns "add a checklist below this" into an insert and supersedes the open rewrite', async () => {
+    const editor = open()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () => rewriteTurn('A quick fox.'))
+      .mockImplementation(async () =>
+        turn('insert', {
+          turn_id: 't-insert',
+          insertion: { markdown: '- [ ] Call', anchor_kind: 'after_selection' },
+        }),
+      )
+    mount(editor, { assistMessage, assistOutcome })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    await screen.findByText('A quick fox.')
+    await send('add a checklist below this')
+    expect(await screen.findByText(/Will be added after “The quick brown fox/)).toBeInTheDocument()
+    const body = (assistMessage.mock.calls[1] as unknown[])[1] as {
+      selection: { markdown: string }
+      history: { proposal_markdown: string }[]
+    }
+    expect(body.selection.markdown).toContain(SENTENCE)
+    expect(body.history[0]?.proposal_markdown).toBe('A quick fox.')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-rewrite', 'rejected')
+    expect(screen.getByTestId('assistant-past-proposal')).toHaveTextContent('A quick fox.')
+    expect(serializeBody(editor)).toContain(SENTENCE)
+  })
+
+  it('refines the open rewrite in the same thread when the router answers with a rewrite', async () => {
+    const editor = open()
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () => rewriteTurn('A quick fox.'))
+      .mockImplementation(async () => rewriteTurn('A fox.', 't-second'))
+    mount(editor, { assistMessage })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    await screen.findByText('A quick fox.')
+    await send('make it even shorter')
+    await waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
+    const body = (assistMessage.mock.calls[1] as unknown[])[1] as {
+      history: { instruction: string }[]
+    }
+    expect(body.history.map((item) => item.instruction)).toEqual(['make it shorter'])
+    expect(await screen.findByRole('button', { name: 'Shorter' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(serializeBody(editor)).toContain('A fox.')
+    expect(serializeBody(editor)).not.toContain('A quick fox.')
+  })
+
+  it('refines an open summary through the router and supersedes it for another kind', async () => {
+    const editor = open()
+    const assistSummary = vi.fn(async () => ({
+      turn_id: 's1',
+      reply: 'Here.',
+      summary: 'A long summary.',
+      base_revision: 1,
+      charged: 'settled' as const,
+    }))
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () => turn('summary', { turn_id: 's2', summary: 'Short.' }))
+      .mockImplementation(async () =>
+        turn('insert', { insertion: { markdown: 'A line.', anchor_kind: 'end' } }),
+      )
+    const { ctx, store } = storeCtx(editor, { assistSummary, assistMessage })
+    store.sendSummary(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    store.sendRouted(ctx, { message: 'make it shorter' })
+    await vi.waitFor(() => expect(store.get().turnId).toBe('s2'))
+    expect(store.get().proposal).toBe('Short.')
+    const body = (assistMessage.mock.calls[0] as unknown[])[1] as {
+      summary_history: { proposal_markdown: string }[]
+    }
+    expect(body.summary_history[0]?.proposal_markdown).toBe('A long summary.')
+    store.sendRouted(ctx, { message: 'add a line' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+  })
+
+  it('leaves an open proposal untouched when the length preflight refuses the message', async () => {
+    const editor = open()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () =>
+      turn('insert', { insertion: { markdown: 'First.', anchor_kind: 'end' } }),
+    )
+    mount(editor, { assistMessage, assistOutcome })
+    await send('add a first line')
+    await screen.findByRole('button', { name: 'Accept' })
+    act(() => {
+      editor.commands.insertContentAt(1, `${'word '.repeat(4000)}`)
+    })
+    await send('and one more')
+    expect(await screen.findByText(/too long for Agnes to read in one go/)).toBeInTheDocument()
+    expect(assistMessage).toHaveBeenCalledTimes(1)
+    expect(assistOutcome).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+})

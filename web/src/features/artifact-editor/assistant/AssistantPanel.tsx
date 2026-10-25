@@ -305,16 +305,10 @@ export function AssistantPanel({
   const sendMessage = (text: string) => {
     if (!canAsk || !text.trim()) return
     stuck.current = true
-    if (summarizing) store.followUpSummary(context, { message: text })
-    else if (conversing) store.followUp(context, { message: text })
-    else {
-      store.sendRouted(context, {
-        message: text,
-        onAccepted: () => setMessage((current) => (current.trim() === text ? '' : current)),
-      })
-      return
-    }
-    setMessage('')
+    store.sendRouted(context, {
+      message: text,
+      onAccepted: () => setMessage((current) => (current.trim() === text ? '' : current)),
+    })
   }
 
   const empty = state.phase === 'idle' && state.transcript.length === 0
