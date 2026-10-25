@@ -12,6 +12,7 @@ from tests.remote._chat import (
     CANCEL_AT_S,
     DROP_AFTER_S,
     EXPECTED_SHORT,
+    LATE_CANCEL_WATCH_S,
     LONG_PROMPT,
     LONG_TAIL,
     SHORT_PROMPT,
@@ -80,10 +81,24 @@ def _decisions(response) -> list[tuple[str | None, str | None]]:
     return [(t.get("turn_id"), t.get("state")) for t in turns]
 
 
-def _turn_record(client, chat_id: str, turn_id: str) -> dict:
+def _turn_status(client, chat_id: str, turn_id: str) -> tuple[dict, dict]:
     response = client.get(f"/api/chat/sessions/{chat_id}/status", params={"turn_ids": turn_id})
-    turns = (json_or_none(response) or {}).get("turns") or []
-    return next((t for t in turns if t.get("turn_id") == turn_id), {})
+    body = json_or_none(response) or {}
+    record = next((t for t in body.get("turns") or [] if t.get("turn_id") == turn_id), {})
+    return body, record
+
+
+def _turn_record(client, chat_id: str, turn_id: str) -> dict:
+    return _turn_status(client, chat_id, turn_id)[1]
+
+
+def _settled_turn(client, chat_id: str, turn_id: str) -> dict | None:
+    body, record = _turn_status(client, chat_id, turn_id)
+    if body.get("state") != "idle":
+        return None
+    if body.get("durable") and (record.get("exec_state"), record.get("evidence")) != ("ended", "verified"):
+        return None
+    return body
 
 
 def _settled_stop(client, chat_id: str, turn_id: str) -> dict:
@@ -195,6 +210,10 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
         target = _turn_id_of(analyst_a, chat, short_id)
         assert target, "F3 setup: the queued message's user row carries no turn_id"
         cancel = _cancel_turns(analyst_a, chat, [target])
+        if ws.count("done"):
+            pytest.skip(
+                "F3: the long turn ended before the Stop reached the queued turn; the run is not valid evidence"
+            )
         assert cancel.status_code == 202 and _decisions(cancel) == [(target, "requested")], (
             f"C5-002: a Stop naming the queued turn must be accepted for that turn alone; {brief(cancel)}"
         )
@@ -232,6 +251,7 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
         assert ack and done, "C5-003 setup: the short turn must be acknowledged and finish"
         target = _turn_id_of(analyst_a, chat, short_id)
         assert target, "C5-003 setup: the answered message's user row carries no turn_id"
+        wait_until(lambda: _settled_turn(analyst_a, chat, target), timeout=WS_ACK_S, interval=WS_POLL_S)
         before_rows = len(transcript(analyst_a, chat))
         seen = len(ws.frames)
         targeted = _cancel_turns(analyst_a, chat, [target])
@@ -241,6 +261,7 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
             return next((f for f in list(ws.frames[seen:]) if f.get("type") == "cancel_result"), None)
 
         outcome = wait_until(socket_cancel_result, timeout=WS_ACK_S).get("outcome")
+        time.sleep(LATE_CANCEL_WATCH_S)
         after = [frame_brief(f) for f in ws.frames[seen:] if f.get("type") in QUIET_FRAME_TYPES]
     body = json_or_none(targeted) or {}
     settled = "finished" if body.get("durable") else "requested"
