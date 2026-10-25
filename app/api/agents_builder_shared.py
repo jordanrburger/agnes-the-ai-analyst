@@ -129,7 +129,12 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
     current = before.get("slug") or ""
     if not _slug_tracks_name(current, before.get("name")):
         return None
-    if _slug_tracks_name(current, name):
+    new_base = _auto_slug(name)
+    if _slug_tracks_name(current, name) and (
+        current == new_base
+        or new_base == _auto_slug((before.get("name") or "").strip() if isinstance(before.get("name"), str) else "")
+        or _unique_slug(new_base, owner_user_id) != new_base
+    ):
         # Already an acceptable slug for the NEW name — including a suffixed
         # form. Bailing here is what stops the slug walking upward: the
         # builder re-sends the unchanged `name` on every field edit, and
@@ -139,7 +144,7 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
         # the unsluggable rename ("!!!" -> the `agent` placeholder the row
         # already holds).
         return None
-    resolved = _unique_slug(_auto_slug(name), owner_user_id)
+    resolved = _unique_slug(new_base, owner_user_id)
     return None if resolved == current else resolved
 
 
