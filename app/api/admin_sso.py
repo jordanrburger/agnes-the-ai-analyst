@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from app.auth import sso_presets
 from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_OFFSET
 from app.secrets_vault import VaultKeyNotConfiguredError, vault_key_configured
 from src.repositories import audit_repo, sso_config_repo, user_external_identities_repo
 
@@ -399,7 +400,7 @@ async def test_sso_config(user: dict = Depends(require_admin)):
 @router.get("/identities")
 async def list_sso_identities(
     limit: int = Query(default=_IDENTITIES_PAGE_DEFAULT, ge=1),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
 ):
     """Paginated list of linked external identities, newest link first."""

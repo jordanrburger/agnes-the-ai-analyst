@@ -593,6 +593,28 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
     )
 
 
+def _bounded_snapshot(**bounds: object) -> str:
+    param = {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0, **bounds}}
+    return json.dumps({"openapi": "3.1.0", "paths": {"/api/thing": {"get": {"parameters": [param]}}}})
+
+
+def test_openapi_bound_only_refresh_needs_no_regeneration():
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _bounded_snapshot(), _bounded_snapshot(minimum=0, maximum=9)
+        )
+        == []
+    )
+
+
+def test_openapi_property_named_like_a_bound_still_blocks():
+    before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
+    after = _snapshot(
+        components={"schemas": {"Range": {"type": "object", "properties": {"maximum": {"type": "integer"}}}}}
+    )
+    assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
+
+
 @pytest.mark.parametrize("section", ["webhooks", "$defs"])
 def test_openapi_section_outside_paths_and_components_still_blocks(section: str):
     """`openapi-typescript` emits a declaration for these too, so a snapshot that

@@ -41,6 +41,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
 from src.repositories import (
@@ -318,7 +319,7 @@ def _on_or_after(value, since: datetime | None) -> bool:
 @router.get("/sessions", response_model=SelfSessionsResponse)
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     days: int | None = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
