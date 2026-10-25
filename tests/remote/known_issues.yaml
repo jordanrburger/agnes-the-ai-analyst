@@ -70,10 +70,6 @@ test_findings.py::test_table_page_offers_route_to_full_data:
   finding: W2B-21
   issue: ''
   note: ''
-test_chat_turns.py::test_f3_targeted_cancel_drops_only_the_queued_turn:
-  finding: C5-002
-  issue: ''
-  note: ''
 test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
   finding: C6-004
   issue: ''
