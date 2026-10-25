@@ -409,11 +409,10 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     admin = FakeAdmin()
     _content(admin)
     result = purge(admin, PREFIX)
-    assert admin.deleted[:15] == [
+    assert admin.deleted[:14] == [
         "/api/admin/agents/ag1",
         "/api/admin/agents/ag2",
         "/api/design-systems/ds1",
-        "/api/design-systems/ds3",
         "/api/design-systems/ds4",
         "/api/admin/knowledge-digests/kd1",
         "/api/store/entities/se1?hard=true",
@@ -426,7 +425,7 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
         f"/api/admin/metrics/manual/_/{SQL}northwind/aov",
         "/api/admin/memory-domains/md1",
     ]
-    assert admin.deleted[15] == "/api/admin/data-packages/p1"
+    assert admin.deleted[14] == "/api/admin/data-packages/p1"
     assert admin.posted == [
         (f"/api/admin/semantic-models/ossie_upload/ss1/{SQL}up_support/detach", {"confirm_detach": True}),
     ]
@@ -434,7 +433,7 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     assert result.leftovers == []
     left = {path: [r.get("id") or r.get("slug") or r.get("name") for r in rows] for path, rows in admin.content.items()}
     assert left[_purge.AGENTS_PATH] == ["ag3", "ag4"]
-    assert left[_purge.DESIGN_SYSTEMS_PATH] == ["ds2", "ds5"]
+    assert left[_purge.DESIGN_SYSTEMS_PATH] == ["ds2", "ds3", "ds5"]
     assert left[_purge.METRICS_PATH] == ["revenue/net_revenue"]
     assert left[_purge.SEMANTIC_MODELS_PATH] == ["manual/_/finance"]
 

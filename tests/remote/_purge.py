@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
-from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, hashed_slug_prefix, load_config
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
@@ -181,7 +181,6 @@ def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows
         if _prefixed(prefix, row.get("slug"), row.get("name"), row.get("owner_email"))
-        or _starts(row.get("slug"), hashed_slug_prefix(prefix))
     ]
 
 
