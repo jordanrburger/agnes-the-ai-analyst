@@ -502,7 +502,7 @@ function create(): AssistantStore {
       })
     },
     reject: (ctx) => {
-      if (state.phase === 'proposal' || state.phase === 'slides') {
+      if ((state.phase === 'proposal' || state.phase === 'slides') && state.canApply) {
         reportOutcome(ctx, state.turnId, 'rejected')
       }
       clearAll(ctx.editor)

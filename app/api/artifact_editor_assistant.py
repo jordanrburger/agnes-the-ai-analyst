@@ -238,7 +238,7 @@ def record_assist_outcome(
     """
     _user, user_id = who
     try:
-        editor_assistant.record_outcome(
+        recorded = editor_assistant.record_outcome(
             svc, user_id=user_id, working_copy_id=working_copy_id, turn_id=turn_id, outcome=body.outcome
         )
     except ArtifactError as exc:
@@ -246,10 +246,11 @@ def record_assist_outcome(
     except Exception as exc:
         logger.warning("editor assistant: outcome of %s not recorded", turn_id, exc_info=True)
         raise HTTPException(status_code=500, detail={"code": "outcome_not_recorded"}) from exc
-    log_safe(
-        user_id=user_id,
-        action="artifact.working_copy.assist_outcome",
-        resource=working_copy_id,
-        params={"turn_id": turn_id, "outcome": body.outcome},
-    )
+    if recorded:
+        log_safe(
+            user_id=user_id,
+            action="artifact.working_copy.assist_outcome",
+            resource=working_copy_id,
+            params={"turn_id": turn_id, "outcome": body.outcome},
+        )
     return Response(status_code=204)

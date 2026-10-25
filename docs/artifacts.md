@@ -5440,7 +5440,10 @@ person may have closed the tab before the browser could report, or the report
 failed. `agnes.assist.turn_id` is the same id the on-instance audit event
 `artifact.working_copy.assist` and the LLM call ledger carry, so a receiver
 that holds that turn id can join the two; with `include_identity` off the
-record itself names nobody.
+record itself names nobody. An `accepted` or `rejected` record whose turn has
+no `proposal` record is to be ignored by receivers (telemetry was switched on
+or off in the middle of the turn). The data mode of an assist event, and so
+whether `scope` lets it through, is the artifact's at the moment of the event.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
 person carries `user.id`, `user.email` and `user.full_name` — lifecycle

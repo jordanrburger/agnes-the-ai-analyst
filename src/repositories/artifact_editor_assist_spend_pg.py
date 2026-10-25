@@ -124,15 +124,14 @@ class ArtifactEditorAssistSpendPgRepository:
             )
         return bool(result.rowcount)
 
-    def mark_proposal(self, attempt_id: str, now: datetime) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE artifact_editor_assist_spend SET proposal_at = :now "
-                    "WHERE attempt_id = :id AND proposal_at IS NULL"
-                ),
-                {"id": attempt_id, "now": now},
-            )
+    def mark_proposal(self, conn: Connection, attempt_id: str, now: datetime) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifact_editor_assist_spend SET proposal_at = :now "
+                "WHERE attempt_id = :id AND proposal_at IS NULL"
+            ),
+            {"id": attempt_id, "now": now},
+        )
         return bool(result.rowcount)
 
     def proposal_of(

@@ -388,14 +388,18 @@ def _emit_assist(
 
 
 def record_proposal(row: dict, user_id: str, turn_id: str, action: str, from_comment: bool) -> None:
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    repo = artifact_editor_assist_spend_repo()
     try:
-        spend.mark_proposal(turn_id)
-        _emit_assist(row, user_id, turn_id, action, from_comment, "proposal")
+        with repo.engine.begin() as conn:
+            repo.mark_proposal(conn, turn_id, datetime.now(UTC))
+            _emit_assist(row, user_id, turn_id, action, from_comment, "proposal", conn=conn, strict=True)
     except Exception:
         log.warning("editor assistant: could not record the proposal of %s", turn_id, exc_info=True)
 
 
-def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> None:
+def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> bool:
     from src.repositories import artifact_editor_assist_spend_repo
 
     row = _authorize(svc, user_id, working_copy_id)
@@ -405,7 +409,7 @@ def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str
         if turn is None:
             raise NotFound("no such assistant turn")
         if not repo.set_outcome(conn, turn_id, user_id, working_copy_id, outcome, datetime.now(UTC)):
-            return
+            return False
         _emit_assist(
             row,
             user_id,
@@ -416,6 +420,7 @@ def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str
             conn=conn,
             strict=True,
         )
+    return True
 
 
 def assist(

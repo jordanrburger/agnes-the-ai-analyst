@@ -137,9 +137,3 @@ def finish(attempt_id: str, *, submitted: bool, uncertain: bool) -> str:
             return "settled"
     repo.mark_unknown(attempt_id, now)
     return "unknown"
-
-
-def mark_proposal(attempt_id: str) -> bool:
-    from src.repositories import artifact_editor_assist_spend_repo
-
-    return artifact_editor_assist_spend_repo().mark_proposal(attempt_id, datetime.now(UTC))

@@ -63,6 +63,28 @@ afterEach(() => {
 })
 
 describe('splitting into slides', () => {
+  it('reports accepted once on Accept and nothing when an un-appliable proposal is rejected', async () => {
+    const editor = open(DOCUMENT)
+    const { ctx, store } = harness(editor, [2])
+    const report = vi.fn(async () => undefined)
+    ctx.api.assistOutcome = report as unknown as typeof ctx.api.assistOutcome
+    store.sendSlides(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    store.accept(ctx)
+    expect(report).toHaveBeenCalledTimes(1)
+    expect(report).toHaveBeenCalledWith('wc', 't1', 'accepted')
+
+    const refused = harness(open(DOCUMENT), [2], { insert: 'refused' })
+    const skipped = vi.fn(async () => undefined)
+    refused.ctx.api.assistOutcome = skipped as unknown as typeof ctx.api.assistOutcome
+    refused.store.sendSlides(refused.ctx)
+    await vi.waitFor(() => expect(refused.store.get().phase).toBe('slides'))
+    refused.store.accept(refused.ctx)
+    expect(refused.store.get().canApply).toBe(false)
+    refused.store.reject(refused.ctx)
+    expect(skipped).not.toHaveBeenCalled()
+  })
+
   it('marks the proposed breaks, Accept makes them one step and one Undo removes only the breaks', async () => {
     const editor = open(DOCUMENT)
     const before = serializeBody(editor)
