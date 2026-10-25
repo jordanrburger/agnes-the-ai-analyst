@@ -11,11 +11,14 @@ export const DESIGN_HEADING_VAR = '--agnes-design-heading-font'
 export const DESIGN_BODY_VAR = '--agnes-design-body-font'
 
 const requested = new Set<string>()
-const retried = new Set<string>()
+const failedAt = new Map<string, number>()
+const RETRY_AFTER_MS = 30_000
 
 function loadFace(family: Family, face: Face): void {
   const url = faceUrl(family, face)
   if (requested.has(url)) return
+  const failed = failedAt.get(url)
+  if (failed !== undefined && Date.now() - failed < RETRY_AFTER_MS) return
   requested.add(url)
   const font = new FontFace(family.name, `url(${url}) format('woff2')`, {
     style: face.style,
@@ -27,8 +30,7 @@ function loadFace(family: Family, face: Face): void {
     .load()
     .then((loaded) => document.fonts.add(loaded))
     .catch(() => {
-      if (retried.has(url)) return
-      retried.add(url)
+      failedAt.set(url, Date.now())
       requested.delete(url)
     })
 }

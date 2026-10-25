@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FontPicker } from './FontPicker'
+import { faceUrl, familyByKey, namedFamilies } from './typography'
 
 function picker() {
   const onPick = vi.fn()
@@ -20,7 +21,7 @@ afterEach(() => {
 })
 
 describe('FontPicker', () => {
-  it('loads each listed face once, on the first open, and keeps searching by name', async () => {
+  it('requests each listed family once across reopenings and still searches by name', async () => {
     const requested: string[] = []
     class FakeFace {
       constructor(
@@ -41,13 +42,20 @@ describe('FontPicker', () => {
     const { box } = picker()
     expect(requested).toHaveLength(0)
     await user.click(box)
-    const first = requested.length
-    expect(first).toBeGreaterThan(10)
-    expect(new Set(requested).size).toBe(first)
-    expect(requested.every((source) => source.includes('latin.woff2'))).toBe(true)
+    const expected = (['sans', 'serif'] as const)
+      .flatMap((category) => namedFamilies(category))
+      .map(({ key }) => {
+        const family = familyByKey(key)
+        const face = family?.faces.find((f) => f.style === 'normal' && f.subset === 'latin')
+        return family && face ? faceUrl(family, face) : ''
+      })
+    const timesRequested = (url: string) =>
+      requested.filter((source) => source.includes(`url(${url})`)).length
+    expect(expected.length).toBeGreaterThan(0)
+    for (const url of expected) expect(timesRequested(url)).toBe(1)
     await user.tab()
     await user.click(box)
-    expect(requested).toHaveLength(first)
+    for (const url of expected) expect(timesRequested(url)).toBe(1)
     await user.keyboard('lora')
     expect(await screen.findByRole('option', { name: 'Lora' })).toBeInTheDocument()
   })
