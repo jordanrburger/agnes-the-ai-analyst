@@ -230,6 +230,14 @@ class MessageRequest(BaseModel):
         description="Where new content would go: after the selection, after the paragraph with the cursor, or at the end."
     )
     base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+    nearby_context: str = Field(
+        default="",
+        max_length=2000,
+        description=(
+            "Up to 2000 characters of text right before the place where new content would go; used when a plain "
+            "drawing request is sent straight to the diagram. Untrusted input."
+        ),
+    )
     history: list[AssistHistoryTurn] = Field(
         default_factory=list,
         description=(
@@ -505,6 +513,7 @@ def assist_message(
             anchor_kind=body.anchor_kind,
             history=[turn.model_dump() for turn in body.history],
             summary_history=[turn.model_dump() for turn in body.summary_history],
+            nearby_context=body.nearby_context,
         )
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")

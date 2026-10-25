@@ -1417,6 +1417,10 @@ def test_a_fast_drawing_is_drawn_from_the_selection_and_telemetry_says_fast(env,
         "umíš nakreslit diagram?",
         "vysvětli diagram toku dat",
         "can you draw a diagram of this",
+        "Write a paragraph on how to draw a diagram of the engine",
+        "napiš odstavec o tom, jak nakreslit schéma",
+        "draw a diagram and add a caption below it",
+        "přidej odstavec a nakresli schéma",
     ],
 )
 def test_an_ambiguous_message_still_goes_through_the_router(env, message):
@@ -1427,12 +1431,14 @@ def test_an_ambiguous_message_still_goes_through_the_router(env, message):
     assert "<request>" in extractor.prompts[0]
 
 
-def test_a_fast_drawing_prompt_carries_the_document_text_bounded(env):
+def test_a_fast_drawing_prompt_carries_the_nearby_text_sent_with_the_message_bounded(env):
     extractor = FakeExtractor(DRAWN)
     env["holder"]["extractor"] = extractor
-    answer = _route(env, "nakresli diagram procesu popsaného v tomto dokumentu", document="Krok A. " + "x" * 5000)
+    nearby = "Krok A. Krok B. " + "y" * 2000
+    answer = _route(env, "nakresli diagram procesu výše", document="Úvod " + "x" * 2500, nearby_context=nearby[-2000:])
     assert answer.status_code == 200 and extractor.calls == 1
-    assert "Krok A." in extractor.prompts[0] and "x" * 2500 not in extractor.prompts[0]
+    assert "y" * 1990 in extractor.prompts[0] and "x" * 100 not in extractor.prompts[0]
+    assert _route(env, "nakresli diagram", nearby_context="z" * 2001).status_code == 422
 
 
 def test_an_open_proposal_history_sends_a_drawing_verb_to_the_router(env):

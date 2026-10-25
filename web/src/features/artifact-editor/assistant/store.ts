@@ -445,12 +445,14 @@ function create(): AssistantStore {
     snapshot: DocumentSnapshot
     kind: AnchorKind
     position: number
+    nearby: string
     onRefused?: () => void
   }
 
   let pendingDiagram: PendingDiagram | null = null
   let lastDiagram: { instruction: string; selection: string } | null = null
   let lastRouted: string | null = null
+  let restoreOnCancel: { id: string; restore: () => void } | null = null
 
   const clearAll = (editor: Editor) => {
     pendingSlides = null
@@ -771,6 +773,7 @@ function create(): AssistantStore {
     document_snapshot: { markdown: routed.snapshot.text, excluded: routed.snapshot.excluded },
     anchor_kind: routed.kind,
     base_revision: revision,
+    nearby_context: routed.nearby,
   })
 
   const runRouted = (ctx: EditorSlotContext, message: string, routed: Routed) => {
@@ -845,6 +848,7 @@ function create(): AssistantStore {
       kind:
         marked || following ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
       position: diagramAnchor(editor),
+      nearby: nearbyText(editor.state.doc, diagramAnchor(editor)),
       onRefused: input.onRefused,
     }
     if (following) {
@@ -871,6 +875,9 @@ function create(): AssistantStore {
     const before = state.phase
     dispatchRouted(ctx, input)
     if (before !== 'pending' && state.phase !== 'pending') input.onRefused?.()
+    else if (before !== 'pending' && input.onRefused && state.requestId !== null) {
+      restoreOnCancel = { id: state.requestId, restore: input.onRefused }
+    }
   }
 
   const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
@@ -1555,6 +1562,10 @@ function create(): AssistantStore {
     diagramLive: (ctx) => pendingDiagram !== null && !diagramStale(ctx, pendingDiagram),
     cancel: (editor) => {
       lastAsked = ''
+      if (restoreOnCancel && state.phase === 'pending' && state.requestId === restoreOnCancel.id) {
+        restoreOnCancel.restore()
+      }
+      restoreOnCancel = null
       abort()
       const previous = held
       held = null

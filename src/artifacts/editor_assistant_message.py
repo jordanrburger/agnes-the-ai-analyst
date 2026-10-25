@@ -96,13 +96,16 @@ _NOT_A_COMMAND = re.compile(
     r"|jak|proc|co|kdy|kde|ktery|kdo|umis|muzes|mohl|mohla|dokazes|je|jsou|bylo)\b"
     r"|\b(?:do not|don'?t|dont|never|not|nechci|ne(?:kresli|maluj|vykresluj|nakresli|zakresli|delej|vytvarej|vyrabej))\b"
     r"|\b(?:explain|describe|summari[sz]e|popis\w*|vysvetli\w*|shrn\w*)\b"
+    r"|\b(?:write|add|insert|napis\w*|pridej\w*|dopln\w*|vloz\w*)\b"
 )
 _DRAWING_REQUEST = re.compile(
-    r"\b(?:nakresli|namaluj|vykresli|zakresli|nacrtni)\b"
-    r"|\b(?:udelej|vytvor|vyrob|priprav|sestav)\b(?:\W+\w+){0,3}?\W+(?:schema|diagram|nakres)\b"
-    r"|\b(?:draw|sketch)\b(?!\W+(?:attention|conclusions?|on|upon|from|up|out|in|back|near|together|lines?)\b)"
-    r"|\bdiagram of\b"
-    r"|\b(?:make|create|build|generate)\b(?:\W+\w+){0,2}?\W+(?:diagram|flowchart|flow chart|schema|chart)\b"
+    r"^(?:(?:please|prosim|pls)\W+)?(?:"
+    r"(?:nakresli|namaluj|vykresli|zakresli|nacrtni)\b"
+    r"|(?:udelej|vytvor|vyrob|priprav|sestav)\b(?:\W+\w+){0,3}?\W+(?:schema|diagram|nakres)\b"
+    r"|(?:draw|sketch)\b(?!\W+(?:attention|conclusions?|on|upon|from|up|out|in|back|near|together|lines?)\b)"
+    r"|diagram of\b"
+    r"|(?:make|create|build|generate)\b(?:\W+\w+){0,2}?\W+(?:diagram|flowchart|flow chart|schema|chart)\b"
+    r")"
 )
 _SHINGLE = 4
 _COPY_SHARE = 0.6
@@ -329,6 +332,7 @@ def route(
     anchor_kind: str,
     history: list[dict] | None = None,
     summary_history: list[dict] | None = None,
+    nearby_context: str = "",
 ) -> dict:
     row = core._authorize(svc, user_id, working_copy_id)
     if int(row["revision"]) != int(base_revision):
@@ -369,7 +373,7 @@ def route(
             base_revision=base_revision,
             instruction=request,
             selection_markdown=selection_markdown,
-            context_markdown=document_markdown[: diagram.MAX_CONTEXT_CHARS],
+            context_markdown=nearby_context[-diagram.MAX_CONTEXT_CHARS :],
         )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     reference = reference_text(stored)

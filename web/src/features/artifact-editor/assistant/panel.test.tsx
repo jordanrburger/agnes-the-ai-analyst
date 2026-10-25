@@ -231,9 +231,23 @@ describe('the assistant panel as a chat', () => {
     })
     mount(editor, vi.fn(), assistSummary)
     await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
-    const card = await screen.findByTestId('assistant-proposal')
-    expect(card.querySelector('strong')?.textContent).toBe('the steam engine')
-    expect(card.querySelector('em')?.textContent).toBe('its')
-    expect(card.textContent).toBe('About the steam engine and its fuel.')
+    const bold = await screen.findByText('the steam engine')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.getByText('its').tagName).toBe('EM')
+    expect(screen.queryByText(/\*/)).not.toBeInTheDocument()
+  })
+
+  it('keeps markup in a summary as literal text', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's2',
+      reply: 'Here is a summary.',
+      summary: 'About <b>x</b> only.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    expect(await screen.findByText('About <b>x</b> only.')).toBeInTheDocument()
   })
 })

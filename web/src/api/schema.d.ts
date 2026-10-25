@@ -54015,6 +54015,12 @@ export interface components {
              * @description What the person typed in the composer.
              */
             message: string;
+            /**
+             * Nearby Context
+             * @description Up to 2000 characters of text right before the place where new content would go; used when a plain drawing request is sent straight to the diagram. Untrusted input.
+             * @default
+             */
+            nearby_context: string;
             /** @description The selected text, when the person marked some. Untrusted input. */
             selection?: components["schemas"]["AssistSelection"] | null;
             /**
