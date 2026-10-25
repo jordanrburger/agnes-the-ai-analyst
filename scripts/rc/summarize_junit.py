@@ -22,6 +22,7 @@ BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
 KNOWN_ISSUES_FILE = "known_issues.yaml"
+TRACKED_ENTRY_KEYS = ("issue", "note", "match")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 INFO_LINE = "Informational: this regression never blocks the release."
 
@@ -142,12 +143,14 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
 def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
     if not TRACKER_ID.match(_text(value.get("issue"))) or not _text(value.get("note")).strip():
         raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
+    if set(value) - set(TRACKED_ENTRY_KEYS):
+        raise InputError(f"{path}: entry {key!r} takes only {', '.join(TRACKED_ENTRY_KEYS)}")
     pattern = value.get("match")
     if pattern is None:
         return
     try:
         re.compile(_text(pattern) or "(")
-    except re.error as exc:
+    except (re.error, OverflowError) as exc:
         raise InputError(f"{path}: entry {key!r} has an invalid `match`") from exc
 
 
@@ -382,7 +385,10 @@ def render_compared(
     footer = [f"Run: {clean(run_url or 'n/a')}", INFO_LINE]
     sections = [
         (
-            [f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**", ""],
+            [
+                f"**Regressions (fail on RC; pass on baseline, or fail there only the known way): {len(comparison.regressions)}**",
+                "",
+            ],
             failure_items(comparison.regressions),
             [],
         ),

@@ -391,7 +391,7 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
     assert lines[1] == "Baseline: 3/9 passed, 2 skipped; 2 RC tests not on baseline"
     assert "**New failures (not in known issues): 4**" in lines
     headings = [
-        "**Regressions (fail on RC, pass on baseline): 1**",
+        "**Regressions (fail on RC; pass on baseline, or fail there only the known way): 1**",
         "**New failures the baseline could not run (skipped or absent there, or the test changed since): 2**",
         "<details><summary><b>Pre-existing (fail on RC and on baseline): 1</b></summary>",
         "**Fixed in RC (fail on baseline, pass on RC): 2**",
@@ -433,7 +433,7 @@ def test_baseline_that_ran_nothing_compares_nothing(tmp_path: Path, capsys: pyte
     assert code == 0
     lines = out.splitlines()
     assert lines[1] == "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
-    assert "**Regressions (fail on RC, pass on baseline): 0**" in lines
+    assert "**Regressions (fail on RC; pass on baseline, or fail there only the known way): 0**" in lines
     assert (
         "**New failures the baseline could not run (skipped or absent there, or the test changed since): 4**" in lines
     )
@@ -478,7 +478,7 @@ def test_compared_summary_stays_within_sixty_lines(tmp_path: Path, capsys: pytes
     assert code == 0
     lines = out.splitlines()
     assert len(lines) <= 60
-    regressions_at = lines.index("**Regressions (fail on RC, pass on baseline): 30**")
+    regressions_at = lines.index("**Regressions (fail on RC; pass on baseline, or fail there only the known way): 30**")
     assert lines[regressions_at + 2 : regressions_at + 10] == [f"- `test_a.py::test_reg_{i}`: m" for i in range(8)]
     assert lines[regressions_at + 10] == "- … and 22 more (see the junit artifact)"
     assert "**Skipped: 30**" in lines

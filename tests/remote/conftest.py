@@ -69,7 +69,7 @@ def _known_issue(source: str, node_id: str, entry: object) -> KnownIssue:
         raise pytest.UsageError(f"{where}: 'match' must be a non-empty regular expression")
     try:
         return KnownIssue(issue, note, re.compile(pattern))
-    except re.error as exc:
+    except (re.error, OverflowError) as exc:
         raise pytest.UsageError(f"{where}: 'match' is not a valid regular expression ({exc})") from exc
 
 
