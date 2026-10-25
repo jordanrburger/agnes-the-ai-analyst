@@ -365,7 +365,8 @@ def render_compared(
         items = []
         for case in cases:
             message = one_line(case.message, max_message_chars)
-            outside = OUTSIDE_KNOWN_NOTE if case.node_id in summary.outside_known else ""
+            outside_known = case.node_id in summary.outside_known and comparison.outcome(case.node_id) == "xfailed"
+            outside = OUTSIDE_KNOWN_NOTE if outside_known else ""
             items.append(f"- `{clean(case.node_id)}`{outside}" + (f": {message}" if message else ""))
         return items
 
