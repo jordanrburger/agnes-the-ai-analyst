@@ -104,10 +104,9 @@ SETTLE_JS = """async (args) => {
     while (loading()) {
       if (left() <= 0 || !(await frame())) return 'loading placeholders still shown';
     }
-    const running = animating();
-    if (running.length) {
-      if (left() <= 0 || !(await within(Promise.allSettled(running.map(a => a.finished))))) {
-        return 'animations still running';
+    if (animating().length) {
+      while (animating().length) {
+        if (left() <= 0 || !(await frame())) return 'animations still running';
       }
       continue;
     }
@@ -157,6 +156,7 @@ HSCROLL_OFFENDERS_JS = """(args) => {
 
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
+_CSS_STRING = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.DOTALL)
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
 
@@ -285,6 +285,10 @@ def hscroll_message(audit: PageAudit, count: int) -> str:
 def scrub(text: str, base_url: str) -> str:
     cleaned = _SECRET_QUERY.sub(lambda m: m.group(1) + "=REDACTED", text or "")
     return cleaned.replace(base_url, "")[:MESSAGE_LIMIT]
+
+
+def redact_query_strings(selector: str) -> str:
+    return _CSS_STRING.sub(lambda m: '"REDACTED"' if "=" in unescape_css(m.group(0)) else m.group(0), selector)
 
 
 def unescape_css(selector: str) -> str:
@@ -536,5 +540,5 @@ class UiRunner:
         violations = page.evaluate(AXE_RUN_JS, {"tags": list(AXE_TAGS), "dataKeys": list(AXE_NODE_DATA)})
         for violation in violations:
             for node in violation["nodes"]:
-                node["target"] = scrub(unescape_css(node["target"]), base)
+                node["target"] = scrub(unescape_css(redact_query_strings(node["target"])), base)
         return violations
