@@ -170,7 +170,11 @@ export function useDataAppHeaderActions(
       <ConfirmAction
         open={confirmingDelete}
         title={`Delete "${app.name}"?`}
-        body="This permanently removes the app, its code with the whole git history, its deployments, secrets, files and sharing. Type the app's slug to confirm."
+        body={
+          app.is_draft
+            ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+            : "This permanently removes the app, its code with the whole git history, its deployments, secrets, files and sharing. Type the app's slug to confirm."
+        }
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={remove.isPending}

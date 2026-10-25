@@ -19,7 +19,7 @@ Task 7 for the full design rationale):
     token + build spec + hand to the runner sidecar
   - ``POST   /api/data-apps/{slug}/stop``     — runner stop, state -> stopped
   - ``DELETE /api/data-apps/{slug}``          — runner stop + token revoke +
-    git repo, sharing and row delete; cascades to any
+    row delete; cascades to any
     live drafts
   - ``POST   /api/data-apps/{slug}/drafts``   — create a draft copy on a
     branch (owner/Admin of the parent)
@@ -1283,7 +1283,10 @@ def _claim_fresh_slug(slug: str) -> None:
 
 
 def _release_slug(slug: str) -> bool:
-    _drop_slug_grants(slug)
+    try:
+        _drop_slug_grants(slug)
+    except (sa_exc.SQLAlchemyError, duckdb.Error):
+        logger.warning("failed to remove grants of %s (a new app with this slug drops them)", slug, exc_info=True)
     try:
         remove_app_repo(slug)
     except (OSError, ValueError):
@@ -3545,9 +3548,9 @@ async def create_draft(
 
 async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.DuckDBPyConnection, actor_id: str) -> None:
     """Shared draft-teardown body: best-effort container stop, service-token
-    revoke, draft-branch delete on the PARENT repo, removal of the draft
-    slug's grants, registry row delete, and config-dir cleanup. Used by both
-    ``delete_draft`` (single draft) and ``delete_data_app``'s cascade (all drafts of a deleted parent) so the two
+    revoke, draft-branch delete on the PARENT repo, registry row delete,
+    and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
+    ``delete_data_app``'s cascade (all drafts of a deleted parent) so the two
     call sites can't drift on what "delete a draft" actually tears down.
 
     A deployed draft has its own slug and container reachable via

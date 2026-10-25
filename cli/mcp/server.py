@@ -2093,8 +2093,8 @@ def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> 
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk; its
-    app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    secrets, its git repository with the whole history and its sharing, and
+    removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
     the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
     ``slug`` exactly; ask the user before calling.
 
