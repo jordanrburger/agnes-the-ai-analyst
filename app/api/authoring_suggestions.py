@@ -379,6 +379,10 @@ async def approve_suggestion(
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "already_exists"}) from None
+        except (duckdb.Error, sa_exc.SQLAlchemyError):
+            logger.exception("authoring: replay of suggestion %s failed in the database", sid)
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "database_error"}) from None
         except Exception as exc:  # validation / UNIQUE collision — roll the claim back
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)})
