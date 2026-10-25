@@ -46,6 +46,7 @@ export interface ComposerProps {
   lead?: ReactNode
   onFiles?: (files: File[]) => void
   disabled?: boolean
+  sendDisabled?: boolean
   maxRows?: number
   size?: 'regular' | 'large'
   footer?: ReactNode
@@ -150,6 +151,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     lead,
     onFiles,
     disabled = false,
+    sendDisabled = false,
     maxRows = 8,
     size = 'regular',
     footer,
@@ -174,7 +176,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const text = value.trim()
   const withFiles = attachments.length > 0
-  const canSend = (text.length > 0 || hasAttachments || withFiles) && !busy && !disabled
+  const canSend =
+    (text.length > 0 || hasAttachments || withFiles) && !busy && !disabled && !sendDisabled
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault()

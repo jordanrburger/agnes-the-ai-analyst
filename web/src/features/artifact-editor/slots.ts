@@ -12,6 +12,7 @@ export interface PanelTab {
   label: string
   title?: string
   flag?: string
+  fill?: boolean
   body: ReactNode
 }
 

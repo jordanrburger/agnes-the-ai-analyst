@@ -1895,6 +1895,14 @@ tr.is-expired,
   padding-bottom: 16px;
 }
 
+.side-panel__body--fill,
+.side-panel--docked__body.side-panel__body--fill {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* SidePanel with a `lead` mark: the mark, then title + subtitle, then Close,
    under one hairline. The stock sheet header has no room for a mark that spans
    both lines. */

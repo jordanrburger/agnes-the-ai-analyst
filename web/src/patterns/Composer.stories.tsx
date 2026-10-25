@@ -133,3 +133,16 @@ export const WithFiles: Story = {
   args: { label: 'Ask Agnes', placeholder: '', value: '', onChange: () => {}, onSubmit: () => {} },
   render: () => <WithFilesDemo />,
 }
+
+export const SendDisabled: Story = {
+  args: { label: '', placeholder: '', value: '', onChange: () => {}, onSubmit: () => {} },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'The box stays open for typing and the draft is kept, but Send and Enter do nothing, for example while nothing is selected for Agnes to work on.',
+      },
+    },
+  },
+  render: () => <Live sendDisabled />,
+}
