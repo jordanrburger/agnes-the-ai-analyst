@@ -1832,6 +1832,14 @@ describe('Inbox row actions', () => {
   })
 })
 
+describe('Inbox rows on a touch screen', () => {
+  it('keeps vertical scrolling on the row', async () => {
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    expect(wrap('m1')).toHaveStyle({ touchAction: 'pan-y' })
+  })
+})
+
 async function screenFindRow(title: string) {
   await screen.findByText(title)
   return row(title)
