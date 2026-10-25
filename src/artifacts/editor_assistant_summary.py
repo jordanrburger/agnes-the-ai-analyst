@@ -105,8 +105,7 @@ def _decoded(text: str) -> str:
     refusal = "the summary contained a character reference, which a summary may not hold"
     if any(entity not in _PLAIN_ENTITIES for entity in _ENTITY.findall(text)):
         raise ProposalRejected(refusal)
-    for entity, plain in _PLAIN_ENTITIES.items():
-        text = text.replace(entity, plain)
+    text = _ENTITY.sub(lambda match: _PLAIN_ENTITIES[match.group(0)], text)
     if _ENTITY.search(text):
         raise ProposalRejected(refusal)
     return text
