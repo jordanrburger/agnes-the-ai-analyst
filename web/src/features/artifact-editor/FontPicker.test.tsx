@@ -32,6 +32,16 @@ describe('FontPicker', () => {
     expect(await screen.findByRole('option', { name: 'Playfair Display' })).toBeInTheDocument()
   })
 
+  it('selects the name on the click that focuses the picker, not on the next click', async () => {
+    const user = userEvent.setup()
+    const { box } = picker()
+    const input = box as HTMLInputElement
+    await user.click(box)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+    await user.click(box)
+    expect(input.selectionStart).toBe(input.selectionEnd)
+  })
+
   it('says so when nothing matches', async () => {
     const user = userEvent.setup()
     const { box } = picker()

@@ -1,5 +1,5 @@
 import { Combobox } from '@keboola/design'
-import { useMemo, type SyntheticEvent } from 'react'
+import { useMemo, useRef, type SyntheticEvent } from 'react'
 import { matchesAllTerms } from '../../patterns'
 import { familyByKey, familyOf, namedFamilies, type FontChoice } from './typography'
 
@@ -15,11 +15,6 @@ interface FontGroup {
 
 const LEGACY: Record<string, string> = { serif: 'Serif', sans: 'Sans' }
 
-function selectText(event: SyntheticEvent) {
-  const el = event.target
-  if (el instanceof HTMLInputElement) el.setSelectionRange(0, el.value.length)
-}
-
 export function FontPicker({
   labelledBy,
   value,
@@ -31,6 +26,23 @@ export function FontPicker({
   designFamily: string | null
   onPick: (choice: FontChoice) => void
 }) {
+  const justFocused = useRef(false)
+
+  const onFocusCapture = (event: SyntheticEvent) => {
+    const el = event.target
+    if (el instanceof HTMLInputElement) {
+      justFocused.current = true
+      el.setSelectionRange(0, el.value.length)
+    }
+  }
+
+  const onClickCapture = (event: SyntheticEvent) => {
+    const el = event.target
+    if (el instanceof HTMLInputElement && justFocused.current)
+      el.setSelectionRange(0, el.value.length)
+    justFocused.current = false
+  }
+
   const { items, options } = useMemo(() => {
     const defaultName =
       (designFamily ? familyByKey(designFamily)?.name : undefined) ?? familyOf('default').name
@@ -54,7 +66,7 @@ export function FontPicker({
   }, [designFamily, value])
 
   return (
-    <div style={{ display: 'contents' }} onFocusCapture={selectText} onClickCapture={selectText}>
+    <div className="tw:contents" onFocusCapture={onFocusCapture} onClickCapture={onClickCapture}>
       <Combobox<FontOption, FontGroup>
         aria-labelledby={labelledBy}
         items={items}
