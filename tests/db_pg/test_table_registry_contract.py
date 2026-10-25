@@ -37,7 +37,7 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -100,6 +100,16 @@ class TestListNameIndex:
         index = repos["registry"].list_name_index()
         assert sorted(index) == [("t-a", "alpha"), ("t-b", "Beta"), ("t-i", "Agnes Internal")]
         assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
+
+
+class TestGetMany:
+    def test_returns_only_the_requested_rows(self, repos):
+        _seed(repos, "t-a", "alpha", source_type="keboola")
+        _seed(repos, "t-b", "beta", source_type="collection")
+        _seed(repos, "t-c", "gamma", source_type="bigquery")
+        rows = repos["registry"].get_many(["t-b", "t-a", "t-missing"])
+        assert [(r["id"], r["source_type"]) for r in rows] == [("t-a", "keboola"), ("t-b", "collection")]
+        assert repos["registry"].get_many([]) == []
 
 
 class TestCountNonInternal:
@@ -629,9 +639,8 @@ class TestEnforcementModeOverride:
         import sqlalchemy as sa
 
         self._bq(repos)
-        with pytest.raises(sa.exc.IntegrityError):
-            with repos["engine"].begin() as conn:
-                conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
+        with pytest.raises(sa.exc.IntegrityError), repos["engine"].begin() as conn:
+            conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
 
     def test_register_writes_the_override_with_the_row(self, repos):
         from src.repositories import RequiresPostgresBackend

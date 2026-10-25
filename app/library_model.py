@@ -913,7 +913,7 @@ class LibraryRowModel:
 
 
 def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
-    from src.registry_view_name import SERVED_UNDER_REGISTRY_ID, display_name_for_registry_row
+    from src.registry_view_name import display_name_for_registry_row
     from src.repositories import data_packages_repo, table_registry_repo
 
     if not package_ids:
@@ -933,12 +933,7 @@ def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
         for table_id in table_ids
         if table_id in names and (not names[table_id] or names[table_id] == table_id)
     }
-    display: dict[str, str] = {}
-    if id_named:
-        for source_type in SERVED_UNDER_REGISTRY_ID:
-            for row in registry.list_by_source(source_type):
-                if row.get("id") in id_named:
-                    display[row["id"]] = display_name_for_registry_row(row)
+    display = {str(row["id"]): display_name_for_registry_row(row) for row in registry.get_many(sorted(id_named))}
     terms: dict[str, str] = {}
     for pkg_id, table_ids in members.items():
         words: list[str] = []
