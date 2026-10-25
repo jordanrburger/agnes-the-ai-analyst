@@ -99,6 +99,7 @@
 .prose-view__toc a {
   display: inline-flex;
   align-items: center;
+  min-width: 24px;
   min-height: 24px;
   color: var(--ds-text-secondary);
   text-decoration: none;
