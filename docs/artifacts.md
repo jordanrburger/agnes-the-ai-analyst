@@ -3524,7 +3524,7 @@ licence and source; `python3 scripts/artifact_fonts.py fetch --family <key>`
 from `fonts.googleapis.com`, `fonts.gstatic.com` and the google/fonts licence
 file, `generate` rewrites `fonts.css` and both `typography.json` copies from the
 manifest, and `--check` (run by a test) verifies hashes, inventory, licences and
-that the generated files are current. Headings use weight 600; Lato has no
+that the generated files are current. Besides `fonts.css` it generates `fonts-base.css`, the stylesheet of the nine original families (marked `"base"` in the manifest); `GET /_static/fonts/fonts.css` serves the full one only while the `artifact_web_editor` switch is on and `fonts-base.css` otherwise, under the same URL and cache headers. Headings use weight 600; Lato has no
 600, so its headings render at 700. The ten starter design systems (see below) all reference it. An `href` under
 `/_static/fonts/` is served only when its name matches the vendored
 family/file shape and resolves inside the fonts directory — everything else

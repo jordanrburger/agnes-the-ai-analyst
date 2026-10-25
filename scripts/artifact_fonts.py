@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FONTS_DIR = ROOT / "app" / "web" / "static" / "artifacts" / "fonts"
 MANIFEST_PATH = FONTS_DIR / "manifest.json"
 CSS_PATH = FONTS_DIR / "fonts.css"
+BASE_CSS_PATH = FONTS_DIR / "fonts-base.css"
 TYPOGRAPHY_PATHS = (
     ROOT / "src" / "artifacts" / "typography.json",
     ROOT / "web" / "src" / "features" / "artifact-editor" / "typography.json",
@@ -38,7 +39,7 @@ MAX_FONT_BYTES = 1_500_000
 MAX_LICENSE_BYTES = 100_000
 PICKER_CATEGORIES = ("sans", "serif")
 SUBSET_ORDER = ("latin", "latin-ext")
-STATIC_FILES = ("fonts.css", "manifest.json")
+STATIC_FILES = ("fonts.css", "fonts-base.css", "manifest.json")
 
 
 class FontError(Exception):
@@ -203,15 +204,33 @@ def fetch(keys: list[str]) -> None:
     with tempfile.TemporaryDirectory(prefix="artifact-fonts-") as tmp:
         stage = Path(tmp)
         results = {key: fetch_family(manifest, key, stage) for key in targets}
-        for key, result in results.items():
-            directory = manifest["families"][key]["directory"]
-            target = FONTS_DIR / directory
-            if target.exists():
-                shutil.rmtree(target)
-            shutil.move(str(stage / directory), str(target))
-            manifest["families"][key].update(result)
-    MANIFEST_PATH.write_bytes(_json_bytes(manifest))
-    generate()
+        swapped: list[tuple[Path, Path | None]] = []
+        try:
+            for key, result in results.items():
+                directory = manifest["families"][key]["directory"]
+                target = FONTS_DIR / directory
+                backup = target.with_name(target.name + ".bak")
+                if backup.exists():
+                    shutil.rmtree(backup)
+                kept: Path | None = None
+                if target.exists():
+                    target.rename(backup)
+                    kept = backup
+                swapped.append((target, kept))
+                shutil.move(str(stage / directory), str(target))
+                manifest["families"][key].update(result)
+            MANIFEST_PATH.write_bytes(_json_bytes(manifest))
+            generate()
+        except BaseException:
+            for target, kept in reversed(swapped):
+                if target.exists():
+                    shutil.rmtree(target)
+                if kept is not None:
+                    kept.rename(target)
+            raise
+        for _, kept in swapped:
+            if kept is not None:
+                shutil.rmtree(kept)
 
 
 def _faces_for_css(family: dict[str, Any]) -> list[dict[str, Any]]:
@@ -223,10 +242,12 @@ def _faces_for_css(family: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
-def build_css(manifest: dict[str, Any]) -> bytes:
+def build_css(manifest: dict[str, Any], base_only: bool = False) -> bytes:
     blocks = []
     for key in sorted(manifest["families"]):
         family = manifest["families"][key]
+        if base_only and not family.get("base"):
+            continue
         for face in _faces_for_css(family):
             blocks.append(
                 "@font-face {\n"
@@ -272,7 +293,7 @@ def build_typography(manifest: dict[str, Any], base: dict[str, Any]) -> bytes:
 def expected_outputs(manifest: dict[str, Any]) -> dict[Path, bytes]:
     base = json.loads(TYPOGRAPHY_PATHS[0].read_text(encoding="utf-8"))
     typography = build_typography(manifest, base)
-    outputs = {CSS_PATH: build_css(manifest)}
+    outputs = {CSS_PATH: build_css(manifest), BASE_CSS_PATH: build_css(manifest, base_only=True)}
     for path in TYPOGRAPHY_PATHS:
         outputs[path] = typography
     return outputs

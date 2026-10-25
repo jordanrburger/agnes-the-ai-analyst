@@ -196,6 +196,18 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     assert woff2.headers["access-control-allow-origin"] == "*"
 
 
+def test_static_fonts_stylesheet_lists_the_new_families_only_with_the_web_editor_on(reader_client, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_web_editor" else real(name))
+    off = reader_client.get("/_static/fonts/fonts.css")
+    assert off.status_code == 200 and "'Inter'" in off.text and "'Roboto'" not in off.text
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
+    on = reader_client.get("/_static/fonts/fonts.css")
+    assert "'Inter'" in on.text and "'Roboto'" in on.text
+
+
 def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
     """Only ``fonts.css`` and ``family/file.woff2`` names resolve; anything
     else — traversal, an unlisted family, a non-woff2 extension, a name

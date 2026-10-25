@@ -1475,7 +1475,9 @@ def static_font_asset(path: str) -> Response:
     same-origin response header can satisfy.
     """
     if path == "fonts.css":
-        candidate = _FONTS_ROOT / "fonts.css"
+        from app.switches import switch_value
+
+        candidate = _FONTS_ROOT / ("fonts.css" if switch_value("artifact_web_editor") else "fonts-base.css")
         media_type = "text/css; charset=utf-8"
     elif _FONT_WOFF2_RE.match(path):
         candidate = _FONTS_ROOT / path
