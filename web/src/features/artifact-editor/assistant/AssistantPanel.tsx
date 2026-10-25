@@ -1,6 +1,7 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import { useEditorState } from '@tiptap/react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { parseEmphasis } from './emphasis'
 import {
   Composer,
   InfoTip,
@@ -79,7 +80,15 @@ function SentComment({ comment }: { comment: { body: string; truncated: boolean 
   )
 }
 
-function ProposalText({ children, live }: { children: string; live: boolean }) {
+function ProposalText({
+  children,
+  live,
+  emphasis = false,
+}: {
+  children: string
+  live: boolean
+  emphasis?: boolean
+}) {
   return (
     <div
       data-testid={live ? 'assistant-proposal' : 'assistant-past-proposal'}
@@ -93,8 +102,21 @@ function ProposalText({ children, live }: { children: string; live: boolean }) {
         overflowWrap: 'anywhere',
       }}
     >
-      {children}
+      {emphasis ? <Emphasised text={children} /> : children}
     </div>
+  )
+}
+
+function Emphasised({ text }: { text: string }) {
+  return (
+    <>
+      {parseEmphasis(text).map((segment, index) => {
+        let node: ReactNode = segment.text
+        if (segment.em) node = <em>{node}</em>
+        if (segment.strong) node = <strong>{node}</strong>
+        return <Fragment key={index}>{node}</Fragment>
+      })}
+    </>
   )
 }
 
@@ -188,7 +210,11 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
       {entry.diagram ? (
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
-        entry.proposal !== null && <ProposalText live={live}>{entry.proposal}</ProposalText>
+        entry.proposal !== null && (
+          <ProposalText live={live} emphasis={entry.summary === true}>
+            {entry.proposal}
+          </ProposalText>
+        )
       )}
       {entry.failure && <FailureNote failure={entry.failure} />}
     </div>
@@ -305,9 +331,10 @@ export function AssistantPanel({
   const sendMessage = (text: string) => {
     if (!canAsk || !text.trim()) return
     stuck.current = true
+    setMessage('')
     store.sendRouted(context, {
       message: text,
-      onAccepted: () => setMessage((current) => (current.trim() === text ? '' : current)),
+      onRefused: () => setMessage((current) => (current.trim() === '' ? text : current)),
     })
   }
 

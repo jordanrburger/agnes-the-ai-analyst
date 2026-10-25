@@ -3,6 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
+import { emphasisNodes } from './emphasis'
 
 let documentCharLimit = 16000
 
@@ -163,7 +164,7 @@ function previewWidget(text: string): HTMLElement {
     'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
   label.textContent = 'Proposed summary: '
   const body = document.createElement('span')
-  body.textContent = text
+  body.append(...emphasisNodes(text))
   box.append(label, body)
   return box
 }

@@ -91,6 +91,7 @@ def generate(
     context_markdown: str = "",
     check_revision: bool = True,
     routing_turn_id: str | None = None,
+    routed: str | None = None,
 ) -> dict:
     row = core._authorize(svc, user_id, working_copy_id)
     if check_revision and int(row["revision"]) != int(base_revision):
@@ -142,10 +143,14 @@ def generate(
     try:
         reply, figure, _caption = _parse(result)
     except ProposalRejected as exc:
-        core._emit_assist(row, user_id, detail["turn_id"], ACTION, False, "invalid", routing_turn_id=routing_turn_id)
+        core._emit_assist(
+            row, user_id, detail["turn_id"], ACTION, False, "invalid", routing_turn_id=routing_turn_id, routed=routed
+        )
         raise core.rejection(exc, detail, model) from None
     if figure:
-        core.record_proposal(row, user_id, detail["turn_id"], ACTION, False, routing_turn_id=routing_turn_id)
+        core.record_proposal(
+            row, user_id, detail["turn_id"], ACTION, False, routing_turn_id=routing_turn_id, routed=routed
+        )
     return {
         "model": model,
         "turn_id": detail["turn_id"],

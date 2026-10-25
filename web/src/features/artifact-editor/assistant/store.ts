@@ -91,6 +91,7 @@ export interface TranscriptEntry {
   comment: SentComment | null
   diagram?: DiagramProposal | null
   placement?: string | null
+  summary?: boolean
 }
 
 export interface SlidesProposal {
@@ -234,7 +235,7 @@ export interface AssistantStore {
   sendDiagram: (ctx: EditorSlotContext, input: { message?: string }) => void
   askDiagramAgain: (ctx: EditorSlotContext) => void
   askAgain: (ctx: EditorSlotContext) => void
-  sendRouted: (ctx: EditorSlotContext, input: { message: string; onAccepted?: () => void }) => void
+  sendRouted: (ctx: EditorSlotContext, input: { message: string; onRefused?: () => void }) => void
   insertBelow: (ctx: EditorSlotContext) => void
   transacted: (transaction: Transaction) => void
   diagramLive: (ctx: EditorSlotContext) => boolean
@@ -366,8 +367,12 @@ function create(): AssistantStore {
     comment: SentComment | null = null,
     diagram: DiagramProposal | null = null,
     placement: string | null = null,
+    summary = false,
   ) => {
-    log = [...log, { instruction, reply, proposal, failure: null, comment, diagram, placement }]
+    log = [
+      ...log,
+      { instruction, reply, proposal, failure: null, comment, diagram, placement, summary },
+    ]
     lastAsked = ''
   }
 
@@ -440,7 +445,7 @@ function create(): AssistantStore {
     snapshot: DocumentSnapshot
     kind: AnchorKind
     position: number
-    onAccepted?: () => void
+    onRefused?: () => void
   }
 
   let pendingDiagram: PendingDiagram | null = null
@@ -784,11 +789,11 @@ function create(): AssistantStore {
       .assistMessage(ctx.workingCopyId, messageBody(message, routed, data.revision), mine.signal)
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        routed.onAccepted?.()
         presentRouted(ctx, data, id, message, turn)
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
+        routed.onRefused?.()
         clearAll(ctx.editor)
         fail(describe(error))
       })
@@ -798,9 +803,9 @@ function create(): AssistantStore {
   const ROUTED_TOO_LONG =
     'This document is too long for Agnes to read in one go. Select the part you want to change and ask again.'
 
-  const sendRouted = (
+  const dispatchRouted = (
     ctx: EditorSlotContext,
-    input: { message: string; onAccepted?: () => void },
+    input: { message: string; onRefused?: () => void },
   ) => {
     if (state.phase === 'pending') return
     const message = input.message.trim()
@@ -840,7 +845,7 @@ function create(): AssistantStore {
       kind:
         marked || following ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
       position: diagramAnchor(editor),
-      onAccepted: input.onAccepted,
+      onRefused: input.onRefused,
     }
     if (following) {
       ask(ctx, { message }, true, routed)
@@ -857,6 +862,15 @@ function create(): AssistantStore {
       return
     }
     runRouted(ctx, message, routed)
+  }
+
+  const sendRouted = (
+    ctx: EditorSlotContext,
+    input: { message: string; onRefused?: () => void },
+  ) => {
+    const before = state.phase
+    dispatchRouted(ctx, input)
+    if (before !== 'pending' && state.phase !== 'pending') input.onRefused?.()
   }
 
   const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
@@ -906,7 +920,6 @@ function create(): AssistantStore {
     void call
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        routed?.onAccepted?.()
         if (ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()) {
           held = null
           clearAll(ctx.editor)
@@ -957,7 +970,7 @@ function create(): AssistantStore {
           return
         }
         data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: summaryText })
-        record(asked, turn.reply, summaryText)
+        record(asked, turn.reply, summaryText, null, null, null, true)
         pendingSummary = data
         if (fresh) showSummary(ctx.editor, data.position, summaryText)
         set({
@@ -974,6 +987,7 @@ function create(): AssistantStore {
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
+        routed?.onRefused?.()
         held = null
         if (previous) {
           set({ ...previous, failure: describe(error), answer: null })
@@ -1123,7 +1137,6 @@ function create(): AssistantStore {
     void call
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        routed?.onAccepted?.()
         if (
           routed &&
           pendingDiagram &&
@@ -1205,6 +1218,7 @@ function create(): AssistantStore {
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
+        routed?.onRefused?.()
         held = null
         if (previous) {
           set({ ...previous, failure: describe(error), answer: null })

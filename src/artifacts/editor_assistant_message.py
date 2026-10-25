@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -90,10 +91,23 @@ _UNSAFE_DESTINATION = re.compile(
 )
 _TASK_CHECKBOX = re.compile(r'^<input class="task-list-item-checkbox"[^>]*type="checkbox">$')
 _WORD = re.compile(r"\w+", re.UNICODE)
+_DRAWING_REQUEST = re.compile(
+    r"\b(?:nakresli|namaluj|vykresli|zakresli|nacrtni)\b"
+    r"|\b(?:udelej|vytvor|vyrob|priprav|sestav)\b(?:\W+\w+){0,3}?\W+(?:schema|diagram|nakres)\b"
+    r"|\b(?:draw|sketch)\b(?!\W+(?:attention|conclusions?|on|upon|from|up|out|in|back|near|together|lines?)\b)"
+    r"|\bdiagram of\b"
+    r"|\b(?:make|create|build|generate)\b(?:\W+\w+){0,2}?\W+(?:diagram|flowchart|flow chart|schema|chart)\b"
+)
 _SHINGLE = 4
 _COPY_SHARE = 0.6
 _COPY_MIN_SHINGLES = 20
 _COPY_MIN_DOCUMENT_WORDS = 3
+
+
+def is_drawing_request(message: str) -> bool:
+    folded = unicodedata.normalize("NFKD", message.lower())
+    plain = "".join(char for char in folded if not unicodedata.combining(char))
+    return _DRAWING_REQUEST.search(plain) is not None
 
 
 def system_prompt(excluded: list[str], rewriting: bool = False, summarising: bool = False) -> str:
@@ -339,6 +353,15 @@ def route(
     if rewrite_turns and selection_markdown is None:
         raise InvalidContent("a proposal history needs the selection it was made for")
     followup = bool(rewrite_turns or summary_turns)
+    if not followup and is_drawing_request(request):
+        return _fast_diagram(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            base_revision=base_revision,
+            instruction=request,
+            selection_markdown=selection_markdown,
+        )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     reference = reference_text(stored)
     extractor, model = core._model_client()
@@ -482,4 +505,42 @@ def _diagram(
         "insertion": None,
         "figure_html": child["figure_html"] or None,
         "routing_turn_id": router["turn_id"],
+    }
+
+
+def _fast_diagram(
+    svc: Any,
+    *,
+    user_id: str,
+    working_copy_id: str,
+    base_revision: int,
+    instruction: str,
+    selection_markdown: str | None,
+) -> dict:
+    try:
+        child = diagram.generate(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            base_revision=base_revision,
+            instruction=instruction,
+            selection_markdown=selection_markdown,
+            context_markdown="",
+            routed="fast",
+        )
+    except ArtifactError as exc:
+        exc.fast = True  # type: ignore[attr-defined]
+        raise
+    return {
+        "kind": "diagram",
+        "model": child["model"],
+        "turn_id": child["turn_id"],
+        "reply": child["reply"],
+        "base_revision": child["base_revision"],
+        "charged": child["charged"],
+        "operation": None,
+        "insertion": None,
+        "figure_html": child["figure_html"] or None,
+        "summary": None,
+        "routing_turn_id": None,
     }

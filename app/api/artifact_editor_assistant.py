@@ -509,7 +509,19 @@ def assist_message(
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")
         routing_turn = exc.extra.get("routing_turn_id")
-        if routing_turn:
+        if getattr(exc, "fast", False):
+            if turn_id:
+                _audit(
+                    user_id,
+                    working_copy_id,
+                    "diagram",
+                    False,
+                    str(turn_id),
+                    exc.code,
+                    getattr(exc, "model", None),
+                    "fast",
+                )
+        elif routing_turn:
             _audit(user_id, working_copy_id, "message", False, str(routing_turn), "routed", None, "diagram")
             if turn_id:
                 _audit(
@@ -526,7 +538,18 @@ def assist_message(
             _audit(user_id, working_copy_id, "message", False, str(turn_id), exc.code, getattr(exc, "model", None))
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
     kind = result["kind"]
-    if kind == "diagram":
+    if kind == "diagram" and result["routing_turn_id"] is None:
+        _audit(
+            user_id,
+            working_copy_id,
+            "diagram",
+            False,
+            result["turn_id"],
+            "proposal" if result["figure_html"] else "reply",
+            result["model"],
+            "fast",
+        )
+    elif kind == "diagram":
         _audit(user_id, working_copy_id, "message", False, result["routing_turn_id"], "routed", None, "diagram")
         _audit(
             user_id,

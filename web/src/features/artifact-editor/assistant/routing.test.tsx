@@ -232,6 +232,33 @@ describe('the composer always sends when message routing is on', () => {
     expect(screen.getByRole('textbox')).toHaveValue('add a short intro')
   })
 
+  it('clears the composer the moment the message is sent', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(() => new Promise(() => undefined))
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    expect(assistMessage).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+  })
+
+  it('does not put the refused text back over something typed meanwhile', async () => {
+    const editor = open()
+    let refuse: (error: unknown) => void = () => undefined
+    const assistMessage = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject
+        }),
+    )
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    await userEvent.type(screen.getByRole('textbox'), 'something else')
+    await act(async () => {
+      refuse(new ApiError('nope', 500, [], { error: 'boom' }))
+    })
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('something else'))
+  })
+
   it('shows a reply as an Agnes bubble', async () => {
     const editor = open()
     const assistMessage = vi.fn(async () => turn('reply'))
