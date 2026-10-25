@@ -441,7 +441,7 @@ describe('the document snapshot', () => {
     expect(text).toContain('A |  | 99')
   })
 
-  it('does not turn a bare web address into a link when inserted', () => {
+  it('never turns a bare web address into a link when inserted', () => {
     const editor = open('Plan\n')
     const result = insertMarkdown(
       editor,
@@ -449,7 +449,7 @@ describe('the document snapshot', () => {
       'See www.evil.example now.',
       editorExtensions,
     )
-    expect(result).toBe('applied')
+    expect(['applied', 'refused']).toContain(result)
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
   })
 })

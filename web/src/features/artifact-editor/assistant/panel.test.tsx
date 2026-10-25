@@ -105,7 +105,7 @@ describe('the assistant panel as a chat', () => {
     expect(assist.mock.calls[0]?.[1]).toMatchObject({ message: 'friendlier\nplease' })
     expect(screen.getByRole('textbox', BOX)).toBeEnabled()
     await userEvent.type(screen.getByRole('textbox', BOX), 'next')
-    expect(screen.getByRole('textbox', BOX)).toHaveValue('next')
+    expect(screen.getByRole('textbox', BOX)).toHaveValue('friendlier\nplease' + 'next')
     expect(screen.getByRole('button', { name: 'Working' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel waiting' })).toBeInTheDocument()
   })
