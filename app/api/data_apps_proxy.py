@@ -180,10 +180,18 @@ _HOP_BY_HOP = {
 # it would otherwise ride straight into a container we don't control).
 # Deliberately a separate set from `_HOP_BY_HOP` (different RFC, different
 # rationale: hop-by-hop is a *protocol* concept, this is *security*) even
-# though both end up filtered the same way on the request side. Response
-# headers are never checked against this set — a data app setting its OWN
-# `Set-Cookie` on the way back is legitimate and none of this proxy's business.
+# though both end up filtered the same way on the request side.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
+
+_AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview")
+
+
+def _sets_agnes_cookie(set_cookie: str) -> bool:
+    pair = set_cookie.split(";", 1)[0].strip().lstrip("=").strip()
+    name = pair.split("=", 1)[0].strip().lower()
+    return name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES)
+
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
 # lowercase PREFIX (`VIEWER_HEADER_PREFIX`), before the proxy adds its own
@@ -773,12 +781,16 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
         await resp.aclose()
         await client.aclose()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP},
+        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() != "set-cookie"},
         background=BackgroundTask(_close),
     )
+    for set_cookie in resp.headers.get_list("set-cookie"):
+        if not _sets_agnes_cookie(set_cookie):
+            response.headers.append("set-cookie", set_cookie)
+    return response
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:
