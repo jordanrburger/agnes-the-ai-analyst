@@ -164,13 +164,12 @@ def prune_orphan_model_grants(source: str, source_ref: Optional[str]) -> None:
     prefix = "/".join([source, source_ref or "_", ""])
     repo = semantic_model_repo()
     grants = resource_grants_repo()
-    orphaned = {
-        g["resource_id"]
-        for g in grants.list_all(resource_type="semantic_model")
-        if g["resource_id"].startswith(prefix) and repo.get(g["resource_id"]) is None
+    granted = {
+        g["resource_id"] for g in grants.list_all(resource_type="semantic_model") if g["resource_id"].startswith(prefix)
     }
-    for model_id in orphaned:
-        grants.delete_by_resource("semantic_model", model_id)
+    for model_id in granted:
+        if repo.get(model_id) is None:
+            grants.delete_by_resource("semantic_model", model_id)
 
 
 def import_documents(source: dict, documents: List[str]) -> ImportReport:

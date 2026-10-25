@@ -768,7 +768,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
         )
 
     repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
-    if not any_invalid:
+    if documents and not any_invalid:
         prune_orphan_model_grants(source, source_ref)
     return parsed_documents
 
