@@ -3554,7 +3554,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     call sites can't drift on what "delete a draft" actually tears down.
 
     A deployed draft has its own slug and container reachable via
-    ``/apps/<draft_slug>/``, so the teardown up to the config-dir removal holds the SAME
+    ``/apps/<draft_slug>/``, so the container-stop step takes the SAME
     ``dataapp:op:{draft_slug}`` lease every other runner-mutating operation
     serializes on (``deploy_data_app``/``stop_data_app``/``delete_data_app``/
     the ingress proxy's wake path) — without it, a concurrent wake-on-request
@@ -3587,8 +3587,6 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
         except ValueError:
             pass
 
-        # Never blocks the teardown below (a DuckDB app-state instance raises
-        # `RequiresPostgresBackend`; any other failure is logged and skipped).
         try:
             tables_service.purge_all_for_app(
                 draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
