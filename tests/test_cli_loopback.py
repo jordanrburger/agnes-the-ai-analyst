@@ -74,6 +74,7 @@ def test_missing_or_different_issuer_is_rejected_before_any_exchange(monkeypatch
         loopback.capture_code_via_browser(SERVER, timeout=5)
     if iss:
         assert iss not in str(exc.value)
+        assert loopback.canonical_server_url(iss) not in str(exc.value)
 
 
 def test_wrong_state_is_ignored_and_the_listener_keeps_waiting(monkeypatch):

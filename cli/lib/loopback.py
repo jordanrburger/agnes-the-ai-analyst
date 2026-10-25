@@ -59,8 +59,9 @@ def issuer_mismatch_message(expected: str, got: str | None) -> str:
             f"Update the server or sign in with --server {expected}"
         )
     return (
-        f"the sign-in callback came from a different server than {expected}, so the sign-in was refused. "
-        f"Do not sign in to a server you did not choose; to sign in to {expected}, run agnes auth login --server {expected} again"
+        f"the sign-in callback came from a server other than {expected}, so the sign-in was refused. "
+        f"If {expected} is the server you meant, it may be configured with a different public address: "
+        "ask your administrator for that address and sign in with --server set to it"
     )
 
 
@@ -87,7 +88,7 @@ def capture_code_via_browser(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):
+        def do_GET(self):  # noqa: N802 (stdlib casing)
             parsed = urlparse(self.path)
             if parsed.path != "/callback":
                 self._respond(204, b"")
