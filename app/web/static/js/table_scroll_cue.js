@@ -37,7 +37,20 @@
 
     var TABBABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), " +
         "select:not([disabled]), textarea:not([disabled]), summary, [contenteditable=''], " +
-        "[contenteditable='true'], [tabindex]:not([tabindex='-1'])";
+        "[contenteditable='true'], [tabindex]";
+
+    function inTabOrder(el) {
+        var value = el.getAttribute("tabindex");
+        if (value === null) {
+            return true;
+        }
+        var order = parseInt(value, 10);
+        return isNaN(order) || order >= 0;
+    }
+
+    function hasTabbable(wrap) {
+        return Array.prototype.some.call(wrap.querySelectorAll(TABBABLE), inTabOrder);
+    }
 
     function regionName(wrap) {
         var table = wrap.querySelector("table");
@@ -52,7 +65,7 @@
 
     function setKeyboardReach(wrap, scrolls) {
         var owned = wrap.dataset.cueFocus === "1";
-        var reachable = scrolls && !wrap.querySelector(TABBABLE);
+        var reachable = scrolls && !hasTabbable(wrap);
         if (reachable && !owned && !wrap.hasAttribute("tabindex")) {
             wrap.dataset.cueFocus = "1";
             wrap.setAttribute("tabindex", "0");
