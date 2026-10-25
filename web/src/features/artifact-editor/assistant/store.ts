@@ -53,6 +53,12 @@ import {
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
+interface AskInput {
+  action?: QuickAction
+  message?: string
+  comment?: CommentAsk
+}
+
 export const QUICK_ACTIONS: ReadonlyArray<{ value: QuickAction; label: string }> = [
   { value: 'rewrite', label: 'Rewrite' },
   { value: 'shorten', label: 'Shorten' },
@@ -129,9 +135,7 @@ interface Thread {
   kind: TargetKind
   markdown: string
   context: string
-  revision: number
   generation: number
-  doc: PmNode
   commentId: string | null
   turns: HistoryTurn[]
   seen: string | null
@@ -217,6 +221,9 @@ export interface AssistantStore {
   canFollowUp: (ctx: EditorSlotContext) => boolean
   observeSelection: (editor: Editor, reading: SelectionReading) => void
   endThread: (editor: Editor) => void
+  rewriteStatus: (editor: Editor) => 'live' | 'edited' | 'deleted' | 'none'
+  askRewriteAgain: (ctx: EditorSlotContext) => void
+  insertInstead: (ctx: EditorSlotContext) => void
   docChanged: () => void
   syncThread: (ctx: EditorSlotContext) => void
   sendSlides: (ctx: EditorSlotContext) => void
@@ -339,7 +346,7 @@ function create(): AssistantStore {
 
   let thread: Thread | null = null
   let held: AssistantState | null = null
-  let baseRevision: number | null = null
+  let lastRewrite: { input: AskInput; routedMessage: string | null } | null = null
 
   let log: TranscriptEntry[] = []
   let lastAsked = ''
@@ -440,27 +447,28 @@ function create(): AssistantStore {
     clearSummary(editor)
     thread = null
     held = null
-    baseRevision = null
     clearTarget(editor)
     clearSlideBreaks(editor)
   }
 
-  const endThread = (editor: Editor) => {
+  const endThread = () => {
     if (!thread) return
     thread = null
-    if (state.phase !== 'pending') {
-      set({ ...state })
-      return
-    }
-    abort()
-    const previous = held
-    held = null
-    if (previous) {
-      set(previous)
-      return
-    }
-    clearAll(editor)
-    set(IDLE)
+    set({ ...state })
+  }
+
+  const OPEN_PHASES: ReadonlySet<AssistantState['phase']> = new Set([
+    'proposal',
+    'insert',
+    'diagram',
+    'summary',
+    'slides',
+  ])
+
+  const hasOpenProposal = () => OPEN_PHASES.has(state.phase) && state.turnId !== null
+
+  const supersede = (ctx: EditorSlotContext) => {
+    if (hasOpenProposal()) reportOutcome(ctx, state.turnId, 'rejected')
   }
 
   const refuseSlides = (ctx: EditorSlotContext, note: string) => {
@@ -525,23 +533,21 @@ function create(): AssistantStore {
   }
 
   const summaryStale = (ctx: EditorSlotContext, data: PendingSummary) =>
-    ctx.editor.isDestroyed ||
-    data.generation !== ctx.getGeneration() ||
-    data.revision !== ctx.getRevision() ||
-    !ctx.editor.state.doc.eq(data.doc)
+    ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()
 
   const acceptSummary = (ctx: EditorSlotContext) => {
     const data = pendingSummary
     const editor = ctx.editor
     if (!data || state.phase !== 'summary' || !state.canApply || state.proposal === null) return
-    if (ctx.getReadiness() !== 'ready' || summaryStale(ctx, data) || !summaryShown(editor)) {
+    if (ctx.getReadiness() !== 'ready' || summaryStale(ctx, data)) {
       refuseSummary(
         ctx,
         'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
       )
       return
     }
-    if (ctx.insertSummary(data.position, state.proposal) !== 'applied') {
+    const position = summaryPosition(editor.state.doc, ctx.getMode?.() ?? 'document')
+    if (ctx.insertSummary(position, state.proposal) !== 'applied') {
       refuseSummary(ctx, 'Agnes could not add the summary safely. Nothing was changed.')
       return
     }
@@ -587,19 +593,6 @@ function create(): AssistantStore {
     asked: string,
     turn: { reply: string; turn_id: string; figure_html?: string | null },
   ) => {
-    if (diagramStale(ctx, data)) {
-      clearAll(ctx.editor)
-      set({
-        ...IDLE,
-        phase: 'dropped',
-        failure: {
-          message:
-            'The paragraph changed while Agnes was working, so the drawing was dropped. Ask again.',
-          tone: 'warn',
-        },
-      })
-      return
-    }
     if (!turn.figure_html) {
       clearAll(ctx.editor)
       record(asked, turn.reply, null)
@@ -639,19 +632,6 @@ function create(): AssistantStore {
     asked: string,
     turn: { reply: string; turn_id: string; insertion?: { markdown: string } | null },
   ) => {
-    if (diagramStale(ctx, data)) {
-      clearAll(ctx.editor)
-      set({
-        ...IDLE,
-        phase: 'dropped',
-        failure: {
-          message:
-            'The paragraph changed while Agnes was working, so the addition was dropped. Ask again.',
-          tone: 'warn',
-        },
-      })
-      return
-    }
     const markdown = turn.insertion?.markdown ?? ''
     if (!markdown.trim()) {
       clearAll(ctx.editor)
@@ -691,6 +671,13 @@ function create(): AssistantStore {
       return
     }
     clearAll(ctx.editor)
+    if (turn.kind === 'rewrite') {
+      fail({
+        message: 'Agnes answered with a rewrite, but no text was selected. Nothing was changed.',
+        tone: 'warn',
+      })
+      return
+    }
     record(asked, turn.reply, null)
     set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
   }
@@ -777,7 +764,8 @@ function create(): AssistantStore {
 
   const runRouted = (ctx: EditorSlotContext, message: string, routed: Routed) => {
     const data = anchoredData(ctx, routed.position, routed.kind)
-    log = []
+    if (!hasOpenProposal()) log = []
+    supersede(ctx)
     lastAsked = message
     clearAll(ctx.editor)
     const id = nextId()
@@ -825,20 +813,25 @@ function create(): AssistantStore {
       fail({ message: reading.reason, tone: 'warn' })
       return
     }
-    const snapshot = documentSnapshot(editor)
+    let snapshot = documentSnapshot(editor)
     if (Array.from(snapshot.text).length > MAX_DOCUMENT_CHARS) {
       if (reading) {
-        lastRouted = null
-        ask(ctx, { message }, false)
-        input.onAccepted?.()
+        snapshot = { text: '', excluded: ['rest_of_document'] }
+      } else {
+        lastAsked = message
+        if (!hasOpenProposal()) log = []
+        supersede(ctx)
+        clearAll(editor)
+        record(message, ROUTED_TOO_LONG, null)
+        set({
+          ...IDLE,
+          phase: 'reply',
+          requestId: nextId(),
+          asked: message,
+          reply: ROUTED_TOO_LONG,
+        })
         return
       }
-      lastAsked = message
-      log = []
-      clearAll(editor)
-      record(message, ROUTED_TOO_LONG, null)
-      set({ ...IDLE, phase: 'reply', requestId: nextId(), asked: message, reply: ROUTED_TOO_LONG })
-      return
     }
     lastRouted = message
     lastDiagram = null
@@ -858,6 +851,8 @@ function create(): AssistantStore {
   const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
     const editor = ctx.editor
     const data = anchoredData(ctx, diagramAnchor(editor), 'after_cursor')
+    if (!hasOpenProposal()) log = []
+    supersede(ctx)
     clearAll(editor)
     runDiagram(ctx, data, instruction, selection)
   }
@@ -891,11 +886,7 @@ function create(): AssistantStore {
       )
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        if (
-          ctx.editor.isDestroyed ||
-          data.generation !== ctx.getGeneration() ||
-          !ctx.editor.state.doc.eq(data.doc)
-        ) {
+        if (summaryStale(ctx, data)) {
           held = null
           clearAll(ctx.editor)
           set({
@@ -962,11 +953,7 @@ function create(): AssistantStore {
         : (input.message ?? '')
 
   const threadLive = (ctx: EditorSlotContext, t: Thread) =>
-    thread === t &&
-    !ctx.editor.isDestroyed &&
-    t.generation === ctx.getGeneration() &&
-    t.revision === ctx.getRevision() &&
-    t.doc.eq(ctx.editor.state.doc)
+    thread === t && !ctx.editor.isDestroyed && t.generation === ctx.getGeneration()
 
   const canFollowUp = (ctx: EditorSlotContext) => {
     if (!thread || state.phase !== 'proposal' || !threadLive(ctx, thread)) return false
@@ -974,18 +961,12 @@ function create(): AssistantStore {
     return Boolean(target && target.id === thread.id && target.valid)
   }
 
-  const ask = (
-    ctx: EditorSlotContext,
-    input: { action?: QuickAction; message?: string; comment?: CommentAsk },
-    follow: boolean,
-    routed?: Routed,
-  ) => {
+  const ask = (ctx: EditorSlotContext, input: AskInput, follow: boolean, routed?: Routed) => {
     if (state.phase === 'pending') return
     const message = input.message?.trim()
     const comment = input.comment
     if (!input.action && !message && !comment) return
     lastAsked = askLabel(input, Boolean(comment))
-    if (!follow) log = []
     let t: Thread
     let previous: AssistantState | null = null
     if (follow) {
@@ -1018,26 +999,27 @@ function create(): AssistantStore {
         return
       }
       const started = readSelection(ctx.editor)
+      if (!hasOpenProposal()) log = []
+      supersede(ctx)
       clearAll(ctx.editor)
       t = {
         id: nextId(),
         kind: reading.kind,
         markdown: reading.markdown,
         context: reading.context,
-        revision: ctx.getRevision(),
         generation: ctx.getGeneration(),
-        doc: ctx.editor.state.doc,
         commentId: comment?.id ?? null,
         turns: [],
         seen: selectionKey(ctx.editor, started),
       }
       beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
       thread = t
-      baseRevision = t.revision
       if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
     }
     const id = nextId()
     const asked = askLabel(input, Boolean(comment))
+    const revision = ctx.getRevision()
+    lastRewrite = { input, routedMessage: routed && message ? message : null }
     abort()
     controller = new AbortController()
     const mine = controller
@@ -1066,7 +1048,7 @@ function create(): AssistantStore {
         ? ctx.api.assistMessage(
             ctx.workingCopyId,
             {
-              ...messageBody(message, routed, t.revision),
+              ...messageBody(message, routed, revision),
               selection: { markdown: t.markdown, context: t.context },
             },
             mine.signal,
@@ -1077,13 +1059,13 @@ function create(): AssistantStore {
               ...request,
               ...(history.length > 0 ? { history } : {}),
               selection: { markdown: t.markdown, context: t.context },
-              base_revision: t.revision,
+              base_revision: revision,
             },
             mine.signal,
           )
     void call
       .then((turn) => {
-        if (state.requestId !== id || mine.signal.aborted || thread !== t) return
+        if (state.requestId !== id || mine.signal.aborted) return
         routed?.onAccepted?.()
         if (
           routed &&
@@ -1095,26 +1077,19 @@ function create(): AssistantStore {
           const data = pendingDiagram
           thread = null
           held = null
-          baseRevision = null
           clearTarget(ctx.editor)
           presentRouted(ctx, data, id, asked, turn)
           return
         }
         const target = currentTarget(ctx.editor)
-        if (
-          !threadLive(ctx, t) ||
-          !target ||
-          target.id !== t.id ||
-          !target.valid ||
-          target.generation !== ctx.getGeneration()
-        ) {
+        if (!target || target.id !== t.id || target.generation !== ctx.getGeneration()) {
           clearAll(ctx.editor)
           set({
             ...IDLE,
             phase: 'dropped',
             failure: {
               message:
-                'The text changed while Agnes was working, so the proposal was dropped. Select the text and ask again.',
+                'The document was replaced while Agnes was working, so the proposal was dropped. Ask again.',
               tone: 'warn',
             },
           })
@@ -1171,7 +1146,7 @@ function create(): AssistantStore {
         })
       })
       .catch((error: unknown) => {
-        if (state.requestId !== id || mine.signal.aborted || thread !== t) return
+        if (state.requestId !== id || mine.signal.aborted) return
         held = null
         if (previous) {
           set({ ...previous, failure: describe(error), answer: null })
@@ -1196,38 +1171,65 @@ function create(): AssistantStore {
     beginDiagram(ctx, lastDiagram.instruction, lastDiagram.selection)
   }
 
-  const insertBelow = (ctx: EditorSlotContext) => {
-    const editor = ctx.editor
-    if (state.phase !== 'proposal' || state.proposal === null || !state.canInsertBelow) return
-    const t = thread
+  const rewriteStatus = (editor: Editor): 'live' | 'edited' | 'deleted' | 'none' => {
+    if (state.phase !== 'proposal') return 'none'
     const target = currentTarget(editor)
+    if (!target || target.id !== state.targetId) return 'none'
+    if (target.gone) return 'deleted'
+    return target.valid ? 'live' : 'edited'
+  }
+
+  const insertProposal = (ctx: EditorSlotContext, mode: 'below' | 'instead') => {
+    const editor = ctx.editor
+    if (state.phase !== 'proposal' || state.proposal === null) return
+    const status = rewriteStatus(editor)
+    const target = currentTarget(editor)
+    if (!target) return
+    if (mode === 'below' ? !state.canInsertBelow || status !== 'live' : status !== 'deleted') return
     const note = (applyNote: string) => set({ ...state, canInsertBelow: false, applyNote })
-    if (baseRevision !== null && ctx.getRevision() !== baseRevision) {
-      note(
-        'The document was saved again since Agnes looked at it. Nothing was changed. Copy the proposal instead, or ask again.',
-      )
-      return
-    }
     if (ctx.getReadiness() !== 'ready') {
       set({ ...state, failure: { message: WAIT_SAVING, tone: 'warn' } })
       return
     }
-    if (!t || !threadLive(ctx, t) || !target || target.id !== t.id || !target.valid) {
-      note('The text changed, so this can no longer be added below it. Copy the proposal instead.')
-      return
-    }
-    const position = blockEnd(editor.state.doc, target.to)
+    const doc = editor.state.doc
+    const position = blockEnd(
+      doc,
+      Math.min(mode === 'below' ? target.to : target.from, doc.content.size),
+    )
     if (ctx.insertMarkdown(position, state.proposal) !== 'applied') {
-      note('Agnes could not add this below the selection safely. Copy the proposal instead.')
+      note('Agnes could not add this safely. Copy the proposal instead.')
       return
     }
     reportOutcome(ctx, state.turnId, 'accepted')
     thread = null
-    baseRevision = null
     clearTarget(editor)
     editor.view.focus()
     set({ ...IDLE, phase: 'applied', appliedInsert: true })
-    toast.success('Added below the selection. Undo removes it.')
+    toast.success(
+      mode === 'below'
+        ? 'Added below the selection. Undo removes it.'
+        : 'Added where the text was. Undo removes it.',
+    )
+  }
+
+  const askRewriteAgain = (ctx: EditorSlotContext) => {
+    const editor = ctx.editor
+    const target = currentTarget(editor)
+    const previous = lastRewrite
+    if (state.phase === 'pending' || !previous || !target || rewriteStatus(editor) !== 'edited')
+      return
+    if (ctx.getReadiness() !== 'ready') {
+      set({ ...state, failure: { message: WAIT_SAVING, tone: 'warn' } })
+      return
+    }
+    const reading = readRange(editor, target.from, target.to)
+    if (!reading.ok) {
+      set({ ...state, failure: { message: reading.reason, tone: 'warn' } })
+      return
+    }
+    editor.commands.setTextSelection({ from: target.from, to: target.to })
+    if (previous.routedMessage !== null) sendRouted(ctx, { message: previous.routedMessage })
+    else ask(ctx, previous.input, false)
   }
 
   return {
@@ -1250,15 +1252,24 @@ function create(): AssistantStore {
         thread.seen = key
         return
       }
-      endThread(editor)
-      if (state.phase !== 'proposal' && state.phase !== 'slides' && state.phase !== 'summary') {
+      endThread()
+      if (
+        state.phase === 'idle' ||
+        state.phase === 'reply' ||
+        state.phase === 'failed' ||
+        state.phase === 'dropped' ||
+        state.phase === 'applied'
+      ) {
         log = []
         set({ ...state })
       }
     },
-    endThread: (editor) => endThread(editor),
+    endThread: () => endThread(),
+    rewriteStatus,
+    askRewriteAgain,
+    insertInstead: (ctx) => insertProposal(ctx, 'instead'),
     syncThread: (ctx) => {
-      if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread(ctx.editor)
+      if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread()
     },
     docChanged: () => {
       if (!thread || state.phase === 'pending') return
@@ -1268,7 +1279,6 @@ function create(): AssistantStore {
     sendSlides: (ctx) => {
       if (state.phase === 'pending') return
       lastAsked = 'Split into slides'
-      log = []
       if (ctx.getReadiness() !== 'ready') {
         fail({
           message: 'Wait until the document has finished saving, then ask again.',
@@ -1286,6 +1296,8 @@ function create(): AssistantStore {
       const revision = ctx.getRevision()
       const generation = ctx.getGeneration()
       const frontMatter = ctx.getFrontMatter()
+      if (!hasOpenProposal()) log = []
+      supersede(ctx)
       clearAll(ctx.editor)
       abort()
       controller = new AbortController()
@@ -1305,17 +1317,13 @@ function create(): AssistantStore {
         )
         .then((turn) => {
           if (state.requestId !== id || mine.signal.aborted) return
-          if (
-            ctx.editor.isDestroyed ||
-            !ctx.editor.state.doc.eq(doc) ||
-            generation !== ctx.getGeneration()
-          ) {
+          if (ctx.editor.isDestroyed || generation !== ctx.getGeneration()) {
             set({
               ...IDLE,
               phase: 'dropped',
               failure: {
                 message:
-                  'The document changed while Agnes was working, so the proposal was dropped. Ask again.',
+                  'The document was replaced while Agnes was working, so the proposal was dropped. Ask again.',
                 tone: 'warn',
               },
             })
@@ -1327,8 +1335,23 @@ function create(): AssistantStore {
             return
           }
           const positions = turn.breaks.map((index) => outline.starts[index] ?? -1)
-          pendingSlides = { doc, positions, generation, frontMatter }
           record(state.asked, turn.reply, null)
+          if (!ctx.editor.state.doc.eq(doc)) {
+            set({
+              ...IDLE,
+              phase: 'slides',
+              requestId: id,
+              turnId: turn.turn_id,
+              asked: state.asked,
+              reply: turn.reply,
+              canApply: false,
+              slides: { breaks: turn.breaks.length, slides: turn.slides },
+              applyNote:
+                'The document changed while Agnes worked, so these page breaks no longer fit.',
+            })
+            return
+          }
+          pendingSlides = { doc, positions, generation, frontMatter }
           showSlideBreaks(ctx.editor, positions)
           set({
             ...IDLE,
@@ -1349,7 +1372,6 @@ function create(): AssistantStore {
     sendSummary: (ctx) => {
       if (state.phase === 'pending') return
       lastAsked = SUMMARY_LABEL
-      log = []
       if (ctx.getReadiness() !== 'ready') {
         fail({
           message: 'Wait until the document has finished saving, then ask again.',
@@ -1370,6 +1392,8 @@ function create(): AssistantStore {
         revision: ctx.getRevision(),
         turns: [],
       }
+      if (!hasOpenProposal()) log = []
+      supersede(ctx)
       clearAll(ctx.editor)
       runSummary(ctx, data, null, null)
     },
@@ -1431,7 +1455,7 @@ function create(): AssistantStore {
     askDiagramAgain: (ctx) => askAgain(ctx),
     askAgain: (ctx) => askAgain(ctx),
     sendRouted,
-    insertBelow: (ctx) => insertBelow(ctx),
+    insertBelow: (ctx) => insertProposal(ctx, 'below'),
     transacted: (transaction) => {
       if (pendingDiagram === null || !transaction.docChanged) return
       const next = followAnchor(
@@ -1473,15 +1497,6 @@ function create(): AssistantStore {
         return
       }
       if (state.phase !== 'proposal' || !state.targetId || !state.canApply) return
-      if (baseRevision !== null && ctx.getRevision() !== baseRevision) {
-        set({
-          ...state,
-          canApply: false,
-          applyNote:
-            'The document was saved again since Agnes looked at it. Nothing was changed. Copy the proposal instead, or ask again.',
-        })
-        return
-      }
       const target = currentTarget(ctx.editor)
       const sizeBefore = ctx.editor.state.doc.content.size
       const result = acceptTarget(ctx, state.targetId)
@@ -1500,7 +1515,6 @@ function create(): AssistantStore {
         reportOutcome(ctx, state.turnId, 'accepted')
         const viaComment = state.viaComment
         thread = null
-        baseRevision = null
         set({ ...IDLE, phase: 'applied', viaComment })
         toast.success('Applied. Undo brings the original text back.')
         return

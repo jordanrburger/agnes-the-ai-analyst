@@ -1611,17 +1611,11 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
 def _editor_assistant_settings() -> dict[str, bool]:
     from app.switches import switch_value
 
-    enabled = bool(switch_value("artifact_web_editor")) and bool(switch_value("artifact_editor_assistant"))
-    if not enabled:
+    if not bool(switch_value("artifact_web_editor")):
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
 
-    return {
-        "enabled": True,
-        "configured": llm_configured(),
-        "diagrams": bool(switch_value("artifact_editor_diagrams")),
-        "message_routing": bool(switch_value("artifact_editor_message_routing")),
-    }
+    return {"enabled": True, "configured": llm_configured()}
 
 
 def _artifact_settings() -> dict[str, Any]:

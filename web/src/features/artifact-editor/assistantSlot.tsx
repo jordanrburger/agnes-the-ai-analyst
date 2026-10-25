@@ -18,23 +18,16 @@ import type { EditorSlotContext, PanelTab } from './slots'
 
 export const ASSISTANT_TAB = 'agnes'
 
-function useAssistantSettings(): {
-  enabled: boolean
-  configured: boolean
-  diagrams: boolean
-  routing: boolean
-} {
+function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   const settings = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
   return {
     enabled: settings?.enabled === true,
     configured: settings?.configured === true,
-    diagrams: settings?.diagrams === true,
-    routing: settings?.message_routing === true,
   }
 }
 
 export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
-  const { enabled, configured, diagrams, routing } = useAssistantSettings()
+  const { enabled, configured } = useAssistantSettings()
   const editor = context?.editor ?? null
   const subscribe = context?.onInvalidate
   useEffect(() => {
@@ -52,14 +45,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
     label: 'Agnes',
     title: 'Ask Agnes',
     fill: true,
-    body: (
-      <AssistantPanel
-        context={context}
-        configured={configured}
-        diagrams={diagrams}
-        routing={routing}
-      />
-    ),
+    body: <AssistantPanel context={context} configured={configured} />,
   }
 }
 

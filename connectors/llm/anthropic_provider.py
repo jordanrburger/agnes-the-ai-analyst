@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.deadline import call_with_deadline
@@ -161,6 +162,7 @@ class AnthropicExtractor:
         *,
         timeout_s: float | None = None,
         max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -212,6 +214,8 @@ class AnthropicExtractor:
         truncation_limit = MAX_TRUNCATION_RETRIES if max_attempts is None else 0
 
         for attempt in range(1, attempts + 1):
+            if before_attempt is not None:
+                before_attempt()
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()

@@ -36,7 +36,7 @@ function mount(editor: Editor, assistDiagram: ReturnType<typeof vi.fn>) {
       insertDiagram(editor, position, figure, editorExtensions),
     api: { assistDiagram, assistOutcome: vi.fn(async () => undefined) },
   } as unknown as EditorSlotContext
-  return render(<AssistantPanel context={ctx} configured diagrams />)
+  return render(<AssistantPanel context={ctx} configured />)
 }
 
 afterEach(() => {
@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 describe('the Diagram chip in the chat', () => {
-  it('stays disabled until there is a draft or a selection and is absent when the switch is off', async () => {
+  it('stays disabled until there is a draft or a selection', async () => {
     const editor = open()
     mount(editor, vi.fn())
     const chip = screen.getByRole('button', { name: 'Diagram' })

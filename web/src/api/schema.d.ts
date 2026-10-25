@@ -13704,7 +13704,7 @@ export interface paths {
          *     text are sent to the configured model. The drawing it returns is checked
          *     on the server against a strict allowlist and rebuilt from the parsed tree,
          *     never passed through. Nothing is written: the figure comes back for the
-         *     person to accept in the editor. Needs the artifact_editor_diagrams switch.
+         *     person to accept in the editor.
          *     The request is held against the person's daily limit like any assistant turn.
          */
         post: operations["assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post"];
@@ -13731,10 +13731,8 @@ export interface paths {
          *     targets and image contents, and the selection if any are sent to the
          *     configured model. The answer is a reply, a rewrite of the selection, new
          *     text to insert, or a diagram. Nothing is written: the proposal comes back
-         *     for the person to accept in the editor. A diagram needs the
-         *     artifact_editor_diagrams switch and costs a second turn. Needs the
-         *     artifact_editor_message_routing switch. Held against the person's daily
-         *     limit like any assistant turn.
+         *     for the person to accept in the editor. A diagram costs a second turn.
+         *     Held against the person's daily limit like any assistant turn.
          */
         post: operations["assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post"];
         delete?: never;
@@ -45955,7 +45953,7 @@ export interface components {
              * Excluded
              * @description The kinds of content left out of markdown.
              */
-            excluded?: ("code" | "diagrams" | "images" | "link_targets" | "embedded")[];
+            excluded?: ("code" | "diagrams" | "images" | "link_targets" | "embedded" | "rest_of_document")[];
             /**
              * Markdown
              * @description The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left out. Over 16000 characters it is refused before any model call.

@@ -2525,7 +2525,7 @@ studio:
 #     rerun_window_seconds: 86400
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
 #   editor_assistant:
-#     # The assistant in the browser editor (switch features.artifact_editor_assistant).
+#     # The assistant in the browser editor (covered by the features.artifact_web_editor switch).
 #     # Both keys are also editable in /admin/server-config and read per call.
 #     # model: claude-haiku-4-5         # overrides the `ai:` block's model for the assistant only
 #     daily_limit_usd: 2.0            # per person per UTC day; a request is held at its worst-case cost until it settles

@@ -62,6 +62,18 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
     assert "skip_unchanged" not in (_overlay().get("data_source") or {}).get("keboola", {})
 
 
+@pytest.mark.parametrize("key", ["artifact_editor_assistant", "artifact_editor_diagrams", "artifact_editor_message_routing"])
+def test_a_folded_editor_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"features": {key: True}}))
+    assert key not in _get(seeded_app)["sections"].get("features", {})
+    refused = _post(seeded_app, {"features": {key: True}})
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
+    assert _post(seeded_app, {"features": {key: None}}).status_code == 200
+    assert key not in (_overlay().get("features") or {})
+
+
 def test_retired_key_does_not_block_its_siblings(seeded_app):
     response = _post(seeded_app, {"data_source": {"keboola": {"stack_url": "https://connection.keboola.com"}}})
     assert response.status_code == 200, response.text

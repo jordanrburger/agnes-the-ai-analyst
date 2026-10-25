@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import Decimal
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_diagram as diagram
@@ -11,7 +11,6 @@ from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import (
     ArtifactError,
     AssistDailyLimit,
-    DiagramsDisabled,
     InvalidContent,
     ProposalRejected,
     StaleRevision,
@@ -21,14 +20,13 @@ ACTION = "message"
 MAX_DOCUMENT_CHARS = 16000
 MAX_INSERT_CHARS = 6000
 MAX_INSERT_BLOCKS = 12
-MAX_BOUND_USD = Decimal("1.00")
 ANCHORS = ("after_selection", "after_cursor", "end")
-EXCLUDED = ("code", "diagrams", "images", "link_targets", "embedded")
+EXCLUDED = ("code", "diagrams", "images", "link_targets", "embedded", "rest_of_document")
 TOO_LONG = "This document is too long to read in one go. Select the part you want to change and ask again."
 UNAFFORDABLE = (
     "Agnes used part of today's limit to understand the request, and not enough is left to draw the diagram today."
 )
-DIAGRAMS_OFF = "Drawing diagrams is not available on this instance."
+CHARGED_NOTE = "The routing call was charged. "
 
 SYSTEM_PROMPT = (
     "You are the assistant inside a Markdown document editor. The person typed a <request>. The user message "
@@ -45,22 +43,14 @@ SYSTEM_PROMPT = (
     "kind `rewrite`: there is a <selection> and the request asks to change its wording. `markdown` is the complete "
     "replacement for the selection, in the same language and with the same Markdown structure; leave "
     "`drawing_brief` empty. Never use `rewrite` when there is no <selection>.\n"
-    "kind `insert`: the request asks to add new text to the document (a few paragraphs, a list, a table or "
-    "headings). `markdown` is only the new content, at most {blocks} blocks and {chars} characters, in the "
-    "language of the document. Use no HTML, no images, no code fences, no horizontal rules, no first-level "
-    "headings and no links except web addresses the person wrote in the request. Do not repeat text that is "
-    "already in the document. Leave `drawing_brief` empty.\n"
-    "Diagrams. {diagram_rule}"
-)
-
-DIAGRAM_ON = (
+    "kind `insert`: the request asks to add new text to the document (a few paragraphs, a list, a checklist, a "
+    "table or headings). `markdown` is only the new content, at most {blocks} blocks and {chars} characters, in the "
+    "language of the document. Use no HTML, no images, no code fences, no horizontal rules, no footnotes, no "
+    "first-level headings and no links except web addresses the person wrote in the request. Do not repeat text "
+    "that is already in the document. Leave `drawing_brief` empty.\n"
     "kind `diagram`: the request asks for a diagram, a schema, a chart or a drawing, whether or not text is "
     "selected; never turn such a request into a `rewrite`. `drawing_brief` is one or two sentences saying what to "
     "draw, in the language of the request; a <selection> is the source it is drawn from. Leave `markdown` empty."
-)
-DIAGRAM_OFF = (
-    "Drawing is not available here: never answer with kind `diagram`. A request to draw something is a `reply` "
-    "saying that diagrams are not available."
 )
 
 OUTPUT_SCHEMA: dict = {
@@ -80,19 +70,20 @@ _UNSAFE_DESTINATION = re.compile(
     r"\]\(\s*<?\s*(?:javascript|vbscript|data|file):|^\s*\[[^\]]*\]:\s*<?\s*(?:javascript|vbscript|data|file):",
     re.IGNORECASE | re.MULTILINE,
 )
+_TASK_CHECKBOX = re.compile(r'^<input class="task-list-item-checkbox"[^>]*type="checkbox">$')
 _WORD = re.compile(r"\w+", re.UNICODE)
 _SHINGLE = 4
 _COPY_SHARE = 0.6
 _COPY_MIN_SHINGLES = 20
+_COPY_MIN_DOCUMENT_WORDS = 3
 
 
-def system_prompt(excluded: list[str], diagrams: bool) -> str:
+def system_prompt(excluded: list[str]) -> str:
     left_out = ", ".join(item.replace("_", " ") for item in excluded) or "nothing"
     return (
         SYSTEM_PROMPT.replace("{excluded}", left_out)
         .replace("{blocks}", str(MAX_INSERT_BLOCKS))
         .replace("{chars}", str(MAX_INSERT_CHARS))
-        .replace("{diagram_rule}", DIAGRAM_ON if diagrams else DIAGRAM_OFF)
     )
 
 
@@ -117,26 +108,65 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
+def reference_text(markdown: str) -> str:
+    from src.artifacts.builder import make_markdown
+
+    parts: list[str] = []
+    for token in make_markdown().parse(markdown):
+        if token.type != "inline":
+            continue
+        line: list[str] = []
+        for child in token.children or []:
+            if child.type == "text":
+                line.append(child.content)
+            elif child.type in ("softbreak", "hardbreak"):
+                line.append(" ")
+        parts.append("".join(line))
+    return "\n".join(parts)
+
+
 def _words(text: str) -> list[str]:
     return [word.lower() for word in _WORD.findall(text)]
 
 
 def _shingles(words: list[str]) -> list[tuple[str, ...]]:
-    return [tuple(words[i : i + _SHINGLE]) for i in range(max(0, len(words) - _SHINGLE + 1))]
+    size = min(_SHINGLE, len(words))
+    return [tuple(words[i : i + size]) for i in range(max(0, len(words) - size + 1))]
 
 
-def _clean_url(value: str) -> str:
-    return value.strip().rstrip(".,;:!?").lower()
+def normalize_url(value: str) -> str:
+    parts = urlsplit(value.strip())
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
 
 
-def allowed_urls(message: str, document: str) -> set[str]:
-    return {_clean_url(match) for match in _URL.findall(message)} | {
-        _clean_url(match) for match in _URL.findall(document)
-    }
+def allowed_urls(message: str, reference: str) -> set[str]:
+    found: set[str] = set()
+    for text in (message, reference):
+        for match in _URL.findall(text):
+            found.add(normalize_url(match))
+            found.add(normalize_url(match.rstrip(".,;:!?")))
+    return found
 
 
 def _top_level_blocks(tokens: list[Any]) -> int:
     return sum(1 for token in tokens if token.level == 0 and token.nesting in (0, 1))
+
+
+def _scan(tokens: list[Any]) -> tuple[str | None, bool]:
+    blocked: str | None = None
+    rules = False
+    for token in core._walk(tokens):
+        if token.type == "html_inline" and _TASK_CHECKBOX.match(str(token.content).strip()):
+            continue
+        if token.type in ("html_block", "html_inline"):
+            blocked = blocked or "HTML"
+        elif token.type in ("fence", "code_block"):
+            blocked = blocked or "a code block"
+        elif token.type == "front_matter":
+            blocked = blocked or "front matter"
+        elif token.type == "hr":
+            rules = True
+    return blocked, rules
 
 
 def validate_insert(markdown: str, *, message: str, document: str) -> None:
@@ -146,12 +176,12 @@ def validate_insert(markdown: str, *, message: str, document: str) -> None:
         raise ProposalRejected(f"the addition is longer than {MAX_INSERT_CHARS} characters")
     if _UNSAFE_DESTINATION.search(markdown):
         raise ProposalRejected("the addition contained a link that is not a web or mail address")
-    structure = core._structure(markdown)
-    if structure["blocked"]:
-        raise ProposalRejected(f"the addition contained {structure['blocked'][0]}, which the assistant may not add")
-    if structure["rules"]:
-        raise ProposalRejected("the addition contained a horizontal rule, which would split the page")
     tokens = make_markdown().parse(markdown)
+    blocked, rules = _scan(tokens)
+    if blocked:
+        raise ProposalRejected(f"the addition contained {blocked}, which the assistant may not add")
+    if rules:
+        raise ProposalRejected("the addition contained a horizontal rule, which would split the page")
     if _top_level_blocks(tokens) > MAX_INSERT_BLOCKS:
         raise ProposalRejected(f"the addition is longer than {MAX_INSERT_BLOCKS} blocks")
     permitted = allowed_urls(message, document)
@@ -165,20 +195,30 @@ def validate_insert(markdown: str, *, message: str, document: str) -> None:
             scheme = href.split(":", 1)[0].lower() if ":" in href else ""
             if scheme not in ("http", "https", "mailto"):
                 raise ProposalRejected("the addition contained a link that is not a web or mail address")
-            if _clean_url(href) not in permitted:
+            if normalize_url(href) not in permitted:
                 raise ProposalRejected("the addition contained a link the person did not give")
-    inserted = _shingles(_words(markdown))
+    _refuse_copy(markdown, document)
+
+
+def _refuse_copy(markdown: str, document: str) -> None:
+    document_words = _words(document)
+    if len(document_words) < _COPY_MIN_DOCUMENT_WORDS:
+        return
+    inserted_words = _words(markdown)
+    inserted = _shingles(inserted_words)
+    known = set(_shingles(document_words))
     if len(inserted) >= _COPY_MIN_SHINGLES:
-        known = set(_shingles(_words(document)))
         shared = sum(1 for shingle in inserted if shingle in known)
         if shared / len(inserted) >= _COPY_SHARE:
             raise ProposalRejected("the addition mostly repeated the document")
+    present = set(inserted)
+    if known and sum(1 for shingle in known if shingle in present) / len(known) >= _COPY_SHARE:
+        raise ProposalRejected("the addition repeated most of the document")
 
 
-def check_final_size(svc: Any, user_id: str, working_copy_id: str, markdown: str) -> None:
-    current = svc.owned(user_id, working_copy_id, body=True)
+def check_final_size(svc: Any, current_markdown: str, markdown: str) -> None:
     try:
-        svc._check_size(str(current.get("markdown") or "") + "\n\n" + markdown)
+        svc._check_size(current_markdown + "\n\n" + markdown)
     except ArtifactError as exc:
         raise ProposalRejected("the addition would make the document too large") from exc
 
@@ -229,9 +269,7 @@ def route(
     excluded: list[str],
     anchor_kind: str,
 ) -> dict:
-    from app.switches import switch_value
-
-    row = core._authorize(svc, user_id, working_copy_id, routing=True)
+    row = core._authorize(svc, user_id, working_copy_id)
     if int(row["revision"]) != int(base_revision):
         raise StaleRevision(
             f"the working copy is at revision {row['revision']}, not {base_revision}",
@@ -255,9 +293,10 @@ def route(
         error = InvalidContent(TOO_LONG)
         error.extra["reason"] = "document_too_long"
         raise error
-    diagrams_on = bool(switch_value("artifact_editor_diagrams"))
+    stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
+    reference = reference_text(stored)
     extractor, model = core._model_client()
-    system = system_prompt(list(excluded), diagrams_on)
+    system = system_prompt(list(excluded))
     prompt = build_prompt(
         request=request,
         document=document_markdown,
@@ -273,10 +312,6 @@ def route(
         spend.worst_case_output_tokens(extractor, core.MAX_OUTPUT_TOKENS),
         spend.max_attempts(extractor),
     )
-    if bound > MAX_BOUND_USD:
-        costly = InvalidContent(TOO_LONG)
-        costly.extra["reason"] = "document_too_costly"
-        raise costly
     result, detail = core.run_turn(
         svc,
         user_id=user_id,
@@ -292,13 +327,10 @@ def route(
         action=ACTION,
         from_comment=False,
         followup=False,
-        base_revision=int(base_revision),
-        routing=True,
-        check_revision=False,
     )
     try:
         kind, reply, markdown, brief = _parse(result)
-        current = core._authorize(svc, user_id, working_copy_id, routing=True)
+        current = core._authorize(svc, user_id, working_copy_id)
     except ProposalRejected as exc:
         raise core.rejection(exc, detail, model) from None
     except ArtifactError as exc:
@@ -312,14 +344,6 @@ def route(
                 raise ProposalRejected("the model did not return a replacement for a selection")
             if len(markdown) > core.MAX_PROPOSAL_CHARS:
                 raise ProposalRejected("the proposal is longer than the assistant may return")
-            if revision != int(base_revision):
-                stale = StaleRevision(
-                    f"the working copy is at revision {revision}, not {base_revision}",
-                    hint="the document changed while the assistant worked; ask again",
-                    extra={"current_revision": revision, **detail},
-                )
-                stale.model = model  # type: ignore[attr-defined]
-                raise stale
             core.validate_proposal(selection_markdown, markdown)
             core.record_proposal(current, user_id, detail["turn_id"], ACTION, False, False, routed="rewrite")
             return _result(
@@ -328,8 +352,9 @@ def route(
         if kind == "insert":
             if not markdown.strip():
                 raise ProposalRejected("the model did not return any text to add")
-            validate_insert(markdown, message=request, document=document_markdown)
-            check_final_size(svc, user_id, working_copy_id, markdown)
+            validate_insert(markdown, message=request, document=reference)
+            latest = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
+            check_final_size(svc, latest, markdown)
             core.record_proposal(current, user_id, detail["turn_id"], ACTION, False, False, routed="insert")
             return _result(
                 "insert",
@@ -342,8 +367,6 @@ def route(
     except ProposalRejected as exc:
         raise core.rejection(exc, detail, model) from None
     if kind == "diagram":
-        if not diagrams_on:
-            return _result("reply", detail, model, DIAGRAMS_OFF, revision)
         if not brief:
             raise core.rejection(ProposalRejected("the model did not describe the drawing"), detail, model)
         return _diagram(
@@ -383,13 +406,15 @@ def _diagram(
             instruction=brief,
             selection_markdown=selection_markdown,
             context_markdown="",
+            check_revision=False,
+            routing_turn_id=router["turn_id"],
         )
     except AssistDailyLimit:
         return _result("reply", router, router_model, UNAFFORDABLE, revision)
-    except DiagramsDisabled:
-        return _result("reply", router, router_model, DIAGRAMS_OFF, revision)
     except ArtifactError as exc:
         exc.extra["routing_turn_id"] = router["turn_id"]
+        if exc.status != 404:
+            exc.message = CHARGED_NOTE + exc.message
         raise
     return {
         "kind": "diagram",

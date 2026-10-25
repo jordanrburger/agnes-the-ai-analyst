@@ -14,6 +14,7 @@ export interface Target {
   sliceKey: string
   generation: number
   valid: boolean
+  gone: boolean
   markdown: string | null
 }
 
@@ -45,6 +46,7 @@ function proposalWidget(text: string): HTMLElement {
 
 function follow(target: Target, transaction: Transaction): Target {
   let { from, to, valid } = target
+  let gone = target.gone
   for (const map of transaction.mapping.maps) {
     let overlap = false
     map.forEach((oldStart: number, oldEnd: number) => {
@@ -54,8 +56,11 @@ function follow(target: Target, transaction: Transaction): Target {
     from = map.map(from, 1)
     to = map.map(to, -1)
   }
-  if (from >= to) valid = false
-  return { ...target, from, to, valid }
+  if (from >= to) {
+    valid = false
+    gone = true
+  }
+  return { ...target, from, to, valid, gone }
 }
 
 export const AssistantTarget = Extension.create({
@@ -127,6 +132,7 @@ export function beginTarget(
       sliceKey: sliceKey(ctx.editor, input.from, input.to),
       generation: ctx.getGeneration(),
       valid: true,
+      gone: false,
       markdown: null,
     },
   })

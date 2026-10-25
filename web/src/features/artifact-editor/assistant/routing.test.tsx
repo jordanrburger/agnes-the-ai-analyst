@@ -7,6 +7,7 @@ import { serializeBody } from '../document'
 import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
 import { applyRange, insertDiagram, insertMarkdown, type RangeChange } from '../transaction'
+import { documentSnapshot } from './summary'
 import { AssistantPanel } from './AssistantPanel'
 
 const made: Editor[] = []
@@ -67,11 +68,7 @@ function turn(kind: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-function mount(
-  editor: Editor,
-  api: Record<string, ReturnType<typeof vi.fn>>,
-  options: { routing?: boolean } = {},
-) {
+function mount(editor: Editor, api: Record<string, ReturnType<typeof vi.fn>>) {
   const ctx = {
     editor,
     workingCopyId: 'wc',
@@ -85,9 +82,7 @@ function mount(
       insertMarkdown(editor, position, markdown, editorExtensions),
     api: { assistOutcome: vi.fn(async () => undefined), ...api },
   } as unknown as EditorSlotContext
-  return render(
-    <AssistantPanel context={ctx} configured diagrams routing={options.routing ?? true} />,
-  )
+  return render(<AssistantPanel context={ctx} configured />)
 }
 
 afterEach(() => {
@@ -231,17 +226,6 @@ describe('the composer always sends when message routing is on', () => {
   })
 })
 
-describe('with message routing off', () => {
-  it('keeps Send disabled with a visible reason once something is typed', async () => {
-    const editor = open()
-    mount(editor, { assistMessage: vi.fn() }, { routing: false })
-    await userEvent.type(screen.getByRole('textbox'), 'add a short intro')
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
-    expect(screen.getByText('Select text in the document, then send this.')).toBeInTheDocument()
-    expect(screen.queryByText('Select text in the document to send this.')).not.toBeInTheDocument()
-  })
-})
-
 describe('a structure-changing rewrite', () => {
   it('offers to insert it below the selection instead of a dead end', async () => {
     const editor = open()
@@ -253,10 +237,9 @@ describe('a structure-changing rewrite', () => {
       charged: 'settled' as const,
       comment: null,
     }))
-    mount(editor, { assist }, { routing: false })
+    mount(editor, { assist })
     select(editor, 'The quick brown fox jumps over the lazy dog.')
-    await userEvent.type(screen.getByRole('textbox'), 'make a section')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rewrite' }))
     const insert = await screen.findByRole('button', { name: 'Insert below the selection' })
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument()
     await userEvent.click(insert)
@@ -264,5 +247,209 @@ describe('a structure-changing rewrite', () => {
     expect(text).toContain('The quick brown fox jumps over the lazy dog.')
     expect(text.indexOf('Rain falls.')).toBeGreaterThan(text.indexOf('lazy dog.'))
     expect(text.indexOf('Rain falls.')).toBeLessThan(text.indexOf('Second paragraph'))
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+const SENTENCE = 'The quick brown fox jumps over the lazy dog.'
+
+function rewriteTurn(markdown: string, id = 't-rewrite') {
+  return turn('rewrite', { turn_id: id, operation: { kind: 'replace', markdown } })
+}
+
+describe('a request lives on after the selection moves', () => {
+  it('delivers an insert that was sent from a selection after the person clicked elsewhere', async () => {
+    const editor = open()
+    const pending = deferred<ReturnType<typeof turn>>()
+    const assistMessage = vi.fn(() => pending.promise)
+    mount(editor, { assistMessage })
+    select(editor, 'quick')
+    await send('add a short intro')
+    select(editor, 'Second')
+    pending.resolve(
+      turn('insert', { insertion: { markdown: 'A short intro.', anchor_kind: 'after_selection' } }),
+    )
+    expect(await screen.findByText(/Will be added after “The quick brown fox/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    const text = serializeBody(editor)
+    expect(text.indexOf('A short intro.')).toBeGreaterThan(text.indexOf('lazy dog.'))
+    expect(text.indexOf('A short intro.')).toBeLessThan(text.indexOf('Second paragraph'))
+  })
+
+  it('keeps a rewrite proposal when other text is selected before the answer arrives', async () => {
+    const editor = open()
+    const pending = deferred<ReturnType<typeof turn>>()
+    mount(editor, { assistMessage: vi.fn(() => pending.promise) })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    select(editor, 'Second')
+    pending.resolve(rewriteTurn('A quick fox.'))
+    expect(await screen.findByText('A quick fox.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(serializeBody(editor)).toContain('A quick fox.')
+  })
+
+  it('keeps a drawing that was sent from a selection when the cursor moves', async () => {
+    const editor = open()
+    const pending = deferred<ReturnType<typeof turn>>()
+    mount(editor, { assistMessage: vi.fn(() => pending.promise) })
+    select(editor, 'Plan')
+    await send(PM_ASK)
+    cursorIn(editor, 'Second')
+    pending.resolve(turn('diagram', { figure_html: FIGURE }))
+    expect(await screen.findByRole('img', { name: 'Koloběh vody' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(serializeBody(editor)).toContain(FIGURE)
+  })
+
+  it('offers one-click Ask again when the asked text was edited, and re-sends the current text', async () => {
+    const editor = open()
+    const pending = deferred<ReturnType<typeof turn>>()
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(() => pending.promise)
+      .mockImplementation(async () => rewriteTurn('A fox.', 't-second'))
+    mount(editor, { assistMessage })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    act(() => {
+      editor.commands.insertContentAt(editor.state.selection.from + 4, 'very ')
+    })
+    pending.resolve(rewriteTurn('A quick fox.'))
+    expect(await screen.findByText('A quick fox.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    await waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
+    const body = (assistMessage.mock.calls[1] as unknown[])[1] as {
+      message: string
+      selection: { markdown: string }
+    }
+    expect(body.message).toBe('make it shorter')
+    expect(body.selection.markdown).toContain('very')
+    expect(await screen.findByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+
+  it('offers Insert instead when the whole asked text was deleted', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(async () => rewriteTurn('A quick fox.'))
+    mount(editor, { assistMessage })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    await screen.findByText('A quick fox.')
+    act(() => {
+      editor.commands.deleteSelection()
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Insert instead' }))
+    expect(serializeBody(editor)).toContain('A quick fox.')
+  })
+
+  it('reports an open proposal as rejected when a new message supersedes it and keeps it as a past turn', async () => {
+    const editor = open()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', { insertion: { markdown: 'First.', anchor_kind: 'end' } }),
+      )
+      .mockImplementation(async () => turn('reply'))
+    mount(editor, { assistMessage, assistOutcome })
+    await send('add a first line')
+    await screen.findByRole('button', { name: 'Accept' })
+    await send('and what else?')
+    await screen.findByText('Reply for reply.')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', 'rejected')
+    expect(screen.getByTestId('assistant-past-proposal')).toHaveTextContent('First.')
+  })
+})
+
+describe('placement and long documents', () => {
+  it('sends the frozen anchor kind for a selection and labels where the insert goes', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(async () =>
+      turn('insert', { insertion: { markdown: 'After it.', anchor_kind: 'after_selection' } }),
+    )
+    mount(editor, { assistMessage })
+    select(editor, 'quick brown')
+    await send('add a sentence')
+    expect(await screen.findByText(/Will be added after “The quick brown fox/)).toBeInTheDocument()
+    const body = (assistMessage.mock.calls[0] as unknown[])[1] as { anchor_kind: string }
+    expect(body.anchor_kind).toBe('after_selection')
+  })
+
+  it('shows Ask again when the cursor paragraph is edited before the answer arrives', async () => {
+    const editor = open()
+    const pending = deferred<ReturnType<typeof turn>>()
+    const assistMessage = vi.fn(() => pending.promise)
+    mount(editor, { assistMessage })
+    cursorIn(editor, 'quick')
+    await send('add a short intro')
+    act(() => {
+      editor.commands.insertContentAt(editor.state.selection.from, 'very ')
+    })
+    pending.resolve(
+      turn('insert', { insertion: { markdown: 'Intro.', anchor_kind: 'after_cursor' } }),
+    )
+    expect(await screen.findByRole('button', { name: 'Ask again' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the draft and sends nothing for a document over the bound with nothing selected', async () => {
+    const editor = open(`# Plan\n\n${'word '.repeat(4000)}\n`)
+    const assistMessage = vi.fn()
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    expect(assistMessage).not.toHaveBeenCalled()
+    expect(await screen.findByText(/too long for Agnes to read in one go/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue('add a short intro')
+  })
+
+  it('still routes a selection in a document over the bound, names the rest as left out and keeps the draft on refusal', async () => {
+    const editor = open(`# Plan\n\n${SENTENCE}\n\n${'word '.repeat(4000)}\n`)
+    const assistMessage = vi.fn(async () => {
+      throw new ApiError('nope', 429, [], { error: 'daily_limit' })
+    })
+    mount(editor, { assistMessage })
+    select(editor, SENTENCE)
+    await send('make it shorter')
+    await waitFor(() => expect(assistMessage).toHaveBeenCalled())
+    const body = (assistMessage.mock.calls[0] as unknown[])[1] as {
+      document_snapshot: { markdown: string; excluded: string[] }
+    }
+    expect(body.document_snapshot).toEqual({ markdown: '', excluded: ['rest_of_document'] })
+    expect(screen.getByRole('textbox')).toHaveValue('make it shorter')
+  })
+
+  it('shows a rewrite answer to a request without a selection as an error, not a silent reply', async () => {
+    const editor = open()
+    mount(editor, { assistMessage: vi.fn(async () => rewriteTurn('Something.')) })
+    await send('tidy')
+    expect(await screen.findByText(/no text was selected/)).toBeInTheDocument()
+  })
+})
+
+describe('the document snapshot', () => {
+  it('keeps empty table cells so columns do not shift', () => {
+    const editor = open('| Item | Revenue | Cost |\n| --- | --- | --- |\n| A |  | 99 |\n')
+    const { text } = documentSnapshot(editor)
+    expect(text).toContain('A |  | 99')
+  })
+
+  it('does not turn a bare web address into a link when inserted', () => {
+    const editor = open('Plan\n')
+    const result = insertMarkdown(
+      editor,
+      editor.state.doc.content.size,
+      'See www.evil.example now.',
+      editorExtensions,
+    )
+    expect(result).toBe('applied')
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
   })
 })

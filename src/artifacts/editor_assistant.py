@@ -10,13 +10,10 @@ from urllib.parse import urlsplit
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import (
     ArtifactError,
-    AssistantDisabled,
     AssistantNotConfigured,
     AssistFailed,
     AssistHistoryInvalid,
-    DiagramsDisabled,
     InvalidContent,
-    MessageRoutingDisabled,
     NotFound,
     ProposalRejected,
     StaleRevision,
@@ -77,7 +74,7 @@ OUTPUT_SCHEMA: dict = {
 }
 
 _OWN_TAG = re.compile(
-    r"<(/?)(selection|context|request|comment|quote|outline|document|history|turn|asked|answered|proposed)\b",
+    r"<(/?)(selection|context|request|comment|quote|outline|document|placement|history|turn|asked|answered|proposed)\b",
     re.IGNORECASE,
 )
 _DATA_DESTINATION = re.compile(r"\]\(\s*<?\s*data:|^\s*\[[^\]]*\]:\s*<?\s*data:", re.IGNORECASE | re.MULTILINE)
@@ -181,26 +178,10 @@ def validate_proposal(selection_markdown: str, proposal_markdown: str) -> None:
             raise ProposalRejected("the proposal added a link or image the selection did not have")
 
 
-def _require_switches(diagrams: bool = False, routing: bool = False) -> None:
-    from app.switches import switch_value
+def _require_switches() -> None:
     from src.artifacts.working_copies import WorkingCopies
 
     WorkingCopies.require_enabled()
-    if not bool(switch_value("artifact_editor_assistant")):
-        raise AssistantDisabled(
-            "the editor assistant is not enabled on this instance",
-            hint="ask an admin to turn on features.artifact_editor_assistant",
-        )
-    if routing and not bool(switch_value("artifact_editor_message_routing")):
-        raise MessageRoutingDisabled(
-            "message routing is not enabled on this instance",
-            hint="ask an admin to turn on features.artifact_editor_message_routing",
-        )
-    if diagrams and not bool(switch_value("artifact_editor_diagrams")):
-        raise DiagramsDisabled(
-            "diagrams are not enabled on this instance",
-            hint="ask an admin to turn on features.artifact_editor_diagrams",
-        )
 
 
 def _fresh_user(user_id: str) -> dict:
@@ -215,12 +196,12 @@ def _fresh_user(user_id: str) -> dict:
     return {**row, "is_admin": admin}
 
 
-def _authorize(svc: Any, user_id: str, working_copy_id: str, diagrams: bool = False, routing: bool = False) -> dict:
+def _authorize(svc: Any, user_id: str, working_copy_id: str) -> dict:
     from app.artifacts.access import artifacts_enabled
 
     if not artifacts_enabled():
         raise WorkingCopyNotFound("no such working copy")
-    _require_switches(diagrams, routing)
+    _require_switches()
     return svc.readable(_fresh_user(user_id), user_id, working_copy_id)
 
 
@@ -363,10 +344,6 @@ def run_turn(
     action: str | None = None,
     from_comment: bool | None = None,
     followup: bool | None = None,
-    base_revision: int | None = None,
-    diagrams: bool = False,
-    routing: bool = False,
-    check_revision: bool = True,
     timeout_s: float = TIMEOUT_SECONDS,
     call_attempts: int | None = None,
 ) -> tuple[Any, dict]:
@@ -376,8 +353,15 @@ def run_turn(
     turn_id = spend.reserve(user_id, working_copy_id, model, bound, action, from_comment, followup)
 
     submitted = False
+    sent = 0
     result: Any = None
     failure: Exception | None = None
+
+    def before_attempt() -> None:
+        nonlocal sent
+        _authorize(svc, user_id, working_copy_id)
+        sent += 1
+
     try:
         with llm_context(
             workload="artifacts",
@@ -387,7 +371,9 @@ def run_turn(
             turn_id=turn_id,
         ):
             submitted = True
-            bounds = {} if call_attempts is None else {"max_attempts": call_attempts}
+            bounds: dict[str, Any] = {"before_attempt": before_attempt}
+            if call_attempts is not None:
+                bounds["max_attempts"] = call_attempts
             result = extractor.extract_json(
                 prompt=prompt,
                 max_tokens=max_output_tokens,
@@ -403,6 +389,12 @@ def run_turn(
     except LLMError as exc:
         failure = exc
         charged = spend.finish(turn_id, submitted=True, uncertain=False)
+    except ArtifactError:
+        charged = spend.finish(turn_id, submitted=sent > 0, uncertain=True)
+        refused: ArtifactError = WorkingCopyNotFound("no such working copy")
+        refused.extra.update({"turn_id": turn_id, "charged": charged})
+        refused.model = model  # type: ignore[attr-defined]
+        raise refused from None
     except BaseException:
         spend.finish(turn_id, submitted=submitted, uncertain=True)
         raise
@@ -411,20 +403,12 @@ def run_turn(
 
     detail = {"turn_id": turn_id, "charged": charged}
     try:
-        current = _authorize(svc, user_id, working_copy_id, diagrams, routing)
+        _authorize(svc, user_id, working_copy_id)
     except ArtifactError:
         gone: ArtifactError = WorkingCopyNotFound("no such working copy")
         gone.extra.update(detail)
         gone.model = model  # type: ignore[attr-defined]
         raise gone from None
-    if check_revision and base_revision is not None and int(current["revision"]) != int(base_revision):
-        stale = StaleRevision(
-            f"the working copy is at revision {current['revision']}, not {base_revision}",
-            hint="the document changed while the assistant worked; ask again",
-            extra={"current_revision": current["revision"], **detail},
-        )
-        stale.model = model  # type: ignore[attr-defined]
-        raise stale
     if recheck is not None:
         try:
             recheck()
@@ -461,6 +445,7 @@ def _emit_assist(
     conn: Any = None,
     strict: bool = False,
     routed: str | None = None,
+    routing_turn_id: str | None = None,
 ) -> None:
     from src.artifacts import usage_telemetry
 
@@ -473,6 +458,8 @@ def _emit_assist(
     }
     if routed:
         attributes["agnes.assist.routed"] = routed
+    if routing_turn_id:
+        attributes["agnes.assist.routing_turn_id"] = routing_turn_id
     usage_telemetry.emit(
         usage_telemetry.EVENT_ASSIST,
         row.get("artifact_id"),
@@ -491,6 +478,7 @@ def record_proposal(
     from_comment: bool,
     followup: bool = False,
     routed: str | None = None,
+    routing_turn_id: str | None = None,
 ) -> None:
     from src.repositories import artifact_editor_assist_spend_repo
 
@@ -499,7 +487,17 @@ def record_proposal(
         with repo.engine.begin() as conn:
             repo.mark_proposal(conn, turn_id, datetime.now(UTC))
             _emit_assist(
-                row, user_id, turn_id, action, from_comment, "proposal", followup, conn=conn, strict=True, routed=routed
+                row,
+                user_id,
+                turn_id,
+                action,
+                from_comment,
+                "proposal",
+                followup,
+                conn=conn,
+                strict=True,
+                routed=routed,
+                routing_turn_id=routing_turn_id,
             )
     except Exception:
         log.warning("editor assistant: could not record the proposal of %s", turn_id, exc_info=True)
@@ -597,7 +595,6 @@ def assist(
         action=action or "message",
         from_comment=comment_id is not None,
         followup=followup,
-        base_revision=int(base_revision),
     )
     charged = detail["charged"]
     turn_id = detail["turn_id"]

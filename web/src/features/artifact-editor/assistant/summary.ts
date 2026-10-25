@@ -51,10 +51,8 @@ function plainOf(node: JSONContent): string {
 function tableRows(node: JSONContent, separator: string): JSONContent[] {
   const rows: JSONContent[] = []
   for (const row of node.content ?? []) {
-    const text = (row.content ?? [])
-      .map(plainOf)
-      .filter((cell) => cell)
-      .join(separator)
+    const cells = (row.content ?? []).map(plainOf)
+    const text = (separator === ' ' ? cells.filter((cell) => cell) : cells).join(separator).trim()
     if (text) rows.push({ type: 'paragraph', content: [{ type: 'text', text }] })
   }
   return rows
@@ -86,7 +84,13 @@ export function documentText(editor: Editor): DocumentText {
   return { ok: true, text }
 }
 
-export type ExcludedPart = 'code' | 'diagrams' | 'images' | 'link_targets' | 'embedded'
+export type ExcludedPart =
+  | 'code'
+  | 'diagrams'
+  | 'images'
+  | 'link_targets'
+  | 'embedded'
+  | 'rest_of_document'
 
 export interface DocumentSnapshot {
   text: string
@@ -167,7 +171,8 @@ export const SummaryPreview = Extension.create({
           apply(transaction, value) {
             const meta = transaction.getMeta(summaryKey) as PreviewState | null | undefined
             if (meta !== undefined) return meta
-            return transaction.docChanged ? null : value
+            if (!value || !transaction.docChanged) return value
+            return { ...value, position: transaction.mapping.map(value.position) }
           },
         },
         props: {

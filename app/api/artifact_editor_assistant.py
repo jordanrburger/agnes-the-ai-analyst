@@ -209,9 +209,9 @@ class DocumentSnapshot(BaseModel):
             f"out. Over {editor_assistant_message.MAX_DOCUMENT_CHARS} characters it is refused before any model call."
         ),
     )
-    excluded: list[Literal["code", "diagrams", "images", "link_targets", "embedded"]] = Field(
+    excluded: list[Literal["code", "diagrams", "images", "link_targets", "embedded", "rest_of_document"]] = Field(
         default_factory=list,
-        max_length=5,
+        max_length=6,
         description="The kinds of content left out of markdown.",
     )
 
@@ -260,6 +260,7 @@ def _audit(
     outcome: str,
     model: Any,
     routed: str | None = None,
+    routing_turn_id: str | None = None,
 ) -> None:
     params: dict[str, Any] = {
         "turn_id": turn_id,
@@ -270,6 +271,8 @@ def _audit(
     }
     if routed:
         params["routed"] = routed
+    if routing_turn_id:
+        params["routing_turn_id"] = routing_turn_id
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.assist",
@@ -425,7 +428,7 @@ def assist_diagram(
     text are sent to the configured model. The drawing it returns is checked
     on the server against a strict allowlist and rebuilt from the parsed tree,
     never passed through. Nothing is written: the figure comes back for the
-    person to accept in the editor. Needs the artifact_editor_diagrams switch.
+    person to accept in the editor.
     The request is held against the person's daily limit like any assistant turn.
     """
     _user, user_id = who
@@ -469,10 +472,8 @@ def assist_message(
     targets and image contents, and the selection if any are sent to the
     configured model. The answer is a reply, a rewrite of the selection, new
     text to insert, or a diagram. Nothing is written: the proposal comes back
-    for the person to accept in the editor. A diagram needs the
-    artifact_editor_diagrams switch and costs a second turn. Needs the
-    artifact_editor_message_routing switch. Held against the person's daily
-    limit like any assistant turn.
+    for the person to accept in the editor. A diagram costs a second turn.
+    Held against the person's daily limit like any assistant turn.
     """
     _user, user_id = who
     try:
@@ -494,7 +495,16 @@ def assist_message(
         if routing_turn:
             _audit(user_id, working_copy_id, "message", False, str(routing_turn), "routed", None, "diagram")
             if turn_id:
-                _audit(user_id, working_copy_id, "diagram", False, str(turn_id), exc.code, getattr(exc, "model", None))
+                _audit(
+                    user_id,
+                    working_copy_id,
+                    "diagram",
+                    False,
+                    str(turn_id),
+                    exc.code,
+                    getattr(exc, "model", None),
+                    routing_turn_id=str(routing_turn),
+                )
         elif turn_id:
             _audit(user_id, working_copy_id, "message", False, str(turn_id), exc.code, getattr(exc, "model", None))
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
@@ -509,6 +519,7 @@ def assist_message(
             result["turn_id"],
             "proposal" if result["figure_html"] else "reply",
             result["model"],
+            routing_turn_id=result["routing_turn_id"],
         )
     else:
         _audit(

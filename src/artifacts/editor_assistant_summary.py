@@ -202,7 +202,6 @@ def summarize(
         action=ACTION,
         from_comment=False,
         followup=followup,
-        base_revision=int(base_revision),
     )
     try:
         reply, summary = _parse(result)
