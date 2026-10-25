@@ -1895,7 +1895,8 @@ tr.is-expired,
   padding-bottom: 16px;
 }
 
-.side-panel__body--fill {
+.side-panel__body--fill,
+.side-panel--docked__body.side-panel__body--fill {
   display: flex;
   flex-direction: column;
   min-height: 0;
