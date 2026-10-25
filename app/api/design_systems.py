@@ -354,7 +354,9 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
     _require_owner(user, ds)
     keys = repo.delete(ds["id"])
     _enqueue_deletions(repo, keys)
-    resource_grants_repo().delete_by_resource(ResourceType.DESIGN_SYSTEM.value, ds["id"])
+    grants = resource_grants_repo()
+    for resource_id in {ds["id"], ds["slug"]}:
+        grants.delete_by_resource(ResourceType.DESIGN_SYSTEM.value, resource_id)
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
 
 
