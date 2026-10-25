@@ -4,7 +4,7 @@ import re
 
 import duckdb
 
-_LINE_CONTEXT_RE = re.compile(r"\nLINE (\d+): ([^\n]*\n *\^)\Z")
+_LINE_CONTEXT_RE = re.compile(r"\n\nLINE (\d+): ([^\n]*\n *\^)\Z")
 
 
 def error_without_prefix(exc: duckdb.Error, prefix: str) -> duckdb.Error:
@@ -14,7 +14,7 @@ def error_without_prefix(exc: duckdb.Error, prefix: str) -> duckdb.Error:
     if match is None or int(match.group(1)) <= lines:
         return exc
     line = int(match.group(1)) - lines
-    return type(exc)(f"{message[: match.start()]}\nLINE {line}: {match.group(2)}")
+    return type(exc)(f"{message[: match.start()]}\n\nLINE {line}: {match.group(2)}")
 
 
 def explain(conn, sql: str, params=None) -> list:
