@@ -5,6 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
+from src.sql_ident import quote_ident
+
 revision: str = "0396_orphan_resource_grants"
 down_revision: str | Sequence[str] | None = "0395_assist_followup"
 branch_labels: str | Sequence[str] | None = None
@@ -30,7 +32,10 @@ def upgrade() -> None:
         keys = ["id"]
         if "slug" in {c["name"] for c in inspector.get_columns(owner)}:
             keys.append("slug")
-        live = " ".join(f"AND NOT EXISTS (SELECT 1 FROM {owner} o WHERE o.{key} = g.resource_id)" for key in keys)
+        live = " ".join(
+            f"AND NOT EXISTS (SELECT 1 FROM {quote_ident(owner)} o WHERE o.{quote_ident(key)} = g.resource_id)"
+            for key in keys
+        )
         bind.execute(
             sa.text(f"DELETE FROM resource_grants g WHERE g.resource_type = :rtype {live}"),
             {"rtype": resource_type},
