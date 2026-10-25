@@ -66,10 +66,6 @@ test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test
   match: 'W2B-21 setup: the table page is not server-rendered|W2B-21: the table page must offer a route to the full data'
-test_cli.py::test_snapshot_estimate_does_not_print_zero_for_an_unknown_estimate:
-  issue: TEAG-779
-  note: agnes snapshot create --estimate prints 0 for an estimate the server reports as unknown
-  match: 'is unknown \(null\) on the server but the CLI prints 0'
 test_content_store.py::test_put_replaces_docs:
   issue: TEAG-781
   note: PUT /api/store/entities/{id} ignores docs; doc_paths unchanged after a docs upload
