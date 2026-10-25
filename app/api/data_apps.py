@@ -2924,7 +2924,7 @@ async def create_data_app(
             except (duckdb.ConstraintException, sa_exc.IntegrityError):
                 raise HTTPException(status_code=409, detail="slug_exists")
             try:
-                _claim_fresh_slug(payload.slug)
+                await run_in_threadpool(_claim_fresh_slug, payload.slug)
             except Exception:
                 repo.delete(app_id)
                 raise
@@ -2956,7 +2956,7 @@ async def create_data_app(
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
         try:
-            _claim_fresh_slug(payload.slug)
+            await run_in_threadpool(_claim_fresh_slug, payload.slug)
         except Exception:
             repo.delete(app_id)
             raise
@@ -3493,7 +3493,7 @@ async def create_draft(
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     try:
-        _claim_fresh_slug(draft_slug)
+        await run_in_threadpool(_claim_fresh_slug, draft_slug)
     except Exception:
         repo.delete(draft_id)
         raise
@@ -3545,9 +3545,9 @@ async def create_draft(
 
 async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.DuckDBPyConnection, actor_id: str) -> None:
     """Shared draft-teardown body: best-effort container stop, service-token
-    revoke, draft-branch delete on the PARENT repo, registry row delete,
-    and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
-    ``delete_data_app``'s cascade (all drafts of a deleted parent) so the two
+    revoke, draft-branch delete on the PARENT repo, removal of the draft
+    slug's grants, registry row delete, and config-dir cleanup. Used by both
+    ``delete_draft`` (single draft) and ``delete_data_app``'s cascade (all drafts of a deleted parent) so the two
     call sites can't drift on what "delete a draft" actually tears down.
 
     A deployed draft has its own slug and container reachable via
@@ -3591,7 +3591,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     except Exception as exc:  # noqa: BLE001
         logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
 
-    _release_slug(draft_slug)
+    await run_in_threadpool(_release_slug, draft_slug)
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
     await run_in_threadpool(_purge_app_files, draft["id"])
