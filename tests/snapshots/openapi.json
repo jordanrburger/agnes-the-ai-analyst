@@ -17496,6 +17496,11 @@
             "title": "Email",
             "type": "string"
           },
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
           "password": {
             "title": "Password",
             "type": "string"
