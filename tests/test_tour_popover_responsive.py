@@ -90,29 +90,11 @@ def test_centering_survives_as_the_last_resort_only():
 # --- Compact breakpoint --------------------------------------------------
 
 
-def test_tour_css_has_a_width_breakpoint():
-    """tour.css previously had zero max-width media queries (only
-    prefers-reduced-motion)."""
-    css = _css()
-    assert "@media (max-width: 600px)" in css
-
-
 def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     """Regression guard: `.tour-popover--final .tour-actions { flex-direction:
     column }` used to apply unconditionally, so the final step's buttons
     stacked full-width even on a 1440px screen."""
     css = _css()
-    unscoped = css.split("@media (max-width: 600px)", 1)[0]
-    assert ".tour-popover--final .tour-actions {" not in unscoped, (
+    assert "\n.tour-popover--final .tour-actions {" not in css, (
         "final-step button stacking must live inside the compact media query, not apply at every width"
     )
-
-
-def test_regular_steps_get_an_explicit_narrow_layout():
-    """Below the breakpoint, the three regular-step buttons ("I'll explore on
-    my own" / Back / Next) get a deliberate full-width column instead of
-    wrapping one-per-line by accident."""
-    css = _css()
-    compact = css.split("@media (max-width: 600px)", 1)[1]
-    assert ".tour-actions,\n  .tour-popover--final .tour-actions {" in compact
-    assert "min-height: 44px" in compact

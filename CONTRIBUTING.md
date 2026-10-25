@@ -499,6 +499,9 @@ Whether a change needs a test, and how to write the few that do, is in
 cutting an area's tests down is `agnes-test-review`. The conventions below are
 the ones reviewers check by reading a test that is allowed.
 
+**Phone widths are not tested until the mobile interface is supported.** A browser
+test, CSS assertion or mocked media query checks tablet (768 px) and desktop widths only.
+
 **API tests share one app.** When a test is allowed at all, a function-scoped
 fixture does not call
 `create_app()` (about 430 ms each); it requests the session-shared

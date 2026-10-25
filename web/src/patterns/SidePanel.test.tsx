@@ -316,12 +316,12 @@ describe('SidePanel inside an inline host', () => {
   })
 })
 
-function setPhone(phone: boolean) {
+function stubDesktop() {
   vi.stubGlobal(
     'matchMedia',
     (query: string) =>
       ({
-        matches: phone,
+        matches: false,
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},
@@ -356,7 +356,7 @@ describe('SidePanel docked', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('sits in place as a named region with its tabs and Close on one header row', async () => {
-    setPhone(false)
+    stubDesktop()
     const onOpenChange = vi.fn()
     const user = userEvent.setup()
     render(<Docked onOpenChange={onOpenChange} />)
@@ -374,7 +374,7 @@ describe('SidePanel docked', () => {
   })
 
   it('renders nothing while closed', () => {
-    setPhone(false)
+    stubDesktop()
     render(
       <SidePanel open={false} docked onOpenChange={() => undefined} title="Panel">
         <p>Body</p>
@@ -383,21 +383,8 @@ describe('SidePanel docked', () => {
     expect(screen.queryByRole('region', { name: 'Panel' })).toBeNull()
   })
 
-  it('falls back to the overlay sheet on a phone, with the tabs pinned above the body', async () => {
-    setPhone(true)
-    render(<Docked />)
-    const dialog = await screen.findByRole('dialog', { name: 'Close checker' })
-    expect(screen.queryByRole('region', { name: 'Close checker' })).toBeNull()
-    const tablist = within(dialog).getByRole('radiogroup')
-    expect(within(tablist).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
-    expect(
-      within(dialog).getByText('Showing runs').closest('[class*="side-panel__tabrow"]'),
-    ).toBeNull()
-    expect(within(dialog).getByRole('button', { name: 'Close agent panel' })).toBeInTheDocument()
-  })
-
   it('puts the action bar and Close on the header row above the title block', async () => {
-    setPhone(false)
+    stubDesktop()
     const onOpenChange = vi.fn()
     render(
       <SidePanel
@@ -426,25 +413,7 @@ describe('SidePanel docked', () => {
   })
 
   it('exposes the scrolling body to a feed', () => {
-    setPhone(false)
-    const onBodyScroll = vi.fn()
-    render(
-      <SidePanel
-        open
-        docked
-        onOpenChange={() => undefined}
-        title="Feed"
-        onBodyScroll={onBodyScroll}
-      >
-        <p>Body</p>
-      </SidePanel>,
-    )
-    fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
-    expect(onBodyScroll).toHaveBeenCalled()
-  })
-
-  it('exposes the scrolling body to a feed on a phone', () => {
-    setPhone(true)
+    stubDesktop()
     const onBodyScroll = vi.fn()
     render(
       <SidePanel

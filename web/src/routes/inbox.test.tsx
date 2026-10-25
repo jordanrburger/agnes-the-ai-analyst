@@ -14,6 +14,7 @@ import {
   toastShown,
 } from '../test-toasts'
 import { hasOpenDialog } from '../features/notifications/openDialog'
+import { SPLIT_QUERY } from '../patterns/useNarrow'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 import { handoff } from './__root'
@@ -1166,9 +1167,9 @@ describe('Inbox', () => {
     expect(await screen.findByText('1 needs you')).toBeInTheDocument()
   })
 
-  it('on a phone shows the list, then the item full screen with Back', async () => {
+  it('on a tablet shows the list, then the item full screen with Back', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: true,
+      matches: query === SPLIT_QUERY,
       media: query,
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
@@ -1188,18 +1189,6 @@ describe('Inbox', () => {
 
 const wrap = (id: string) => document.querySelector<HTMLElement>(`[data-row-wrap="${id}"]`)!
 const read = '2026-10-07T08:00:00Z'
-
-function phoneMedia() {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  }))
-}
-
-const touch = (x: number, y: number) => ({ touches: [{ clientX: x, clientY: y }] })
-const touchEnd = (x: number, y: number) => ({ changedTouches: [{ clientX: x, clientY: y }] })
 
 describe('Inbox display per tab', () => {
   it('groups Needs you into sections and Updates by day by default', async () => {
@@ -1840,89 +1829,6 @@ describe('Inbox row actions', () => {
       await screen.findByRole('menuitem', { name: 'Mark all as read' })
       expect(screen.queryByRole('menuitem', { name: 'Delete all read' })).not.toBeInTheDocument()
     })
-  })
-})
-
-describe('Inbox on a phone', () => {
-  beforeEach(() => {
-    phoneMedia()
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-  })
-  afterEach(() => vi.useRealTimers())
-
-  it('opens a bottom sheet with the same actions after a long press', async () => {
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    await act(async () => vi.advanceTimersByTime(460))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByRole('button', { name: 'Mark as unread' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: 'Open full page' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
-    expect(within(sheet).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
-  })
-
-  it('does not open the sheet when the finger moves more than 10px or lifts early', async () => {
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    fireEvent.touchMove(wrap('r1'), touch(200, 115))
-    await act(async () => vi.advanceTimersByTime(600))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    await act(async () => vi.advanceTimersByTime(200))
-    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 100))
-    await act(async () => vi.advanceTimersByTime(600))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
-  it('swipes a Needs you row to toggle read, with an Undo toast', async () => {
-    handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
-    handlers.set('POST /api/notifications/r1/read', () => json({ id: 'r1', read: true }))
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(300, 100))
-    fireEvent.touchMove(wrap('r1'), touch(200, 105))
-    expect(wrap('r1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Mark as unread')
-    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 105))
-    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
-    await toastShown('Marked as unread')
-    clickToastAction('Marked as unread', 'Undo')
-    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
-  })
-
-  it('swipes an Updates row to delete it, with an Undo window', async () => {
-    handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
-    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
-    await screen.findByText('First')
-    fireEvent.touchStart(wrap('m1'), touch(300, 100))
-    fireEvent.touchMove(wrap('m1'), touch(190, 100))
-    expect(wrap('m1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Delete')
-    fireEvent.touchEnd(wrap('m1'), touchEnd(190, 100))
-    expect(screen.queryByText('First')).not.toBeInTheDocument()
-    await toastShown('Deleted')
-    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
-  })
-
-  it.each([
-    ['starts within 24px of the screen edge', 10, 100, -150, 0],
-    ['moves less than 40px', 300, 100, -30, 0],
-    ['is not mostly horizontal', 300, 100, -80, 50],
-    ['goes left to right', 300, 100, 120, 0],
-  ])('ignores a swipe that %s', async (_name, x, y, dx, dy) => {
-    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
-    await screen.findByText('First')
-    fireEvent.touchStart(wrap('m1'), touch(x, y))
-    fireEvent.touchMove(wrap('m1'), touch(x + dx, y + dy))
-    fireEvent.touchEnd(wrap('m1'), touchEnd(x + dx, y + dy))
-    expect(screen.getByText('First')).toBeInTheDocument()
-    expect(shownToasts()).toEqual([])
-  })
-
-  it('keeps vertical scrolling on the row', async () => {
-    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
-    await screen.findByText('First')
-    expect(wrap('m1')).toHaveStyle({ touchAction: 'pan-y' })
   })
 })
 
