@@ -37,7 +37,7 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    from src import db_pg
+    import src.db_pg as db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -639,8 +639,9 @@ class TestEnforcementModeOverride:
         import sqlalchemy as sa
 
         self._bq(repos)
-        with pytest.raises(sa.exc.IntegrityError), repos["engine"].begin() as conn:
-            conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
+        with pytest.raises(sa.exc.IntegrityError):
+            with repos["engine"].begin() as conn:
+                conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
 
     def test_register_writes_the_override_with_the_row(self, repos):
         from src.repositories import RequiresPostgresBackend

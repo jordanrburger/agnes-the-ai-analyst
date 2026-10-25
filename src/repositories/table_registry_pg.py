@@ -8,8 +8,8 @@ module so behaviour stays bit-identical across backends.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -57,38 +57,38 @@ class TableRegistryPgRepository:
         self,
         id: str,
         name: str,
-        folder: str | None = None,
-        sync_strategy: str | None = None,
-        primary_key: None | str | list[str] = None,
-        description: str | None = None,
-        registered_by: str | None = None,
-        source_type: str | None = None,
-        bucket: str | None = None,
-        source_table: str | None = None,
-        source_query: str | None = None,
+        folder: Optional[str] = None,
+        sync_strategy: Optional[str] = None,
+        primary_key: Union[None, str, List[str]] = None,
+        description: Optional[str] = None,
+        registered_by: Optional[str] = None,
+        source_type: Optional[str] = None,
+        bucket: Optional[str] = None,
+        source_table: Optional[str] = None,
+        source_query: Optional[str] = None,
         query_mode: str = "local",
-        sync_schedule: str | None = None,
+        sync_schedule: Optional[str] = None,
         profile_after_sync: bool = True,
-        registered_at: datetime | None = None,
-        incremental_window_days: int | None = None,
-        max_history_days: int | None = None,
-        incremental_column: str | None = None,
-        where_filters: None | str | list[dict[str, Any]] = None,
-        partition_by: str | None = None,
-        partition_granularity: str | None = None,
-        initial_load_chunk_days: int | None = None,
-        bq_fqn: str | None = None,
+        registered_at: Optional[datetime] = None,
+        incremental_window_days: Optional[int] = None,
+        max_history_days: Optional[int] = None,
+        incremental_column: Optional[str] = None,
+        where_filters: Union[None, str, List[Dict[str, Any]]] = None,
+        partition_by: Optional[str] = None,
+        partition_granularity: Optional[str] = None,
+        initial_load_chunk_days: Optional[int] = None,
+        bq_fqn: Optional[str] = None,
         # v74 (#607) — distribution flag decoupled from query_mode.
         # `None` = "caller has no opinion": a fresh insert lands False, an
         # upsert onto a POLICIED row preserves the stored value instead of
         # resetting it (see `_policy_guarded_server_only`, shared with the
         # DuckDB repo so the two backends cannot drift on the rule).
-        server_only: bool | None = None,
+        server_only: Optional[bool] = None,
         # v79 — nullable FK to source_connections.id (spec 2026-06-12).
-        connection_id: str | None = None,
-        enforcement_mode: None | str | KeepStoredEnforcementMode = KEEP_STORED_ENFORCEMENT_MODE,
+        connection_id: Optional[str] = None,
+        enforcement_mode: Union[None, str, KeepStoredEnforcementMode] = KEEP_STORED_ENFORCEMENT_MODE,
     ) -> None:
-        ts = registered_at or datetime.now(UTC)
+        ts = registered_at or datetime.now(timezone.utc)
         write_mode = enforcement_mode is not KEEP_STORED_ENFORCEMENT_MODE
         encoded_pk = _encode_primary_key(primary_key)
         encoded_filters = _encode_where_filters(where_filters)
@@ -191,7 +191,7 @@ class TableRegistryPgRepository:
         _invalidate_remote_attach_cache()
 
     @staticmethod
-    def _decode_row(row_dict: dict[str, Any]) -> dict[str, Any]:
+    def _decode_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
         if "primary_key" in row_dict:
             row_dict["primary_key"] = _decode_primary_key(row_dict["primary_key"])
         if "where_filters" in row_dict:
@@ -228,18 +228,18 @@ class TableRegistryPgRepository:
         table_id: str,
         *,
         # v52 docs surface
-        sample_questions: list[str] | None = None,
-        things_to_know: str | None = None,
-        pairs_well_with: list[str] | None = None,
+        sample_questions: Optional[List[str]] = None,
+        things_to_know: Optional[str] = None,
+        pairs_well_with: Optional[List[str]] = None,
         clear_sample_questions: bool = False,
         clear_things_to_know: bool = False,
         clear_pairs_well_with: bool = False,
         # v56 structured docs
-        grain: str | None = None,
-        platforms: list[str] | None = None,
-        partition_col: str | None = None,
-        history: str | None = None,
-        gotchas: list[dict[str, Any]] | None = None,
+        grain: Optional[str] = None,
+        platforms: Optional[List[str]] = None,
+        partition_col: Optional[str] = None,
+        history: Optional[str] = None,
+        gotchas: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Parity with the DuckDB repo: partial write of per-table docs fields
         shown on /catalog/t/<id> and the package-detail page. Optional-is-no-op;
@@ -249,8 +249,8 @@ class TableRegistryPgRepository:
         are JSONB; ``platforms`` / ``gotchas`` are text columns that store the
         JSON-serialized value (mirrors the DuckDB repo); the rest are plain text.
         """
-        fields: list[str] = []
-        params: dict[str, Any] = {"id": table_id}
+        fields: List[str] = []
+        params: Dict[str, Any] = {"id": table_id}
         if clear_sample_questions:
             fields.append("sample_questions = NULL")
         elif sample_questions is not None:
@@ -290,7 +290,7 @@ class TableRegistryPgRepository:
             )
 
     @staticmethod
-    def _delete_dependants(conn, table_ids: list[str]) -> dict[str, int]:
+    def _delete_dependants(conn, table_ids: List[str]) -> Dict[str, int]:
         """Postgres mirror of ``TableRegistryRepository._delete_dependants``
         — see that docstring for what each dependant is and why both are
         spelled out here.
@@ -317,7 +317,7 @@ class TableRegistryPgRepository:
             "grants_revoked": int(grants or 0),
         }
 
-    def unregister(self, table_id: str) -> dict[str, int]:
+    def unregister(self, table_id: str) -> Dict[str, int]:
         """Postgres mirror of ``TableRegistryRepository.unregister`` —
         see that docstring for why the dependants are cleared explicitly
         and why the counts come back.
@@ -339,7 +339,7 @@ class TableRegistryPgRepository:
         _invalidate_remote_attach_cache()
         return removed
 
-    def delete_internal_except(self, keep_ids: list[str]) -> int:
+    def delete_internal_except(self, keep_ids: List[str]) -> int:
         """Postgres mirror of
         ``TableRegistryRepository.delete_internal_except``, dependant
         cleanup included — without it a dropped internal table left an
@@ -358,7 +358,9 @@ class TableRegistryPgRepository:
                 ).bindparams(sa.bindparam("keep_ids", expanding=True))
                 params = {"keep_ids": keep_ids}
             else:
-                select = sa.text("SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')")
+                select = sa.text(
+                    "SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')"
+                )
                 delete = sa.text(
                     """DELETE FROM table_registry
                         WHERE source_type = 'internal' AND id NOT IN ('')
@@ -371,7 +373,7 @@ class TableRegistryPgRepository:
         _invalidate_remote_attach_cache()
         return len(rows)
 
-    def delete_for_corpus(self, corpus_id: str) -> list[str]:
+    def delete_for_corpus(self, corpus_id: str) -> List[str]:
         """Delete all table_registry rows belonging to a file-corpus collection.
 
         Rows are identified by ``source_type='collection'`` and
@@ -412,8 +414,8 @@ class TableRegistryPgRepository:
     def set_access_policy(
         self,
         table_id: str,
-        sql: str | None,
-        note: str | None,
+        sql: Optional[str],
+        note: Optional[str],
         updated_by: str,
     ) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_access_policy``.
@@ -447,7 +449,7 @@ class TableRegistryPgRepository:
                 {
                     "sql": sql,
                     "note": note,
-                    "updated_at": datetime.now(UTC),
+                    "updated_at": datetime.now(timezone.utc),
                     "updated_by": updated_by,
                     "id": table_id,
                 },
@@ -470,7 +472,7 @@ class TableRegistryPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE table_registry SET semantic_draft_pending_at = :ts WHERE id = :id"),
-                {"ts": datetime.now(UTC), "id": table_id},
+                {"ts": datetime.now(timezone.utc), "id": table_id},
             )
 
     def clear_semantic_draft_pending(self, table_id: str) -> None:
@@ -488,7 +490,7 @@ class TableRegistryPgRepository:
                 {"id": table_id},
             )
 
-    def set_enforcement_mode(self, table_id: str, mode: str | None) -> None:
+    def set_enforcement_mode(self, table_id: str, mode: Optional[str]) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE table_registry SET enforcement_mode = :m WHERE id = :id"),
@@ -504,7 +506,7 @@ class TableRegistryPgRepository:
                 {"v": bool(value), "id": table_id},
             )
 
-    def get(self, table_id: str) -> dict[str, Any] | None:
+    def get(self, table_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -516,7 +518,7 @@ class TableRegistryPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
-    def get_many(self, table_ids: list[str]) -> list[dict[str, Any]]:
+    def get_many(self, table_ids: List[str]) -> List[Dict[str, Any]]:
         if not table_ids:
             return []
         with self._engine.connect() as conn:
@@ -530,7 +532,7 @@ class TableRegistryPgRepository:
             )
         return [self._decode_row(dict(r)) for r in rows]
 
-    def get_by_name(self, name: str) -> dict[str, Any] | None:
+    def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -542,12 +544,12 @@ class TableRegistryPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
-    def list_all(self) -> list[dict[str, Any]]:
+    def list_all(self) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM table_registry ORDER BY name")).mappings().all()
         return [self._decode_row(dict(r)) for r in rows]
 
-    def list_name_index(self) -> list[tuple[str, str | None]]:
+    def list_name_index(self) -> List[Tuple[str, Optional[str]]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT id, name FROM table_registry ORDER BY name")).all()
         return [(r[0], r[1]) for r in rows]
@@ -566,7 +568,7 @@ class TableRegistryPgRepository:
             ).scalar()
         return int(result) if result is not None else 0
 
-    def list_by_source(self, source_type: str) -> list[dict[str, Any]]:
+    def list_by_source(self, source_type: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -582,7 +584,7 @@ class TableRegistryPgRepository:
         self,
         bucket: str,
         source_table: str,
-    ) -> dict[str, Any] | None:
+    ) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -603,7 +605,7 @@ class TableRegistryPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
-    def list_local(self, source_type: str | None = None) -> list[dict[str, Any]]:
+    def list_local(self, source_type: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
             if source_type:
                 rows = (
