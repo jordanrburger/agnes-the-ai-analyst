@@ -472,6 +472,7 @@ def emit(
     actor: Any = None,
     attributes: dict[str, Any] | None = None,
     conn: Any = None,
+    strict: bool = False,
 ) -> str | None:
     """Queue one usage event for ``artifact`` (a row dict or an id); returns
     the outbox id, or ``None`` when nothing was written.
@@ -493,7 +494,9 @@ def emit(
     With ``conn`` the event is written in the caller's transaction, under a
     SAVEPOINT, so it commits or rolls back with the triggering write while
     its own failure cannot abort it. Never raises: a hook must not break
-    the request it rides on.
+    the request it rides on, unless ``strict`` is set: then an error while
+    recording is re-raised (the skip paths still return ``None``), so a caller
+    that writes in the same transaction can roll back with it.
     """
     try:
         cfg = _telemetry_config()
@@ -552,6 +555,8 @@ def emit(
                 return repo.append_usage_event(conn, **common)
         return repo.append_usage_event(None, **common)
     except Exception:
+        if strict:
+            raise
         logger.warning("usage telemetry: could not record %s", event_name, exc_info=True)
         return None
 

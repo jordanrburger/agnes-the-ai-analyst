@@ -562,3 +562,30 @@ def test_a_reply_without_a_proposal_has_no_outcome(env):
     answer = _ask(env, action=None, message="Is this fine?")
     assert answer.status_code == 200 and answer.json()["operation"] is None
     assert _outcome(env, answer.json()["turn_id"], "accepted").status_code == 404
+
+
+def test_a_failed_outbox_write_rolls_the_outcome_back_so_a_retry_records_it(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+    from src.repositories import artifact_editor_assist_spend_repo, artifacts_repo
+
+    monkeypatch.setattr(usage_telemetry, "_telemetry_config", lambda: {"enabled": True, "events": True})
+    monkeypatch.setattr(usage_telemetry, "_use_pg", lambda: True)
+    turn_id = _ask(env).json()["turn_id"]
+
+    repo = artifacts_repo()
+    real = type(repo).append_usage_event
+    calls = []
+
+    def failing(self, conn, **kw):
+        calls.append(kw["attributes"]["agnes.assist.stage"])
+        raise RuntimeError("internal outbox detail")
+
+    monkeypatch.setattr(type(repo), "append_usage_event", failing)
+    failed = _outcome(env, turn_id, "accepted")
+    assert failed.status_code == 500 and "internal outbox detail" not in failed.text
+    assert artifact_editor_assist_spend_repo().get(turn_id)["outcome"] is None
+
+    monkeypatch.setattr(type(repo), "append_usage_event", real)
+    assert _outcome(env, turn_id, "accepted").status_code == 204
+    assert artifact_editor_assist_spend_repo().get(turn_id)["outcome"] == "accepted"
+    assert calls == ["accepted"]

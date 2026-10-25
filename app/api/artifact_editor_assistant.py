@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -11,6 +12,8 @@ from src.artifacts import editor_assistant, editor_assistant_slides
 from src.artifacts.errors import ArtifactError
 from src.artifacts.working_copies import WorkingCopies
 from src.audit_helpers import log_safe
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/artifacts/working-copies",
@@ -240,6 +243,9 @@ def record_assist_outcome(
         )
     except ArtifactError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    except Exception as exc:
+        logger.warning("editor assistant: outcome of %s not recorded", turn_id, exc_info=True)
+        raise HTTPException(status_code=500, detail={"code": "outcome_not_recorded"}) from exc
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.assist_outcome",

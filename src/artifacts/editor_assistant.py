@@ -360,7 +360,15 @@ def _assist_actor(user_id: str) -> dict:
 
 
 def _emit_assist(
-    row: dict, user_id: str, turn_id: str, action: str, from_comment: bool, stage: str, *, conn: Any = None
+    row: dict,
+    user_id: str,
+    turn_id: str,
+    action: str,
+    from_comment: bool,
+    stage: str,
+    *,
+    conn: Any = None,
+    strict: bool = False,
 ) -> None:
     from src.artifacts import usage_telemetry
 
@@ -375,6 +383,7 @@ def _emit_assist(
             "agnes.assist.stage": stage,
         },
         conn=conn,
+        strict=strict,
     )
 
 
@@ -398,7 +407,14 @@ def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str
         if not repo.set_outcome(conn, turn_id, user_id, working_copy_id, outcome, datetime.now(UTC)):
             return
         _emit_assist(
-            row, user_id, turn_id, str(turn["action"] or "message"), bool(turn["from_comment"]), outcome, conn=conn
+            row,
+            user_id,
+            turn_id,
+            str(turn["action"] or "message"),
+            bool(turn["from_comment"]),
+            outcome,
+            conn=conn,
+            strict=True,
         )
 
 
