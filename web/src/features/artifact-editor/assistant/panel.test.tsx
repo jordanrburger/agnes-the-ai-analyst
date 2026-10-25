@@ -62,6 +62,7 @@ function answer(reply: string, markdown: string | null) {
 }
 
 const BOX = { name: 'Or tell Agnes what to do' }
+const FOLLOW = { name: 'Ask for a change to this proposal' }
 
 async function proposal(assist: ReturnType<typeof vi.fn>) {
   assist.mockResolvedValueOnce(answer('Here is a rewrite.', 'swift fox leaps'))
@@ -123,7 +124,7 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
     assist.mockResolvedValueOnce(answer('Because it is shorter.', null))
-    await userEvent.type(screen.getByRole('textbox', BOX), 'why is it shorter?{Enter}')
+    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'why is it shorter?{Enter}')
     const log = within(screen.getByTestId('assistant-conversation'))
     await log.findByText('Because it is shorter.')
     expect(log.getByText('Rewrite')).toBeInTheDocument()
@@ -141,7 +142,7 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
     assist.mockRejectedValueOnce(new Error('boom'))
-    await userEvent.type(screen.getByRole('textbox', BOX), 'make it rhyme{Enter}')
+    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'make it rhyme{Enter}')
     const log = within(screen.getByTestId('assistant-conversation'))
     await log.findByText('make it rhyme')
     const turns = log.getAllByTestId('assistant-turn')
@@ -158,7 +159,7 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
     assist.mockReturnValueOnce(new Promise(() => undefined))
-    await userEvent.type(screen.getByRole('textbox', BOX), 'shorter please{Enter}')
+    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
     const log = screen.getByTestId('assistant-conversation')
     const previous = within(log).getByTestId('assistant-proposal')
     const question = within(log).getByText('shorter please')
