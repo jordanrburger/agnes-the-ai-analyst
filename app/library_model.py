@@ -924,7 +924,9 @@ def _package_table_terms() -> dict[str, str]:
     for pkg_id, table_ids in members.items():
         words: list[str] = []
         for table_id in table_ids:
-            row = rows.get(table_id) or {"id": table_id}
+            row = rows.get(table_id)
+            if row is None:
+                continue
             words.extend((table_id, str(row.get("name") or ""), display_name_for_registry_row(row)))
         terms[pkg_id] = " ".join(w for w in dict.fromkeys(words) if w)
     return terms
@@ -2224,11 +2226,14 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
     except Exception:
         pkg_slugs = {}
-    try:
-        pkg_table_terms = _package_table_terms()
-    except Exception as exc:
-        logger.warning("/library: could not index data-package tables for search: %s", exc)
-        pkg_table_terms = {}
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    pkg_table_terms: dict[str, str] = {}
+    if not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES):
+        try:
+            pkg_table_terms = _package_table_terms()
+        except Exception as exc:
+            logger.warning("/library: could not index data-package tables for search: %s", exc)
     try:
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
