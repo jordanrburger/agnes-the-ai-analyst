@@ -76,6 +76,10 @@ OUTPUT_SCHEMA: dict = {
 }
 
 _URL = re.compile(r"(?:https?://|mailto:)[^\s<>()\[\]\"']+", re.IGNORECASE)
+_UNSAFE_DESTINATION = re.compile(
+    r"\]\(\s*<?\s*(?:javascript|vbscript|data|file):|^\s*\[[^\]]*\]:\s*<?\s*(?:javascript|vbscript|data|file):",
+    re.IGNORECASE | re.MULTILINE,
+)
 _WORD = re.compile(r"\w+", re.UNICODE)
 _SHINGLE = 4
 _COPY_SHARE = 0.6
@@ -117,8 +121,8 @@ def _words(text: str) -> list[str]:
     return [word.lower() for word in _WORD.findall(text)]
 
 
-def _shingles(words: list[str]) -> set[tuple[str, ...]]:
-    return {tuple(words[i : i + _SHINGLE]) for i in range(max(0, len(words) - _SHINGLE + 1))}
+def _shingles(words: list[str]) -> list[tuple[str, ...]]:
+    return [tuple(words[i : i + _SHINGLE]) for i in range(max(0, len(words) - _SHINGLE + 1))]
 
 
 def _clean_url(value: str) -> str:
@@ -140,6 +144,8 @@ def validate_insert(markdown: str, *, message: str, document: str) -> None:
 
     if len(markdown) > MAX_INSERT_CHARS:
         raise ProposalRejected(f"the addition is longer than {MAX_INSERT_CHARS} characters")
+    if _UNSAFE_DESTINATION.search(markdown):
+        raise ProposalRejected("the addition contained a link that is not a web or mail address")
     structure = core._structure(markdown)
     if structure["blocked"]:
         raise ProposalRejected(f"the addition contained {structure['blocked'][0]}, which the assistant may not add")
@@ -163,7 +169,8 @@ def validate_insert(markdown: str, *, message: str, document: str) -> None:
                 raise ProposalRejected("the addition contained a link the person did not give")
     inserted = _shingles(_words(markdown))
     if len(inserted) >= _COPY_MIN_SHINGLES:
-        shared = len(inserted & _shingles(_words(document)))
+        known = set(_shingles(_words(document)))
+        shared = sum(1 for shingle in inserted if shingle in known)
         if shared / len(inserted) >= _COPY_SHARE:
             raise ProposalRejected("the addition mostly repeated the document")
 
