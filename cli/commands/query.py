@@ -40,7 +40,7 @@ def query_command(
     scope: Optional[str] = typer.Option(
         None,
         "--scope",
-        help="Where to run: auto (local first, fall back to server), local, server [default: auto]",
+        help="Where to run: auto (local first, fall back to server), local, server \\[default: auto]",
     ),
     fmt: str = typer.Option("table", "--format", "-f", help="Output format: table, json, csv"),
     json_flag: bool = typer.Option(False, "--json", help="Shortcut for --format json"),
