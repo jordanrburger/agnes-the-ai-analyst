@@ -24,7 +24,9 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
 fi
 
 mkdir -p "$STATE/data" "$STATE/config" "$STATE/artifacts" "$RUN_DIR/evidence"
-[[ -s "$STATE/auth.mode" ]] || echo "$AUTH" >"$STATE/auth.mode"
+if [[ ! -s "$STATE/auth.mode" ]]; then
+  if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"
+fi
 [[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
   || { echo "launch: $RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH" >&2; exit 1; }
 
@@ -63,7 +65,7 @@ export TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED="${AGNES_CHAT_ENABLED:-true}"
 if [[ "$AUTH" == dev ]]; then
   export LOCAL_DEV_MODE=1
 else
-  unset LOCAL_DEV_MODE
+  unset LOCAL_DEV_MODE UVICORN_ENV_FILE SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD
   [[ -s "$STATE/jwt.secret" ]] || ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(48))' >"$STATE/jwt.secret" )
   JWT_SECRET_KEY="$(cat "$STATE/jwt.secret")"
   export JWT_SECRET_KEY

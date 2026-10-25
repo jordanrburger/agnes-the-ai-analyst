@@ -9,7 +9,8 @@ RUN_DIR="${RUN_DIR%/}"
 if [[ -f "$RUN_DIR/bootstrap.pid" ]]; then
   PID="$(cat "$RUN_DIR/bootstrap.pid")"
   if ps -p "$PID" -o command= 2>/dev/null | grep -q "verify-agnes-app/scripts/bootstrap-admin.sh"; then
-    kill "$PID"
+    pkill -TERM -P "$PID" 2>/dev/null || true
+    kill "$PID" 2>/dev/null || true
   fi
   rm -f "$RUN_DIR/bootstrap.pid"
 fi

@@ -65,7 +65,9 @@ the 401 path cannot be checked in it. For those, launch with
 `env AGNES_VERIFY_AUTH=real .claude/skills/verify-agnes-app/scripts/launch.sh`).
 The launcher then:
 
-- leaves `LOCAL_DEV_MODE` unset and exports a `JWT_SECRET_KEY` generated once
+- leaves `LOCAL_DEV_MODE` unset (with `UVICORN_ENV_FILE`, `SEED_ADMIN_EMAIL`
+  and `SEED_ADMIN_PASSWORD`, which would bring it back or create an admin
+  first) and exports a `JWT_SECRET_KEY` generated once
   per run into `state/jwt.secret`. `TESTING=1` stays as in dev mode: it skips
   the LLM, chat and sandbox startup checks and forces the scripted builder stub
   (`app/api/builder_core.py`); its fallback JWT key is never used because the
@@ -77,9 +79,12 @@ The launcher then:
   `state/cli.token`. Progress and errors go to `state/bootstrap.log`; Cleanup
   stops it if it is still waiting.
 
-A run dir keeps the auth mode it was created in (`state/auth.mode`); launching
-it in the other mode refuses with a pointer to Cleanup. Relaunching a real run
-that already holds `state/cli.token` keeps its admin and skips the bootstrap. A request
+A run dir keeps the auth mode it was created in (`state/auth.mode`; a run dir
+from before this marker counts as dev); launching it in the other mode refuses
+with a pointer to Cleanup. Relaunching a real run that already holds
+`state/cli.token` keeps its admin and skips the bootstrap; one whose bootstrap
+succeeded but whose PAT was not written signs the admin in with its password
+and mints the PAT. A request
 without a token is a 401 in this mode, so plain `curl` no longer works; send
 `-H @<header file>` built from a token file rather than putting a token on the
 command line.

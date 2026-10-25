@@ -31,7 +31,7 @@ python3 -c 'import sys; print("Authorization: Bearer " + open(sys.argv[1]).read(
 call() {
   local method="$1" path="$2" header="$3" out="$4" auth=()
   [[ -z "$header" ]] || auth=(-H @"$header")
-  curl -s -o "$out" -w '%{http_code}' -X "$method" "$BASE$path" ${auth[@]+"${auth[@]}"} -H 'Content-Type: application/json' -d @-
+  curl -s --max-time 30 -o "$out" -w '%{http_code}' -X "$method" "$BASE$path" ${auth[@]+"${auth[@]}"} -H 'Content-Type: application/json' -d @-
 }
 detail() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("detail"))' "$1" 2>/dev/null; }
 
@@ -51,7 +51,8 @@ if [[ ! -s "$PASSWORD_FILE" ]]; then
       "$WORK/user.json" >"$WORK/setup.json"
     mv "$WORK/setup.json" "$SETUP_FILE"
   fi
-  STATUS="$(call POST /auth/password/setup "" "$WORK/session.json" <"$SETUP_FILE")"
+  STATUS="$(call POST /auth/password/login "" "$WORK/session.json" <"$SETUP_FILE")"
+  [[ "$STATUS" == 200 ]] || STATUS="$(call POST /auth/password/setup "" "$WORK/session.json" <"$SETUP_FILE")"
   [[ "$STATUS" == 200 ]] || { echo "persona: POST /auth/password/setup answered $STATUS: $(detail "$WORK/session.json"); rerun to retry with the same invite" >&2; exit 1; }
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$SETUP_FILE" >"$WORK/password"
   mv "$WORK/password" "$PASSWORD_FILE"
