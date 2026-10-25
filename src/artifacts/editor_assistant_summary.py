@@ -48,7 +48,7 @@ OUTPUT_SCHEMA: dict = {
 _ALLOWED_INLINE = frozenset({"text", "softbreak", "em_open", "em_close", "strong_open", "strong_close"})
 _URLISH = re.compile(r"://|\bwww\.|\b(?:javascript|data|vbscript|mailto):|\]\(|!\[", re.IGNORECASE)
 _ENTITY = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
-_STRIKE = re.compile(r"~[^~]+~")
+_STRIKE = re.compile(r"~{1,2}(?=[^\s~])[^~]*?(?<=[^\s~])~{1,2}")
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 _PLAIN_ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 _DESCRIPTIONS = {

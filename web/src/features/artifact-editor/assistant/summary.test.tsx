@@ -152,6 +152,26 @@ describe('what the editor will insert', () => {
 })
 
 describe('what is sent', () => {
+  it('removes a web address from image alt text and one split across formatting', () => {
+    const editor = open(
+      [
+        '![https://private.example/reset?token=SECRET](image.png)',
+        '',
+        'Open https://private.example/reset?token=**SECRET**&x=1 now.',
+        '',
+        '## Heading https://h.example/**SECRET**',
+        '',
+      ].join('\n'),
+    )
+    const result = documentText(editor)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.text).toContain('Open')
+    for (const hidden of ['SECRET', 'private.example', 'h.example']) {
+      expect(result.text).not.toContain(hidden)
+    }
+  })
+
   it('removes web addresses from the text, in paragraphs and in table cells', () => {
     const editor = open(
       [

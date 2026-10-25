@@ -28,17 +28,24 @@ function scrub(text: string): string {
   return text.replace(WEB_ADDRESS, '')
 }
 
-function plainOf(node: JSONContent): string {
+const INLINE: ReadonlySet<string> = new Set(['text', 'image', 'hardBreak'])
+
+function rawOf(node: JSONContent): string {
   const type = String(node.type)
   if (DROPPED.has(type)) return ''
-  if (type === 'text') return isCode(node) ? '' : scrub(String(node.text ?? ''))
+  if (type === 'text') return isCode(node) ? '' : String(node.text ?? '')
   if (type === 'image') return imageAlt(node)
-  return (node.content ?? [])
-    .map(plainOf)
+  if (type === 'hardBreak') return ' '
+  const children = node.content ?? []
+  if (children.every((child) => INLINE.has(String(child.type)))) return children.map(rawOf).join('')
+  return children
+    .map(rawOf)
     .filter((part) => part.trim())
     .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+}
+
+function plainOf(node: JSONContent): string {
+  return scrub(rawOf(node)).replace(/\s+/g, ' ').trim()
 }
 
 function tableRows(node: JSONContent): JSONContent[] {
@@ -56,16 +63,13 @@ function tableRows(node: JSONContent): JSONContent[] {
 function visible(node: JSONContent): JSONContent[] {
   const type = String(node.type)
   if (DROPPED.has(type)) return []
-  if (type === 'text') {
-    if (isCode(node)) return []
-    const text = scrub(String(node.text ?? ''))
-    if (!text.trim()) return []
-    const marks = (node.marks ?? []).filter((mark) => mark.type !== 'link')
-    return [marks.length > 0 ? { ...node, text, marks } : { type: 'text', text }]
+  if (type === 'text' || type === 'image') {
+    const text = plainOf(node)
+    return text ? [{ type: 'text', text }] : []
   }
-  if (type === 'image') {
-    const alt = imageAlt(node)
-    return alt ? [{ type: 'text', text: alt }] : []
+  if (type === 'paragraph' || type === 'heading') {
+    const text = plainOf(node)
+    return [{ ...node, content: text ? [{ type: 'text', text }] : [] }]
   }
   if (type === 'table') return tableRows(node)
   if (!node.content) return [node]

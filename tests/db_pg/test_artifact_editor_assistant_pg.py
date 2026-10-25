@@ -1068,3 +1068,28 @@ def test_the_pre_check_prices_the_configured_model_not_the_dearest(env):
     dearest = summary.pre_check_bound(extractor, costliest_model(), summary.SYSTEM_PROMPT, prompt)
     assert configured < dearest
     assert configured <= summary.MAX_BOUND_USD
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "N\u00e1klady vzrostly o ~10 % a v\u00fdnosy o ~20 %.",
+        "About ~10 percent.",
+        "Tools, e.g. a hammer, were used.",
+        "See v. 2.0 for details.",
+        "Sales of A&amp;B grew.",
+        "Revenue was 1.5 mil. last year.",
+        '\u0158ekl \u201eahoj\u201c a "hello".',
+    ],
+)
+def test_ordinary_prose_with_tildes_abbreviations_and_quotes_is_accepted(env, summary):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
+    answer = _summarize(env)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["summary"] == summary.replace("&amp;", "&")
+
+
+@pytest.mark.parametrize("summary", ["A ~struck~ word.", "A ~~struck~~ word.", "~all of it~"])
+def test_real_strikethrough_is_still_refused(env, summary):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
+    assert _summarize(env).status_code == 422
