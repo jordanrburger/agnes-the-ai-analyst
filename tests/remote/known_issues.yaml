@@ -70,10 +70,6 @@ test_cli.py::test_snapshot_estimate_does_not_print_zero_for_an_unknown_estimate:
   issue: TEAG-779
   note: agnes snapshot create --estimate prints 0 for an estimate the server reports as unknown
   match: 'is unknown \(null\) on the server but the CLI prints 0'
-test_cli.py::test_pull_outside_a_workspace_names_the_problem:
-  issue: TEAG-780
-  note: agnes pull outside a workspace prints Error partial_state (HTTP 0)
-  match: 'a missing workspace must not surface as a raw error code'
 test_content_store.py::test_put_replaces_docs:
   issue: TEAG-781
   note: PUT /api/store/entities/{id} ignores docs; doc_paths unchanged after a docs upload

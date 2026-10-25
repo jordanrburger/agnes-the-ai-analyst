@@ -1026,15 +1026,7 @@ def enable(
     targets = list(dict.fromkeys([*base, *added]))
     if "claude-code" in targets and _claude_cmd() is None:
         typer.echo(
-            render_error(
-                0,
-                {
-                    "detail": {
-                        "kind": "partial_state",
-                        "hint": "`claude` CLI not found on PATH — install Claude Code first, or pass `--client codex`.",
-                    }
-                },
-            ),
+            "Error: `claude` CLI not found on PATH. Install Claude Code first, or pass `--client codex`.",
             err=True,
         )
         raise typer.Exit(1)
