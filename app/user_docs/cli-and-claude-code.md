@@ -275,7 +275,7 @@ A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot. A server-side answer also has a
-size limit (256 MB unless your admin changed it): when the rows reach it, you
+size limit (256 MiB unless your admin changed it): when the rows reach it, you
 get the rows that fit and a note saying the result was truncated at a
 server limit. Select fewer columns or filter the rows.
 

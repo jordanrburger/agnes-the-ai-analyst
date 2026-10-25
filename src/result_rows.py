@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Iterable
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 ROW_BATCH_SIZE = 10_000
 DEFAULT_MAX_RESULT_BYTES = 268_435_456
 _NUMBER_CELL_BYTES = 13
+_FIXED_CELL_BYTES: tuple[tuple[type, int], ...] = (
+    (datetime, 35),
+    (date, 13),
+    (time, 18),
+    (timedelta, 30),
+    (UUID, 39),
+    (Decimal, 24),
+)
 
 
 def max_result_bytes() -> int:
@@ -17,7 +28,7 @@ def max_result_bytes() -> int:
         return DEFAULT_MAX_RESULT_BYTES
     try:
         limit = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_MAX_RESULT_BYTES
     return limit if limit > 0 else DEFAULT_MAX_RESULT_BYTES
 
@@ -33,14 +44,36 @@ def _cell_bytes(value: Any) -> int:
         return _NUMBER_CELL_BYTES
     if isinstance(value, (bytes, bytearray, memoryview)):
         return 4 * len(value) + 3
+    for kind, size in _FIXED_CELL_BYTES:
+        if isinstance(value, kind):
+            return size
     return len(str(value)) + 3
 
 
+_BYTES_BY_TYPE: dict[type, int] = {
+    type(None): 5,
+    bool: 6,
+    int: _NUMBER_CELL_BYTES,
+    float: _NUMBER_CELL_BYTES,
+    **dict(_FIXED_CELL_BYTES),
+}
+
+
 def _row_bytes(row: Iterable[Any]) -> int:
-    return 2 + sum(_cell_bytes(v) for v in row)
+    size = 2
+    for value in row:
+        kind = type(value)
+        if kind is str:
+            size += len(value) + 3
+        else:
+            fixed = _BYTES_BY_TYPE.get(kind)
+            size += _cell_bytes(value) if fixed is None else fixed
+    return size
 
 
 def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tuple[list, bool]:
+    if limit < 0:
+        return [], True
     rows: list = []
     size = 0
     widest = 0
@@ -60,7 +93,9 @@ def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tup
                 widest = max(widest, row_size)
             rows.append(row)
         if max_bytes > 0:
-            batch_size = min(ROW_BATCH_SIZE, 2 * len(batch), max(1, (max_bytes - size) // max(widest, 1)))
+            remaining = max_bytes - size
+            fits = remaining // max(widest, 1) or remaining * len(rows) // max(size, 1)
+            batch_size = min(ROW_BATCH_SIZE, 2 * len(batch), max(1, fits))
 
 
 def cursor_rows(cursor: Any, limit: int, max_bytes: int) -> tuple[list, bool]:
