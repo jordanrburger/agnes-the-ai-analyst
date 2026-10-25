@@ -16,7 +16,7 @@ from tests.remote._client import brief, json_or_none
 from tests.remote._config import get_config
 from tests.remote._content_chat import CHAT_ONLY_CASES, new_chat
 from tests.remote._content_chat import upload as chat_upload
-from tests.remote._mcp import open_session
+from tests.remote._mcp import open_session, unfence
 from tests.remote._seed import GROUP_A
 from tests.remote.test_cli import AgnesCli
 
@@ -668,25 +668,46 @@ def test_cli_library_upload(cli, analyst_a, admin, seeder, remote_config):
     assert cc.wait_searchable(analyst_a, token, collection_id, present=True), "the library upload must be searchable"
 
 
+def fenced_read_mismatches(payload: dict, rest: dict, token: str) -> list[str]:
+    text = unfence(payload.get("text"))
+    problems = []
+    if payload.get("untrusted") is not True or not payload.get("notice"):
+        problems.append("not marked untrusted with a notice")
+    if text is None:
+        return [*problems, "text is not inside one untrusted-content fence"]
+    if token not in text:
+        problems.append("planted token missing from the fenced text")
+    unfenced = {k: v for k, v in payload.items() if k not in ("untrusted", "notice")} | {"text": text}
+    differing = sorted(
+        k for k in unfenced.keys() | rest.keys() if k not in unfenced or k not in rest or unfenced[k] != rest[k]
+    )
+    if differing:
+        problems.append(f"differs from REST preview in {differing}")
+    return problems
+
+
 def test_mcp_search_and_read_match_rest(shared):
     corpus, entries, clients = shared
     grantee = clients["grantee"]
     session = open_session(grantee)
-    wrong = []
+    wrong = {}
     for entry in entries:
         token = entry["planted"][0]["token"]
         searched = session.call("collections_search", {"query": token, "collection_id": corpus.collection_id})
-        results = (searched.payload or {}).get("results") if isinstance(searched.payload, dict) else None
-        if searched.is_error or not any(r.get("file_id") == corpus.file_id(entry) for r in results or []):
-            wrong.append(f"collections_search {cc.entry_id(entry)}")
+        found = searched.payload if isinstance(searched.payload, dict) else {}
+        if searched.is_error or not any(r.get("file_id") == corpus.file_id(entry) for r in found.get("results") or []):
+            wrong[f"collections_search {cc.entry_id(entry)}"] = searched.text[:200]
+        elif found.get("untrusted") is not True:
+            wrong[f"collections_search {cc.entry_id(entry)}"] = "not marked untrusted"
         read = session.call(
             "collection_file_read", {"collection_id": corpus.collection_id, "file_id": corpus.file_id(entry)}
         )
         rest = json_or_none(cc.preview(grantee, corpus.collection_id, corpus.file_id(entry))) or {}
         payload = read.payload if isinstance(read.payload, dict) else {}
-        if read.is_error or token not in str(payload.get("text")) or payload.get("text") != rest.get("text"):
-            wrong.append(f"collection_file_read {cc.entry_id(entry)}")
-    assert not wrong, f"MCP must match REST for the shared files: {wrong}"
+        problems = [read.text[:200]] if read.is_error else fenced_read_mismatches(payload, rest, token)
+        if problems:
+            wrong[f"collection_file_read {cc.entry_id(entry)}"] = problems
+    assert not wrong, f"MCP must match REST for the shared files, with the text fenced as untrusted: {wrong}"
 
 
 def test_cli_offers_collection_move_and_publish(cli):
