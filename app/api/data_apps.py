@@ -1286,11 +1286,11 @@ def _release_slug(slug: str) -> bool:
     try:
         _drop_slug_grants(slug)
     except (sa_exc.SQLAlchemyError, duckdb.Error):
-        logger.warning("failed to remove grants of %s (a new app with this slug drops them)", slug, exc_info=True)
+        logger.warning("failed to remove grants of data app %s", slug, exc_info=True)
     try:
         remove_app_repo(slug)
     except (OSError, ValueError):
-        logger.warning("failed to remove git repo of %s (a new app with this slug resets it)", slug, exc_info=True)
+        logger.warning("failed to remove git repo of data app %s", slug, exc_info=True)
         return False
     return True
 
@@ -3750,6 +3750,9 @@ async def delete_data_app(
 
     holder = require_op_lease(slug)
     try:
+        current = repo.get_by_slug(slug)
+        if current is None or current["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).

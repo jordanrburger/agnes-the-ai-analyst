@@ -19,7 +19,7 @@ export function DeleteAppDialog({
     <DialogShell
       open
       title="Delete app?"
-      body={`${app.name} (${app.slug}) owned by ${app.owner_email} is stopped, its service token revoked, and its code with the whole git history and its registry entry deleted. This cannot be undone.`}
+      body={`${app.name} (${app.slug}) owned by ${app.owner_email} is stopped, its service token revoked, and the code and git history Agnes hosts for it and its registry entry deleted. This cannot be undone.`}
       onDismiss={onClose}
       actions={
         <>
