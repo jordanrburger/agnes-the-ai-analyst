@@ -31,9 +31,11 @@ from datetime import datetime
 from functools import partial
 from typing import Any, Dict, Optional
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
@@ -370,6 +372,9 @@ async def approve_suggestion(
         except KeyError as exc:
             repo.reopen(sid)
             raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)})
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "already_exists"}) from None
         except Exception as exc:  # validation / UNIQUE collision — roll the claim back
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)})

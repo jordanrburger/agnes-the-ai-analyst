@@ -121,6 +121,20 @@ def test_approve_data_package_auto_creates_resource(seeded_app):
     pkgs = c.get("/api/admin/data-packages", headers=_auth(seeded_app["admin_token"])).json()
     assert any(p.get("slug") == "auto-dp" for p in pkgs)
 
+    dup = _submit(
+        c,
+        seeded_app["analyst_token"],
+        domain="data-package",
+        payload={"name": "Again", "slug": "auto-dp"},
+    ).json()["id"]
+    refused = c.post(
+        f"/api/admin/authoring-suggestions/{dup}/approve",
+        headers=_auth(seeded_app["admin_token"]),
+        json={},
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"kind": "create_failed", "hint": "already_exists"}
+
 
 def test_approve_mcp_auto_creates_via_revalidation(seeded_app):
     """mcp approval replays through CreateMCPSourceRequest re-validation; the
