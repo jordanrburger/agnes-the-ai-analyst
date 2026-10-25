@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from src.repositories import semantic_model_repo
+from src.repositories import resource_grants_repo, semantic_model_repo
 from src.semantic.projection import ProjectionReport, _model_key, project_document
 from src.semantic.document_validation import validate_document
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
@@ -293,6 +293,9 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         )
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
+        grants = resource_grants_repo()
+        for model_id in report.models_pruned:
+            grants.delete_by_resource("semantic_model", model_id)
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
