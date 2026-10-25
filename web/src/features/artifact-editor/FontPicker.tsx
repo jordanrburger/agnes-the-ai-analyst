@@ -1,5 +1,5 @@
 import { Combobox } from '@keboola/design'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { matchesAllTerms } from '../../patterns'
 import { familyByKey, familyOf, namedFamilies, type FontChoice } from './typography'
 
@@ -26,6 +26,20 @@ export function FontPicker({
   designFamily: string | null
   onPick: (choice: FontChoice) => void
 }) {
+  const input = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    const selectAll = () => el.select()
+    el.addEventListener('focus', selectAll)
+    el.addEventListener('click', selectAll)
+    return () => {
+      el.removeEventListener('focus', selectAll)
+      el.removeEventListener('click', selectAll)
+    }
+  }, [])
+
   const { items, options } = useMemo(() => {
     const defaultName =
       (designFamily ? familyByKey(designFamily)?.name : undefined) ?? familyOf('default').name
@@ -51,6 +65,7 @@ export function FontPicker({
   return (
     <Combobox<FontOption, FontGroup>
       aria-labelledby={labelledBy}
+      inputRef={input}
       items={items}
       value={options.find((option) => option.value === value) ?? options[0] ?? null}
       allowClear={false}
