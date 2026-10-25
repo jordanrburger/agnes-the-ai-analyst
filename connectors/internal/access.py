@@ -1651,7 +1651,8 @@ def execute_internal_query(
     cte_prefix = "WITH " + ", ".join(cte_parts)
     # `terminate_subquery_body` guards a trailing line comment (left behind
     # once the `;` above is stripped) from swallowing the closing paren.
-    wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
+    wrapper_prefix = f"{cte_prefix} SELECT * FROM (\n"
+    wrapped = f"{wrapper_prefix}{terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
@@ -1678,7 +1679,10 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    import duckdb
+
     from src.query_deadline import arm_query_deadline
+    from src.sql_error_context import error_without_prefix
 
     deadline = arm_query_deadline(cursor, timeout_s)
     try:
@@ -1686,6 +1690,11 @@ def execute_internal_query(
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
+    except duckdb.Error as exc:
+        unwrapped = error_without_prefix(exc, wrapper_prefix)
+        if unwrapped is exc:
+            raise
+        raise unwrapped from exc
     finally:
         if deadline is not None:
             deadline.cancel()

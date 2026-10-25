@@ -87,6 +87,7 @@ from src.repositories import (
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
+from src.sql_error_context import explain
 from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
@@ -2199,8 +2200,7 @@ def _bind_without_running(analytics, sql: str, params) -> None:
     statements = analytics.extract_statements(sql)
     if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
         return
-    planned = analytics.execute(f"EXPLAIN {sql}", params) if params else analytics.execute(f"EXPLAIN {sql}")
-    planned.fetchall()
+    explain(analytics, sql, params)
 
 
 def _dry_run_report(
