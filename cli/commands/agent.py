@@ -703,7 +703,7 @@ def create_agent(
     model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
@@ -759,7 +759,7 @@ def update_agent(
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(None, "--model", help="Model override"),
     clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),

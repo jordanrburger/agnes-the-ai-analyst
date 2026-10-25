@@ -69,7 +69,7 @@ from pydantic import BaseModel, Field
 # /api/v1/agents). The three names this module needs live in the v1
 # router now: `AgentUpdate` -> `UpdateAgentRequest`, and `_writable`'s
 # owner-checked load -> `_load_agent(..., require_owner=True)`.
-from app.api.agents_admin import UpdateAgentRequest, _load_agent, update_agent
+from app.api.agents_admin import AGENT_NAME_MAX, UpdateAgentRequest, _load_agent, update_agent
 from app.api.builder_core import (
     ENGINE_ENGINE,
     ENGINE_MODEL,
@@ -124,7 +124,7 @@ PLACEHOLDER_NAME = "untitled"
 #: retired `AgentUpdate` model owned these; v1's `UpdateAgentRequest` leaves
 #: every string unbounded, so they live here now.
 _PATCH_MAX_LENGTHS = {
-    "name": 120,
+    "name": AGENT_NAME_MAX,
     "role": 200,
     "tone": 40,
     "greeting": 500,

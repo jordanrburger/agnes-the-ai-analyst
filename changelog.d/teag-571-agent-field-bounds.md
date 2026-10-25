@@ -1,0 +1,15 @@
+### Fixed
+- **Creating or editing an agent refuses a blank, overlong or garbled name, an
+  overlong description and an out-of-range monthly token budget.**
+  `POST /api/v1/agents` and `PUT /api/v1/agents/{agent_id}` (and
+  `agnes agent create` / `agnes agent update`) answer `400 invalid_name` for a
+  name that is blank, longer than 120 characters or contains line breaks,
+  control or invisible formatting characters (such as a right-to-left
+  override), `400 invalid_description` for a description over 500 characters,
+  and `422` for a `token_budget_monthly` below 0 or above 2^63 - 1, which
+  used to be stored (a negative budget blocked every run) or answer 500.
+  `agnes agent create` and `agnes agent update` check `--budget` against the
+  same range before calling the server.
+- **A second agent with a name of 100 or more characters, or a copy of one, is
+  created instead of answering `409 slug_taken`.** The numbered slug
+  (`...-2`) now shortens the name part so the number fits in 100 characters.

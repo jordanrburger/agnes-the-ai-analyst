@@ -43,7 +43,8 @@ from app.agents_model import (
     shared_via_by_agent,
     sharing_summaries,
 )
-from app.api.agent_templates import AgentTemplateItem
+from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
+from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -107,6 +108,9 @@ router = APIRouter(
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _RESERVED_SLUGS = frozenset({"default"})
 
+AGENT_NAME_MAX = 120
+_TOKEN_BUDGET_MAX = 2**63 - 1
+
 _SELECTED_MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
 # `slack_channel` is a ROUTING item, not a data-authority one: holding
 # ('slack_channel', <channel_id>) makes @mentions in that channel run this
@@ -168,7 +172,7 @@ class CreateAgentRequest(BaseModel):
     description: str | None = None
     system_prompt: str | None = None
     model: str | None = None
-    token_budget_monthly: int | None = None
+    token_budget_monthly: int | None = Field(default=None, ge=0, le=_TOKEN_BUDGET_MAX)
     # --- Builder-shape projections (Task C1.1) — the /agents builder's own
     # wire fields, accepted here so ONE surface can do everything either
     # used to. `instructions` aliases the canonical `system_prompt` column
@@ -202,7 +206,7 @@ class UpdateAgentRequest(BaseModel):
     description: str | None = None
     system_prompt: str | None = None
     model: str | None = None
-    token_budget_monthly: int | None = None
+    token_budget_monthly: int | None = Field(default=None, ge=0, le=_TOKEN_BUDGET_MAX)
     plugins_mode: str | None = None
     connections_mode: str | None = None
     tables_mode: str | None = None
@@ -775,6 +779,22 @@ def _validate_status(value: str | None) -> None:
         raise _err(400, "invalid_status", f"status must be one of ['draft', 'ready'], got '{value}'")
 
 
+def _validated_agent_name(value: Any) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > AGENT_NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
+        raise _err(
+            400,
+            "invalid_name",
+            f"name must be 1 to {AGENT_NAME_MAX} characters of plain text (no line breaks, control or invisible formatting characters)",
+        )
+    return name
+
+
+def _validate_description(value: str | None) -> None:
+    if value is not None and len(value) > DESCRIPTION_MAX:
+        raise _err(400, "invalid_description", f"description can have at most {DESCRIPTION_MAX} characters")
+
+
 def _is_token_live(token: dict[str, Any]) -> bool:
     """A token is live if it isn't revoked and (has no expiry, or hasn't
     expired yet). Mirrors the expiry-comparison hardening in
@@ -976,9 +996,8 @@ async def create_agent(
 
         prefill = _template_prefill(payload.template_entity_id, user)
 
-    name = payload.name.strip() or prefill.get("name", "").strip()
-    if not name:
-        raise _err(400, "invalid_name", "name is required")
+    name = _validated_agent_name(payload.name.strip() or prefill.get("name", ""))
+    _validate_description(payload.description)
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:
         """Caller's value, else the template's, else a fallback — mirrored
@@ -1916,6 +1935,10 @@ async def update_agent(
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "name" in updates and updates["name"] != before.get("name"):
+        updates["name"] = _validated_agent_name(updates["name"])
+    if "description" in updates and updates["description"] != before.get("description"):
+        _validate_description(updates["description"])
     if "status" in updates:
         _validate_status(updates["status"])
         if before.get("is_default") and updates["status"] != "ready":
@@ -2270,8 +2293,8 @@ async def duplicate_agent(
     dropped = sum(left_out.values())
     created = await create_agent(
         CreateAgentRequest(
-            name=f"{row['name']} (copy)",
-            description=row.get("description"),
+            name=f"{(row['name'] or '')[: AGENT_NAME_MAX - len(' (copy)')].strip()} (copy)",
+            description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
             instructions=row.get("system_prompt"),
             model=row.get("model"),
             role=row.get("role"),
