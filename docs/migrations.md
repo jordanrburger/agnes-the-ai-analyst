@@ -470,9 +470,10 @@ No revision id changes, so nothing goes into `migrations/renumbered/` and
 `scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
 revisions onto a moved head, the opposite of what the lift needs.
 
-The lift makes `F` run before the revisions between `R` and `P` on every
-database, not only the patched one, so `F` must commute with them: when `F`
-needs something one of them creates, or both touch the same table, column,
+After the lift, `F` and the revisions between `R` and `P` sit on two sibling
+lines, so they run in either order: the patched database runs `F` first, one
+already at `P` runs `F` after them. `F` must therefore commute with them: when
+`F` needs something one of them creates, or both touch the same table, column,
 index, constraint, default or rows (a backfill counts), the order changes the
 result and the fix waits for the next full release.
 
