@@ -239,6 +239,10 @@ export function AssistantPanel({
       !conversing && !summarizing && !reading.ok
         ? 'Select text in the document to send this.'
         : 'This proposal can no longer be changed, so this cannot be sent.'
+  } else if (summarizing) {
+    contextLine = 'On the proposed summary'
+  } else if (conversing) {
+    contextLine = 'On the proposal'
   } else if (reading.ok) {
     const flat = chipText(reading.text)
     const shown = flat.length > CONTEXT_CHARS ? `${flat.slice(0, CONTEXT_CHARS)}…` : flat
@@ -502,8 +506,9 @@ export function AssistantPanel({
       <div
         style={{
           ...stack,
-          flex: 'none',
-          paddingBottom: 'var(--space-3)',
+          flex: '0 1 auto',
+          minHeight: 0,
+          overflowY: 'auto',
           background: 'var(--ds-surface)',
         }}
       >
@@ -563,6 +568,8 @@ export function AssistantPanel({
             Write something first, then ask Agnes for a summary.
           </span>
         )}
+      </div>
+      <div style={{ flex: 'none', paddingBottom: 'var(--space-3)' }}>
         <Composer
           ref={composer}
           label={label}

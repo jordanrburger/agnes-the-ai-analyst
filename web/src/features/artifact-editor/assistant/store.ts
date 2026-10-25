@@ -779,10 +779,11 @@ function create(): AssistantStore {
         thread.seen = key
         return
       }
+      endThread(editor)
       if (state.phase !== 'proposal' && state.phase !== 'slides' && state.phase !== 'summary') {
         log = []
+        set({ ...state })
       }
-      endThread(editor)
     },
     endThread: (editor) => endThread(editor),
     syncThread: (ctx) => {

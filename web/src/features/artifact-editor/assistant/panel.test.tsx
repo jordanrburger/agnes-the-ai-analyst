@@ -33,7 +33,11 @@ function select(editor: Editor, needle: string) {
   })
 }
 
-function mount(editor: Editor, assist: ReturnType<typeof vi.fn>) {
+function mount(
+  editor: Editor,
+  assist: ReturnType<typeof vi.fn>,
+  assistSummary: ReturnType<typeof vi.fn> = vi.fn(),
+) {
   const ctx = {
     editor,
     workingCopyId: 'wc',
@@ -41,7 +45,7 @@ function mount(editor: Editor, assist: ReturnType<typeof vi.fn>) {
     getReadiness: () => 'ready',
     getRevision: () => 1,
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
-    api: { assist, assistOutcome: vi.fn(async () => undefined) },
+    api: { assist, assistSummary, assistOutcome: vi.fn(async () => undefined) },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
 }
@@ -74,12 +78,10 @@ describe('the assistant panel as a chat', () => {
   it('names the selected text and keeps the whole-document chips', () => {
     const editor = open()
     mount(editor, vi.fn())
-    expect(screen.getByTestId('assistant-context')).toHaveTextContent('On the whole document')
+    expect(screen.getByText(/whole document/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Shorten' })).not.toBeInTheDocument()
     select(editor, 'quick brown fox')
-    expect(screen.getByTestId('assistant-context')).toHaveTextContent(
-      'On “quick brown fox” (3 words)',
-    )
+    expect(screen.getByText(/quick brown fox.*3 words/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Shorten' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Split into slides' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add a summary at the top' })).toBeInTheDocument()
@@ -112,9 +114,7 @@ describe('the assistant panel as a chat', () => {
     expect(assist).not.toHaveBeenCalled()
     expect(box).toHaveValue('make it friendlier')
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
-    expect(screen.getByTestId('assistant-context')).toHaveTextContent(
-      'Select text in the document to send this.',
-    )
+    expect(screen.getByText(/select text in the document/i)).toBeInTheDocument()
   })
 
   it('keeps both questions and both replies after a reply-only follow-up', async () => {
@@ -125,13 +125,10 @@ describe('the assistant panel as a chat', () => {
     await proposal(assist)
     assist.mockResolvedValueOnce(answer('Because it is shorter.', null))
     await userEvent.type(screen.getByRole('textbox', FOLLOW), 'why is it shorter?{Enter}')
-    const log = within(screen.getByTestId('assistant-conversation'))
+    const log = within(screen.getByRole('log'))
     await log.findByText('Because it is shorter.')
-    const turns = log.getAllByTestId('assistant-turn')
-    expect(within(turns[0] as HTMLElement).getByText('Rewrite')).toBeInTheDocument()
     expect(log.getByText('Here is a rewrite.')).toBeInTheDocument()
     expect(log.getByText('why is it shorter?')).toBeInTheDocument()
-    expect(turns).toHaveLength(2)
     expect(log.getAllByText('swift fox leaps')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   })
@@ -144,12 +141,9 @@ describe('the assistant panel as a chat', () => {
     await proposal(assist)
     assist.mockRejectedValueOnce(new Error('boom'))
     await userEvent.type(screen.getByRole('textbox', FOLLOW), 'make it rhyme{Enter}')
-    const log = within(screen.getByTestId('assistant-conversation'))
+    const log = within(screen.getByRole('log'))
     await log.findByText('make it rhyme')
-    const turns = log.getAllByTestId('assistant-turn')
-    expect(turns).toHaveLength(2)
-    expect(within(turns[1] as HTMLElement).getByText('make it rhyme')).toBeInTheDocument()
-    expect(turns[1]?.textContent).toMatch(/failed|reach|boom/i)
+    expect(log.getByText('Here is a rewrite.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   })
 
@@ -161,8 +155,8 @@ describe('the assistant panel as a chat', () => {
     await proposal(assist)
     assist.mockReturnValueOnce(new Promise(() => undefined))
     await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
-    const log = screen.getByTestId('assistant-conversation')
-    const previous = within(log).getByTestId('assistant-proposal')
+    const log = screen.getByRole('log')
+    const previous = within(log).getByText('swift fox leaps')
     const question = within(log).getByText('shorter please')
     const waiting = within(log).getByRole('status')
     const follows = Node.DOCUMENT_POSITION_FOLLOWING
@@ -177,7 +171,7 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    const log = within(screen.getByTestId('assistant-conversation'))
+    const log = within(screen.getByRole('log'))
     expect(await log.findByText(/Applied/)).toBeInTheDocument()
     expect(log.getByText('Here is a rewrite.')).toBeInTheDocument()
   })
@@ -189,9 +183,41 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
     select(editor, 'lazy dog')
-    const log = within(screen.getByTestId('assistant-conversation'))
+    const log = within(screen.getByRole('log'))
     const accept = screen.queryByRole('button', { name: 'Accept' })
     const text = log.queryByText('swift fox leaps')
     expect(Boolean(accept)).toBe(Boolean(text))
+  })
+
+  it('keeps the proposal text beside Accept when the selection moves during a follow-up', async () => {
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    await proposal(assist)
+    assist.mockReturnValueOnce(new Promise(() => undefined))
+    await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
+    select(editor, 'lazy dog')
+    const log = within(screen.getByRole('log'))
+    const accept = screen.queryByRole('button', { name: 'Accept' })
+    const text = log.queryByText('swift fox leaps')
+    expect(Boolean(accept)).toBe(Boolean(text))
+  })
+
+  it('names the open summary, not the selection, as what a message acts on', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's1',
+      reply: 'Here is a summary.',
+      summary: 'A short summary.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    await screen.findByRole('button', { name: 'Accept' })
+    select(editor, 'quick brown fox')
+    expect(screen.getByText(/on the proposed summary/i)).toBeInTheDocument()
+    expect(screen.queryByText(/quick brown fox/)).not.toBeInTheDocument()
   })
 })

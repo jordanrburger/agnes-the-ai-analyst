@@ -166,7 +166,6 @@ export interface SidePanelProps {
   tabs?: SidePanelTabs
   bar?: SidePanelBar
   closeLabel?: string
-  /** The body is a column that never scrolls itself: a child with `flex: 1; min-height: 0` takes the free height and scrolls inside (a chat with a pinned composer). */
   fill?: boolean
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
