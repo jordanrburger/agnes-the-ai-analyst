@@ -298,6 +298,11 @@ class AssistInProgress(_Coded):
     STATUS = 409
 
 
+class AssistHistoryInvalid(_Coded):
+    CODE = "assist_history_invalid"
+    STATUS = 400
+
+
 class AssistDailyLimit(_Coded):
     CODE = "daily_limit"
     STATUS = 429
@@ -415,6 +420,7 @@ CODE_STATUS: dict[str, int] = {
         AssistantDisabled,
         AssistantNotConfigured,
         AssistInProgress,
+        AssistHistoryInvalid,
         AssistDailyLimit,
         ProposalRejected,
         AssistFailed,

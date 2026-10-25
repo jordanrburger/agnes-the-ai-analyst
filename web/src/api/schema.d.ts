@@ -38654,6 +38654,24 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** AssistHistoryTurn */
+        AssistHistoryTurn: {
+            /**
+             * Instruction
+             * @description What the person asked in that turn: the action label or the free message.
+             */
+            instruction: string;
+            /**
+             * Proposal Markdown
+             * @description The replacement the assistant proposed in that turn.
+             */
+            proposal_markdown: string;
+            /**
+             * Reply
+             * @description What the assistant said in that turn.
+             */
+            reply: string;
+        };
         /** AssistOperation */
         AssistOperation: {
             /**
@@ -38690,6 +38708,11 @@ export interface components {
              * @description An open comment thread of this document, with action comment. Its text is read on the server.
              */
             comment_id?: string | null;
+            /**
+             * History
+             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
             /**
              * Message
              * @description A free-text request. Send either this or action.

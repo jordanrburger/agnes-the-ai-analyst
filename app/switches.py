@@ -2308,7 +2308,8 @@ SWITCHES: tuple[Switch, ...] = (
             "or make it formal (or types a request), reads the proposal next to the text and accepts it as one "
             "undoable change or rejects it. It also revises a passage to address an open comment and splits a whole "
             "document into slides by proposing page breaks. The selected text, or the type and first words of each "
-            "block when splitting, goes to the instance's AI model; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
+            "block when splitting, goes to the instance's AI model, and so do the earlier turns of the conversation "
+            "about that selection (the person's requests, the assistant's replies and proposals) when a follow-up refines a proposal; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
             "Off: the assistant panel and the selection button are absent and the assistant route answers 404; "
             "writing, saving and publishing do not depend on it."
         ),

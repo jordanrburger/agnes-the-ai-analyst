@@ -16014,6 +16014,32 @@
         "title": "AssistComment",
         "type": "object"
       },
+      "AssistHistoryTurn": {
+        "properties": {
+          "instruction": {
+            "description": "What the person asked in that turn: the action label or the free message.",
+            "title": "Instruction",
+            "type": "string"
+          },
+          "proposal_markdown": {
+            "description": "The replacement the assistant proposed in that turn.",
+            "title": "Proposal Markdown",
+            "type": "string"
+          },
+          "reply": {
+            "description": "What the assistant said in that turn.",
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction",
+          "reply",
+          "proposal_markdown"
+        ],
+        "title": "AssistHistoryTurn",
+        "type": "object"
+      },
       "AssistOperation": {
         "properties": {
           "kind": {
@@ -16090,6 +16116,14 @@
             ],
             "description": "An open comment thread of this document, with action comment. Its text is read on the server.",
             "title": "Comment Id"
+          },
+          "history": {
+            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
           },
           "message": {
             "anyOf": [

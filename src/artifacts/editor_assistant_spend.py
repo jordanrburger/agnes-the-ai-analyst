@@ -71,6 +71,7 @@ def reserve(
     bound: Decimal,
     action: str | None = None,
     from_comment: bool | None = None,
+    followup: bool | None = None,
 ) -> str:
     from src.repositories import artifact_editor_assist_spend_repo
 
@@ -113,6 +114,7 @@ def reserve(
             reserved_usd=bound,
             action=action,
             from_comment=from_comment,
+            followup=followup,
         )
     return attempt_id
 

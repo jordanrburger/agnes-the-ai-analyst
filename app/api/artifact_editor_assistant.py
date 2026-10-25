@@ -34,6 +34,12 @@ class AssistSelection(BaseModel):
     )
 
 
+class AssistHistoryTurn(BaseModel):
+    instruction: str = Field(description="What the person asked in that turn: the action label or the free message.")
+    reply: str = Field(description="What the assistant said in that turn.")
+    proposal_markdown: str = Field(description="The replacement the assistant proposed in that turn.")
+
+
 class AssistRequest(BaseModel):
     action: Literal["rewrite", "shorten", "formal", "comment"] | None = Field(
         default=None,
@@ -52,6 +58,13 @@ class AssistRequest(BaseModel):
     )
     selection: AssistSelection
     base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+    history: list[AssistHistoryTurn] = Field(
+        default_factory=list,
+        description=(
+            "Earlier turns of the conversation about this selection, oldest first, when the request refines the "
+            "latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data."
+        ),
+    )
 
 
 class AssistOperation(BaseModel):
@@ -150,6 +163,7 @@ def assist_working_copy(
             context=body.selection.context,
             base_revision=body.base_revision,
             comment_id=body.comment_id,
+            history=[turn.model_dump() for turn in body.history],
         )
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")

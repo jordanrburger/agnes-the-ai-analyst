@@ -60,12 +60,13 @@ class ArtifactEditorAssistSpendPgRepository:
         reserved_usd: Decimal,
         action: str | None = None,
         from_comment: bool | None = None,
+        followup: bool | None = None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO artifact_editor_assist_spend "
-                "(attempt_id, user_id, working_copy_id, day, model, reserved_usd, action, from_comment) "
-                "VALUES (:attempt_id, :user_id, :wc, :day, :model, :reserved, :action, :from_comment)"
+                "(attempt_id, user_id, working_copy_id, day, model, reserved_usd, action, from_comment, followup) "
+                "VALUES (:attempt_id, :user_id, :wc, :day, :model, :reserved, :action, :from_comment, :followup)"
             ),
             {
                 "attempt_id": attempt_id,
@@ -76,6 +77,7 @@ class ArtifactEditorAssistSpendPgRepository:
                 "reserved": reserved_usd,
                 "action": action,
                 "from_comment": from_comment,
+                "followup": followup,
             },
         )
 
@@ -140,7 +142,7 @@ class ArtifactEditorAssistSpendPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "SELECT action, from_comment, outcome FROM artifact_editor_assist_spend "
+                    "SELECT action, from_comment, followup, outcome FROM artifact_editor_assist_spend "
                     "WHERE attempt_id = :id AND user_id = :uid AND working_copy_id = :wc "
                     "AND proposal_at IS NOT NULL"
                 ),
