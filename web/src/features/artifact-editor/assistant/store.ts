@@ -120,6 +120,7 @@ export interface AssistantState {
   slides: SlidesProposal | null
   appliedSlides: boolean
   appliedSummary: boolean
+  turns: HistoryTurn[]
 }
 
 const IDLE: AssistantState = {
@@ -142,6 +143,7 @@ const IDLE: AssistantState = {
   slides: null,
   appliedSlides: false,
   appliedSummary: false,
+  turns: [],
 }
 
 export interface AssistantStore {
@@ -273,7 +275,11 @@ function create(): AssistantStore {
   let baseRevision: number | null = null
 
   const set = (next: AssistantState) => {
-    state = { ...next, inThread: thread !== null }
+    state = {
+      ...next,
+      inThread: thread !== null,
+      turns: thread ? [...thread.turns] : pendingSummary ? [...pendingSummary.turns] : [],
+    }
     for (const listener of Array.from(listeners)) listener()
   }
 
