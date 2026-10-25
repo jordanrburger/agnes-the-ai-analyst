@@ -202,6 +202,23 @@ describe('the anchor paragraph and the nearby text', () => {
     expect(body.indexOf(FIGURE)).toBeLessThan(body.indexOf('Very Second.'))
   })
 
+  it('stays valid when the paragraphs before and after the anchor are deleted', async () => {
+    const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
+    place(editor, textAt(editor, 'First.') + 2)
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    const heading = editor.state.doc.child(0).nodeSize
+    editor.commands.deleteRange({ from: 0, to: heading })
+    const size = editor.state.doc.content.size
+    editor.commands.deleteRange({ from: size - editor.state.doc.lastChild!.nodeSize, to: size })
+    expect(store.diagramLive(ctx)).toBe(true)
+    store.accept(ctx)
+    const body = serializeBody(editor)
+    expect(body.indexOf(FIGURE)).toBeGreaterThan(body.indexOf('First.'))
+    expect(body).not.toContain('Second.')
+  })
+
   it('sends only prose as nearby text, also from lists and quotes', async () => {
     const editor = open(
       '- item one\n\n  ```\n  secret code\n  ```\n\n> quoted words\n>\n> ```\n> hidden code\n> ```\n\nTail.\n',

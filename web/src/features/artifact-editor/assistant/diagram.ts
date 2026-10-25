@@ -47,7 +47,7 @@ export function followAnchor(anchor: AnchorBlock, transaction: Transaction): Anc
     let overlap = false
     map.forEach((oldStart: number, oldEnd: number) => {
       const insertion = oldStart === oldEnd
-      if (insertion ? oldStart > from && oldStart < to : oldStart <= to && oldEnd >= from) {
+      if (insertion ? oldStart > from && oldStart < to : oldStart < to && oldEnd > from) {
         overlap = true
       }
     })
