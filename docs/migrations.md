@@ -430,6 +430,63 @@ branch image stamped (`0179_source_user_credentials`,
 then re-stamps to `0184_source_user_credentials` or
 `0185_chat_session_origin`, and the merge brings in the rest.
 
+## A migration a patch release carries
+
+A patch release (`release_cut.py --patch` on `release/YYYY.W`, see
+[`RELEASING.md`](RELEASING.md#cutting-on-a-release-branch-release-branch-cutyml))
+is cut from the release tag, not from `main`. When the fix it carries adds an
+Alembic revision `F`, that revision names `F`'s parent on `main`, `P`, which
+the release branch does not have. `R` is the release's head
+(`git show vYYYY.W.P:migrations/HEAD`). Neither obvious pick works:
+
+- **Cherry-pick as it is.** The release tree no longer loads (`KeyError: '<P>'`),
+  so the patch image does not start.
+- **Re-parent `F` onto `R` on the release branch only.** The patched database
+  is stamped `F`. The next full release has `F` after `P`, so Alembic treats
+  every revision between `R` and `P` as applied and skips them: the instance
+  boots without an error, with those tables missing.
+
+When `P` is `R` (`F` is the first revision `main` added after the release), the
+pick needs no lift. Otherwise `F` is first **lifted** on `main`, in an ordinary
+pull request, and the patch then picks that file byte-identical to `main`, so
+every later release carries `F` exactly as the patched database has it. `C` is
+the revision whose `down_revision` is `F`:
+
+- `F`: `down_revision = "<R>"` (and `Revises: <R>` in its header).
+- `C`: `down_revision = ("<P>", "<F>")`. `C` keeps its body and becomes the
+  merge point of the two lines.
+- Only when `F` is `main`'s head, so there is no `C`: add an empty merge
+  revision `M` after it with `down_revision = ("<P>", "<F>")`, its
+  `migrations/shipped/<M>` marker, and `migrations/HEAD` set to `M`.
+
+```text
+before   R ─ … ─ P ─ F ─ C ─ … ─ head
+after    R ─ … ─ P ─ C ─ … ─ head
+         └── F ──────┘
+release  R ─ F
+```
+
+No revision id changes, so nothing goes into `migrations/renumbered/` and
+`scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
+revisions onto a moved head, the opposite of what the lift needs.
+
+The lift makes `F` run before the revisions between `R` and `P` on every
+database, not only the patched one, so `F` must commute with them: when `F`
+needs something one of them creates, or both touch the same table, column,
+index, constraint, default or rows (a backfill counts), the order changes the
+result and the fix waits for the next full release.
+
+A database that a `main` build migrated to exactly `F` (its build had `F` as the
+head) really holds both lines, but the lifted chain reads a lone `F` as missing
+everything between `R` and `P`. Before the lifted `main` reaches it, restamp it
+to `(P, F)` with the application stopped, in one transaction:
+`BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
+Never restamp a database the patch migrated: it is also at `F` but lacks those
+revisions. A database at any other revision upgrades without help.
+
+The full procedure, with the commands for the pick and its checks, is the fleet's
+[hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
+
 ## The PG-first ratchet (A3)
 
 Postgres is the canonical app-state backend and the only one that grows. The
