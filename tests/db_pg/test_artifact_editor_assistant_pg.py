@@ -926,13 +926,6 @@ def test_a_summary_that_is_not_one_plain_paragraph_is_refused_but_charged(env, s
     assert detail["error"] == "proposal_rejected" and detail["charged"] == "settled" and detail["turn_id"]
 
 
-def test_inline_emphasis_is_kept_and_a_soft_line_wrap_becomes_a_space(env):
-    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": "Costs **stayed flat**\nand *revenue* grew."})
-    answer = _summarize(env)
-    assert answer.status_code == 200, answer.text
-    assert answer.json()["summary"] == "Costs **stayed flat** and *revenue* grew."
-
-
 def test_an_empty_summary_with_a_reply_is_a_reply_only_and_has_no_outcome(env):
     env["holder"]["extractor"] = FakeExtractor({"reply": "The document already opens with a summary.", "summary": ""})
     answer = _summarize(env)
@@ -1075,6 +1068,7 @@ def test_the_pre_check_prices_the_configured_model_not_the_dearest(env):
     [
         "N\u00e1klady vzrostly o ~10 % a v\u00fdnosy o ~20 %.",
         "About ~10 percent.",
+        "Costs **stayed flat**\nand *revenue* grew.",
         "Tools, e.g. a hammer, were used.",
         "See v. 2.0 for details.",
         "Sales of A&amp;B grew.",
@@ -1086,7 +1080,7 @@ def test_ordinary_prose_with_tildes_abbreviations_and_quotes_is_accepted(env, su
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
     answer = _summarize(env)
     assert answer.status_code == 200, answer.text
-    assert answer.json()["summary"] == summary.replace("&amp;", "&")
+    assert answer.json()["summary"] == " ".join(summary.split()).replace("&amp;", "&")
 
 
 @pytest.mark.parametrize("summary", ["A ~struck~ word.", "A ~~struck~~ word.", "~all of it~"])
