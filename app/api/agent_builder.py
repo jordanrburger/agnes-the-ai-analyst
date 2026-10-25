@@ -548,7 +548,10 @@ def _sanitize_patch(
                 detail={"kind": "field_too_long", "field": field, "limit": limit},
             )
     if "name" in patch:
-        _validated_agent_name(patch["name"])
+        try:
+            _validated_agent_name(patch["name"])
+        except HTTPException:
+            del patch["name"]
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 

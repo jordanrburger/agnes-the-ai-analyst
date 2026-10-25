@@ -1003,7 +1003,7 @@ async def create_agent(
 
         prefill = _template_prefill(payload.template_entity_id, user)
 
-    name = _validated_agent_name(payload.name.strip() or _plain_agent_name(prefill.get("name", "")))
+    name = _validated_agent_name(payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")))
     _validate_description(payload.description)
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:

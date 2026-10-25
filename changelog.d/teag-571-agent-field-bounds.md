@@ -10,10 +10,11 @@
   used to be stored (a negative budget blocked every run) or answer 500.
   `agnes agent create` and `agnes agent update` check `--budget` against the
   same range before calling the server. Duplicating an agent and creating one
-  from a template clean the copied name instead of refusing it, and a name
-  the agent builder proposes follows the same rule. Schedule names now also
-  refuse the C1 control characters and the Unicode line and paragraph
-  separators.
+  from a template clean the copied name instead of refusing it, and the
+  agent builder leaves out a proposed name that breaks the rule and keeps the
+  rest of its proposal. Schedule names now also refuse the C1 control
+  characters, the Unicode line and paragraph separators, and a leading or
+  trailing line break that used to be trimmed away.
 - **A second agent with a name of 100 or more characters, or a copy of one, is
   created instead of answering `409 slug_taken`.** The numbered slug
   (`...-2`) now shortens the name part so the number fits in 100 characters.
