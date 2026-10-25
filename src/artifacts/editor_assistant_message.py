@@ -91,6 +91,12 @@ _UNSAFE_DESTINATION = re.compile(
 )
 _TASK_CHECKBOX = re.compile(r'^<input class="task-list-item-checkbox"[^>]*type="checkbox">$')
 _WORD = re.compile(r"\w+", re.UNICODE)
+_NOT_A_COMMAND = re.compile(
+    r"^(?:how|what|why|when|where|which|who|can|could|would|should|do|does|did|is|are|will"
+    r"|jak|proc|co|kdy|kde|ktery|kdo|umis|muzes|mohl|mohla|dokazes|je|jsou|bylo)\b"
+    r"|\b(?:do not|don'?t|dont|never|not|nechci|ne(?:kresli|maluj|vykresluj|nakresli|zakresli|delej|vytvarej|vyrabej))\b"
+    r"|\b(?:explain|describe|summari[sz]e|popis\w*|vysvetli\w*|shrn\w*)\b"
+)
 _DRAWING_REQUEST = re.compile(
     r"\b(?:nakresli|namaluj|vykresli|zakresli|nacrtni)\b"
     r"|\b(?:udelej|vytvor|vyrob|priprav|sestav)\b(?:\W+\w+){0,3}?\W+(?:schema|diagram|nakres)\b"
@@ -106,7 +112,9 @@ _COPY_MIN_DOCUMENT_WORDS = 3
 
 def is_drawing_request(message: str) -> bool:
     folded = unicodedata.normalize("NFKD", message.lower())
-    plain = "".join(char for char in folded if not unicodedata.combining(char))
+    plain = "".join(char for char in folded if not unicodedata.combining(char)).strip()
+    if plain.endswith("?") or _NOT_A_COMMAND.search(plain):
+        return False
     return _DRAWING_REQUEST.search(plain) is not None
 
 
@@ -361,6 +369,7 @@ def route(
             base_revision=base_revision,
             instruction=request,
             selection_markdown=selection_markdown,
+            context_markdown=document_markdown[: diagram.MAX_CONTEXT_CHARS],
         )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     reference = reference_text(stored)
@@ -516,6 +525,7 @@ def _fast_diagram(
     base_revision: int,
     instruction: str,
     selection_markdown: str | None,
+    context_markdown: str,
 ) -> dict:
     try:
         child = diagram.generate(
@@ -525,7 +535,7 @@ def _fast_diagram(
             base_revision=base_revision,
             instruction=instruction,
             selection_markdown=selection_markdown,
-            context_markdown="",
+            context_markdown=context_markdown,
             routed="fast",
         )
     except ArtifactError as exc:

@@ -1,4 +1,5 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
+import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { parseEmphasis } from './emphasis'
@@ -84,10 +85,12 @@ function ProposalText({
   children,
   live,
   emphasis = false,
+  editor,
 }: {
   children: string
   live: boolean
   emphasis?: boolean
+  editor?: Editor
 }) {
   return (
     <div
@@ -102,15 +105,15 @@ function ProposalText({
         overflowWrap: 'anywhere',
       }}
     >
-      {emphasis ? <Emphasised text={children} /> : children}
+      {emphasis && editor ? <Emphasised editor={editor} text={children} /> : children}
     </div>
   )
 }
 
-function Emphasised({ text }: { text: string }) {
+function Emphasised({ editor, text }: { editor: Editor; text: string }) {
   return (
     <>
-      {parseEmphasis(text).map((segment, index) => {
+      {parseEmphasis(editor, text).map((segment, index) => {
         let node: ReactNode = segment.text
         if (segment.em) node = <em>{node}</em>
         if (segment.strong) node = <strong>{node}</strong>
@@ -195,7 +198,7 @@ function FailureNote({ failure }: { failure: AssistantFailure }) {
   )
 }
 
-function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
+function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; editor: Editor }) {
   return (
     <div
       data-testid="assistant-turn"
@@ -211,7 +214,7 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
         entry.proposal !== null && (
-          <ProposalText live={live} emphasis={entry.summary === true}>
+          <ProposalText live={live} emphasis={entry.summary === true} editor={editor}>
             {entry.proposal}
           </ProposalText>
         )
@@ -416,7 +419,12 @@ export function AssistantPanel({
         )}
 
         {state.transcript.map((entry, index) => (
-          <Turn key={index} entry={entry} live={index === state.liveEntry} />
+          <Turn
+            key={index}
+            entry={entry}
+            live={index === state.liveEntry}
+            editor={context.editor}
+          />
         ))}
 
         {pending && (

@@ -1,37 +1,46 @@
+import type { Editor, JSONContent } from '@tiptap/core'
+
 export interface EmphasisSegment {
   text: string
   strong: boolean
   em: boolean
 }
 
-const MARKS =
-  /\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|\*(.+?)\*|(?<!\w)_(.+?)_(?!\w)/s
+const STRONG: ReadonlySet<string> = new Set(['bold', 'strong'])
+const EM: ReadonlySet<string> = new Set(['italic', 'em'])
 
-function walk(text: string, strong: boolean, em: boolean, out: EmphasisSegment[]): void {
-  let rest = text
-  while (rest) {
-    const found = MARKS.exec(rest)
-    if (!found) {
-      out.push({ text: rest, strong, em })
-      return
-    }
-    if (found.index > 0) out.push({ text: rest.slice(0, found.index), strong, em })
-    if (found[1] !== undefined) walk(found[1], true, true, out)
-    else if (found[2] !== undefined || found[3] !== undefined)
-      walk(found[2] ?? found[3] ?? '', true, em, out)
-    else walk(found[4] ?? found[5] ?? '', strong, true, out)
-    rest = rest.slice(found.index + found[0].length)
-  }
+function plain(text: string): EmphasisSegment[] {
+  return text ? [{ text, strong: false, em: false }] : []
 }
 
-export function parseEmphasis(text: string): EmphasisSegment[] {
+export function parseEmphasis(editor: Editor, text: string): EmphasisSegment[] {
+  const manager = editor.isDestroyed ? null : editor.markdown
+  if (!manager) return plain(text)
+  let doc: JSONContent
+  try {
+    doc = manager.parse(text)
+  } catch {
+    return plain(text)
+  }
+  const blocks = doc.content ?? []
+  const only = blocks.length === 1 ? blocks[0] : undefined
+  if (!only || only.type !== 'paragraph') return plain(text)
   const out: EmphasisSegment[] = []
-  walk(text, false, false, out)
+  for (const child of only.content ?? []) {
+    if (child.type !== 'text' || typeof child.text !== 'string') return plain(text)
+    const names = (child.marks ?? []).map((mark) => String(mark.type))
+    if (names.some((name) => !STRONG.has(name) && !EM.has(name))) return plain(text)
+    out.push({
+      text: child.text,
+      strong: names.some((name) => STRONG.has(name)),
+      em: names.some((name) => EM.has(name)),
+    })
+  }
   return out
 }
 
-export function emphasisNodes(text: string): Node[] {
-  return parseEmphasis(text).map((segment) => {
+export function emphasisNodes(editor: Editor, text: string): Node[] {
+  return parseEmphasis(editor, text).map((segment) => {
     let node: Node = document.createTextNode(segment.text)
     if (segment.em) {
       const wrapper = document.createElement('em')

@@ -1402,7 +1402,22 @@ def test_a_fast_drawing_is_drawn_from_the_selection_and_telemetry_says_fast(env,
 
 @pytest.mark.parametrize(
     "message",
-    ["oprav schéma věty", "popiš schéma", "what does the diagram show?", "draw attention to the second paragraph"],
+    [
+        "oprav schéma věty",
+        "popiš schéma",
+        "what does the diagram show?",
+        "draw attention to the second paragraph",
+        "how do I draw a diagram",
+        "do not draw a diagram",
+        "don't draw a diagram of it",
+        "explain the diagram of the steam engine",
+        "nekresli diagram",
+        "nemaluj schéma",
+        "jak nakreslit schéma parního stroje",
+        "umíš nakreslit diagram?",
+        "vysvětli diagram toku dat",
+        "can you draw a diagram of this",
+    ],
 )
 def test_an_ambiguous_message_still_goes_through_the_router(env, message):
     extractor = FakeExtractor(_router("reply", reply="It shows a flow."))
@@ -1410,6 +1425,14 @@ def test_an_ambiguous_message_still_goes_through_the_router(env, message):
     answer = _route(env, message)
     assert answer.status_code == 200 and answer.json()["kind"] == "reply" and extractor.calls == 1
     assert "<request>" in extractor.prompts[0]
+
+
+def test_a_fast_drawing_prompt_carries_the_document_text_bounded(env):
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "nakresli diagram procesu popsaného v tomto dokumentu", document="Krok A. " + "x" * 5000)
+    assert answer.status_code == 200 and extractor.calls == 1
+    assert "Krok A." in extractor.prompts[0] and "x" * 2500 not in extractor.prompts[0]
 
 
 def test_an_open_proposal_history_sends_a_drawing_verb_to_the_router(env):
