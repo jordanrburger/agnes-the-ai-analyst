@@ -160,6 +160,19 @@ def _disambiguated_slug(slug: str, parsed: Optional[Dict[str, Any]], content_has
     return candidate
 
 
+def prune_orphan_model_grants(source: str, source_ref: Optional[str]) -> None:
+    prefix = "/".join([source, source_ref or "_", ""])
+    repo = semantic_model_repo()
+    grants = resource_grants_repo()
+    orphaned = {
+        g["resource_id"]
+        for g in grants.list_all(resource_type="semantic_model")
+        if g["resource_id"].startswith(prefix) and repo.get(g["resource_id"]) is None
+    }
+    for model_id in orphaned:
+        grants.delete_by_resource("semantic_model", model_id)
+
+
 def import_documents(source: dict, documents: List[str]) -> ImportReport:
     report = ImportReport()
     repo = semantic_model_repo()
@@ -294,9 +307,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
         if not report.invalid:
-            grants = resource_grants_repo()
-            for model_id in report.models_pruned:
-                grants.delete_by_resource("semantic_model", model_id)
+            prune_orphan_model_grants(src_name, src_ref)
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)

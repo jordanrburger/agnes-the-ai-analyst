@@ -696,8 +696,9 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
     import hashlib
     from datetime import datetime
 
-    from src.repositories import resource_grants_repo, semantic_model_repo
+    from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
+    from src.semantic.importer import prune_orphan_model_grants
     from src.semantic.projection import _model_key
 
     repo = semantic_model_repo()
@@ -722,6 +723,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
         models = (result.parsed or {}).get("semantic_model") or []
         slug = models[0].get("name") if models else None
         if not slug:
+            any_invalid = True
             continue
         if slug in keep_slugs:
             # A model NAME is not unique upstream, and the slug is this
@@ -765,11 +767,9 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             validated_at=datetime.now(UTC),
         )
 
-    pruned = repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+    repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
     if not any_invalid:
-        grants = resource_grants_repo()
-        for model_id in pruned:
-            grants.delete_by_resource("semantic_model", model_id)
+        prune_orphan_model_grants(source, source_ref)
     return parsed_documents
 
 
