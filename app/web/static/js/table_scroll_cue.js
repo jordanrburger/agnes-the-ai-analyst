@@ -35,6 +35,49 @@
        "scroll" where scrolling does nothing. */
     var EPSILON = 1;
 
+    var TABBABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), " +
+        "select:not([disabled]), textarea:not([disabled]), summary, [contenteditable=''], " +
+        "[contenteditable='true'], [tabindex]:not([tabindex='-1'])";
+
+    function regionName(wrap) {
+        var table = wrap.querySelector("table");
+        var named = table && table.getAttribute("aria-label");
+        if (named) {
+            return named;
+        }
+        var caption = table && table.querySelector("caption");
+        var text = caption && caption.textContent.trim();
+        return text || "Table";
+    }
+
+    function setKeyboardReach(wrap, scrolls) {
+        var owned = wrap.dataset.cueFocus === "1";
+        var reachable = scrolls && !wrap.querySelector(TABBABLE);
+        if (reachable && !owned && !wrap.hasAttribute("tabindex")) {
+            wrap.dataset.cueFocus = "1";
+            wrap.setAttribute("tabindex", "0");
+            if (!wrap.hasAttribute("role")) {
+                wrap.dataset.cueRole = "1";
+                wrap.setAttribute("role", "region");
+            }
+            if (!wrap.hasAttribute("aria-label") && !wrap.hasAttribute("aria-labelledby")) {
+                wrap.dataset.cueLabel = "1";
+                wrap.setAttribute("aria-label", regionName(wrap));
+            }
+        } else if (!reachable && owned) {
+            wrap.removeAttribute("tabindex");
+            delete wrap.dataset.cueFocus;
+            if (wrap.dataset.cueRole === "1") {
+                wrap.removeAttribute("role");
+                delete wrap.dataset.cueRole;
+            }
+            if (wrap.dataset.cueLabel === "1") {
+                wrap.removeAttribute("aria-label");
+                delete wrap.dataset.cueLabel;
+            }
+        }
+    }
+
     function update(wrap) {
         var hidden = wrap.scrollWidth - wrap.clientWidth;
         var left = wrap.scrollLeft;
@@ -43,6 +86,7 @@
             "is-cue-right",
             hidden > EPSILON && left < hidden - EPSILON,
         );
+        setKeyboardReach(wrap, hidden > EPSILON || wrap.scrollHeight - wrap.clientHeight > EPSILON);
     }
 
     function watch(wrap) {
