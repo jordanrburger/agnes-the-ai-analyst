@@ -181,6 +181,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
+    "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
@@ -1372,6 +1374,14 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/users/{user_id}/memory": (
         "an admin erase of a person's memory is never an agent tool; it is reached by `agnes admin user memory erase`"
     ),
+    "/api/admin/super-admins": (
+        "authority changes stay interactive: who is a super admin is read and changed with "
+        "`agnes admin super-admin list|add`, never by an agent tool"
+    ),
+    "/api/admin/super-admins/{user_id}": (
+        "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
+        "never by an agent tool"
+    ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"
@@ -1572,6 +1582,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/{entity_id}/content-system": (
         "publishing a content-system version is refused from agent sessions (deny_non_human), so it has no MCP "
         "tool; `agnes content-system update` is the scripted surface"
+    ),
+    "/api/design-systems/resolve": (
+        "web editor only: the editor's design-system picker reads which bundled fonts a pinned version gives the page; "
+        "agents and scripts publish with the design_system argument or agnes.design_system in the Markdown header, "
+        "so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
@@ -4486,6 +4501,21 @@ _EXEMPT: dict[str, str] = {
         "moves one draft onto the artifact's newest version when a newer one was published meanwhile, optionally replacing its text, "
         "so the editor's conflict choices can publish it on top. Agents and scripts publish a new version with artifact_update, which already takes the "
         "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant for a proposal for the text selected in that draft, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the text themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/slides": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant where the open document should be split into slides, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the editor reports whether the person accepted or rejected an assistant proposal, which only the browser knows. "
+        "Agents and scripts have no proposal to accept, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
         "web editor only: a private working copy is a browser draft saved as the person types, "

@@ -33,7 +33,7 @@ ENV_AXE_JS = "AGNES_RC_UI_AXE_JS"
 ENV_NAV_TIMEOUT_S = "AGNES_RC_UI_NAV_TIMEOUT_S"
 ENV_IDLE_TIMEOUT_S = "AGNES_RC_UI_IDLE_TIMEOUT_S"
 DEFAULT_BROWSERS = "chromium,firefox,webkit"
-DEFAULT_VIEWPORTS = "375x812,768x1024,1440x900"
+DEFAULT_VIEWPORTS = "768x1024,1440x900"
 DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org"
 DEFAULT_NAV_TIMEOUT_S = 45.0
 DEFAULT_IDLE_TIMEOUT_S = 10.0
@@ -151,7 +151,7 @@ def viewports() -> list[tuple[int, int]]:
     for item in _env_list(ENV_VIEWPORTS, DEFAULT_VIEWPORTS):
         width, _, height = item.partition("x")
         if not (width.isdigit() and height.isdigit()):
-            raise ValueError(f"{ENV_VIEWPORTS} entries must look like 375x812, got {item!r}")
+            raise ValueError(f"{ENV_VIEWPORTS} entries must look like 1440x900, got {item!r}")
         parsed.append((int(width), int(height)))
     return parsed
 

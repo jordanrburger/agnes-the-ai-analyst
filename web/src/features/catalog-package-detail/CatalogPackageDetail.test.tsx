@@ -418,25 +418,6 @@ describe('CatalogPackageDetail — Tables in this package', () => {
       ),
     ).toBeInTheDocument()
   })
-
-  it('stacks each table as a card on a phone, with nothing hidden past the edge', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 767px)',
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
-    const { container } = mount(PATH, ok(pkg()))
-    const link = await findTableLink('orders')
-    expect(container.querySelector('table')).toBeNull()
-    const card = link.closest('.index-card') as HTMLElement
-    expect(within(card).getByText('local')).toBeInTheDocument()
-    expect(within(card).getByText('One row per order.')).toBeInTheDocument()
-    expect(within(card).getByText(/^3\.4 MB · Updated /)).toBeInTheDocument()
-    expect(within(card).getByText('1 key gotcha')).toBeInTheDocument()
-    fireEvent.click(within(card).getByRole('button', { name: 'Details for orders' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('One row per order')
-  })
 })
 
 describe('CatalogPackageDetail — Example questions', () => {

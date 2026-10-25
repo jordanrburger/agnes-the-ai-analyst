@@ -12,6 +12,7 @@ import {
   type EditorApi,
   type Published,
 } from './api'
+import { publishWithCover } from './coverCapture'
 
 function parseKeywords(text: string): string[] {
   return text
@@ -43,6 +44,7 @@ export function PublishDialog({
   onKeepEditing,
   onBehind,
   onClose,
+  captureCover,
 }: {
   api: EditorApi
   target: PublishTarget
@@ -51,6 +53,7 @@ export function PublishDialog({
   onKeepEditing: () => void
   onBehind: (baseDeleted: boolean) => void
   onClose: () => void
+  captureCover?: () => Promise<string | null>
 }) {
   const [summary, setSummary] = useState(memo.current.summary)
   const [keywords, setKeywords] = useState(memo.current.keywords)
@@ -79,11 +82,15 @@ export function PublishDialog({
 
   const publish = useMutation({
     mutationFn: () =>
-      api.publish(target.id, {
-        revision: target.revision,
-        ...(summaryTouched ? { summary } : {}),
-        ...(keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
-      }),
+      publishWithCover(
+        (body) => api.publish(target.id, body),
+        {
+          revision: target.revision,
+          ...(summaryTouched ? { summary } : {}),
+          ...(keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
+        },
+        captureCover ?? (() => Promise.resolve(null)),
+      ),
     onSuccess: (result) => {
       setDone(result)
       onPublished(result)

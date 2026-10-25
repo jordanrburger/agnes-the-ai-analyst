@@ -10,8 +10,6 @@ from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch
 from src.sql_ident import quote_ident
 
-explore_app = typer.Typer(help="Explore data tables")
-
 _VALID_SCOPES = ("auto", "local", "server")
 
 
@@ -30,7 +28,6 @@ class _LocalTableMiss(Exception):
         self.available = available
 
 
-@explore_app.callback(invoke_without_command=True)
 def explore(
     table: str = typer.Argument(..., help="Table name to explore"),
     remote: bool = typer.Option(False, "--remote", help="Fetch from server"),

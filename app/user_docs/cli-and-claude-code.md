@@ -48,6 +48,16 @@ There is no one-line installer for Windows. Install `uv` first
 (`winget install --id=astral-sh.uv`), then use step 2 of the guided setup.
 If `agnes` isn't found in a new terminal, add `~/.local/bin` to your `PATH`.
 
+On Windows the CLI and the Python it runs on are kept in `.agnes\uv` in your
+user folder, not in AppData. Packaged Windows apps (MSIX, which includes apps
+from the Microsoft Store), the Claude desktop app among them, keep everything
+written to AppData from inside them in a private folder no other program can
+see, so a CLI installed there works only inside that app. The guided setup
+installs to `.agnes\uv` even when it runs inside the desktop app.
+If you set up the CLI inside the Claude desktop app before this change and
+`agnes` fails in a normal terminal, see
+[Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app).
+
 To sign in and set up a workspace by hand:
 
 ```bash
@@ -64,7 +74,10 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
 `agnes auth login --password` signs in with your email and password in the
-terminal instead. If an administrator set your password, it is refused until
+terminal instead. A wrong address, a wrong password and an account without a
+password all fail with the same message; an account that signs in with Google,
+SSO or a magic link has no password, so use `agnes auth login` without
+`--password`. If an administrator set your password, it is refused until
 you choose your own: sign in once with that password in the browser, set a new
 one on the page it takes you to, then run the command again.
 

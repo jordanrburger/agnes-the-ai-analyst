@@ -369,13 +369,13 @@ def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_
     ],
 )
 def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
-    from app.api.query import internal_rows_unscoped
+    from app.api.query import internal_rows_shared
     from app.auth.session_principal import SessionPrincipal
 
     if caller == "principal":
         caller = SessionPrincipal("chat_1", [ANALYST_ID], ["analyst@example.com"], {"table": frozenset()})
 
-    assert internal_rows_unscoped(caller, "agnes_sessions", None) is False
+    assert internal_rows_shared(caller, "agnes_sessions", None) is False
 
 
 # ---------------------------------------------------------------------------

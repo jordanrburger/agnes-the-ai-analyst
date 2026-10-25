@@ -44,6 +44,7 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      editor_assistant: z.object({ enabled: z.boolean(), configured: z.boolean() }).optional(),
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),
       public_links: z.boolean(),
@@ -51,6 +52,7 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),

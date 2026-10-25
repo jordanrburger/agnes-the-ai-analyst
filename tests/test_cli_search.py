@@ -8,10 +8,14 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from cli.commands.search import search_app
+import typer
+
+from cli.commands.search import search
 from tests._cli import CliRunner
 
 runner = CliRunner()
+search_app = typer.Typer()
+search_app.command()(search)
 
 _BODY = {
     "query": "invoices",

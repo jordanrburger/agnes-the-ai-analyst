@@ -21,7 +21,6 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
-    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -687,6 +686,7 @@ from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
+from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
@@ -706,6 +706,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
@@ -1978,11 +1979,12 @@ async def lifespan(app):
         # idempotent and routes through the factory, so it is correct on either
         # backend.
         try:
-            from src.db import _SYSTEM_GROUPS_SEED
+            from src.db import _SYSTEM_GROUPS_SEED, SYSTEM_SUPER_ADMIN_GROUP
 
             _ug_repo = user_groups_repo()
             for _grp_name, _grp_desc in _SYSTEM_GROUPS_SEED:
                 _ug_repo.ensure_system(_grp_name, _grp_desc)
+            _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
 
@@ -3788,6 +3790,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
+    app.include_router(agent_runtime_shared_files_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
     app.include_router(agent_panel_router)
@@ -3980,6 +3983,7 @@ def create_app() -> FastAPI:
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifact_working_copies_router)
+    app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
@@ -4238,6 +4242,16 @@ def create_app() -> FastAPI:
         "broken",
     )
 
+    _RIGHT_REFUSAL_COPY: dict[str, str] = {
+        "transcript_access_required": (
+            "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "audit_log_access_required": (
+            "It needs Audit log access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "super_admin_required": "Only a super admin can open or change this.",
+    }
+
     def _wants_html(request) -> bool:
         """True when the client looks like a browser (non-API path, explicit html).
 
@@ -4308,6 +4322,8 @@ def create_app() -> FastAPI:
         from app.web.router import templates as _web_templates
 
         title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
+        if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
+            explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
         # A non-admin opening an admin entity URL (a teammate copied their
         # own address bar) used to dead-end on a generic 403 — but the
@@ -4544,30 +4560,6 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
-            },
-        )
-
-    @app.exception_handler(ProtectedIdentityError)
-    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
-        from src import audit_helpers
-
-        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
-        route = request.scope.get("route")
-        audit_helpers.log_safe(
-            user_id=actor_id,
-            action="identity.protected_refused",
-            resource=f"user:{exc.user_id}",
-            params={
-                "attempted": exc.action,
-                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
-            },
-        )
-        return JSONResponse(
-            status_code=409,
-            content={
-                "detail": "This account is a protected identity managed by the instance operator; "
-                "the change was refused. Contact your operator.",
-                "error": "protected_identity",
             },
         )
 

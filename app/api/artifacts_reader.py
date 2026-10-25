@@ -1475,7 +1475,9 @@ def static_font_asset(path: str) -> Response:
     same-origin response header can satisfy.
     """
     if path == "fonts.css":
-        candidate = _FONTS_ROOT / "fonts.css"
+        from app.switches import switch_value
+
+        candidate = _FONTS_ROOT / ("fonts.css" if switch_value("artifact_web_editor") else "fonts-base.css")
         media_type = "text/css; charset=utf-8"
     elif _FONT_WOFF2_RE.match(path):
         candidate = _FONTS_ROOT / path
@@ -1493,6 +1495,8 @@ def static_font_asset(path: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
+    if path == "fonts.css":
+        response.headers["cache-control"] = "public, max-age=300"
     response.headers["access-control-allow-origin"] = "*"
     return response
 
@@ -1821,7 +1825,9 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
                 entry = edit_entry(request.app, ctx.user, pub, ctx.level)
                 if entry is not None and entry.state == "edit":
                     edit_url = manage_url + "?edit=1"
-                    edit_label = f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                    edit_label = (
+                        f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                    )
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -2358,13 +2364,24 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 @router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
-    from src.artifacts.builder import build_from_markdown
+    from src.artifacts.page_design import render_page
+    from src.artifacts.working_copies import page_title
+    from src.repositories import artifacts_repo
 
     row = _preview_code_row(c, working_copy_id)
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
-    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True, sized_images=True)
+    title = row["title"] or ""
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        if artifact is not None:
+            title = page_title(row["markdown"], title, artifact["title"]) or ""
+    svc = _service()
+    built = render_page(
+        row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
+    )
+    svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
     page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
@@ -3811,41 +3828,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
 
 def _design_bundle(ref: str, number: int | None) -> tuple[dict, dict, dict]:
-    """``(meta, version_row, bundle)`` for one design-system version.
-
-    The bundle is the blob the registration wrote; it is re-parsed here rather
-    than re-validated, because a stored bundle passed validation once and its
-    version is immutable.
-    """
+    from src.artifacts.page_design import load_version
     from src.repositories import design_systems_repo
 
-    repo = design_systems_repo()
-    meta = repo.get(ref)
-    if meta is None:
-        raise NotFound("no such design system")
-    selected = number if number is not None else meta.get("head_version")
-    if selected is None:
-        raise NotFound("this design system has no version")
-    version = repo.get_version(meta["id"], int(selected))
-    if version is None:
-        raise NotFound(f"no such design-system version: v{selected}")
-    raw = _service().store.get_bytes(version["bundle_key"])
-    if raw is None:
-        raise NotFound("the stored bundle is missing from the object store")
-    return meta, version, json.loads(raw.decode("utf-8"))
+    return load_version(design_systems_repo(), _service().store, ref, number)
 
 
 def _token_sets(bundle: dict):
-    from app.instance_config import artifacts_limits
-    from src.artifacts.designs import DesignLimits
-    from src.artifacts.tokens import validate_document
+    from src.artifacts.page_design import token_sets
 
-    limits = DesignLimits.from_config(artifacts_limits()["design_systems"])
-    modes = bundle.get("modes") or {}
-    base, dark, _warnings = validate_document(
-        bundle.get("tokens") or {}, modes.get("dark"), limits=limits.token_limits()
-    )
-    return base, dark
+    return token_sets(bundle)
 
 
 @router.get("/ds", dependencies=[Depends(_require_host_scope)])

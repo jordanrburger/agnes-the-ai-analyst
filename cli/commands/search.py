@@ -24,8 +24,6 @@ from cli.v2_client import V2ClientError, api_get_json
 #: overrides. `--local` remains a frozen legacy shorthand.
 _SCOPES = ("auto", "server", "local")
 
-search_app = typer.Typer(help="Unified search across documents, knowledge, and the catalog.")
-
 
 def _open_suffix(hit: dict) -> str:
     """Render a hit's `open` routing (spec §5.9) as a trailing annotation.
@@ -76,7 +74,6 @@ def _local_body(query: str, k: int, *, flag_hint: str) -> dict:
     return {"query": query, "results": local_search(query, workspace=_Path(ws), k=k), "source": "local"}
 
 
-@search_app.callback(invoke_without_command=True)
 def search(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),

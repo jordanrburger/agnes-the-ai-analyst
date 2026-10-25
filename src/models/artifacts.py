@@ -22,17 +22,20 @@ the repository's recompute is the single writer.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Sequence,
     String,
     Text,
@@ -1124,4 +1127,42 @@ class ArtifactWorkingCopy(Base):
             postgresql_where=text("artifact_id IS NOT NULL"),
         ),
         CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
+    )
+
+
+ASSIST_SPEND_STATES: tuple[str, ...] = ("reserved", "settled", "released", "unknown")
+
+
+class ArtifactEditorAssistSpend(Base):
+    __tablename__ = "artifact_editor_assist_spend"
+
+    attempt_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    working_copy_id: Mapped[str] = mapped_column(String, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    actual_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'reserved'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    action: Mapped[str | None] = mapped_column(String, nullable=True)
+    from_comment: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    followup: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    proposal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('reserved', 'settled', 'released', 'unknown')",
+            name="ck_artifact_editor_assist_spend_state",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('accepted', 'rejected')",
+            name="ck_artifact_editor_assist_spend_outcome",
+        ),
+        Index("ix_artifact_editor_assist_spend_user_day", "user_id", "day"),
     )

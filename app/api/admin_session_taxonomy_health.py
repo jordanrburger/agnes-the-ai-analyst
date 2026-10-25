@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from app.switches import switch_value
 from src.repositories import session_taxonomy_repo
 
@@ -67,7 +67,7 @@ class TaxonomyHealth(BaseModel):
 def get_taxonomy_health(
     level: TaxonomyLevel = Query(default="topic"),
     days: int = Query(default=30, ge=1, le=365),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Per-node health of the conversation taxonomy over a trailing window.
 

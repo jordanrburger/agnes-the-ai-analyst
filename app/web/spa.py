@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -42,6 +42,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import Match, compile_path
 
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
     bearer_token,
@@ -52,7 +53,7 @@ from app.auth.dependencies import (
 )
 from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
-from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
+from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
@@ -257,6 +258,13 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 }
 WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
+SpaRequires = Literal["admin", "transcript_access", "audit_log_access", "super_admin"]
+REQUIRES: Final[dict[str, Callable[..., Any]]] = {
+    "admin": require_admin,
+    "transcript_access": require_transcript_access,
+    "audit_log_access": require_audit_log_access,
+    "super_admin": require_super_admin,
+}
 
 
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -543,6 +551,7 @@ class SpaRoute:
     guard: str | None = None
     access: str | None = None
     admin: bool = True
+    requires: SpaRequires = "admin"
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
@@ -566,6 +575,7 @@ _ROUTE_KEYS: Final = frozenset(
         "guard",
         "access",
         "admin",
+        "requires",
         "stylesheets",
         "entity",
         "section_tabs",
@@ -1059,6 +1069,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             guard=guard,
             access=access,
             admin=_typed(raw, "admin", bool, True, where),
+            requires=_typed(raw, "requires", str, "admin", where),
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
@@ -1082,6 +1093,13 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.requires not in REQUIRES:
+            raise ValueError(f"web/pages: unknown requires {route.requires!r} for {route.path}")
+        if route.requires != "admin" and not route.admin:
+            raise ValueError(
+                f"web/pages: {where}: 'requires' narrows an admin route, so a route without 'admin' takes none: "
+                f"{route.path!r}"
+            )
         if route.public and (route.admin or route.access is not None or route.entity is not None):
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
@@ -1590,6 +1608,17 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
     return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
 
 
+def _editor_assistant_settings() -> dict[str, bool]:
+    from app.switches import switch_value
+
+    enabled = bool(switch_value("artifact_web_editor")) and bool(switch_value("artifact_editor_assistant"))
+    if not enabled:
+        return {"enabled": False, "configured": False}
+    from connectors.llm.factory import llm_configured
+
+    return {"enabled": True, "configured": llm_configured()}
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
@@ -1597,6 +1626,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "web_editor": bool(switch_value("artifact_web_editor")),
+        "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
@@ -1604,6 +1634,7 @@ def _artifact_settings() -> dict[str, Any]:
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
         "apps": get_artifacts_apps_merged_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
     }
 
 
@@ -1695,7 +1726,11 @@ def render_shell(
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
-        require_admin if route.admin else get_optional_user if route.public or route.session_only else get_current_user
+        REQUIRES[route.requires]
+        if route.admin
+        else get_optional_user
+        if route.public or route.session_only
+        else get_current_user
     )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None

@@ -21,6 +21,7 @@ from app.api.data_apps import (
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
+from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
@@ -233,7 +234,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
 def transfer_data_app_ownership(
     slug: str,
     payload: TransferRequest,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
 ) -> TransferResponse:
     _feature_gate()
     row = _get_row_or_404(slug)

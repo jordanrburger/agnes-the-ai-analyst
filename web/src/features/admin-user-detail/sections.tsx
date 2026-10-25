@@ -10,6 +10,7 @@ import {
   type DetailSection,
   type StripFact,
 } from '../../patterns'
+import { ApiError } from '../../api/errors'
 import type { ViewState } from '../../patterns/StateView'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plural } from '../admin-users/format'
@@ -34,6 +35,13 @@ export interface Loaded<T> {
   data: T | undefined
   isPending: boolean
   isError: boolean
+  error?: Error | null
+}
+
+export function refusedFor<T>(query: Loaded<T>, reason: string): boolean {
+  return (
+    query.error instanceof ApiError && query.error.status === 403 && query.error.detail === reason
+  )
 }
 
 export function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
@@ -101,6 +109,7 @@ const SOURCE_LABELS: Record<string, string> = {
   admin: 'Added by an admin',
   google_sync: 'Synced from Google Workspace',
   system_seed: 'System-managed',
+  instance_yaml: 'Listed in instance.yaml',
   auto: 'Auto-joined — everyone here is a member',
 }
 
@@ -112,7 +121,7 @@ const membershipColumns: Column<Membership>[] = [
   {
     id: 'group',
     header: 'Group',
-    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_name}</a>,
+    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_display_name || m.group_name}</a>,
   },
   {
     id: 'how',
@@ -169,7 +178,7 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
         onValueChange={setPicked}
         items={assignable.map((g) => ({
           value: g.id,
-          label: g.name + (g.is_system ? ' (system)' : ''),
+          label: (g.display_name || g.name) + (g.is_system ? ' (system)' : ''),
         }))}
       />
       <Button
@@ -189,12 +198,21 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
 
 function GroupsBody(props: GroupsProps) {
   const rows = props.memberships.data
+  const admin = props.groups.data?.find((g) => g.is_system && g.name === 'Admin')
+  const adminLabel = admin?.display_name || 'Admin'
   return (
     <>
-      <p>
-        The groups this person belongs to. Adding them to <strong>Admin</strong> grants everything
-        on the instance.
-      </p>
+      {adminLabel === 'Admin' ? (
+        <p>
+          The groups this person belongs to. Adding them to <strong>Admin</strong> grants everything
+          on the instance.
+        </p>
+      ) : (
+        <p>
+          The groups this person belongs to. Only a super admin adds them to{' '}
+          <strong>{adminLabel}</strong>.
+        </p>
+      )}
       <IndexBody
         columns={membershipColumns}
         rows={rows}
@@ -217,7 +235,7 @@ function GroupsBody(props: GroupsProps) {
                   label: 'Remove',
                   tone: 'danger',
                   disabled: props.busy,
-                  ariaLabel: `Remove from ${m.group_name}`,
+                  ariaLabel: `Remove from ${m.group_display_name || m.group_name}`,
                   onClick: () => props.onRemove(m),
                 },
               ]}
@@ -711,7 +729,10 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     (t) => tokenStatus(t, inputs.tokens.now).label === 'Active',
   ).length
   const hasSessions = (inputs.sessions.page.data?.pagination.total ?? 0) > 0
-  return [
+  const hidden = new Set<string>()
+  if (refusedFor(inputs.sessions.page, 'transcript_access_required')) hidden.add('sessions')
+  if (refusedFor(inputs.activity.page, 'audit_log_access_required')) hidden.add('activity')
+  const sections: DetailSection[] = [
     {
       id: 'groups',
       title: 'Groups',
@@ -757,4 +778,5 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       body: <ActivityBody {...inputs.activity} />,
     },
   ]
+  return sections.filter((section) => !hidden.has(section.id))
 }

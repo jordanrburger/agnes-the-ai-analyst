@@ -216,7 +216,21 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
         # alternative of silently granting elevated access.
         logger.warning("is_user_admin: Admin group missing in user_groups; denying access")
         return False
-    return admin_id in _user_group_ids(user_id, conn=conn)
+    if admin_id in _user_group_ids(user_id, conn=conn):
+        return True
+    return _is_super_admin_in_mode(user_id)
+
+
+def _reaches_private_content(user_id: str) -> bool:
+    from app.auth.super_admin import user_reaches_private_content
+
+    return user_reaches_private_content(user_id)
+
+
+def _is_super_admin_in_mode(user_id: str) -> bool:
+    from app.auth.super_admin import is_super_admin_in_mode
+
+    return is_super_admin_in_mode(user_id)
 
 
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -358,7 +372,7 @@ def can_access(
     """
     group_ids = _user_group_ids(user_id, conn=conn)
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
-    if admin_id is not None and admin_id in group_ids:
+    if (admin_id is not None and admin_id in group_ids) or _is_super_admin_in_mode(user_id):
         from app.auth.elevation import elevation_paused
 
         if not elevation_paused(user_id):
@@ -714,7 +728,11 @@ def require_admin_all_surface(
     return user
 
 
-def require_agent_profiles_enabled() -> None:
+def require_agent_profiles_enabled(user: Any = Depends(get_current_user)) -> None:
+    ensure_agent_profiles_enabled()
+
+
+def ensure_agent_profiles_enabled() -> None:
     """Dependency: 403 the whole request when the instance-level Agent
     profiles toggle is off.
 
@@ -745,7 +763,7 @@ def require_agent_profiles_enabled() -> None:
         )
 
 
-def require_graph_enabled() -> None:
+def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     """Dependency: 404 the whole request when ``graph.enabled`` is off.
 
     Mounted as a router-level ``dependencies=[...]`` entry (not
@@ -810,14 +828,14 @@ def token_graph_disabled(token: str) -> bool:
     return agent_graph_disabled(caller_agent_id(None, verify_token(token)))
 
 
-def require_wallet_spending_enabled() -> None:
+def require_wallet_spending_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not switch_value("wallet"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
-def require_voice_calls_enabled() -> None:
+def require_voice_calls_enabled(user: Any = Depends(get_current_user)) -> None:
     from src.voice.config import voice_config
 
     if not voice_config().enabled:
@@ -1062,6 +1080,7 @@ def can_access_collection(
     not in the generic grant primitives — so it never leaks into other
     resource types.
     """
+    admin_sees_all = admin_sees_all and _reaches_private_content(user_id)
     granted = (
         can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn)
         if admin_sees_all
@@ -1099,6 +1118,8 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     from src.rbac import get_accessible_ids
 
     granted = get_accessible_ids(user, ResourceType.COLLECTION.value, conn)
+    if granted is None and admin_sees_all and isinstance(user, dict) and user.get("id"):
+        admin_sees_all = _reaches_private_content(user["id"])
     if granted is None and not admin_sees_all:
         granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:

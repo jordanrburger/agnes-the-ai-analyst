@@ -49,7 +49,9 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import user_reaches_private_content
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -91,6 +93,7 @@ metadata. To be replaced once ``marketplace_plugins.curator_owner`` lands."""
 # anyone; an admin who needs them has the Archived tab on
 # ``/admin/store/submissions``.
 ADMIN_BROWSE_VISIBILITY = ["pending", "approved", "hidden"]
+_ADMIN_NOT_PRIVATE_VISIBILITY = ["approved"]
 
 # ---------------------------------------------------------------------------
 # Pydantic response models
@@ -982,6 +985,8 @@ async def _browse_items(
         # Everything except soft-deleted rows — see ADMIN_BROWSE_VISIBILITY.
         visibility_filter: Optional[List[str]] = list(ADMIN_BROWSE_VISIBILITY)
         include_owner = None
+        if not user_reaches_private_content(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
     else:
         visibility_filter = ["approved"]
         include_owner = user["id"]
@@ -1042,7 +1047,7 @@ async def list_items(
     category: Optional[str] = Query(None),
     type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     sort: Literal["recent", "most_used", "most_adopted", "trending"] = Query("recent"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_OFFSET),
     page_size: int = Query(24, ge=1, le=100),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1146,9 +1151,11 @@ async def list_items(
         # rows — see ADMIN_BROWSE_VISIBILITY.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             visibility_filter = list(ADMIN_BROWSE_VISIBILITY)
             include_owner = None
+        elif is_user_admin(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
         else:
             visibility_filter = ["approved"]
             include_owner = user["id"]
@@ -1392,12 +1399,16 @@ async def list_categories(
         # grid). Admin counts everything.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             # Admin counts everything the admin grid shows — i.e. everything
             # except soft-deleted rows, so the facet totals match it.
             cat_counts = store_entities_repo().category_counts(
                 type=type,
                 visibility_status=list(ADMIN_BROWSE_VISIBILITY),
+            )
+        elif is_user_admin(user["id"], conn):
+            cat_counts = store_entities_repo().category_counts(
+                type=type, visibility_status=_ADMIN_NOT_PRIVATE_VISIBILITY, owner_id=user["id"]
             )
         else:
             # Non-admin: approved for everyone, plus own non-archived

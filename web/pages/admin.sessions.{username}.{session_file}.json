@@ -8,6 +8,7 @@
     "title": "Session transcript",
     "chrome": "admin",
     "admin": true,
+    "requires": "transcript_access",
     "entity": "session_transcript",
     "legacy": false
   },

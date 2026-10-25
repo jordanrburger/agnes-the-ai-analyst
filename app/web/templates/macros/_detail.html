@@ -137,7 +137,7 @@
 {% import "_components.html" as _detail_ds %}
 {% macro hero(kind='data', name='', color=None, cover_image_url=None, icon=None,
               eyebrow=None, badges=None, owner_name=None, owner_team=None,
-              description=None, tags=None, meta=None,
+              description=None, tags=None, tag_href=None, meta=None,
               back_href='/catalog', back_label='Back', panel='', glyph=None,
               compact=False, type_label=None, menu=None,
               trust=None, trust_own=False, cls='', panels=True,
@@ -285,7 +285,7 @@
     {% if description %}<p class="detail-hero__desc">{{ description }}</p>{% endif %}
     {% if tags %}
     <div class="detail-hero__tags">
-      {% for t in tags %}<span class="detail-tag">{{ t }}</span>{% endfor %}
+      {% for t in tags %}{% if tag_href %}<a class="detail-tag" href="{{ tag_href ~ (t | replace('\\', '\\\\') | replace(',', '\\,') | tojson | urlencode) }}">{{ t }}</a>{% else %}<span class="detail-tag">{{ t }}</span>{% endif %}{% endfor %}
     </div>
     {% endif %}
     {% if meta %}
@@ -1230,6 +1230,7 @@
     display: inline-block; padding: 3px 10px; background: var(--kind-soft);
     border-radius: 999px; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-500, 500); color: var(--kind);
   }
+  a.detail-tag { text-decoration: none; }
   .detail-hero__actions { display: flex; gap: 9px; align-items: center; align-self: flex-start; flex-shrink: 0; }
   .detail-hero__title-row h1,
   .detail-hero__desc { overflow-wrap: anywhere; }

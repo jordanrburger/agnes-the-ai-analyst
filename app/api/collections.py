@@ -49,7 +49,7 @@ import asyncio
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
@@ -63,6 +63,7 @@ from app.auth.access import (
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
+from app.cursor import MAX_OFFSET
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
@@ -2098,7 +2099,7 @@ async def upload_files(
 def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,
-    offset: int = 0,
+    offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     q: str | None = None,
     status: str | None = None,
     order: str = "newest",
@@ -2243,7 +2244,7 @@ async def move_file(
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
-    if not is_user_admin(user["id"]) and not can_access_collection(user["id"], target_id):
+    if not can_access_collection(user["id"], target_id):
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")
@@ -2782,7 +2783,7 @@ def _extracted_text(file_id: str) -> str:
 async def preview_file(
     collection_id: str,
     file_id: str,
-    offset: int = 0,
+    offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
     user=Depends(get_current_user),
 ):

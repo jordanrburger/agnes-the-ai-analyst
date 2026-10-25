@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.auth.super_admin import require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.corporate_memory.open_questions import (
@@ -24,7 +25,9 @@ from src.corporate_memory.open_questions import (
     unsplit_open_question,
 )
 
-router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+router = APIRouter(
+    prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
 
 
 class OpenQuestionSampleOut(BaseModel):
@@ -242,8 +245,8 @@ def list_memory_open_questions(
     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-    the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
-    Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+    the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+    worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
     first, for an admin to merge; nothing is merged until they do. Pass
     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).

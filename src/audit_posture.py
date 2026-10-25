@@ -68,6 +68,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/groups": "user_group.created",
     "POST /api/admin/groups/{group_id}/members": "user_group.member_added",
     "POST /api/admin/users/{user_id}/memberships": "user_group.member_added",
+    "POST /api/admin/super-admins": "super_admin.added",
+    "DELETE /api/admin/super-admins/{user_id}": "super_admin.removed",
     "PUT /api/admin/grants/{grant_id}": "resource_grant.requirement_updated",
     # -- app.api.admin ---------------------------------------------------------
     "DELETE /api/admin/registry/{table_id}": "unregister_table",
@@ -201,6 +203,7 @@ POSTURE: dict[str, str] = {
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
     # Spends real money (one LLM call) and REWRITES a stored verdict, so it
     # gets its own cataloged action rather than riding the fallback — who
@@ -1103,6 +1106,9 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/working-copies/{working_copy_id}/publish": "artifact.working_copy.publish",
     "POST /api/artifacts/working-copies/{working_copy_id}/preview-code": "artifact.working_copy.preview_code",
     "POST /api/artifacts/working-copies/{working_copy_id}/rebase": "artifact.working_copy.rebase",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist": "artifact.working_copy.assist",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist/slides": "artifact.working_copy.assist",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": "artifact.working_copy.assist_outcome",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
@@ -1315,6 +1321,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/effective-access": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/library-preview": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/memberships": "exempt:ui_support",
+    "GET /api/admin/super-admins": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
     "GET /api/me/home/day/{kind}": "exempt:self",
@@ -2538,6 +2545,7 @@ READ_POSTURE: dict[str, str] = {
     # by every signed-in user (spec section 12) with nothing sensitive in a
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/design-systems/resolve": "exempt:ui_support",
     "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
@@ -2657,6 +2665,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /api/admin/telemetry/required": "telemetry.required.read",
+    "GET /api/admin/telemetry/quiet": "telemetry.quiet.read",
+    "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2702,6 +2712,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/query",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
+        "GET /api/admin/telemetry/quiet",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/knowledge-repositories",
@@ -3153,6 +3164,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_identities": "telemetry.identities.read",
     "admin_telemetry_required": "telemetry.required.read",
+    "admin_telemetry_quiet": "telemetry.quiet.read",
+    "telemetry_status": "exempt:self",
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",

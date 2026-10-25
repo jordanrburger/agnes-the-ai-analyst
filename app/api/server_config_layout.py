@@ -1156,6 +1156,14 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.quiet_after_hours": {
+        "label": "Quiet telemetry window (hours)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
+        "session telemetry arriving before they are listed as gone quiet.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -2270,6 +2278,24 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.activity_skills": {
+        "label": "Show skills on the leaderboard",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
+        "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
+        "control": "toggle",
+    },
+    "features.quiet_telemetry": {
+        "label": "Flag people whose telemetry went quiet",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
+        "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -3276,12 +3302,13 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's usage",
+        "label": "Everyone sees everyone's sessions",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions, tool use, tokens and "
-        "costs, not only their own. The audit log, issue reports and conversations stay private.",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
+        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
+        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {
@@ -3289,9 +3316,35 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
-        "and slides. Agents keep publishing as before.",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
+        "slides and page settings (fonts and width). Agents keep publishing as before.",
         "control": "toggle",
+    },
+    "features.artifact_editor_assistant": {
+        "label": "Assistant in the artifact editor",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People select text in the browser editor and ask Agnes to rewrite, shorten or formalize it, "
+        "then accept or reject the proposal. Needs the browser editor and an AI model.",
+        "control": "toggle",
+    },
+    "artifacts.editor_assistant.model": {
+        "label": "Editor assistant model",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The AI model behind the editor assistant. Leave empty to use the main AI model.",
+    },
+    "artifacts.editor_assistant.daily_limit_usd": {
+        "label": "Editor assistant daily limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "USD/day",
+        "help": "The most one person can spend on the editor assistant per day. A request is held at its "
+        "worst-case cost until it settles, so a low limit can refuse requests earlier than the total suggests.",
+        "control": "number",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
@@ -3660,6 +3713,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
+    "chat.replay_stream_ttl_hours": {
+        "label": "Keep a chat's reconnect buffer for",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long after its last message a chat keeps what it sent, so a browser that reconnects can catch up. A later reconnect reloads the conversation.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
@@ -4158,6 +4219,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

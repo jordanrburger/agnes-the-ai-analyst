@@ -10,6 +10,11 @@ export type Published = components['schemas']['WorkingCopyPublished']
 export type WorkingCopySaved = components['schemas']['WorkingCopySaved']
 export type ArtifactVersionRow = components['schemas']['ArtifactVersion']
 export type CommentThread = components['schemas']['ArtifactCommentThread']
+export type AssistRequest = components['schemas']['AssistRequest']
+export type AssistTurn = components['schemas']['AssistTurnOut']
+export type SlidesRequest = components['schemas']['SlidesRequest']
+export type SlidesTurn = components['schemas']['SlidesTurnOut']
+export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -95,7 +100,12 @@ export function editorApi(api: ApiClient) {
     },
     publish: (
       id: string,
-      body: { revision: number; summary?: string | null; keywords?: string[] | null },
+      body: {
+        revision: number
+        summary?: string | null
+        keywords?: string[] | null
+        snapshot_cover?: string
+      },
     ) =>
       unwrap(
         api.POST('/api/artifacts/working-copies/{working_copy_id}/publish', {
@@ -123,6 +133,29 @@ export function editorApi(api: ApiClient) {
         api.POST('/api/artifacts/working-copies/{working_copy_id}/rebase', {
           ...workingCopyPath(id),
           body,
+        }),
+      ),
+    assist: (id: string, body: AssistRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistSlides: (id: string, body: SlidesRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/slides', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistOutcome: (id: string, turnId: string, outcome: AssistOutcome) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome', {
+          params: { path: { working_copy_id: id, turn_id: turnId } },
+          body: { outcome },
         }),
       ),
     versions: (artifactId: string) =>

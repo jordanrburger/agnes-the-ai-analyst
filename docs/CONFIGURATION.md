@@ -271,6 +271,7 @@ change stick" has one place to check. Four owner shapes:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `KEBOOLA_STORAGE_TOKEN`, `JWT_SECRET_KEY`, `SESSION_SECRET`, `POSTGRES_PASSWORD` | secret-manager | Secret Manager version + re-apply (or hand-edit `.env` for self-contained infra) | env only — **unchanged, out of scope for D1** |
 | `chat.provider` (`AGNES_CHAT_PROVIDER`) | bootstrap-env | `.env` or the module's per-VM `chat_provider` field + re-apply; `/admin/server-config` also writes `instance.yaml`, but env still wins | env > `instance.yaml` > default — **deliberately excluded from D1**: it pins deployment-provisioned backing (the kai-agent sidecar / apps-runner), not a pure presentation choice |
 | Per-connection settings for derived sources (Snowflake / BigQuery / Databricks rows) | bootstrap-env / `instance.yaml` (mixed, no single connection model yet) | `/admin/server-config` writes `instance.yaml`; some credentials are env-only | see `docs/DATA_SOURCES.md` — **unchanged, see D2** |
+| `access.super_admins`, `access.super_admin_enabled` | nobody but the operator: no environment variable and no API writes them, by design | edit `instance.yaml` on disk (`/data/state/instance.yaml` on a fleet VM); read on every call, so no restart. See [Super admin mode](#super-admin-mode-accesssuper_admins-and-accesssuper_admin_enabled) | `instance.yaml` only; the mode applies only with the switch on, at least one email listed and the Postgres backend |
 
 ---
 
@@ -300,7 +301,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Brand file — a JSON brand (`app/brand_assets/brand.schema.json`) that recolors the chrome and supplies the default nav style from its `shell`. Explicit `theme:` keys and `instance.nav_style` win over it; unset means the bundled look exactly as before. Relative paths resolve against `CONFIG_DIR`. See [`branding.md`](branding.md) | `AGNES_BRAND_FILE` | `instance.brand_file` | unset (bundled `app/brand_assets/agnes-paper.json`, which emits no overrides) | `app.branding.get_brand()` |
 | Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
-| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on). Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
+| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on), plus, while the rollout switch `features.activity_skills` is on too, a Skills section: the top skills by invocations among those at least 3 people used, with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
@@ -467,7 +468,11 @@ Dry-run reports the same size-based skip.
 The default is 600 seconds. Admins change it in `/admin/server-config`;
 each request reads the current value without a restart. Invalid or
 non-positive values use the default. Interrupted DuckDB statements return
-`400` with `Query error: query timed out`. Internal queries use the same
+`400` with `Query error: query timed out`. A DuckDB statement whose client
+disconnects is interrupted at once instead of running on to the limit, and
+its audit row says `query cancelled because the client disconnected`; a
+data-app query that enters the shared query cache's single flight is left
+to finish, because other viewers may join it and wait for the same result. Internal queries use the same
 limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.
@@ -775,6 +780,50 @@ start when it was switched off. Read on every call, so a save in
 `/admin/server-config` applies without a restart. See
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
+
+### Super admin mode: `access.super_admins` and `access.super_admin_enabled`
+
+| Knob | `instance.yaml` path | Default | Read by |
+|------|----------------------|---------|---------|
+| Super admins: the emails that are super admins | `access.super_admins` (a list of emails, compared lowercased) | absent (nobody) | `app.auth.super_admin.listed_super_admin_emails()` |
+| The `super_admin` rollout switch | `access.super_admin_enabled` | `false` | `app.auth.super_admin.super_admin_status()` |
+
+Both are **operator-owned**. No environment variable overrides them and no API
+writes them: the `access` section is not an editable server-config section, so
+`POST /api/admin/server-config` and `agnes admin config apply` refuse it
+(`422 switch_locked`), and the switch is listed as locked in the feature
+switches of Instance settings and in [`feature-flags.md`](feature-flags.md). An
+admin can therefore neither turn super admin mode on after preparing the role
+nor turn it off. Edit the file on
+disk: on a fleet VM that is `/data/state/instance.yaml`, the file on the data
+disk that a VM replacement keeps (the static config folder on the boot disk is
+wiped by a replace). A save from Instance settings rewrites that file and keeps
+the `access` section, but drops YAML comments.
+
+```yaml
+access:
+  super_admins:
+    - root@example.com
+  super_admin_enabled: true
+```
+
+Both are read on every call, so a change applies without a restart: removing an
+email revokes that person's role at once, and a listed email that has no account
+yet confers nothing until the person signs in as themselves.
+
+The mode applies only when all three hold; otherwise every check behaves as with
+the switch off and the app logs one error per reason:
+
+- `access.super_admin_enabled` is true;
+- at least one email is listed in `access.super_admins`;
+- the instance runs on the Postgres app-state backend.
+
+`GET /api/health` reports the result in `super_admin`: `off` (switch off),
+`on`, `misconfigured` (switch on, nobody listed) or `unsupported_backend`
+(switch on, DuckDB app-state). Check it after editing the file. What the mode
+changes, who can do what and the checklist to follow before enabling it are in
+[`RBAC.md`](RBAC.md#super-admin-mode); the switch row is in
+[`feature-flags.md`](feature-flags.md).
 
 ## Annotated `instance.yaml` examples
 

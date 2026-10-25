@@ -434,6 +434,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "coverage selector: a template path quoted to grep for its include/extends references in template sources, not a SQL identifier",
     ),
     (
+        r'cli/lib/windows_install\.py:\d+:.*\$env:\{name\} = "\{_powershell_profile_path',
+        "Windows install hint: a PowerShell $env:NAME = \"<path>\" assignment printed for the user to paste, not a SQL identifier",
+    ),
+    (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
         "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
     ),
@@ -460,6 +464,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r'scripts/agnes_icons\.py:\d+:.*"\{%',
         "icon macro generator: Jinja block tags ({% macro %}, {% endif %}) written into a template file, not a SQL identifier",
+    ),
+    (
+        r"cli/lib/telemetry_setup\.py:\d+:.*f'\"\{path\}\"'",
+        "Claude Code otelHeadersHelper on Windows: the helper script path quoted for cmd.exe when it has spaces (Windows paths cannot contain a double quote), not a SQL identifier",
     ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (

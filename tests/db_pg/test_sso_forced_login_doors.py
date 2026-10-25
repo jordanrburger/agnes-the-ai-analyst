@@ -127,10 +127,9 @@ def test_password_login_json_still_works_outside_forced_domains(forced_env):
 def test_auth_token_refused_for_forced_domain(forced_env):
     client, _ = forced_env
     r = client.post("/auth/token", json={"email": FORCED_EMAIL, "password": PASSWORD})
-    # This endpoint already answers "external authentication" for hash-less
-    # accounts; a forced address gets the same copy.
-    assert r.status_code == 401
-    assert "external authentication" in r.json()["detail"]
+    unknown = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
+    assert r.status_code == unknown.status_code == 401
+    assert r.json() == unknown.json()
 
 
 def test_auth_token_still_works_outside_forced_domains(forced_env):
@@ -148,7 +147,7 @@ def test_auth_token_unknown_forced_address_matches_unknown_elsewhere(forced_env)
     inside = client.post("/auth/token", json={"email": f"ghost@{FORCED_DOMAIN}", "password": PASSWORD})
     outside = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
     assert inside.status_code == outside.status_code == 401
-    assert inside.json()["detail"] == outside.json()["detail"]
+    assert inside.json() == outside.json()
 
 
 def test_password_login_web_redirects_forced_domain_to_sso(forced_env):
@@ -331,9 +330,6 @@ def test_setup_json_refuses_invite_for_forced_domain(forced_env):
 
 
 def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env):
-    """Same rule on the JSON setup leg: unknown addresses keep this
-    endpoint's pre-existing unknown-address response (404) on both sides of
-    the allowlist — no domain oracle for arbitrary strings."""
     client, _ = forced_env
     inside = client.post(
         "/auth/password/setup",
@@ -343,8 +339,8 @@ def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env)
         "/auth/password/setup",
         json={"email": f"ghost@{OTHER_DOMAIN}", "token": "whatever", "password": "brand-new-password-1"},
     )
-    assert inside.status_code == outside.status_code == 404
-    assert inside.json()["detail"] == outside.json()["detail"] == "User not found"
+    assert inside.status_code == outside.status_code == 400
+    assert inside.json() == outside.json()
 
 
 def test_setup_json_still_works_outside_forced_domains(forced_env):

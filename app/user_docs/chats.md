@@ -532,7 +532,8 @@ it; otherwise nothing about it — not even its title — is shown.
 Other users cannot open your conversations. A shared (co-drive)
 conversation is a new, separate conversation that everyone in it can see;
 it carries over only the original conversation's title, not its messages.
-Admins can read conversation transcripts — see
+Admins, or on an instance that uses super admin mode only the people given
+Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 

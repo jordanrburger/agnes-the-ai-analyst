@@ -224,6 +224,15 @@ class ArtifactListItem(ArtifactDetail):
         ),
     )
     created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    verifiable_numbers: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "How many queries of the current version are bound to an approved metric or a certified query. "
+            "A count of bound queries, not of metrics or numbers; it does not say the numbers are currently "
+            "verified. An artifact with at least one is a report. Always 0 while metric governance is off."
+        ),
+    )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
     )
@@ -939,7 +948,19 @@ class DesignSystemOut(_Out):
     font_links: list[str] | None = Field(
         default=None,
         description="Stylesheets that load the head version's fonts, as URLs the app can link: "
-        "Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+        "only Agnes's bundled font stylesheet; external font links are never emitted.",
+    )
+
+
+class DesignSystemResolved(_Out):
+    ref: str = Field(description="The canonical, immutable reference: the design system's id and a version number.")
+    name: str
+    version: int
+    head_version: int | None = None
+    page_fonts: dict[str, str] = Field(
+        default_factory=dict,
+        description="Bundled font families the page takes from this version, by role (heading, body); a role the "
+        "design system does not name in a bundled family is absent and the page uses its default.",
     )
 
 
