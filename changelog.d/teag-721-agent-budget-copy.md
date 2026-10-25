@@ -6,4 +6,4 @@
   token budget and that the agent's owner can raise the monthly token cap in
   the agent's boundaries settings. A refusal for the run budget that arrives as
   a refused request, or names its code only in the message, now gets the
-  run-budget sentence; it showed the workspace sentence too.
+  run-budget sentence; it showed the monthly-budget sentence before.
