@@ -178,9 +178,6 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-# Deliberately a separate set from `_HOP_BY_HOP` (different RFC, different
-# rationale: hop-by-hop is a *protocol* concept, this is *security*) even
-# though both end up filtered the same way on the request side.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
