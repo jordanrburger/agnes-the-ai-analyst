@@ -5,8 +5,9 @@
   `PUT /api/artifacts/{artifact_id}/data-settings` refuses a
   `refresh_min_interval_s` above 2147483647 with 400 `invalid_content`, and
   the admin routes `POST /api/admin/mcp-tools`,
-  `PUT /api/admin/mcp-tools/{tool_id}`, `POST /api/admin/register-table`,
-  `POST /api/admin/register-table/precheck` and
+  `PUT /api/admin/mcp-tools/{tool_id}`, `POST /api/admin/register-table` and
   `PUT /api/admin/registry/{table_id}` refuse a `rate_limit_pm`,
   `incremental_window_days`, `max_history_days` or `initial_load_chunk_days`
   below -2147483648 or above 2147483647 with 422.
+  `POST /api/admin/register-table/precheck`, which writes nothing, now refuses
+  the same values with 422 as well, so a dry run agrees with the registration.
