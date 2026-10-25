@@ -131,9 +131,9 @@ describe('what the editor will insert', () => {
       expect(insertSummary(editor, position, bad, editorExtensions)).toBe('refused')
     }
     expect(serializeBody(editor)).toBe('# Plan\n\nText.\n')
-    expect(insertSummary(editor, position, 'Plain **bold** and *italic* words.', editorExtensions)).toBe(
-      'applied',
-    )
+    expect(
+      insertSummary(editor, position, 'Plain **bold** and *italic* words.', editorExtensions),
+    ).toBe('applied')
   })
 
   it('puts the summary under the title even when the page starts with an empty line', () => {

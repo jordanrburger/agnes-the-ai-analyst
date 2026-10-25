@@ -124,7 +124,8 @@ const SUMMARY_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
 function plainSummary(paragraph: PmNode): boolean {
   let plain = true
   paragraph.forEach((child) => {
-    if (!child.isText || child.marks.some((mark) => !SUMMARY_MARKS.has(mark.type.name))) plain = false
+    if (!child.isText || child.marks.some((mark) => !SUMMARY_MARKS.has(mark.type.name)))
+      plain = false
   })
   return plain
 }
