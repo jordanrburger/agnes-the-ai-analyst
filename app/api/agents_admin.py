@@ -790,6 +790,12 @@ def _validated_agent_name(value: Any) -> str:
     return name
 
 
+def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
+    text = _NAME_CONTROL_RE.sub(" ", value or "")
+    text = "".join(ch for ch in text if not _has_invisible_format(ch))
+    return text.strip()[:limit].strip()
+
+
 def _validate_description(value: str | None) -> None:
     if value is not None and len(value) > DESCRIPTION_MAX:
         raise _err(400, "invalid_description", f"description can have at most {DESCRIPTION_MAX} characters")
@@ -996,7 +1002,7 @@ async def create_agent(
 
         prefill = _template_prefill(payload.template_entity_id, user)
 
-    name = _validated_agent_name(payload.name.strip() or prefill.get("name", ""))
+    name = _validated_agent_name(payload.name.strip() or _plain_agent_name(prefill.get("name", "")))
     _validate_description(payload.description)
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:
@@ -2293,7 +2299,7 @@ async def duplicate_agent(
     dropped = sum(left_out.values())
     created = await create_agent(
         CreateAgentRequest(
-            name=f"{(row['name'] or '')[: AGENT_NAME_MAX - len(' (copy)')].strip()} (copy)",
+            name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
             description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
             instructions=row.get("system_prompt"),
             model=row.get("model"),
