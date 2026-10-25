@@ -21,7 +21,7 @@ BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
-KNOWN_ISSUES_FILE = "known_issues.yaml"
+OUTSIDE_KNOWN_NOTE = " (fails outside its known issue)"
 TRACKED_ENTRY_KEYS = ("issue", "note", "match")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 INFO_LINE = "Informational: this regression never blocks the release."
@@ -207,8 +207,13 @@ def failed_outside_known_issue(summary: Summary, nid: str, baseline_outcome: str
         nid in summary.outside_known
         and baseline_outcome == "xfailed"
         and module_of(nid) not in changed
-        and KNOWN_ISSUES_FILE not in changed
+        and all(_is_test_module(path) for path in changed)
     )
+
+
+def _is_test_module(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.startswith("test_") and name.endswith(".py")
 
 
 def compare(
@@ -360,7 +365,8 @@ def render_compared(
         items = []
         for case in cases:
             message = one_line(case.message, max_message_chars)
-            items.append(f"- `{clean(case.node_id)}`" + (f": {message}" if message else ""))
+            outside = OUTSIDE_KNOWN_NOTE if case.node_id in summary.outside_known else ""
+            items.append(f"- `{clean(case.node_id)}`{outside}" + (f": {message}" if message else ""))
         return items
 
     ran = [outcome for outcome in comparison.baseline.values() if outcome in BASELINE_RAN]
@@ -386,7 +392,7 @@ def render_compared(
     sections = [
         (
             [
-                f"**Regressions (fail on RC; pass on baseline, or fail there only the known way): {len(comparison.regressions)}**",
+                f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**",
                 "",
             ],
             failure_items(comparison.regressions),
