@@ -50,7 +50,7 @@ SYSTEM_PROMPT = (
     "language of the document. Use no HTML, no images, no code fences, no horizontal rules, no first-level "
     "headings and no links except web addresses the person wrote in the request. Do not repeat text that is "
     "already in the document. Leave `drawing_brief` empty.\n"
-    "{diagram_rule}"
+    "Diagrams. {diagram_rule}"
 )
 
 DIAGRAM_ON = (
