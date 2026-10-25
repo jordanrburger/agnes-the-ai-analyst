@@ -42,7 +42,11 @@ export const MembersPopover = ({
           <span className="tw:flex tw:items-center">
             {rows.slice(0, AVATARS_SHOWN).map((row, index) => (
               <span key={row.member.user_id} style={{ marginInlineStart: index === 0 ? 0 : -4 }}>
-                <Avatar size={20} user={{ name: row.name, email: row.member.email ?? undefined }} />
+                <Avatar
+                  aria-hidden
+                  size={20}
+                  user={{ name: row.name, email: row.member.email ?? undefined }}
+                />
               </span>
             ))}
           </span>
@@ -63,7 +67,11 @@ export const MembersPopover = ({
           <ul className="tw:m-0 tw:flex tw:max-h-64 tw:list-none tw:flex-col tw:gap-2 tw:overflow-y-auto tw:p-0">
             {shown.map((row) => (
               <li key={row.member.user_id} className="tw:flex tw:items-center tw:gap-2">
-                <Avatar size={28} user={{ name: row.name, email: row.member.email ?? undefined }} />
+                <Avatar
+                  aria-hidden
+                  size={28}
+                  user={{ name: row.name, email: row.member.email ?? undefined }}
+                />
                 <span className="tw:flex tw:min-w-0 tw:flex-col">
                   <span className="tw:truncate tw:text-sm tw:font-medium">{rowTitle(row)}</span>
                   <span className="tw:truncate tw:text-xs tw:text-muted-foreground">

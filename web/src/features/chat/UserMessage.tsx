@@ -59,6 +59,7 @@ export const UserMessage = ({
       quote={blocks.quote ?? message.quote}
       avatar={
         <Avatar
+          aria-hidden
           size={24}
           user={
             fromSomeoneElse ? { name: message.senderEmail, email: message.senderEmail } : viewer
