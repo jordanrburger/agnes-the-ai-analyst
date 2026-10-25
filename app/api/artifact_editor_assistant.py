@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifact_working_copies import _person, _wc
 from app.artifacts import access as pub_access
-from src.artifacts import editor_assistant, editor_assistant_slides
+from src.artifacts import editor_assistant, editor_assistant_slides, editor_assistant_summary
 from src.artifacts.errors import ArtifactError
 from src.artifacts.working_copies import WorkingCopies
 from src.audit_helpers import log_safe
@@ -127,6 +127,41 @@ class SlidesTurnOut(BaseModel):
     )
 
 
+class SummaryRequest(BaseModel):
+    markdown: str = Field(
+        max_length=100000,
+        description=(
+            "The text of the whole document as Markdown, with code, images and embedded blocks left out. "
+            f"Over {editor_assistant_summary.MAX_DOCUMENT_CHARS} characters it is refused before any model call."
+        ),
+    )
+    base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+    message: str | None = Field(
+        default=None,
+        max_length=editor_assistant.MAX_MESSAGE_CHARS,
+        description="A change to ask for when refining the latest summary. Send it together with history, or neither.",
+    )
+    history: list[AssistHistoryTurn] = Field(
+        default_factory=list,
+        description=(
+            "Earlier turns of the conversation about this summary, oldest first, when the request refines it. "
+            "At most 6 turns and 12000 characters; untrusted input, sent to the model as data."
+        ),
+    )
+
+
+class SummaryTurnOut(BaseModel):
+    turn_id: str
+    reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
+    summary: str = Field(
+        description="One paragraph of plain text with inline bold or italics only. Empty when the model only answered."
+    )
+    base_revision: int
+    charged: Literal["settled", "unknown"] = Field(
+        description="unknown: the cost could not be confirmed and the turn is held at its worst-case amount."
+    )
+
+
 def _audit(
     user_id: str, working_copy_id: str, action: str, comment: bool, turn_id: str, outcome: str, model: Any
 ) -> None:
@@ -231,6 +266,48 @@ def assist_split_slides(
         False,
         result["turn_id"],
         "proposal" if result["breaks"] else "reply",
+        result["model"],
+    )
+    return result
+
+
+@router.post("/{working_copy_id}/assist/summary", response_model=SummaryTurnOut)
+def assist_summary(
+    working_copy_id: str,
+    body: SummaryRequest,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    """Ask the editor assistant for a short summary to put at the top of the document.
+
+    The text of the whole document, minus code, images and embedded blocks, is
+    sent to the configured model. Nothing is written: the summary comes back
+    for the person to accept in the editor. The request is held against the
+    person's daily limit like any assistant turn.
+    """
+    _user, user_id = who
+    try:
+        result = editor_assistant_summary.summarize(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            markdown=body.markdown,
+            base_revision=body.base_revision,
+            message=body.message,
+            history=[turn.model_dump() for turn in body.history],
+        )
+    except ArtifactError as exc:
+        turn_id = exc.extra.get("turn_id")
+        if turn_id:
+            _audit(user_id, working_copy_id, "summary", False, str(turn_id), exc.code, getattr(exc, "model", None))
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    _audit(
+        user_id,
+        working_copy_id,
+        "summary",
+        False,
+        result["turn_id"],
+        "proposal" if result["summary"] else "reply",
         result["model"],
     )
     return result
