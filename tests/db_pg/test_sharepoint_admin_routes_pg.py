@@ -69,7 +69,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         return file_id
 
     sp_corpus = file_corpora_repo().create(
-        name="Spcanary Library", slug="spcanary-lib", description=None, created_by="uploader1"
+        name="Spcanary Library", slug="spcanary-lib", description=None, created_by="admin1"
     )
     files.add(
         corpus_id=sp_corpus,
