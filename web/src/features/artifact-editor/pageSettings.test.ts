@@ -25,6 +25,15 @@ describe('page settings in the document header', () => {
     expect(wide).toContain('mode: slides')
   })
 
+  it('stores a named family by its key and refuses keys the typography does not list', () => {
+    const named = writeFont(HEADER, 'heading', 'playfair-display') ?? ''
+    expect(readPageSettings(named).heading).toBe('playfair-display')
+    expect(readPageSettings('---\nagnes:\n  font:\n    body: __proto__\n---\n\n').body).toBe(
+      'default',
+    )
+    expect(writeFont(named, 'body', 'lato')).not.toBeNull()
+  })
+
   it('removes a choice that goes back to the default', () => {
     const set = writeWidth(writeFont('', 'heading', 'sans') ?? '', 'full') ?? ''
     const cleared = writeWidth(writeFont(set, 'heading', 'default') ?? '', 'normal')

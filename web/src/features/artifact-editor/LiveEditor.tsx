@@ -9,9 +9,11 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
+import { currentTarget } from './assistant/proposal'
 import { AssistantBubbleAction, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
 import { CommentsList } from './CommentsPanel'
+import { captureCover } from './coverCapture'
 import {
   composeMarkdown,
   contentKey,
@@ -24,6 +26,7 @@ import { downloadMarkdown } from './download'
 import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
+import { quoteHighlightKey } from './highlight'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
@@ -36,7 +39,13 @@ import { captureSnapshot } from './snapshot'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
-import { applyRange, insertSlideBreaks, type RangeChange } from './transaction'
+import {
+  applyRange,
+  insertDiagram,
+  insertSlideBreaks,
+  insertSummary,
+  type RangeChange,
+} from './transaction'
 import { useViewportRest } from './useViewportRest'
 
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
@@ -384,6 +393,25 @@ export function LiveEditor({
     setFrontMatter(rewritten)
   }
 
+  const coverRootRef = useRef<HTMLDivElement | null>(null)
+
+  const captureForPublish = async (expectedRevision: number): Promise<string | null> => {
+    const saver = saverRef.current
+    const root = coverRootRef.current
+    if (!editor || !saver || !root) return null
+    if (currentTarget(editor) || quoteHighlightKey.getState(editor.state)) return null
+    const unchanged = () =>
+      saverRef.current === saver &&
+      saver.revision === expectedRevision &&
+      digest(read()) === saver.acknowledged
+    editor.setEditable(false)
+    try {
+      return await captureCover({ root, mode: modeRef.current, isClean: unchanged })
+    } finally {
+      editor.setEditable(ready && !conflict)
+    }
+  }
+
   const settle = async (): Promise<boolean> => {
     const saver = saverRef.current
     if (!saver) return false
@@ -637,6 +665,11 @@ export function LiveEditor({
       applyRange: (change: RangeChange) => applyRange(editor, change, () => editorExtensions()),
       insertSlideBreaks: (positions: number[]) =>
         insertSlideBreaks(editor, positions, () => editorExtensions()),
+      insertSummary: (position: number, markdown: string) =>
+        insertSummary(editor, position, markdown, () => editorExtensions(), modeRef.current),
+      getMode: () => modeRef.current,
+      insertDiagram: (position: number, figureHtml: string) =>
+        insertDiagram(editor, position, figureHtml, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
@@ -761,7 +794,7 @@ export function LiveEditor({
                   Start writing, or use the toolbar to add a heading, list or table.
                 </p>
               )}
-              <div style={contentStyle(frontMatter)}>
+              <div ref={coverRootRef} style={contentStyle(frontMatter)}>
                 <EditorContent editor={editor} />
               </div>
             </div>
@@ -841,6 +874,7 @@ export function LiveEditor({
           onKeepEditing={() => setDialog(null)}
           onBehind={(deleted) => void openRebase('publish', deleted)}
           onClose={() => setDialog(null)}
+          captureCover={() => captureForPublish(saverRef.current?.revision ?? revision)}
         />
       )}
       {dialog === 'rebase' && artifactId && (

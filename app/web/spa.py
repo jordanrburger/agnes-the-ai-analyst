@@ -1624,7 +1624,11 @@ def _editor_assistant_settings() -> dict[str, bool]:
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
 
-    return {"enabled": True, "configured": llm_configured()}
+    return {
+        "enabled": True,
+        "configured": llm_configured(),
+        "diagrams": bool(switch_value("artifact_editor_diagrams")),
+    }
 
 
 def _artifact_settings() -> dict[str, Any]:

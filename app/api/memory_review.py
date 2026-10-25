@@ -1811,7 +1811,7 @@ def retarget_memory_proposal(
         params={"from": proposal_id, "to": created["id"], "domain_ids": list(body.domain_ids)},
         result="success",
     )
-    return _proposal(created, reviewer)
+    return _proposal(created, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(created))
 
 
 @router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
@@ -1856,4 +1856,4 @@ def promote_source_gap(
         params={"to": body.to, "proposal_id": promoted["id"], "statement_edited": bool(body.statement)},
         result="success",
     )
-    return _proposal(promoted, reviewer)
+    return _proposal(promoted, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(promoted))

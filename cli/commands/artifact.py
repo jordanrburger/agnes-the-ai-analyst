@@ -747,7 +747,7 @@ def list_artifacts(
             typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
         typer.echo("source: server")
         return
-    typer.echo(f"{'ID':<22}{'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
+    typer.echo(f"{'ID':<24} {'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
@@ -758,17 +758,17 @@ def list_artifacts(
         if numbers:
             title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
-            f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
+            f"{r.get('id', ''):<24} {r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
             f"{updated:<12}{owner[:21]:<22}{title}"
         )
         snippet = r.get("search_snippet")
         if snippet:
             line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
-            typer.echo(f"{'':<22}…{html.unescape(line)}…")
+            typer.echo(f"{'':<25}…{html.unescape(line)}…")
         head_summary = r.get("head_summary")
         if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
-            typer.echo(f"{'':<22}{line[:100] + ('…' if len(line) > 100 else '')}")
+            typer.echo(f"{'':<25}{line[:100] + ('…' if len(line) > 100 else '')}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
@@ -1039,10 +1039,10 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
     if not rows:
         typer.echo("No versions.")
         return
-    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<24}NOTE")
+    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<36} NOTE")
     for v in rows:
         typer.echo(
-            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<24}{v.get('note') or ''}"
+            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
         )
 
 
@@ -2050,7 +2050,7 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             continue
         typer.echo(f"{label}:")
         for item in items:
-            typer.echo(f"  {item.get('id', ''):<22}{item.get('status', ''):<9}{item.get('title', '')}")
+            typer.echo(f"  {item.get('id', ''):<24} {item.get('status', ''):<9}{item.get('title', '')}")
 
 
 link_app = typer.Typer(help="Link artifacts to each other as related.", no_args_is_help=True)
@@ -2105,7 +2105,10 @@ def cover_set(
 
 @cover_app.command("clear")
 def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
-    """Remove an uploaded cover image; the generated one takes over."""
+    """Remove an uploaded cover image.
+
+    The document's own link-preview image, or else the generated card, takes over.
+    """
     resp = api_delete(f"{_BASE}/{artifact_id}/cover")
     if resp.status_code != 204:
         _fail(resp, ref=artifact_id)

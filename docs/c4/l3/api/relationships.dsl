@@ -297,7 +297,6 @@ apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader pre
 apiArtifactsReader -> objectStore "Streams head documents" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed and preview codes" "Redis"
 apiArtifactsReader -> appState "Artifacts, comments, shares and reader sessions" "SQL"
-apiArtifactsReader -> googleFonts "A reader's browser loads a design system's font stylesheet from an allowlisted host" "HTTPS"
 apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"

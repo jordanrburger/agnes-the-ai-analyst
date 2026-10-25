@@ -58,7 +58,12 @@ def issuer_mismatch_message(expected: str, got: str | None) -> str:
             f"the server did not identify itself in the sign-in callback; expected {expected}. "
             f"Update the server or sign in with --server {expected}"
         )
-    return f"the server identified itself as {got}, but this sign-in was started for {expected}; sign in with --server {got}"
+    return (
+        f"the sign-in callback named a server other than {expected}, so the sign-in was refused. "
+        "Sign in again only with an address your administrator gives you: "
+        f"if {expected} is your server, ask them to check that its public URL is set and correct, "
+        "then sign in with --server set to that public URL"
+    )
 
 
 def capture_code_via_browser(

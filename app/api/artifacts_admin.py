@@ -86,7 +86,7 @@ def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
 # ``password_hash``, which is what keeps the stored hash out of the response.
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin), repo: Any = Depends(_repo)
 ) -> dict:
     """Hand an artifact to another user (spec §1 API, Ownership transfer).
 

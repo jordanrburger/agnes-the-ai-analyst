@@ -38,6 +38,47 @@ class SetupTokenPgRepository:
                 },
             )
 
+    def create_unless_at_cap(
+        self,
+        id: str,
+        user_id: str,
+        token_hash: str,
+        expires_at: datetime,
+        cap: int,
+    ) -> int:
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('setup_tokens:' || CAST(:uid AS TEXT)))"),
+                {"uid": user_id},
+            )
+            active = conn.execute(
+                sa.text(
+                    """SELECT COUNT(*) FROM setup_tokens
+                       WHERE user_id = :uid
+                         AND used_at IS NULL
+                         AND expires_at > :now"""
+                ),
+                {"uid": user_id, "now": now},
+            ).scalar_one()
+            if active >= cap:
+                return int(active)
+            conn.execute(
+                sa.text(
+                    """INSERT INTO setup_tokens
+                       (id, user_id, token_hash, expires_at, created_at)
+                       VALUES (:id, :user_id, :token_hash, :expires_at, :now)"""
+                ),
+                {
+                    "id": id,
+                    "user_id": user_id,
+                    "token_hash": token_hash,
+                    "expires_at": expires_at,
+                    "now": now,
+                },
+            )
+        return int(active)
+
     def get_by_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(

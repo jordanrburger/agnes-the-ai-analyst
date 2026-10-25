@@ -1857,8 +1857,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
-            "(`activity_leaderboard`): the top 10 skills by invocations with their author and how many people "
-            "used them, and new and updated skills per week with the top contributors. Off: the page renders no "
+            "(`activity_leaderboard`): the top 10 skills by invocations among those at least 3 people used in the "
+            "period, with their author and how many people used them, and new and updated skills per week with the "
+            "top contributors. Off: the page renders no "
             "Skills section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
             "is audited without skill contributors. Read on every render."
         ),
@@ -2306,6 +2307,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes: {mode: slides}` renders each part between thematic breaks as one slide, and its `agnes.font`, "
             "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
             "the default, the page width, and the colours and fonts of a pinned design system). "
+            "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
             "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
             "renders as before; the owner can still list and read their existing working copies to recover their text."
         ),
@@ -2327,9 +2329,32 @@ SWITCHES: tuple[Switch, ...] = (
             "or make it formal (or types a request), reads the proposal next to the text and accepts it as one "
             "undoable change or rejects it. It also revises a passage to address an open comment and splits a whole "
             "document into slides by proposing page breaks. The selected text, or the type and first words of each "
-            "block when splitting, goes to the instance's AI model; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
+            "block when splitting, goes to the instance's AI model, and so do the earlier turns of the conversation "
+            "about that selection (the person's requests, the assistant's replies and proposals) when a follow-up refines a proposal; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
             "Off: the assistant panel and the selection button are absent and the assistant route answers 404; "
             "writing, saving and publishing do not depend on it."
+        ),
+    ),
+    Switch(
+        name="artifact_editor_diagrams",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-25",
+        config_keys=("features", "artifact_editor_diagrams"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The editor assistant draws a labelled diagram. In the Agnes tab of the browser artifact editor a "
+            "person chooses Diagram and describes it (or selects text to turn into one); Agnes shows the drawing "
+            "next to the text and the person accepts it as one undoable insertion or rejects it. The request, the "
+            "selected text and up to 2,000 characters of nearby text go to the instance's AI model; each person "
+            "has a daily spend limit. Needs `artifact_web_editor`, `artifact_editor_assistant` and a configured AI "
+            "model. Off: the Diagram button is absent and the diagram route answers 404; diagrams already in a "
+            "document keep rendering."
         ),
     ),
     Switch(
@@ -2384,13 +2409,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Every signed-in person reads everyone's rows of the usage tables in the agnes-usage package: "
-            "`agnes_sessions`, `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (sessions, tools, tokens and "
-            "costs per person), on `agnes query`, the MCP `query` tool, `/api/query`, its dry run and the table "
-            "sample. The audit log, issue reports, extraction and ingest runs, another person's personal-memory LLM "
-            "calls and every transcript stay as they are, and chat agents, channels and service accounts keep their "
-            "own scope. Who sees the tables at all is still the agnes-usage package grant. "
-            "Off: a non-admin reads only their own rows."
+            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
+            "per session: who, when it started and ended, active time, message and tool counts, main model and "
+            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
+            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
+            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
+            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
+            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
         ),
     ),
     Switch(
@@ -2416,6 +2441,29 @@ SWITCHES: tuple[Switch, ...] = (
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+        ),
+    ),
+    Switch(
+        name="quiet_telemetry",
+        purpose="rollout",
+        issue=5281,
+        introduced="2026-10-22",
+        config_keys=("features", "quiet_telemetry"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Quiet telemetry: a person who holds a telemetry token older than "
+            "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
+            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
+            "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
+            "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
+            "and `GET /api/me/telemetry` answer 404, the section and both MCP tools are hidden. Postgres "
+            "only. Read on every request."
         ),
     ),
 )

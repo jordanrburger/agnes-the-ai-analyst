@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import guard_protected_account, require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
 from src.repositories import (
@@ -159,7 +160,7 @@ def _user_session_dirs(user_id: str, username: str) -> list[Path]:
 def list_user_sessions(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -454,7 +455,7 @@ def download_session(
 def list_user_activity(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

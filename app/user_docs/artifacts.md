@@ -160,7 +160,11 @@ goes away when you publish or discard the working copy.
   short menu. The **{{ brand }}** tab opens next to the document. Choose **Rewrite**,
   **Shorten** or **Make formal**, or describe what you want and send it. The proposal
   appears beside the text, with the old text struck through. **Accept** replaces the
-  text as one step that **Undo** brings back; **Reject** drops it. Nothing changes until
+  text as one step that **Undo** brings back; **Reject** drops it. Under a proposal, **Shorter**, **Rewrite** and **More formal**, or a message, ask
+  {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
+  the AI model with the request. If a follow-up fails or you cancel the wait, the previous
+  proposal stays and can still be accepted. The conversation ends when you select other
+  text, edit the document, accept, reject or close the tab. Nothing changes until
   you accept, and a proposal is dropped if you edit the same text meanwhile. It does
   not work on images, tables, code or locked blocks. Each person has a daily spending
   limit; when it is used up the tab says when it resets. The selected text and a little
@@ -177,9 +181,31 @@ goes away when you publish or discard the working copy.
   **Undo** removes the page breaks only: the page stays in Slides, and the **Document / Slides**
   toggle switches it back. Very long documents are refused, and the request counts against
   the same daily limit.
+  To put a summary at the top of a document, open the **{{ brand }}** tab and choose
+  **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
+  paragraph at the top, under the first heading if the document starts with one, of any
+  level (on the first slide in Slides).
+  The whole text is sent to the AI model your administrator configured, except code,
+  images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
+  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
+  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
+  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  part and use the selection actions instead. The request counts against the same daily limit.
+  To add a drawing, open the **{{ brand }}** tab and choose **Diagram** (this button appears
+  only when your administrator has turned diagrams on). Describe what to draw in the box, for
+  example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
+  shows the drawing with a caption; **Accept** inserts it as one step after the paragraph, list or table you were in (at the
+  end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
+  Your request, the selected text and up to 2,000 characters of the text around the insertion point
+  are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  A drawing in the editor is shown as a picture; to change it, delete it and ask again.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
-  headings and of the body text (**Default**, **Serif** or **Sans**) and the width
-  of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice
+  headings and of the body text and the width of the page (**Normal**, **Wide**
+  or **Full**). Each font menu offers **Default** (it names the font it resolves to:
+  the design system's font, otherwise Inter) and 21 bundled families grouped as Sans
+  and Serif, such as Roboto, Lato, Open Sans, Playfair Display and Lora; type in the
+  menu to find one. Each family is shown in its own typeface. Headings are set in a semibold weight, which Lato does not have,
+  so its headings appear bold. The choice
   is kept in the header of the document, so it travels with the text; change it
   back the same way, it is not part of Undo. A published version keeps the fonts
   it was published with, so it looks the same on every device and never changes
@@ -188,8 +214,9 @@ goes away when you publish or discard the working copy.
   changed.
 - **Design system.** Under **Page**, **Design system** gives the document the
   colours of one of your organization's design systems, and its fonts when they
-  are among the fonts Agnes bundles (otherwise the text stays in Inter; a
-  **Serif** or **Sans** choice above always wins). The picker pins the version it
+  are among the fonts Agnes bundles (otherwise Markdown pages use Inter, and a font
+  stylesheet linked from another website is not loaded; a font you pick under
+  **Page** always wins). The picker pins the version it
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
@@ -275,8 +302,14 @@ Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
 what the link shows. The cover comes from one of three places, in this order:
 
 1. **author** — an image an Editor uploaded.
-2. **extracted** — an image found inside the document itself: the one it
-   names for link previews, or else its first large embedded picture.
+2. **extracted** — the image the document itself names for link previews
+   (an embedded `og:image`). Other pictures in the document are never used.
+   A version published before {{ brand }} stopped using other pictures keeps
+   the cover it had until you publish a new version or upload a cover. When
+   the document names none and you publish from the web editor, {{ brand }}
+   uses a picture of the top of your document, laid out on a narrow page so the
+   text stays readable at link-preview size; a document whose top part holds a
+   table with more than six columns gets no such picture.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
@@ -291,6 +324,13 @@ agnes artifact create --html report.html --cover cover.png
 agnes artifact cover set <id> cover.png
 agnes artifact cover clear <id>
 ```
+
+The editor's picture is taken when you press Publish and is skipped, without
+stopping the publish, when the document starts with an HTML or diagram block,
+an Agnes suggestion is open or the picture takes too long. Each version has its
+own: a new version published without one shows the generated card, and an
+uploaded cover always wins. The picture shows the text at the top of the
+document, so check it before you make a link public.
 
 Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
@@ -762,7 +802,9 @@ lists the things you can filter by: **My labels** (your own, private),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
-your labels), **Access** (private, selected
+your labels; where the web editor is on, clicking a tag on an artifact's page
+or in the list filters the list by it, and clicking it in the list again
+removes that filter), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
 not). Pick one to see its values and how many artifacts each would show with
@@ -808,6 +850,7 @@ you have ticked one, selecting another card or row ticks or unticks it
 instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
+With the web editor on, a card also shows the artifact's tags by default; untick **Tags** in Display to hide them. Summary, my labels and marks stay off cards until you tick them.
 
 Display then sets the order under **Ordering**: last edited, created, title or
 most opened, and best match while you search. When the order is not the default, Display

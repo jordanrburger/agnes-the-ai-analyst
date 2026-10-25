@@ -42,6 +42,7 @@ from pydantic import BaseModel
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
 from app.auth.super_admin import require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -671,7 +672,7 @@ def facets(
         description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
     ),
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One page of analysed conversations, newest first.

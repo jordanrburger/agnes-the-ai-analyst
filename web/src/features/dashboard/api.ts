@@ -165,7 +165,14 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           (
             await unwrap(
               api.GET('/api/artifacts', {
-                params: { query: { view: 'mine', sort: 'updated', limit: RECENT_ARTIFACTS } },
+                params: {
+                  query: {
+                    view: 'mine',
+                    include_trashed: false,
+                    sort: 'updated',
+                    limit: RECENT_ARTIFACTS,
+                  },
+                },
               }),
             )
           ).data,

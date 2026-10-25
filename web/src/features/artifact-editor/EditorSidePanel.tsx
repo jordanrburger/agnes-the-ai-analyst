@@ -17,6 +17,7 @@ export function EditorSidePanel({
   return (
     <SidePanel
       docked
+      fill={current.fill}
       open
       title={current.title ?? current.label}
       onOpenChange={(next) => !next && onClose()}

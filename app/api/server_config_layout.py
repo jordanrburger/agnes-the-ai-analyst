@@ -1156,6 +1156,14 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.quiet_after_hours": {
+        "label": "Quiet telemetry window (hours)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
+        "session telemetry arriving before they are listed as gone quiet.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -2346,7 +2354,16 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
-        "to the leaderboard on the Activity center.",
+        "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
+        "control": "toggle",
+    },
+    "features.quiet_telemetry": {
+        "label": "Flag people whose telemetry went quiet",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
+        "the Telemetry page, and shows each person when their telemetry last arrived.",
         "control": "toggle",
     },
     "features.directory": {
@@ -3336,6 +3353,16 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_editor_diagrams": {
+        "label": "Diagrams from the artifact editor assistant",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People ask the assistant in the browser editor to draw a labelled diagram, then accept or "
+        "reject it. The request, the selected text and a little nearby text go to the AI model. Needs the "
+        "browser editor and the editor assistant.",
+        "control": "toggle",
+    },
     "features.artifact_static_previews": {
         "label": "Static artifact previews",
         "area": "integrations",
@@ -3355,12 +3382,13 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's usage",
+        "label": "Everyone sees everyone's sessions",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions, tool use, tokens and "
-        "costs, not only their own. The audit log, issue reports and conversations stay private.",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
+        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
+        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {
@@ -3643,6 +3671,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "KB",
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
+    },
+    "query.max_result_bytes": {
+        "label": "Max query answer size",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "A query answer stops growing at this size; it returns the rows that fit and is marked truncated. "
+        "The query engine's own result is bounded by the row limit and the query timeout instead.",
     },
     "wallet.manifest_refetch_seconds": {
         "label": "Re-check a seller's prices at most every",
@@ -4272,6 +4310,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

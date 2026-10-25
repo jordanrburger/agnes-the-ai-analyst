@@ -288,6 +288,11 @@ class AssistantDisabled(_Coded):
     STATUS = 404
 
 
+class DiagramsDisabled(_Coded):
+    CODE = "artifact_editor_diagrams_disabled"
+    STATUS = 404
+
+
 class AssistantNotConfigured(_Coded):
     CODE = "llm_not_configured"
     STATUS = 409
@@ -296,6 +301,11 @@ class AssistantNotConfigured(_Coded):
 class AssistInProgress(_Coded):
     CODE = "assist_in_progress"
     STATUS = 409
+
+
+class AssistHistoryInvalid(_Coded):
+    CODE = "assist_history_invalid"
+    STATUS = 400
 
 
 class AssistDailyLimit(_Coded):
@@ -413,8 +423,10 @@ CODE_STATUS: dict[str, int] = {
         ModeMismatch,
         WorkingCopyLimit,
         AssistantDisabled,
+        DiagramsDisabled,
         AssistantNotConfigured,
         AssistInProgress,
+        AssistHistoryInvalid,
         AssistDailyLimit,
         ProposalRejected,
         AssistFailed,

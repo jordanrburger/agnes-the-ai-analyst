@@ -8,7 +8,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-FONT_CHOICES = ("default", "serif", "sans")
 WIDTH_CHOICES = ("normal", "wide", "full")
 
 _TYPOGRAPHY_PATH = Path(__file__).resolve().parent / "typography.json"
@@ -36,6 +35,9 @@ def typography() -> dict[str, Any]:
     return json.loads(_TYPOGRAPHY_PATH.read_text(encoding="utf-8"))
 
 
+FONT_CHOICES: tuple[str, ...] = tuple(dict.fromkeys(["default", "serif", "sans", *typography()["families"]]))
+
+
 def _choice(value: Any, allowed: tuple[str, ...], fallback: str) -> str:
     return value if isinstance(value, str) and value in allowed else fallback
 
@@ -53,6 +55,12 @@ def from_agnes(agnes: Any) -> PageSettings:
     )
 
 
+@lru_cache(maxsize=1)
+def bundled_family_names() -> frozenset[str]:
+    manifest = json.loads((_FONTS_ROOT / "manifest.json").read_text(encoding="utf-8"))
+    return frozenset(family["name"] for family in manifest["families"].values())
+
+
 @lru_cache(maxsize=64)
 def _encoded(directory: str, file: str) -> str:
     raw = (_FONTS_ROOT / directory / file).read_bytes()
@@ -62,7 +70,7 @@ def _encoded(directory: str, file: str) -> str:
 def _family_key(choice: str, design_key: str | None = None) -> str:
     if choice == "default" and design_key is not None:
         return design_key
-    return typography()["fonts"][choice]
+    return typography()["fonts"].get(choice, choice)
 
 
 @lru_cache(maxsize=1)

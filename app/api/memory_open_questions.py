@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.auth.super_admin import require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.corporate_memory.open_questions import (
@@ -24,7 +25,9 @@ from src.corporate_memory.open_questions import (
     unsplit_open_question,
 )
 
-router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+router = APIRouter(
+    prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
 
 
 class OpenQuestionSampleOut(BaseModel):

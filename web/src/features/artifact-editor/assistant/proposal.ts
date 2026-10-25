@@ -95,7 +95,7 @@ export const AssistantTarget = Extension.create({
               marks.push(
                 Decoration.widget(target.to, () => proposalWidget(text), {
                   side: 1,
-                  key: `assistant-${target.id}`,
+                  key: `assistant-${target.id}-${text}`,
                 }),
               )
             }

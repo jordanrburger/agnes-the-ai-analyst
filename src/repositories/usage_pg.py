@@ -40,6 +40,7 @@ from src.repositories.usage import (
     _slow_actions_from_raw,
     _top_skill_row,
 )
+from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
 
 logger = logging.getLogger(__name__)
 
@@ -359,12 +360,18 @@ class UsagePgRepository:
         return {r[0]: int(r[1]) for r in rows}
 
     _ACTIVE_SESSION_DAYS = f"""
+        shared_keys AS (
+            SELECT {_TURN_KEY} AS turn_key
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
+            GROUP BY 1
+            HAVING COUNT(*) > 1
+        ),
         owned AS (
             SELECT
                 user_id,
                 session_file AS session,
                 {_TURN_KEY} AS turn_key,
-                COUNT(*) OVER (PARTITION BY {_TURN_KEY}) AS key_owners,
                 started_at,
                 ended_at,
                 user_messages,
@@ -383,16 +390,34 @@ class UsagePgRepository:
         turn_days AS (
             SELECT
                 w.session,
-                CAST((t.occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                COUNT(*) AS turns,
-                COUNT(t.occurred_at) AS placed,
-                SUM(t.input_tokens) AS input_tokens,
-                SUM(t.output_tokens) AS output_tokens,
-                SUM(t.cache_read_tokens) AS cache_read_tokens,
-                SUM(t.cache_creation_tokens) AS cache_creation_tokens
+                r.day,
+                r.turns,
+                r.placed,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_creation_tokens
             FROM windowed w
-            JOIN usage_turns t ON t.session_file = w.turn_key AND (t.user_id IS NULL OR t.user_id = w.user_id)
-            GROUP BY 1, 2
+            JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
+            UNION ALL
+            SELECT
+                w.session,
+                t.day,
+                t.turns,
+                t.placed,
+                t.input_tokens,
+                t.output_tokens,
+                t.cache_read_tokens,
+                t.cache_creation_tokens
+            FROM windowed w
+            CROSS JOIN LATERAL (
+                SELECT {TURN_DAY_AGGREGATES}
+                FROM usage_turns
+                WHERE usage_turns.session_file = w.turn_key
+                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+                GROUP BY 1
+            ) t
+            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
         ),
         turn_totals AS (
             SELECT
@@ -419,7 +444,7 @@ class UsagePgRepository:
                 ) AS end_day,
                 w.started_at >= :since AS in_window,
                 COALESCE(
-                    w.key_owners = 1
+                    k.turn_key IS NULL
                     AND tt.placed = tt.turns
                     AND tt.input_tokens = w.input_tokens
                     AND tt.output_tokens = w.output_tokens
@@ -429,6 +454,7 @@ class UsagePgRepository:
                 ) AS has_turns
             FROM windowed w
             LEFT JOIN turn_totals tt ON tt.session = w.session
+            LEFT JOIN shared_keys k ON k.turn_key = w.turn_key
         ),
         active AS (
             SELECT
@@ -444,11 +470,11 @@ class UsagePgRepository:
             FROM summaries s
             CROSS JOIN LATERAL (
                 SELECT CAST(g AS DATE) AS day
-                FROM generate_series(
+                FROM unnest(ARRAY(SELECT generate_series(
                     CAST(GREATEST(s.start_day, CAST(:since_day AS DATE)) AS TIMESTAMP),
                     CAST(s.end_day AS TIMESTAMP),
                     INTERVAL '1 day'
-                ) AS g
+                ))) AS g
             ) d
             WHERE NOT s.has_turns
         ),
@@ -475,7 +501,8 @@ class UsagePgRepository:
         ``prompted_sessions`` stay keyed on session start: ``usage_turns``
         holds assistant turns only."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
             rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
         return _activity_rows(rows)
 
@@ -483,7 +510,8 @@ class UsagePgRepository:
         """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
             rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
         return _activity_days(rows)
 
@@ -1954,21 +1982,23 @@ class UsagePgRepository:
             ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
 
-    def activity_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     """SELECT skill_name, COUNT(*) AS n,
-                              COUNT(DISTINCT COALESCE(user_id, username)) AS users,
+                              COUNT(DISTINCT user_id) AS users,
                               COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
                                                   THEN source || ':' || COALESCE(ref_id, '') END),
                               MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
                               MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
                          FROM usage_events
                          WHERE occurred_at >= :since AND skill_name IS NOT NULL
-                         GROUP BY skill_name ORDER BY n DESC, skill_name LIMIT :lim"""
+                         GROUP BY skill_name
+                         HAVING COUNT(DISTINCT user_id) >= :min_users
+                         ORDER BY n DESC, skill_name LIMIT :lim"""
                 ),
-                {"since": since, "lim": limit},
+                {"since": since, "min_users": min_users, "lim": limit},
             ).fetchall()
         return [_top_skill_row(r) for r in rows]
 

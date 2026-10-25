@@ -12454,6 +12454,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/quiet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quiet Telemetry
+         * @description People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.
+         */
+        get: operations["quiet_telemetry_api_admin_telemetry_quiet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/reprocess": {
         parameters: {
             query?: never;
@@ -13717,6 +13737,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Diagram
+         * @description Ask the editor assistant to draw a diagram to insert into the document.
+         *
+         *     The request, the selected text if any, and up to 2000 characters of nearby
+         *     text are sent to the configured model. The drawing it returns is checked
+         *     on the server against a strict allowlist and rebuilt from the parsed tree,
+         *     never passed through. Nothing is written: the figure comes back for the
+         *     person to accept in the editor. Needs the artifact_editor_diagrams switch.
+         *     The request is held against the person's daily limit like any assistant turn.
+         */
+        post: operations["assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/assist/slides": {
         parameters: {
             query?: never;
@@ -13736,6 +13783,55 @@ export interface paths {
          *     assistant turn.
          */
         post: operations["assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Summary
+         * @description Ask the editor assistant for a short summary to put at the top of the document.
+         *
+         *     The text of the whole document, minus code, images and embedded blocks, is
+         *     sent to the configured model. Nothing is written: the summary comes back
+         *     for the person to accept in the editor. The request is held against the
+         *     person's daily limit like any assistant turn.
+         */
+        post: operations["assist_summary_api_artifacts_working_copies__working_copy_id__assist_summary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Assist Outcome
+         * @description Record whether the person accepted or rejected an assistant proposal.
+         *
+         *     Measurement only: the first outcome of a turn wins and later calls change
+         *     nothing. The turn must be the caller's, belong to this working copy and
+         *     have produced a proposal.
+         */
+        post: operations["record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17883,18 +17979,18 @@ export interface paths {
         post?: never;
         /**
          * Delete Data App
-         * @description Runner stop + service-token revoke + registry row delete.
+         * @description Runner stop + service-token revoke + git repo, sharing and registry row delete.
          *
          *     204 No Content, no body (project convention — see
          *     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-         *     intentionally left on disk — deletion is a registry-only operation;
-         *     that fact is recorded in the audit log params, not the response body.
+         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+         *     ``(data_app, <slug>)`` grants are removed, so an app created later under
+         *     the same slug starts with an empty repository and is shared with nobody.
          *     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
          *     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
          *     ``services/apps_runner/api.py``) is different: it carries the
          *     now-revoked service JWT in plaintext, so it's removed best-effort as
-         *     hygiene rather than kept like the git repo.
+         *     hygiene.
          *
          *     Cascades to any live drafts: a prod app's drafts share its git repo and
          *     reference its id as ``parent_app_id``, so deleting the parent without
@@ -23034,6 +23130,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Telemetry
+         * @description When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.
+         */
+        get: operations["get_my_telemetry_api_me_telemetry_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory-domain-suggestions": {
         parameters: {
             query?: never;
@@ -24340,15 +24456,18 @@ export interface paths {
          * Execute Query
          * @description Execute SQL against the server analytics DuckDB.
          *
-         *     Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-         *     to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-         *     synchronously, which blocks for the full BQ jobs.query wait when a
-         *     referenced view resolves through the BQ extension. Under ``async def``
-         *     that block holds the single uvicorn event loop, freezing every other
-         *     request (UI, /api/health, auth) until the query returns. Plain ``def``
-         *     runs each invocation on its own thread, so heavy queries no longer
-         *     starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-         *     Tier 1 event-loop unblocking rollout.
+         *     The statement runs on the anyio thread pool, never on the event loop:
+         *     ``analytics.execute(sql)`` blocks for the whole statement (including the
+         *     full BQ jobs.query wait when a referenced view resolves through the BQ
+         *     extension), and holding the single uvicorn event loop that long would
+         *     freeze every other request (UI, /api/health, auth). See PR #188's
+         *     CHANGELOG entry for the Tier 1 event-loop unblocking rollout.
+         *
+         *     While the statement runs, the event loop watches the connection: when
+         *     the client disconnects, the statement is interrupted instead of running
+         *     on to ``query.timeout_s`` for nobody. A data-app statement that enters the
+         *     shared query cache's single flight is never interrupted this way, because
+         *     other callers may join it and wait for the same result.
          *
          *     The body lives in :func:`run_catalog_query`, which the artifacts
          *     live-data runner calls too.
@@ -25996,14 +26115,7 @@ export interface paths {
         };
         /**
          * Get Entity Photo
-         * @description Serve a flea-market entity's cover photo.
-         *
-         *     **Auth model: login-only, no per-entity visibility check.** Cover
-         *     photos are uploader-designed showcase images — they exist to be seen
-         *     and carry no PII / source / secrets. The previous
-         *     ``_enforce_visibility`` check serialized every request through a DB
-         *     join (same ``_system_db_lock`` rationale as
-         *     ``app/api/marketplace.py:curated_asset``). Login still required.
+         * @description Serve a flea-market entity's cover photo to a caller who can see the entity.
          *
          *     Cache: bytes change exactly when ``store_entities.version_no`` bumps,
          *     and listing endpoints append ``?v=<version_no>`` to the photo URL,
@@ -38644,6 +38756,24 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** AssistHistoryTurn */
+        AssistHistoryTurn: {
+            /**
+             * Instruction
+             * @description What the person asked in that turn: the action label or the free message.
+             */
+            instruction: string;
+            /**
+             * Proposal Markdown
+             * @description The replacement the assistant proposed in that turn. Never empty.
+             */
+            proposal_markdown: string;
+            /**
+             * Reply
+             * @description What the assistant said in that turn.
+             */
+            reply: string;
+        };
         /** AssistOperation */
         AssistOperation: {
             /**
@@ -38653,6 +38783,15 @@ export interface components {
             kind: "replace";
             /** Markdown */
             markdown: string;
+        };
+        /** AssistOutcomeRequest */
+        AssistOutcomeRequest: {
+            /**
+             * Outcome
+             * @description What the person did with the proposal. The first outcome sent for a turn wins.
+             * @enum {string}
+             */
+            outcome: "accepted" | "rejected";
         };
         /** AssistRequest */
         AssistRequest: {
@@ -38671,6 +38810,11 @@ export interface components {
              * @description An open comment thread of this document, with action comment. Its text is read on the server.
              */
             comment_id?: string | null;
+            /**
+             * History
+             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
             /**
              * Message
              * @description A free-text request. Send either this or action.
@@ -39167,6 +39311,11 @@ export interface components {
             confirm_password: string;
             /** Email */
             email: string;
+            /**
+             * Next
+             * @default
+             */
+            next: string;
             /** Password */
             password: string;
             /** Token */
@@ -45250,7 +45399,7 @@ export interface components {
             description?: string | null;
             /**
              * Font Links
-             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
              */
             font_links?: string[] | null;
             /** Forked From */
@@ -45312,7 +45461,7 @@ export interface components {
             description?: string | null;
             /**
              * Font Links
-             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
              */
             font_links?: string[] | null;
             /** Forked From */
@@ -45428,6 +45577,53 @@ export interface components {
              * @default false
              */
             confirm_detach: boolean;
+        };
+        /** DiagramRequest */
+        DiagramRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Context Markdown
+             * @description The text near the place where the diagram will go, for tone and subject. Sent to the model as data.
+             * @default
+             */
+            context_markdown: string;
+            /**
+             * Instruction
+             * @description What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.
+             */
+            instruction: string;
+            /**
+             * Selection Markdown
+             * @description The selected text as Markdown, to turn into a diagram. Untrusted input, sent to the model as data.
+             */
+            selection_markdown?: string | null;
+        };
+        /** DiagramTurnOut */
+        DiagramTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Figure Html
+             * @description The sanitised figure to insert into the document, as one block of HTML with no blank line in it. Empty when the model only answered.
+             */
+            figure_html: string;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** DigestItemOut */
         DigestItemOut: {
@@ -54372,6 +54568,19 @@ export interface components {
              */
             undelivered: components["schemas"]["UndeliveredPlugin"][];
         };
+        /** MyTelemetryResponse */
+        MyTelemetryResponse: {
+            /** Last Received At */
+            last_received_at: string | null;
+            /** Quiet */
+            quiet: boolean;
+            /** Quiet After Hours */
+            quiet_after_hours: number;
+            /** Telemetry Token */
+            telemetry_token: boolean;
+            /** Token Minted At */
+            token_minted_at: string | null;
+        };
         /** MyWatchesResponse */
         MyWatchesResponse: {
             /** Data */
@@ -57526,6 +57735,33 @@ export interface components {
             } | null;
             /** Dismissed */
             dismissed?: boolean | null;
+        };
+        /** QuietMemberRow */
+        QuietMemberRow: {
+            /** Email */
+            email: string;
+            /** Last Received At */
+            last_received_at: string | null;
+            /** Last Upload At */
+            last_upload_at: string | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Token Minted At
+             * Format: date-time
+             */
+            token_minted_at: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** QuietTelemetryResponse */
+        QuietTelemetryResponse: {
+            /** Members */
+            members: components["schemas"]["QuietMemberRow"][];
+            /** Quiet After Hours */
+            quiet_after_hours: number;
+            /** Token Holders */
+            token_holders: number;
         };
         /** RailConversationOut */
         RailConversationOut: {
@@ -63677,6 +63913,52 @@ export interface components {
             locked_by_env?: string | null;
             model: components["schemas"]["SummariesModelInfo"];
         };
+        /** SummaryRequest */
+        SummaryRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * History
+             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
+            /**
+             * Markdown
+             * @description The text of the whole document as Markdown, with code, images and embedded blocks left out. Over 16000 characters it is refused before any model call.
+             */
+            markdown: string;
+            /**
+             * Message
+             * @description A change to ask for when refining the latest summary. Send it together with history, or neither.
+             */
+            message?: string | null;
+        };
+        /** SummaryTurnOut */
+        SummaryTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Summary
+             * @description One paragraph of plain text with inline bold or italics only. Empty when the model only answered.
+             */
+            summary: string;
+            /** Turn Id */
+            turn_id: string;
+        };
         /**
          * SummaryUpdate
          * @description ``PATCH .../versions/{n}/summary`` — only the fields sent change;
@@ -67642,6 +67924,11 @@ export interface components {
             keywords?: string[] | null;
             /** Revision */
             revision: number;
+            /**
+             * Snapshot Cover
+             * @description Optional image data URL of the top of the document, captured by the editor. Any problem with it discards it; the publish still succeeds.
+             */
+            snapshot_cover?: unknown;
             /** Summary */
             summary?: string | null;
         };
@@ -92386,6 +92673,51 @@ export interface operations {
             };
         };
     };
+    quiet_telemetry_api_admin_telemetry_quiet_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuietTelemetryResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reprocess_usage_api_admin_telemetry_reprocess_post: {
         parameters: {
             query?: never;
@@ -95451,6 +95783,57 @@ export interface operations {
             };
         };
     };
+    assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiagramRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post: {
         parameters: {
             query?: never;
@@ -95476,6 +95859,107 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SlidesTurnOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_summary_api_artifacts_working_copies__working_copy_id__assist_summary_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -107238,7 +107722,7 @@ export interface operations {
     list_documentation_api_documentation_get: {
         parameters: {
             query?: {
-                /** @description Search terms; omit to list every page */
+                /** @description Search terms, at most 2,000 characters; omit to list every page */
                 q?: string | null;
                 limit?: number;
             };
@@ -115153,6 +115637,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SelfTokensResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_telemetry_api_me_telemetry_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTelemetryResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -133682,6 +134211,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description `wallet_disabled`: the `wallet` switch is off and the catalog was never synced. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
             };
             /** @description A parameter is malformed. */
             422: {

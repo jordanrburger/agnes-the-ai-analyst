@@ -324,6 +324,8 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "label": "Open questions",
                 "href": f"{IMPROVEMENT_PATH}/questions",
                 "match": [f"{IMPROVEMENT_PATH}/questions"],
+                "when": "can_read_transcripts",
+                "admin_only": True,
             },
             {
                 "label": "Loop health",
@@ -911,6 +913,8 @@ def holder_entries(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
     for section in ADMIN_NAV_SECTIONS:
         for entry in _section_entries(section):
+            if entry.get("admin_only"):
+                continue
             if entry.get("when") in ADMIN_NAV_RIGHT_FLAGS and is_enabled(entry["when"]):
                 out.append({"label": entry["label"], "href": entry["href"], "icon": section["icon"]})
     return out

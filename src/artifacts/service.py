@@ -63,7 +63,14 @@ from sqlalchemy.engine import Connection
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
-from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, design_header_of
+from src.artifacts.builder import (
+    BuildError,
+    BuiltDocument,
+    build_from_html,
+    design_header_of,
+    page_settings_of,
+    slides_mode,
+)
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
@@ -605,6 +612,42 @@ class ArtifactsService:
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
 
+    @classmethod
+    def _publish_attributes(cls, content: Any, publish_token: str | None) -> dict[str, Any]:
+        try:
+            if not cls._web_editor_on():
+                return {}
+            attrs: dict[str, Any] = {
+                "agnes.version.source": "web_editor" if str(publish_token or "").startswith("wc:") else "other"
+            }
+            if not (isinstance(content, dict) and isinstance(content.get("markdown"), str)):
+                return attrs
+            markdown = content["markdown"]
+            settings = page_settings_of(markdown)
+            try:
+                design = design_header_of(markdown).kind == "replace"
+            except DesignSystemInvalid:
+                design = False
+            attrs.update(
+                {
+                    "agnes.page.font.heading": settings.heading,
+                    "agnes.page.font.body": settings.body,
+                    "agnes.page.width": settings.width,
+                    "agnes.page.design_system_used": design,
+                    "agnes.page.slides": slides_mode(markdown),
+                    "agnes.page.settings_used": (
+                        settings.heading != "default"
+                        or settings.body != "default"
+                        or settings.width != "normal"
+                        or design
+                    ),
+                }
+            )
+            return attrs
+        except Exception:
+            log.warning("usage telemetry: could not derive page attributes", exc_info=True)
+            return {}
+
     @staticmethod
     def _web_editor_on() -> bool:
         from app.switches import switch_value
@@ -805,6 +848,7 @@ class ArtifactsService:
         rename_to: str | None = None,
         require_head: bool = False,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -889,10 +933,12 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
-        cover_key, cover_sha256 = self._store_extracted_cover(artifact_id, number, document.html)
+        cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, snapshot_cover)
 
         with (
-            self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
+            self._aborting_on_unavailable_design_system(
+                artifact_id, number, html_key, source_key, queries_key, cover_key
+            ),
             self.repo.engine.begin() as conn,
         ):
             if design_system_ref is not None and not self.repo.lock_design_system_version(
@@ -1062,26 +1108,44 @@ class ArtifactsService:
         except Exception:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
-    def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
+    def _store_version_cover(
+        self, artifact_id: str, number: int, html: str, snapshot: covers.NormalizedCover | None = None
+    ) -> tuple[str | None, str | None]:
+        cover = None
         try:
             cover = covers.extract_cover(html)
-            if cover is None:
-                return None, None
-            key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
-            self.store.put_bytes(key, cover.data, _md5(cover.data))
-            return key, cover.sha256
         except Exception:
-            log.exception("artifacts: cover extraction failed for %s/v%s; publishing without one", artifact_id, number)
+            log.exception("artifacts: cover extraction failed for %s/v%s", artifact_id, number)
+        cover = cover or snapshot
+        if cover is None:
             return None, None
+        key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+        try:
+            self.store.put_bytes(key, cover.data, _md5(cover.data))
+        except Exception:
+            log.exception("artifacts: cover upload failed for %s/v%s; publishing without one", artifact_id, number)
+            self._discard_blob(key)
+            return None, None
+        return key, cover.sha256
 
     @contextmanager
     def _aborting_on_unavailable_design_system(
-        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None
+        self,
+        artifact_id: str,
+        number: int,
+        html_key: str,
+        source_key: str | None,
+        queries_key: str | None,
+        cover_key: str | None = None,
     ) -> Iterator[None]:
         try:
             yield
         except DesignSystemUnavailable:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
+            raise
+        except Exception:
+            if cover_key:
+                self._discard_blob(cover_key)
             raise
 
     def head_summary(self, artifact: dict) -> dict:
@@ -1130,12 +1194,18 @@ class ArtifactsService:
             ensure_head_reviewed(artifact, repo=self.repo)
 
     def _abort_reserved(
-        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None = None
+        self,
+        artifact_id: str,
+        number: int,
+        html_key: str,
+        source_key: str | None,
+        queries_key: str | None = None,
+        cover_key: str | None = None,
     ) -> None:
         """Best-effort undo of transaction A. Every failure here is LOGGED
         and swallowed: the caller is already raising, and the worker's
         reserved-expiry and reconcile jobs are the durable backstop."""
-        for key in (html_key, source_key, queries_key):
+        for key in (html_key, source_key, queries_key, cover_key):
             if not key:
                 continue
             try:
@@ -1191,6 +1261,7 @@ class ArtifactsService:
         reader_menu_hidden: list[str] | str | None = None,
         cover: Any = None,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1243,6 +1314,7 @@ class ArtifactsService:
                 keywords=keywords,
                 preassign_id=cover_key is not None,
                 publish_token=publish_token,
+                snapshot_cover=snapshot_cover,
             )
         except Exception:
             if cover_key is not None:
@@ -1255,7 +1327,11 @@ class ArtifactsService:
             usage_telemetry.EVENT_VERSION,
             created,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": created.get("head_version"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         product_events.record(
             "artifact.created",
@@ -1289,6 +1365,7 @@ class ArtifactsService:
         keywords: Any,
         preassign_id: bool = False,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1334,6 +1411,7 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
             publish_token=publish_token,
+            snapshot_cover=snapshot_cover,
         )
         return artifact
 
@@ -1355,6 +1433,7 @@ class ArtifactsService:
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1444,13 +1523,18 @@ class ArtifactsService:
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
             publish_token=publish_token,
+            snapshot_cover=snapshot_cover,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
             artifact_id,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": written.get("number"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         published_number = written.get("number")
         product_events.record(

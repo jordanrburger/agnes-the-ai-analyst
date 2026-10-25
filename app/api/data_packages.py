@@ -50,6 +50,7 @@ from app.auth.dependencies import _get_db
 from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
 from app.services.package_overview import PackageOverview, build_package_overview, named_package_tables
 from src.data_apps.tables_service import table_membership_guard
+from src.rbac import hidden_from_admin
 from src.repositories import (
     audit_repo,
     data_packages_repo,
@@ -687,6 +688,8 @@ async def add_table_to_package(
             found = table_repo.get(payload.table_id)
             if not found:
                 return None, False
+            if hidden_from_admin(user["id"], [payload.table_id]):
+                raise HTTPException(status_code=403, detail="super_admin_required")
             return found, repo.add_table(pkg_id, payload.table_id, added_by=user.get("email") or user["id"])
 
     table, added = await run_in_threadpool(_attach)

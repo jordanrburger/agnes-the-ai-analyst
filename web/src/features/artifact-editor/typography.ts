@@ -1,9 +1,10 @@
 import spec from './typography.json'
 
-export type FontChoice = 'default' | 'serif' | 'sans'
+export type FontChoice = string
 export type WidthChoice = 'normal' | 'wide' | 'full'
 
-export const FONT_CHOICES: readonly FontChoice[] = ['default', 'serif', 'sans']
+export type FontCategory = 'sans' | 'serif'
+
 export const WIDTH_CHOICES: readonly WidthChoice[] = ['normal', 'wide', 'full']
 
 export interface Face {
@@ -16,6 +17,7 @@ export interface Face {
 
 export interface Family {
   name: string
+  category: FontCategory
   directory: string
   stack: string
   faces: Face[]
@@ -30,12 +32,32 @@ interface Heading {
   letter_spacing_em?: number
 }
 
-const families: Record<string, Family> = spec.families
+const families: Record<string, Family> = spec.families as Record<string, Family>
 const headings: Record<string, Heading> = spec.headings
-const fontFamily: Record<FontChoice, string> = spec.fonts
+const fontFamily: Record<string, string> = spec.fonts
+
+export const FONT_CHOICES: readonly FontChoice[] = [
+  ...new Set(['default', 'serif', 'sans', ...Object.keys(families)]),
+]
+
+export function isFontChoice(value: unknown): value is FontChoice {
+  return typeof value === 'string' && FONT_CHOICES.includes(value)
+}
 
 export function familyOf(choice: FontChoice): Family {
-  return families[fontFamily[choice]] as Family
+  const key = Object.hasOwn(fontFamily, choice) ? fontFamily[choice] : choice
+  return (families[key as string] ?? families[fontFamily.default as string]) as Family
+}
+
+export function familyKeyOf(choice: FontChoice): string {
+  return Object.hasOwn(fontFamily, choice) ? (fontFamily[choice] as string) : choice
+}
+
+export function namedFamilies(category: FontCategory): { key: string; name: string }[] {
+  return Object.entries(families)
+    .filter(([, family]) => family.category === category)
+    .map(([key, family]) => ({ key, name: family.name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export function familyByKey(key: string): Family | undefined {

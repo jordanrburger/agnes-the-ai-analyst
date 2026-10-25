@@ -63,7 +63,7 @@ organization*, not *mutually hostile parties*.
 |---|---|---|
 | **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. The operator is whoever runs the host: the organization itself on its own infrastructure, or the company that hosts the instance for it. |
 | **Org admin** | Reading and administering organization data | God-mode by design (see below). Actions are audited, not consent-gated. |
-| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A service account in the seeded `Maintainer` group, held by the operator and never an admin. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
+| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A person in the seeded `Maintainer` group, which grants no admin authority. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
 | **Authenticated user** | Their own grants | Bounded by RBAC; cannot self-elevate through the API. |
 | **The agent / its sandbox** | **Nothing** | The agent never makes authorization decisions. The server re-derives authority on every request. |
 | **Content the agent reads** | **Nothing** | Query results, connector data, skills, files, messages — all untrusted input. |
@@ -305,27 +305,14 @@ turning it on applies after a restart and turning it off applies at once.
   with one active person, a day's totals are that person's numbers.** The
   tables are never in the `agnes-usage` package, never sent to a laptop by
   `agnes pull`, and chat and agent sessions are refused them.
-- **Who reads it.** Normally a service account that the operator holds, a
-  member of the seeded `Maintainer` group, authenticating with a bearer token over the same
-  `POST /api/query` every table uses. The group starts with no members; an
-  admin adds the account (or a person, who then uses `agnes query` like for any
-  other table). Maintainer access itself never sends these numbers anywhere;
-  they are pulled, and each pull is recorded in the audit log as a query by that
-  account. The same numbers can also be sent, once a day, to a Storage
-  destination the operator provisions, under the separate `ops_export` switch
-  (see [Ops export](#ops-export)); `maintainer_ops` governs only the pull.
-- **What it cannot do.** A service account can never join the `Admin` group,
-  so the pull carries no admin authority.
-- **What it narrows.** The operator's service account can be marked as a
-  protected identity, so an organization admin cannot deactivate it, delete it
-  or remove it from its groups. That is a deliberate exception to "Admin is
-  god-mode" for this one identity, and it protects the account's existence
-  only. An admin can still revoke its tokens, mint one of their own for it,
-  change the grants of its groups, revoke the seeded grant, remove tables from
-  the package or turn the switch off.
-- **The organization's control.** Those admin actions are the consent control:
-  while the switch is off nothing can query the tables, admins included, and
-  that applies at once.
+- **Who reads it.** A person an admin adds to the seeded `Maintainer` group
+  can read the tables with `agnes query`. The group starts with no members
+  and grants no admin authority. Each read is recorded in the audit log.
+  The separate [Ops export](#ops-export) can push the same numbers once a
+  day; turning off `maintainer_ops` does not stop that export.
+- **The organization's control.** An admin can remove the reader from the
+  group, revoke tokens or grants, or turn the switch off. While the switch is
+  off nothing can query the tables, admins included, and that applies at once.
 - **Who must agree.** Turn the switch on only when the organization that owns
   the instance has agreed.
 
@@ -379,9 +366,8 @@ The in-app audit log records requests that passed through the application. An
 operator with a shell on the host — `docker exec`, `psql`, a hand edit of
 `instance.yaml` or the state overlay, a restart with different settings — does
 not pass through it, so those actions are not in `audit_log`; the few host
-scripts that write their own audit rows, such as the one that protects an
-identity, are the exception. The log covers admins, users, agents and service
-accounts, not the host. Treat host access as
+scripts that write their own audit rows are the exception. The log covers
+admins, users, agents and service accounts, not the host. Treat host access as
 the root credential it is, and keep a record of who holds it outside Agnes.
 
 ### Sessions are long-lived and not individually revocable

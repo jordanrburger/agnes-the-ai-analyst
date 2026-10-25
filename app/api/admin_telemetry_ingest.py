@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
 from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
@@ -90,6 +91,28 @@ class RequiredTelemetryResponse(BaseModel):
     stale_members: int
 
 
+class QuietMemberRow(BaseModel):
+    user_id: str
+    email: str
+    name: str | None
+    token_minted_at: datetime
+    last_received_at: datetime | None
+    last_upload_at: datetime | None
+
+
+class QuietTelemetryResponse(BaseModel):
+    quiet_after_hours: int
+    token_holders: int
+    members: list[QuietMemberRow]
+
+
+def require_quiet_telemetry(user: dict = Depends(get_current_user)) -> None:
+    from src.session_telemetry.quiet import enabled
+
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": "quiet_telemetry_disabled"})
+
+
 @router.get("/ingest", response_model=IngestStatusResponse)
 def ingest_status(admin: dict = Depends(require_admin)) -> dict:
     """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities."""
@@ -150,6 +173,22 @@ def required_telemetry(
         "members": ordered,
         "stale_members": sum(1 for member in ordered if member["stale"]),
     }
+
+
+@router.get("/quiet", response_model=QuietTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
+def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
+    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
+    from src.session_telemetry.quiet import reception
+
+    result = reception()
+    members = [row for row in result.rows if row["quiet"]]
+    log_safe(
+        user_id=admin["id"],
+        action="telemetry.quiet.read",
+        resource="telemetry:quiet",
+        params={"quiet": len(members), "token_holders": len(result.rows)},
+    )
+    return {"quiet_after_hours": result.quiet_after_hours, "token_holders": len(result.rows), "members": members}
 
 
 @router.get("/identities", response_model=ClientIdentityList)

@@ -1016,8 +1016,19 @@ export function ArtifactsFiltersPage({
     me,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
+    onTopic:
+      instanceSettings?.web_editor !== true
+        ? undefined
+        : (topic) => {
+            const current = splitValues(search.topic)
+            const next = current.includes(topic)
+              ? current.filter((t) => t !== topic)
+              : [...current, topic]
+            patch({ topic: joinValues(next) })
+          },
     unpublished,
-    show: (property) => shows(display, property, lookNext ? layout : 'list'),
+    show: (property) =>
+      shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -1405,6 +1416,7 @@ export function ArtifactsFiltersPage({
       compact={compact}
       kinds={appsMerged}
       cards={lookNext}
+      cardTags={instanceSettings?.web_editor === true}
       onChange={setDisplay}
       onPatch={patch}
     />

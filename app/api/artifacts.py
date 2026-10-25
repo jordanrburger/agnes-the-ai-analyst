@@ -76,6 +76,7 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
 from src.artifacts.errors import ArtifactError
@@ -449,7 +450,7 @@ def _list_filters(
 ) -> dict:
     is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
-    if view == "instance" and not is_admin:
+    if view == "instance" and not pub_access.admin_sees_every_artifact(user):
         raise HTTPException(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
@@ -467,7 +468,7 @@ def _list_filters(
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
         "view": view,
-        "is_admin": is_admin,
+        "is_admin": pub_access.admin_sees_every_artifact(user),
         "tag": _normalized_tag_or_400(tag) if tag else None,
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
@@ -541,7 +542,7 @@ def list_artifacts(
     include_trashed: bool = True,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -600,7 +601,7 @@ def list_artifacts(
     )
     from app.instance_config import artifact_chat_enabled
 
-    is_admin = pub_access._is_admin(user)
+    is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
     for row in rows:
@@ -1676,7 +1677,7 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
 def get_content(
     version: int | None = Query(default=None, ge=1),
     representation: Literal["agent", "source"] = Query(default="agent"),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     limit: int = Query(default=40000, ge=1, le=200_000),
     ctx: Any = Depends(_require_agent_read),
     svc: Any = Depends(_service),

@@ -160,11 +160,11 @@ their own usage with `agnes query` instead of an admin page:
 
 | Table | Source | Row scope |
 |---|---|---|
-| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
-| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
+| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) / own rows plus everyone else's non-private sessions (anyone, with `usage_visible_to_everyone` on) |
+| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
-| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on), except another person's personal-memory calls |
+| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -208,6 +208,29 @@ before 12 counted every line; their rows and summaries are corrected as the
 version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
 values.
+
+**Turns per day.** `usage_turn_days` holds one row per `(session_file,
+user_id, UTC day)` with the session's turn count, how many of those turns
+carry a timestamp, and the four token sums. Every write to `usage_turns`
+recomputes the rows of the session files it touched, in the same transaction
+and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
+and the client-session prune, owner purge, file retract and key adoption that
+delete projected rows. The Activity center's strip, daily chart and
+leaderboard read their turn days from it. A session file that has turns but
+no rollup rows is read from `usage_turns` directly, with the same result, so
+the numbers never depend on how far the rollup has been filled. Migration
+`0393_usage_turn_days` fills it during the upgrade when `usage_turns` has at
+most 5,000,000 rows; above that it logs a warning, and
+`python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
+safe to re-run while sessions are processed). The leaderboard's per-person
+rows are cached per period in the coordination store (shared by every app
+process when `coordination.backend` is `redis`, per process otherwise) and kept
+for 26 hours. A view of rows older than 10 minutes, or computed for an earlier
+window (the day changed), returns them and starts one background refresh,
+guarded by a coordination lease; only a view with nothing cached for that
+period computes the rows in the request. The activity read runs with
+`jit = off` for its transaction: its plan cost is far above `jit_above_cost`,
+and compiling the plan added about a third to the read's time.
 
 **A message copied into a second session file is counted in one of them.**
 Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
@@ -264,16 +287,21 @@ The first five tables are filtered to the caller's own rows (a full-surface
 admin sees everyone; a `surface='stack'` admin credential sees its own rows).
 With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
 off by default), every signed-in person, on any credential surface, reads
-everyone's rows of the four usage tables — `agnes_sessions`, `agnes_telemetry`,
-`agnes_turns` and `agnes_llm_calls` — and the `row_scope` note no longer names
-them. `agnes_audit`, the issue tables, the two run tables and another person's
-personal-memory LLM calls are not covered; chat-agent, co-session and channel
-principals, service accounts and system identities keep their usual scope. The
-switch widens rows, never the table: whoever should see usage data still needs
-the `agnes-usage` grant, so for "everyone sees everything" grant the package to
-Everyone as well. A query by a non-admin over a whole usage table then copies every
-row of it per request, as an admin's query already does, up to the
-1,000,000-row materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+everyone's rows of `agnes_sessions`, and the `row_scope` note no longer names
+it. Another person's sessions marked private (`private_client_sessions`, set by
+`/agnes-private` and `agnes mark-private`) are filtered out in the Postgres read,
+matched on `session_id` or the session file's name; the caller's own private
+sessions stay. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+`agnes_audit`, the issue tables, the two run tables and another person's
+personal-memory LLM calls are not covered, because they carry working
+directories, suggestion text, tool and MCP names, per-turn timing and per-call
+costs; chat-agent, co-session and channel principals, service accounts and
+system identities keep their usual scope. The switch widens rows, never the
+table: whoever should see usage data still needs the `agnes-usage` grant, so for
+"everyone sees everyone's sessions" grant the package to Everyone as well. A
+query by a non-admin over `agnes_sessions` then copies every visible session row
+per request, as an admin's query already does, up to the 1,000,000-row
+materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -1688,8 +1716,8 @@ own memory fold into one `personal_memory` purpose or are left out of the
 lists; "people" are accounts of kind human, so service accounts are not counted
 as people. The tables are server-side only (`agnes pull` never carries them),
 they are not members of `agnes-usage`, and a chat or agent session is refused
-them. The reader is normally the operator's service account; a person an admin
-adds to `Maintainer` uses `agnes query` like for any other table.
+them. A person an admin adds to `Maintainer` uses `agnes query` like for any
+other table.
 
 How this differs from the other ways numbers leave the instance:
 
@@ -1698,19 +1726,17 @@ How this differs from the other ways numbers leave the instance:
 | Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
-| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Maintainer ops tables (`maintainer_ops`) | read by a person in `Maintainer` over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
 | Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
-`maintainer_ops` sends nothing and opens no connection of its own, so there is
-no endpoint to configure and no row in the instance's outbound allowlist for the
-pull. Each pull is recorded in the audit log as an internal query
-(`query.internal`) by the service account, naming the tables it read, so an
-admin can see when it ran. Setting it up is the operator's one-time task:
-[`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
+`maintainer_ops` sends nothing and opens no connection of its
+own, so there is no endpoint to configure and no row in the instance's
+outbound allowlist. Each pull is recorded in the audit log as an internal query
+(`query.internal`) by the reader, naming the tables read. An admin enables
+access and chooses the people who receive it:
+[`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
 Who may reach the tables:
-[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package). How the
-service account is protected from removal by an organization admin:
-[`runbooks/protected-identity.md`](runbooks/protected-identity.md).
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 
 ## Ops export
 
@@ -1746,8 +1772,8 @@ Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
 points it, with the operator's credential, and is off until they do. The
 maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
-operator's service account pulls them, and only while it is on. The ops export
-below is the separate, opt-in push of the same numbers to a Storage bucket. An
+person in Maintainer queries them, and only while it is on. The ops export
+above is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

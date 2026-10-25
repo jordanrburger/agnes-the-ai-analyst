@@ -1,5 +1,6 @@
 """Query endpoint — execute SQL against server DuckDB."""
 
+import asyncio
 import contextlib
 import dataclasses
 import functools
@@ -9,11 +10,12 @@ import math
 import os
 import re
 import time
-from typing import Literal, NoReturn
+from typing import Any, Literal, NoReturn
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, TypeAdapter, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 
@@ -27,9 +29,10 @@ from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.auth.super_admin import can_read_audit_log, can_read_transcripts
+from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
 from app.api import app_query_cache
 from app.instance_config import get_value
+from app.serialization import AgnesJSONResponse
 from connectors.bigquery.access import (
     BqAccessError,
     BqQueryTimeout,
@@ -39,7 +42,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
-    USAGE_TABLE_IDS,
+    SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
@@ -63,10 +66,11 @@ from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_ana
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
-from src.query_deadline import arm_query_deadline
+from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
+from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -85,7 +89,9 @@ from src.repositories import (
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
+from src.sql_error_context import explain
 from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
+from src.sql_gate.parse import inspection_scope
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
@@ -439,6 +445,8 @@ def _local_extract_catalogs(conn) -> set[str]:
     try:
         default = conn.execute("SELECT current_database()").fetchone()[0]
         rows = conn.execute("SELECT database_name, type FROM duckdb_databases()").fetchall()
+    except duckdb.InterruptException:
+        raise
     except Exception:
         logger.warning("RBAC catalog gate: could not enumerate attached catalogs", exc_info=True)
         raise HTTPException(
@@ -925,6 +933,7 @@ def _run_internal_query(
     # (co-sessions should not see any single user's internal rows).
     is_admin = is_unrestricted_admin(user, conn)
     scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
+    shared_refs = [ref for ref in internal_refs if internal_rows_shared(user, ref, conn)]
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -935,13 +944,18 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
-            unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
+            max_bytes=max_result_bytes(),
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
+            shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
+            withhold_transcript_columns=not reads_transcript_derived(user, conn),
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        raise HTTPException(status_code=400, detail="Query error: query timed out") from exc
+        interrupted = HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}")
+        _audit_query_http_error(user, request.sql, interrupted, t0, action="query.internal", delegated=False)
+        raise interrupted from exc
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
@@ -992,9 +1006,15 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
             and _credential_surface(user) == "all"
             and can_read_audit_log(user["id"], conn)
         )
-    if table_id in USAGE_TABLE_IDS and _usage_visible_to(user):
-        return True
     return is_unrestricted_admin(user, conn)
+
+
+def internal_rows_shared(user, table_id: str, conn) -> bool:
+    return (
+        table_id in SHARED_USAGE_TABLE_IDS
+        and _usage_visible_to(user)
+        and not internal_rows_unscoped(user, table_id, conn)
+    )
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
@@ -1016,7 +1036,11 @@ def _usage_visible_to(user) -> bool:
 
 
 def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
-    return [ref for ref in internal_refs if not internal_rows_unscoped(user, ref, conn)]
+    return [
+        ref
+        for ref in internal_refs
+        if not internal_rows_unscoped(user, ref, conn) and not internal_rows_shared(user, ref, conn)
+    ]
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict | None:
@@ -1639,7 +1663,19 @@ def _name_looks_like_file(name: str) -> bool:
     return "." in name and name.rsplit(".", 1)[-1].lower() in _FILE_TABLE_EXTS
 
 
-def _has_file_table_source(sql: str) -> bool:
+_NOT_PARSED = object()
+
+
+def _duckdb_statements(sql: str) -> list | None:
+    try:
+        import sqlglot
+
+        return sqlglot.parse(sql, read="duckdb")
+    except Exception:
+        return None
+
+
+def _has_file_table_source(sql: str, statements: Any = _NOT_PARSED) -> bool:
     """True if any FROM/JOIN table source is a file path (a DuckDB replacement
     scan), inspected precisely via sqlglot. This is the PRIMARY and only F8
     check on parseable SQL — it covers the direct ``FROM 'file'``, comma-list
@@ -1654,12 +1690,11 @@ def _has_file_table_source(sql: str) -> bool:
     (``test_f8_sqlglot_models_file_table_source_as_table`` covers direct AND
     comma-list) so a future sqlglot upgrade that changes it fails loudly rather
     than silently regressing detection."""
-    try:
-        import sqlglot
-        from sqlglot import exp
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
@@ -1674,13 +1709,12 @@ def _has_embedded_catalog_statement(sql: str) -> bool:
     return SQL_EMBEDDED_CATALOG_STATEMENT_RE.search(_mask_sql_for_guard(sql.lower(), mask_comments=True)) is not None
 
 
-def _has_introspection_table_source(sql: str) -> bool:
-    try:
-        import sqlglot
-        from sqlglot import exp
+def _has_introspection_table_source(sql: str, statements: Any = _NOT_PARSED) -> bool:
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
@@ -1759,7 +1793,7 @@ def _anonymous_name(node) -> str:
     return name if isinstance(name, str) else ""
 
 
-def _has_sql_string_table_function(sql: str) -> bool:
+def _has_sql_string_table_function(sql: str, statements: Any = _NOT_PARSED) -> bool:
     """True if the SQL calls a table function that takes SQL/table-name as a
     string (see ``_SQL_STRING_TABLE_FUNCTIONS``).
 
@@ -1774,12 +1808,11 @@ def _has_sql_string_table_function(sql: str) -> bool:
     Falls back to a text scan when sqlglot cannot parse the statement, so an
     unparseable query cannot fail open. Tripwire:
     ``test_sqlglot_models_sql_string_table_function_as_anonymous``."""
-    try:
-        import sqlglot
-        from sqlglot import exp
+    from sqlglot import exp
 
-        statements = sqlglot.parse(sql, read="duckdb")
-    except Exception:
+    if statements is _NOT_PARSED:
+        statements = _duckdb_statements(sql)
+    if statements is None:
         return bool(_SQL_STRING_FN_RE.search(sql.lower()))
     found_statement = False
     for statement in statements:
@@ -1900,12 +1933,13 @@ def _assert_select_only(sql_lower: str) -> None:
     # glob), detected precisely via sqlglot — the position regex is used only as
     # the parse-failure fallback inside _has_file_table_source, so functional
     # FROM clauses (TRIM/EXTRACT/SUBSTRING) don't false-positive.
-    if _has_file_table_source(body):
+    statements = _duckdb_statements(body)
+    if _has_file_table_source(body, statements):
         raise HTTPException(
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
-    if _has_introspection_table_source(body) or _has_embedded_catalog_statement(body):
+    if _has_introspection_table_source(body, statements) or _has_embedded_catalog_statement(body):
         raise HTTPException(status_code=400, detail=_CATALOG_METADATA_MESSAGE)
     # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
     # very connection this statement runs on, so a caller could otherwise call
@@ -1923,7 +1957,7 @@ def _assert_select_only(sql_lower: str) -> None:
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
-    if _has_sql_string_table_function(body):
+    if _has_sql_string_table_function(body, statements):
         raise HTTPException(
             status_code=400,
             detail=(
@@ -2180,8 +2214,7 @@ def _bind_without_running(analytics, sql: str, params) -> None:
     statements = analytics.extract_statements(sql)
     if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
         return
-    planned = analytics.execute(f"EXPLAIN {sql}", params) if params else analytics.execute(f"EXPLAIN {sql}")
-    planned.fetchall()
+    explain(analytics, sql, params)
 
 
 def _dry_run_report(
@@ -2381,16 +2414,16 @@ def _run_internal_query_without_analytics(
     return internal_result
 
 
-def _within_table_registry_read_scope(fn):
+def _within_request_read_scopes(fn):
     @functools.wraps(fn)
     def scoped(*args, **kwargs):
-        with table_registry_read_scope():
+        with table_registry_read_scope(), inspection_scope():
             return fn(*args, **kwargs)
 
     return scoped
 
 
-@_within_table_registry_read_scope
+@_within_request_read_scopes
 def run_catalog_query(
     sql: str,
     *,
@@ -2674,6 +2707,7 @@ def run_catalog_query(
                 )
                 _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
                 return QueryResult.planned(report, _t0)
+            result_bytes_cap = max_result_bytes()
             if _dbx_plan is not None:
                 # Databricks: the statement was rewritten to warehouse-native
                 # SQL by the planner and runs there whole — there is no local
@@ -2686,6 +2720,8 @@ def run_catalog_query(
                 columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(
                     _dbx_plan, request.limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
                 )
+                rows, bytes_truncated = iter_rows(rows, request.limit, result_bytes_cap)
+                truncated = truncated or bytes_truncated
                 _executed_engine = "databricks"
             elif _passthrough is not None:
                 try:
@@ -2708,7 +2744,7 @@ def run_catalog_query(
                     raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                 _executed_engine = "bigquery"
             else:
                 # Performance fix: rewrite user SQL referencing BQ-remote tables
@@ -2777,7 +2813,7 @@ def run_catalog_query(
                         raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                    columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                    columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                     _executed_engine = "bigquery"
                 else:
                     table = None
@@ -2809,18 +2845,20 @@ def run_catalog_query(
                             user_id,
                         )
                     if table is not None:
-                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
                         _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
-                            result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
+                            rows, truncated = cursor_rows(
+                                analytics.execute(policy_rewritten_sql, policy_params), request.limit, result_bytes_cap
+                            )
                         else:
-                            result = analytics.execute(policy_rewritten_sql).fetchmany(request.limit + 1)
+                            rows, truncated = cursor_rows(
+                                analytics.execute(policy_rewritten_sql), request.limit, result_bytes_cap
+                            )
                         columns = [desc[0] for desc in analytics.description] if analytics.description else []
-                        truncated = len(result) > request.limit
-                        rows = result[: request.limit]
 
             # Post-flight: bill the dry-run estimate against the user's daily
             # quota. Do this AFTER execute so a downstream failure (e.g. BQ
@@ -2986,7 +3024,7 @@ def run_catalog_query(
         # exist yet and the operator gets a confusing "table does not
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
-        msg = "query timed out" if isinstance(e, duckdb.InterruptException) else str(e)
+        msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
         helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -3038,7 +3076,7 @@ def query_timeout_s() -> float:
 
 
 @router.post("", response_model=QueryResponse | QueryDryRunResponse)
-def execute_query(
+async def execute_query(
     request: QueryRequest,
     http_request: Request,
     user: dict = Depends(get_current_user),
@@ -3046,15 +3084,18 @@ def execute_query(
 ):
     """Execute SQL against the server analytics DuckDB.
 
-    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-    synchronously, which blocks for the full BQ jobs.query wait when a
-    referenced view resolves through the BQ extension. Under ``async def``
-    that block holds the single uvicorn event loop, freezing every other
-    request (UI, /api/health, auth) until the query returns. Plain ``def``
-    runs each invocation on its own thread, so heavy queries no longer
-    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-    Tier 1 event-loop unblocking rollout.
+    The statement runs on the anyio thread pool, never on the event loop:
+    ``analytics.execute(sql)`` blocks for the whole statement (including the
+    full BQ jobs.query wait when a referenced view resolves through the BQ
+    extension), and holding the single uvicorn event loop that long would
+    freeze every other request (UI, /api/health, auth). See PR #188's
+    CHANGELOG entry for the Tier 1 event-loop unblocking rollout.
+
+    While the statement runs, the event loop watches the connection: when
+    the client disconnects, the statement is interrupted instead of running
+    on to ``query.timeout_s`` for nobody. A data-app statement that enters the
+    shared query cache's single flight is never interrupted this way, because
+    other callers may join it and wait for the same result.
 
     The body lives in :func:`run_catalog_query`, which the artifacts
     live-data runner calls too.
@@ -3067,6 +3108,49 @@ def execute_query(
     ``rewritten_sql`` is withheld when a table the statement touches carries
     an access policy.
     """
+    cancellation = QueryCancellation()
+    watcher = asyncio.ensure_future(_cancel_when_client_disconnects(http_request, cancellation))
+    try:
+        return await run_in_threadpool(_serialized_query_response, request, http_request, user, conn, cancellation)
+    finally:
+        watcher.cancel()
+        cancellation.close()
+
+
+async def _cancel_when_client_disconnects(http_request: Request, cancellation: QueryCancellation) -> None:
+    try:
+        while (await http_request.receive())["type"] != "http.disconnect":
+            pass
+    except Exception:
+        logger.warning("query: lost track of the client connection; the statement runs to its deadline", exc_info=True)
+        return
+    cancellation.cancel()
+
+
+def _serialized_query_response(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    cancellation: QueryCancellation,
+) -> AgnesJSONResponse:
+    adapter = _query_response_adapter()
+    body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
+    return AgnesJSONResponse(adapter.dump_python(body, mode="json", by_alias=True))
+
+
+@functools.cache
+def _query_response_adapter() -> TypeAdapter:
+    return TypeAdapter(QueryResponse | QueryDryRunResponse)
+
+
+def _execute_query(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    cancellation: QueryCancellation,
+) -> QueryResponse | QueryDryRunResponse:
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3078,11 +3162,15 @@ def execute_query(
             dry_run=request.dry_run,
         )
 
+    def execute_unshared() -> QueryResult:
+        with cancelled_by(cancellation):
+            return execute()
+
     app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
     if app_scope is None:
-        result = execute()
+        result = execute_unshared()
     else:
-        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
+        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
     if result.dry_run_report is not None:
         return result.dry_run_report
     return QueryResponse(
@@ -5579,19 +5667,14 @@ def _materialize_databricks_select(
         raise HTTPException(status_code=exc.status, detail=exc.detail())
 
 
-def _arrow_table_to_rows(table, limit: int) -> tuple[list, list, bool]:
+def _arrow_table_to_rows(table, limit: int, max_bytes: int) -> tuple[list, list, bool]:
     """Convert a fully-materialized ``pyarrow.Table`` into the same
     ``(columns, rows, truncated)`` shape a DuckDB cursor's
     ``.fetchmany(limit + 1)`` call + slice produces, so a caller's
     existing "convert to serializable types" step (`execute_query`) works
     unchanged regardless of which execution path produced the result.
     """
-    columns = list(table.column_names)
-    truncated = table.num_rows > limit
-    if truncated:
-        table = table.slice(0, limit)
-    rows = [[row.get(c) for c in columns] for row in table.to_pylist()]
-    return columns, rows, truncated
+    return arrow_rows(table, limit, max_bytes)
 
 
 def _view_targets_in(dry_run_set: list) -> list[str]:

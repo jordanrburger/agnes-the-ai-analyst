@@ -10,7 +10,7 @@ from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifacts import admin_artifacts_app
-from cli.commands.admin_ask import app as admin_ask_app
+from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
@@ -96,12 +96,11 @@ admin_app.add_typer(
     help="Show the activity timeline, health pulse and sync history.",
     rich_help_panel=_SECTION_MONITORING,
 )
-admin_app.add_typer(
-    admin_ask_app,
-    name="ask",
+admin_app.command(
+    "ask",
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
-)
+)(admin_ask)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
@@ -2038,7 +2037,9 @@ def grant_list(
 @grant_app.command("everyone")
 def grant_everyone(
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
     requirement: str = typer.Option(
         "available",
         "--requirement",
@@ -2181,7 +2182,9 @@ def grant_reconcile_everyone(
 def grant_create(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
     requirement: str = typer.Option(
         "available",
         "--requirement",
@@ -2201,7 +2204,7 @@ def grant_create(
     \b
         agnes admin grant create analysts table order_economics
         agnes admin grant create analysts marketplace_plugin foundry-ai/metrics
-        agnes admin grant create critical-ops data_package weekly-revenue --requirement required
+        agnes admin grant create critical-ops data_package pkg_1a2b3c4d5e6f --requirement required
 
     v49: the optional ``--requirement`` flag controls whether the grant
     is opt-in (``available``, default) or always-in-stack (``required``).
@@ -2309,7 +2312,7 @@ def grant_batch(
 
     \b
         [
-          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "weekly-revenue"},
+          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "pkg_1a2b3c4d5e6f"},
           {"op": "delete", "grant_id": "<grant id>"}
         ]
 

@@ -109,6 +109,7 @@ function mount(
   url = '/artifacts',
   isAdmin = false,
   appsMerged = true,
+  webEditor = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -124,7 +125,13 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts',
     routes: [{ path: '/artifacts', spa: true }],
-    artifacts: { public_links: true, default_visibility: 'instance', host: null, apps: appsMerged },
+    artifacts: {
+      public_links: true,
+      default_visibility: 'instance',
+      host: null,
+      apps: appsMerged,
+      web_editor: webEditor,
+    },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(bootstrap, api, history)
@@ -261,6 +268,29 @@ describe('ArtifactsFiltersPage', () => {
     )
     await waitFor(() => expect(history.location.search).not.toContain('owner='))
     expect(history.location.search).toContain('topic=pricing')
+  })
+
+  it('a public tag on a row filters the list by it only where the web editor is on', async () => {
+    const user = userEvent.setup()
+    const { history } = mount(
+      { 'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }) },
+      '/artifacts',
+      false,
+      true,
+      true,
+    )
+    const chips = await screen.findAllByRole('button', { name: 'Filter by tag pricing' })
+    await user.click(chips[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
+    const active = await screen.findAllByRole('button', { name: 'Remove tag filter pricing' })
+    await user.click(active[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).not.toContain('topic='))
+  })
+
+  it('a public tag on a row is plain text where the web editor is off', async () => {
+    mount()
+    await screen.findAllByText('pricing')
+    expect(screen.queryByRole('button', { name: 'Filter by tag pricing' })).not.toBeInTheDocument()
   })
 
   it('a new user can start an artifact from an empty page with no empty toolbar', async () => {
@@ -682,6 +712,59 @@ describe('ArtifactsFiltersPage', () => {
     expect(frame.tabIndex).toBe(-1)
     expect(minted).toEqual(['/api/artifacts/g1/embed-codes'])
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
+  })
+
+  it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
+    expect(tagButtons().length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    const box = await screen.findByRole('checkbox', { name: 'Tags' })
+    expect(box).toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(tagButtons()).toHaveLength(0))
+    cleanup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    expect(tagButtons()).toHaveLength(0)
+  })
+
+  it('keeps public tags off grid cards until chosen when the web editor is off', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    expect(await screen.findByRole('checkbox', { name: 'Tags' })).not.toBeChecked()
+    expect(screen.queryAllByText('pricing')).toHaveLength(0)
+  })
+
+  it('keeps a tags choice made before the default when another card field is toggled', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({
+        group: 'none',
+        hidden: ['created', 'opens'],
+        shown: [],
+        cardShown: ['topics'],
+      }),
+    )
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    cleanup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
   })
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {

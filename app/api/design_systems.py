@@ -31,6 +31,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import exc as sa_exc
 
 from app.api.artifacts_models import (
     DesignSystemDetail,
@@ -130,23 +131,9 @@ def _bundle_preview(store: Any, bundle_key: str) -> tuple[dict[str, Any], tuple[
 
 
 def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
-    from urllib.parse import urlsplit
-
     from src.artifacts.designs import BUNDLED_FONTS_HREF
 
-    hosts = _limits().font_hosts
-    links: list[str] = []
-    for href in hrefs:
-        if href == BUNDLED_FONTS_HREF:
-            link = APP_FONTS_HREF
-        else:
-            parts = urlsplit(href)
-            if any(c.isspace() or ord(c) < 32 for c in href) or parts.scheme != "https" or parts.hostname not in hosts:
-                continue
-            link = href
-        if link not in links:
-            links.append(link)
-    return links
+    return [APP_FONTS_HREF] if BUNDLED_FONTS_HREF in hrefs else []
 
 
 def head_preview(meta: dict, repo: Any = None) -> dict[str, Any] | None:
@@ -328,8 +315,10 @@ def create_design_system(
         )
     try:
         ds = repo.create(slug=body.slug, name=body.name, description=body.description, owner_user_id=uid)
-    except Exception as exc:  # duplicate slug -> IntegrityError from the DB driver
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
     log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
     return ds
 
@@ -446,8 +435,10 @@ def fork_design_system(
             owner_user_id=uid,
             forked_from={"slug": source["slug"], "version": source["head_version"]},
         )
-    except Exception as exc:
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
     import hashlib
 
     with repo.engine.begin() as conn:

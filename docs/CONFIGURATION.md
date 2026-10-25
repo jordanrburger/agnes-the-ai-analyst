@@ -301,7 +301,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Brand file — a JSON brand (`app/brand_assets/brand.schema.json`) that recolors the chrome and supplies the default nav style from its `shell`. Explicit `theme:` keys and `instance.nav_style` win over it; unset means the bundled look exactly as before. Relative paths resolve against `CONFIG_DIR`. See [`branding.md`](branding.md) | `AGNES_BRAND_FILE` | `instance.brand_file` | unset (bundled `app/brand_assets/agnes-paper.json`, which emits no overrides) | `app.branding.get_brand()` |
 | Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
-| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on), plus, while the rollout switch `features.activity_skills` is on too, a Skills section: the top skills by invocations with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
+| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on), plus, while the rollout switch `features.activity_skills` is on too, a Skills section: the top skills by invocations among those at least 3 people used, with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
@@ -446,6 +446,30 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
+### Query answer size
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+The cap covers `POST /api/query` (and every caller of the same code: the MCP
+`query` tool, `agnes query` on the server, artifact live data, certified
+query checks) and `POST /api/query/hybrid`, on every engine: local DuckDB,
+internal tables, BigQuery and Databricks. Rows are taken in batches sized
+from the widest row so far and measured as they arrive, close to their JSON
+size (text by its length, a number, date, time, UUID or decimal as a fixed
+size, a list or struct by its text form); once the next row would pass the
+cap, Agnes stops taking rows and the answer holds the rows that fit with
+`truncated: true`, the same flag the row limit sets. The cap bounds the copies
+Agnes builds (row list, response model, JSON body), not the engine's own
+result: DuckDB holds a statement's whole result before the first row is
+taken, and a BigQuery or Databricks result arrives whole. That is bounded by
+the row limit and `query.timeout_s` (and the remote engines' own caps). `agnes query` then says the result reached a server
+limit. A single row larger than the cap gives an empty, truncated answer.
+Read on every request, so a change in `/admin/server-config` applies without
+a restart. A non-positive, non-numeric or boolean value falls back to the default.
+`/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
+
 ### CLAUDE.local.md uploads
 
 `upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.
@@ -468,7 +492,11 @@ Dry-run reports the same size-based skip.
 The default is 600 seconds. Admins change it in `/admin/server-config`;
 each request reads the current value without a restart. Invalid or
 non-positive values use the default. Interrupted DuckDB statements return
-`400` with `Query error: query timed out`. Internal queries use the same
+`400` with `Query error: query timed out`. A DuckDB statement whose client
+disconnects is interrupted at once instead of running on to the limit, and
+its audit row says `query cancelled because the client disconnected`; a
+data-app query that enters the shared query cache's single flight is left
+to finish, because other viewers may join it and wait for the same result. Internal queries use the same
 limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.

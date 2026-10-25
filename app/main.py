@@ -21,7 +21,6 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
-    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -40,9 +39,13 @@ except ImportError:
 
 import asyncio
 import contextlib
+import functools
+import gc
 import logging
 import math
 import os
+import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -688,6 +691,7 @@ from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
+from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
@@ -1550,6 +1554,21 @@ def _register_ducklake_readyz_check() -> None:
     from app.api.health_probes import register_readiness_check
 
     register_readiness_check("ducklake", _ducklake_readyz_check)
+
+
+_SERVER_GIL_SWITCH_INTERVAL_S = 0.001
+
+
+def _tune_server_runtime() -> None:
+    if threading.current_thread() is threading.main_thread():
+        _tune_server_runtime_once()
+
+
+@functools.cache
+def _tune_server_runtime_once() -> None:
+    sys.setswitchinterval(_SERVER_GIL_SWITCH_INTERVAL_S)
+    gc.collect()
+    gc.freeze()
 
 
 @asynccontextmanager
@@ -2812,6 +2831,7 @@ async def lifespan(app):
         selected_lanes()
         _worker_task = asyncio.create_task(worker_loop(worker_id=default_worker_id()), name="worker-loop")
 
+    _tune_server_runtime()
     async with streamable_session_manager_lifespan(app):
         yield
     # Start the shared drain budget before cancelling anything: the loops
@@ -3373,6 +3393,10 @@ def create_app() -> FastAPI:
         enabled=csrf_origin_enforce,
     )
 
+    from app.middleware.nul_character import NulCharacterMiddleware
+
+    app.add_middleware(NulCharacterMiddleware)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -3791,6 +3815,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
+    app.include_router(agent_runtime_shared_files_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
     app.include_router(agent_panel_router)
@@ -4551,6 +4576,22 @@ def create_app() -> FastAPI:
             },
         )
 
+    import sqlalchemy.exc as _sa_exc
+
+    from app.middleware.nul_character import NUL_REFUSAL, is_nul_rejection
+
+    @app.exception_handler(_sa_exc.DataError)
+    async def _nul_character_handler(request, exc: _sa_exc.DataError):
+        if not is_nul_rejection(exc):
+            raise exc
+        logger.warning(
+            "NUL character refused by Postgres on %s %s (%s)",
+            request.method,
+            redact_secret_path(request.url.path),
+            type(exc.orig).__name__,
+        )
+        return JSONResponse(status_code=422, content=NUL_REFUSAL)
+
     @app.exception_handler(ServiceAccountAdminGroupForbidden)
     async def _service_account_admin_group_forbidden_handler(request, exc: ServiceAccountAdminGroupForbidden):
         """Guard 2 (issue #1534): a kind='service' user may never join the
@@ -4561,30 +4602,6 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
-            },
-        )
-
-    @app.exception_handler(ProtectedIdentityError)
-    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
-        from src import audit_helpers
-
-        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
-        route = request.scope.get("route")
-        audit_helpers.log_safe(
-            user_id=actor_id,
-            action="identity.protected_refused",
-            resource=f"user:{exc.user_id}",
-            params={
-                "attempted": exc.action,
-                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
-            },
-        )
-        return JSONResponse(
-            status_code=409,
-            content={
-                "detail": "This account is a protected identity managed by the instance operator; "
-                "the change was refused. Contact your operator.",
-                "error": "protected_identity",
             },
         )
 
@@ -4696,6 +4713,12 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
+        from app.logging_config import request_id_var
+
+        request_id = request_id_var.get() or request.scope.get("agnes_request_id")
+        request_id_var.set(request_id)
+        headers = {"x-request-id": request_id} if request_id else None
+
         logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
         path_is_api = _is_api_path(request)
@@ -4709,19 +4732,20 @@ def create_app() -> FastAPI:
             # connection strings. Match the JSON branch's debug_on guard.
             # Devin BUG_0001 on PR #136 (b1c6ee9 review).
             visible_message = str(exc) if debug_on else "Internal server error"
-            return await _render_error(request, 500, visible_message, tb_str)
+            page = await _render_error(request, 500, visible_message, tb_str)
+            if headers:
+                page.headers.update(headers)
+            return page
 
         from fastapi.responses import JSONResponse
 
-        from app.logging_config import request_id_var
-
         body: dict[str, str | None] = {
             "detail": "Internal server error",
-            "request_id": request_id_var.get(),
+            "request_id": request_id,
         }
         if debug_on:
             body["error"] = str(exc)
-        return JSONResponse(body, status_code=500)
+        return JSONResponse(body, status_code=500, headers=headers)
 
     _patch_openapi_auth_errors(app)
 

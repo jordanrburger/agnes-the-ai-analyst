@@ -75,7 +75,7 @@ def pull(
                 {
                     "detail": {
                         "kind": "server_unreachable",
-                        "hint": "No server configured. Run: agnes init --server-url <URL> --token <PAT>",
+                        "hint": "No server configured. Run: agnes init --server-url <URL> --token-file <path>",
                     }
                 },
             ),
@@ -91,7 +91,7 @@ def pull(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),
@@ -111,19 +111,9 @@ def pull(
         resolved = resolve_data_workspace()
         if resolved is None:
             typer.echo(
-                render_error(
-                    0,
-                    {
-                        "detail": {
-                            "kind": "partial_state",
-                            "hint": (
-                                "No workspace found — run `agnes init` first, or pass "
-                                "--workspace <dir> / set AGNES_LOCAL_DIR. Refusing to "
-                                "download data into an arbitrary directory."
-                            ),
-                        }
-                    },
-                ),
+                "Error: not in an Agnes workspace. Run `agnes init` first, or pass "
+                "--workspace <dir> / set AGNES_LOCAL_DIR. Refusing to download data "
+                "into an arbitrary directory.",
                 err=True,
             )
             raise typer.Exit(1)

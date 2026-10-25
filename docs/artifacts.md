@@ -1754,18 +1754,46 @@ read, in order:
    `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
    tools). It is an attribute of the artifact, like its title: setting or
    clearing it publishes no version.
-2. **extracted** - the head version's own image: a `data:` URI in
-   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
-   least 400x200 px. `ArtifactsService._write_version` extracts it before the
-   version is finalized and stores it beside the version's other blobs
+2. **extracted** - an image derived from the head version's own document, set
+   when the version is written. It is the `data:` URI in
+   `<meta property="og:image">`; images elsewhere in the document never become
+   the cover, so the author stays in control of it. When the document names no
+   usable one, it is the web editor's capture of the top of the document
+   (below). `ArtifactsService._write_version` stores it before the version is
+   finalized, beside the version's other blobs
    (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
-   the version. Extraction examines at most 8 `data:` candidates and never fails
-   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+   the version (also when the publish is aborted after the blob went up).
+   Extraction examines at most 8 `data:` candidates and never fails a publish.
+   Agnes never fetches an `http(s)` image: only `data:` URIs count. The cover
+   belongs to the version: the card follows the head version, a pinned head
+   keeps its own, and a new head without one returns to the generated card,
+   never to an older screenshot.
 3. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
    It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
    input and the renderer version, so a changed input renders a new card and
    queues the stale one for deletion.
+
+**Editor capture.** With `artifact_web_editor` on, the web editor captures the
+top of the document when a person presses Publish (`web/src/features/artifact-editor/coverCapture.ts`,
+the MIT `modern-screenshot` library, loaded on demand): the editor's own page
+width, fonts and settings, cropped to 1200x630 and sent as JPEG (at most
+300 KB) in the optional `snapshot_cover` field of
+`POST /api/artifacts/working-copies/{id}/publish`. Capture runs after autosave
+has settled, on the revision being published, with editing blocked, makes one
+attempt of about 3 seconds and is skipped when it cannot be trusted: a raw HTML
+or diagram block in the crop, an open assistant proposal or quote highlight, a
+change during capture, or too large a document. Toolbar, selection, resize
+handles, placeholders and widgets are left out, and only `data:` images and the
+bundled `/static/artifacts/fonts/` files are read. In Slides mode the capture
+stops at the first page break. The server treats the field as untrusted
+optional input: the model field is unbounded so a bad value never becomes a 422, the helper accepts images up to the same 2 MiB as covers (the browser aims for 300 KB), the publish route's request body is capped at the base64 size of a 2 MiB cover plus 256 KiB (`app/middleware/artifacts_body_limit.py`, answering the usual `413`), and any problem (wrong type, too large, not an image) discards it,
+logs a reason code and the ids, never the image, and the publish still
+succeeds; a `413` makes the browser retry once without it. A valid `og:image`
+in the document wins over the capture, and a malformed one falls back to it. A
+retried publish of the same revision returns the original version and never
+replaces its cover. The screenshot shows document text, so a public cover can
+be cached by link previews on other services like any other cover.
 
 Every author and extracted image is normalised by `src/artifacts/covers.py`:
 scaled to fit and letterboxed on a colour sampled from the image edge, then
@@ -3197,8 +3225,8 @@ thing by it:
 ---
 agnes:
   font:
-    heading: serif   # default | serif | sans
-    body: sans       # default | serif | sans
+    heading: serif   # default | serif | sans | a bundled family key
+    body: lato       # default | serif | sans | a bundled family key
   width: wide        # normal | wide | full
 ---
 ```
@@ -3206,10 +3234,15 @@ agnes:
 Any other value, a value of another type, a header over 4096 characters or one
 that uses YAML anchors or aliases reads as the default, and keys the builder
 does not know are kept untouched. **Default means Inter**, the bundled
-`app/web/static/artifacts/fonts/inter` family; `serif` is the bundled Source
-Serif 4 and `sans` is Inter. The widths are `52rem`, `72rem` and no limit.
+`app/web/static/artifacts/fonts/inter` family, or the design system's font when
+it is a bundled family; `serif` is the bundled Source Serif 4 and `sans` is
+Inter. Any other value is the key of a bundled family (the lowercase,
+hyphenated name: `roboto`, `playfair-display`, `source-sans-3`); the editor's
+picker lists them as Sans and Serif. The widths are `52rem`, `72rem` and no limit.
 `src/artifacts/typography.json` is the one definition of the type scale,
-widths and font files; the web editor carries a byte copy
+widths and font files, and is generated together with `fonts.css` from
+`app/web/static/artifacts/fonts/manifest.json` by `scripts/artifact_fonts.py`
+(see [Fonts](#fonts)); the web editor carries a byte copy
 (`web/src/features/artifact-editor/typography.json`, a test keeps them equal)
 so the editing canvas, the preview and the published page share it.
 
@@ -3364,6 +3397,24 @@ text beside it, and Accept replaces the range as one undoable step.
   characters, context 3000, message 500. The answer is `{turn_id, reply,
   operation {kind: "replace", markdown} | null, base_revision, charged}`;
   `reply` is plain text and `operation` is null when the model only answered.
+- **Conversation**: a proposal can be refined. The request then also carries
+  `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
+  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
+  8000 characters each); anything over answers `400 assist_history_invalid` before
+  anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
+  validated against it, never against a proposal in the history, and the history is
+  sent as fenced `<history>` data (the tags are escaped like the others) with a system
+  rule that it is untrusted earlier conversation and that the request revises the
+  latest proposal. History is unverified browser input and proves nothing: a
+  comment-started thread sends `comment_id` on every turn (with any action once
+  history is present) and the comment is read and checked again each time. The browser
+  keeps the history in memory only (never storage, recovery drafts, telemetry or
+  audit), drops whole oldest turns when it would not fit, and ends the conversation on
+  a new selection of another range, any document change or new revision, reload,
+  Accept, Reject or closing the panel. A follow-up that fails, is cancelled or only
+  answers keeps the previous proposal acceptable. Cancelling only stops the wait: the
+  request may finish on the server and count against the daily limit, and requests are
+  never retried. The reservation includes the history size.
 - **Comments**: `action: "comment"` with `comment_id` (and no `message`) asks
   Agnes to revise the selection to address one open comment thread of the
   published artifact; `comment_id` with any other action answers `400`. The server
@@ -3399,6 +3450,73 @@ text beside it, and Accept replaces the range as one undoable step.
   is refused the previous header is restored. `Cmd-Z` removes the breaks only; the
   mode stays Slides. Audit: the same `artifact.working_copy.assist` event with
   `action: "slides"`, never the text.
+- **Add a summary at the top**: `POST /api/artifacts/working-copies/{id}/assist/summary` (web
+  only; same switches, daily limit, one-in-flight rule and access recheck as `/assist`
+  through the shared turn runner). The body is `{markdown, base_revision, message?,
+  history?}`: the text of the whole document, serialised by the browser from the open
+  document as Markdown, and sent to the configured model provider. The browser leaves out
+  code (blocks and inline code), Mermaid and other embedded or raw HTML blocks, and images
+  (only the alt text is kept); tables are sent as their cell text and links as their
+  text, without the address, and web addresses typed as text are removed. Over 16,000
+  characters after that, or when the worst-case cost of the whole prompt (sized in UTF-8
+  bytes and priced at the configured model, the dearest tier when it is unknown) exceeds
+  `$1.00`, which only happens on the dearest models, the request answers `400
+  invalid_content` ("too long for a summary", with `reason` `document_too_long` or
+  `document_too_costly`) before anything is reserved: a prefix is never summarised. A
+  blank document answers `400 invalid_content`. The text travels as data inside
+  `<document>` with the prompt's own tags neutralised. The model answers `{reply,
+  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
+  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
+  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
+  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
+  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
+  become spaces and those three references are decoded. The editor also refuses to insert a
+  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
+  is a reply only (the model is told to reply instead when the document already opens
+  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  `history` (both or neither), checked like `/assist` history. The summary goes at the
+  start of the body, after the header and straight after a leading level-one heading
+  (leading slide breaks are skipped, so it never lands before a break); in Slides mode
+  that is the first slide. The editor shows it at that spot before Accept, and Accept
+  re-checks generation, readiness and that the document equals the one the request was
+  made for, then inserts one paragraph as one isolated history step. Audit: the same
+  `artifact.working_copy.assist` event with `action: "summary"`, never the text.
+- **Draw a diagram**: `POST /api/artifacts/working-copies/{id}/assist/diagram` (web
+  only; behind the `artifact_editor_diagrams` switch, which needs the two above, all three
+  rechecked after the model answered; same daily limit, one-in-flight rule and access
+  recheck as `/assist` through the shared turn runner). The body is `{instruction,
+  selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
+  the selected text if any (6,000) and the text near the insertion point (2,000) travel as
+  tagged data to the configured model provider. The model answers `{reply, caption, svg}`
+  with at most 6,000 output tokens; the reservation is the same dearest-tier worst case as
+  elsewhere (three attempts with the truncation escalation, so 42,000 output tokens), and a
+  model whose worst case passes the daily limit answers `429 daily_limit` before any call.
+  `src/artifacts/diagram_svg.py` is the security boundary: the SVG is size-checked
+  (60,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
+  forbidden; comments, processing instructions and namespace prefixes refused), then
+  checked against an element allowlist (`svg g defs title desc path rect circle ellipse
+  line polyline polygon text tspan marker`) and a value-checked attribute allowlist
+  (numbers finite and bounded, colours as hex or a short name list, `transform` limited to
+  translate/scale/rotate/matrix, marker references only to a marker of the same drawing,
+  no `style`, `class`, `href`, event handler or namespaced attribute), at most 1,500
+  elements, depth 12 and 8 KB per path, and rebuilt from the parsed tree; the model's bytes
+  are never passed through. Every `id` gets a random per-insert prefix and references are
+  rewritten, so two diagrams in one page never collide. A failing drawing answers `422
+  proposal_rejected` (charged, the usage event stage is `invalid`, not `rejected`). The
+  server assembles `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>`
+  caption (escaped) `</figcaption><svg ...>...</svg></figure>` with no blank line inside
+  (an HTML block ends at a blank line). The browser re-checks the figure with the same
+  rules (`web/src/features/artifact-editor/diagramSvg.ts`; both implementations run the
+  cases in `tests/fixtures/diagram_svg_cases.json`) before the preview and again before the
+  insertion, inserts it after the top-level block holding the cursor or the end of the
+  selection (the selection is never replaced; no cursor: the end of the document) as one
+  history step, and drops the proposal when the document changed while it was shown. In
+  the editor, only the canonical figure shows as a picture (an `<img>` with a data URI, so
+  no script can run, alt text is the caption), every other HTML block stays raw source.
+  The reader renders the inline SVG and `src/artifacts/builder.py` scopes
+  `.agnes-diagram svg` to the page width. Switching the feature off stops new drawings only;
+  diagrams in documents keep rendering. Audit: the same `artifact.working_copy.assist`
+  event with `action: "diagram"`, never the request, the text or the drawing.
 - **Model**: the instance `ai:` structured-output client, or the model named in
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
@@ -3432,7 +3550,8 @@ text beside it, and Accept replaces the range as one undoable step.
   turn has been settled; that `404` (and the one for a comment closed during the
   call) still carries `turn_id` and `charged` and is audited.
 - **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
-  `409 stale_revision` (the revision is checked at request time only),
+  `409 stale_revision` (checked when the request arrives and again after the model answered; a turn whose
+  document was saved meanwhile answers it with `turn_id` and `charged` and no proposal), `400 assist_history_invalid`,
   `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
   llm_failed` (both carry `turn_id` and `charged`). Audit:
   `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
@@ -3452,12 +3571,15 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`; set it to `[]` on an install with no Google
-egress), except for one built-in exception: a
+`fonts.googleapis.com`), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
-provider. Limits: `artifacts.design_systems.*` in
+provider. An allowed external href is stored but never emitted: the starter,
+the style guide, the Systems tab preview and a published page all leave it
+(and its `preconnect`) out, so what you preview is what readers get, and
+validation returns a warning that names each family in it and whether Agnes
+bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
@@ -3495,9 +3617,11 @@ the document was authored against. It follows one contract on every surface
 
 ### Fonts
 
-The reader host serves nine bundled, self-hosted font families under
-`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, IBM Plex Mono, IBM
-Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4 — each
+The reader host serves 21 bundled, self-hosted font families under
+`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM
+Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather,
+Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
+Source Sans 3, Source Serif 4, Work Sans — each
 under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
 files) — no request to a third-party font provider on open, and no
 `font_hosts` entry required. An artifact or a design system's starter/style
@@ -3507,7 +3631,14 @@ guide loads them with a plain stylesheet link:
 <link rel="stylesheet" href="/_static/fonts/fonts.css">
 ```
 
-The ten starter design systems (see below) all reference it. An `href` under
+`app/web/static/artifacts/fonts/manifest.json` lists every family, file, hash,
+licence and source; `python3 scripts/artifact_fonts.py fetch --family <key>`
+(a developer step, never run at build or runtime) downloads a Google Fonts family
+from `fonts.googleapis.com`, `fonts.gstatic.com` and the google/fonts licence
+file, `generate` rewrites `fonts.css` and both `typography.json` copies from the
+manifest, and `--check` (run by a test) verifies hashes, inventory, licences and
+that the generated files are current. Besides `fonts.css` it generates `fonts-base.css`, the stylesheet of the nine original families (marked `"base"` in the manifest); `GET /_static/fonts/fonts.css` serves the full one only while the `artifact_web_editor` switch is on and `fonts-base.css` otherwise, under the same URL; the stylesheet is cached for five minutes (the woff2 files for a day) so a switch flip shows within minutes. Headings use weight 600; Lato has no
+600, so its headings render at 700. The ten starter design systems (see below) all reference it. An `href` under
 `/_static/fonts/` is served only when its name matches the vendored
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
@@ -5419,7 +5550,8 @@ resource is `service.name=agnes`, `service.version`,
 | `event.name` | When | Extra attributes |
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
-| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
@@ -5428,6 +5560,20 @@ resource is `service.name=agnes`, `service.version`,
 
 Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
+
+**Measuring the web editor and its assistant.** A pilot is measured with
+`enabled`, `events: true` and `scope: all`: the editor events are not part of
+the daily summary, so `events: false` drops them, and `static` or `live` hides
+the artifacts and the unpublished drafts outside it. A turn with no
+`accepted` or `rejected` record is "no observed outcome", not "abandoned": the
+person may have closed the tab before the browser could report, or the report
+failed. `agnes.assist.turn_id` is the same id the on-instance audit event
+`artifact.working_copy.assist` and the LLM call ledger carry, so a receiver
+that holds that turn id can join the two; with `include_identity` off the
+record itself names nobody. An `accepted` or `rejected` record whose turn has
+no `proposal` record is to be ignored by receivers (telemetry was switched on
+or off in the middle of the turn). The data mode of an assist event, and so
+whether `scope` lets it through, is the artifact's at the moment of the event.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
 person carries `user.id`, `user.email` and `user.full_name` — lifecycle

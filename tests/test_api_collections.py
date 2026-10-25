@@ -738,6 +738,66 @@ class TestListFiles:
         assert resp.status_code == 403
 
 
+def _admin_stack_pat() -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id="admin1", email="admin@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id="admin1",
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
+class TestNarrowedAdminCredential:
+    def test_stack_surface_admin_cannot_read_another_persons_private_upload(self, seeded_app):
+        c = seeded_app["client"]
+        analyst = _auth(seeded_app["analyst_token"])
+        cid = c.post("/api/collections", json={"name": "Analyst Private"}, headers=analyst).json()["id"]
+        up = c.post(
+            f"/api/collections/{cid}/files",
+            files={"files": ("private.csv", io.BytesIO(b"id,secret\n1,analyst-private-value\n"), "text/csv")},
+            headers=analyst,
+        )
+        assert up.status_code == 201, up.text
+        fid = up.json()[0]["file_id"]
+
+        stack = _auth(_admin_stack_pat())
+        listed = c.get("/api/collections", headers=stack)
+        assert listed.status_code == 200
+        assert cid not in {x["id"] for x in listed.json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 403
+        assert c.get(f"/api/collections/{cid}/files", headers=stack).status_code == 403
+        preview = c.get(f"/api/collections/{cid}/files/{fid}/preview", headers=stack)
+        assert preview.status_code == 404
+        raw = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=stack)
+        assert raw.status_code == 404
+        assert b"analyst-private-value" not in raw.content
+
+        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 403
+        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 403
+
+        full = _auth(seeded_app["admin_token"])
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
+        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
+
+    def test_stack_surface_admin_keeps_own_upload(self, seeded_app):
+        c = seeded_app["client"]
+        stack = _auth(_admin_stack_pat())
+        cid = c.post("/api/collections", json={"name": "Admin Own Upload"}, headers=stack).json()["id"]
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=stack).json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 200
+
+
 class TestDeleteFile:
     def test_member_deletes_file(self, seeded_app):
         c = seeded_app["client"]

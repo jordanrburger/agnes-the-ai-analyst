@@ -14,6 +14,11 @@ export type AssistRequest = components['schemas']['AssistRequest']
 export type AssistTurn = components['schemas']['AssistTurnOut']
 export type SlidesRequest = components['schemas']['SlidesRequest']
 export type SlidesTurn = components['schemas']['SlidesTurnOut']
+export type SummaryRequest = components['schemas']['SummaryRequest']
+export type SummaryTurn = components['schemas']['SummaryTurnOut']
+export type DiagramRequest = components['schemas']['DiagramRequest']
+export type DiagramTurn = components['schemas']['DiagramTurnOut']
+export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -99,7 +104,12 @@ export function editorApi(api: ApiClient) {
     },
     publish: (
       id: string,
-      body: { revision: number; summary?: string | null; keywords?: string[] | null },
+      body: {
+        revision: number
+        summary?: string | null
+        keywords?: string[] | null
+        snapshot_cover?: string
+      },
     ) =>
       unwrap(
         api.POST('/api/artifacts/working-copies/{working_copy_id}/publish', {
@@ -143,6 +153,29 @@ export function editorApi(api: ApiClient) {
           ...workingCopyPath(id),
           body,
           signal,
+        }),
+      ),
+    assistSummary: (id: string, body: SummaryRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/summary', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistDiagram: (id: string, body: DiagramRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/diagram', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistOutcome: (id: string, turnId: string, outcome: AssistOutcome) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome', {
+          params: { path: { working_copy_id: id, turn_id: turnId } },
+          body: { outcome },
         }),
       ),
     versions: (artifactId: string) =>

@@ -175,6 +175,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
+    from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
@@ -183,7 +184,8 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
+        prefix = "SELECT * FROM (\n"
+        wrapped = f"{prefix}{body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -192,7 +194,10 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            raise
+            unwrapped = error_without_prefix(exc, prefix, body)
+            if unwrapped is exc:
+                raise
+            raise unwrapped from exc
 
     return ensure_output_size(
         {
@@ -2088,8 +2093,8 @@ def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> 
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk; its
-    app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    secrets, the git repository Agnes hosts for it with its whole history and
+    its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
     the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
     ``slug`` exactly; ask the user before calling.
 

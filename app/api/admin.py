@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -42,6 +42,7 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
+from app.cursor import MAX_OFFSET
 from app.instance_overlay import deep_merge as _deep_merge
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
@@ -1097,6 +1098,100 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
+def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+    from app.instance_config import (
+        COMPANY_DECISIONS_BOUNDS,
+        SESSION_ANALYSIS_CLUSTERING_BOUNDS,
+        SESSION_ANALYSIS_DRIFT_THRESHOLD_BOUNDS,
+        SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
+        SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
+    )
+
+    rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
+        rules[("company_decisions", key)] = (int, lo, hi)
+    for key in ("max_open_topics_per_agent", "max_posts_per_run"):
+        rules[("agent_conversations", key)] = (int, 1, None)
+    for key in (
+        "task_max_attempts",
+        "task_retry_after_minutes",
+        "question_reminder_working_days",
+        "question_expiry_working_days",
+        "max_questions_per_task",
+    ):
+        rules[("autonomous_agent", key)] = (int, 1, None)
+    for key, (_default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
+        rules[("session_analysis", "clustering", key)] = (int, lo, hi)
+    rules[("session_analysis", "clustering", "refit_drift_threshold")] = (
+        float,
+        *SESSION_ANALYSIS_DRIFT_THRESHOLD_BOUNDS,
+    )
+    for key, (lo, hi) in SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS.items():
+        rules[("session_analysis", "taxonomy", key)] = (int, lo, hi)
+    for key, (flo, fhi) in SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "taxonomy", key)] = (float, flo, fhi)
+    for key in (
+        "max_wakes_per_day",
+        "batch_window_minutes",
+        "max_model_calls",
+        "max_tool_calls",
+        "max_input_tokens",
+        "max_output_tokens",
+        "wake_deadline_seconds",
+        "instance_concurrency",
+        "rules_max_chars",
+    ):
+        rules[("personal_agent", key)] = (int, 1, None)
+    return rules
+
+
+def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    for path, (kind, lo, hi) in _bounded_number_rules().items():
+        node: Any = sections
+        for part in path:
+            node = node.get(part) if isinstance(node, dict) else None
+        if node is None:
+            continue
+        name = ".".join(path)
+        if kind is int:
+            ok = isinstance(node, int) and not isinstance(node, bool)
+            noun = "a whole number"
+        else:
+            ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
+            noun = "a number"
+        if ok and node >= lo and (hi is None or node <= hi):
+            continue
+        span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
+        raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
+
+
+def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("personal_agent")
+    if not isinstance(patch, dict):
+        return
+    from src.personal_agent.settings import valid_digest_time, valid_timezone
+
+    budget = patch.get("autonomous_budget_usd")
+    if budget is not None and (
+        isinstance(budget, bool) or not isinstance(budget, int | float) or not math.isfinite(budget) or budget <= 0
+    ):
+        raise HTTPException(
+            status_code=422, detail=f"personal_agent.autonomous_budget_usd must be a number above 0, got {budget!r}"
+        )
+    digest_time = patch.get("default_digest_time")
+    if digest_time not in (None, "") and not valid_digest_time(digest_time):
+        raise HTTPException(
+            status_code=422,
+            detail=f"personal_agent.default_digest_time must be a time HH:MM from 00:00 to 23:59, got {digest_time!r}",
+        )
+    timezone = patch.get("default_timezone")
+    if timezone not in (None, "") and not valid_timezone(timezone):
+        raise HTTPException(
+            status_code=422,
+            detail=f"personal_agent.default_timezone must be an IANA time zone such as Europe/Prague, got {timezone!r}",
+        )
+
+
 #: ``support.<key>`` -> the ``AGNES_SUPPORT_*`` variable that overrides it,
 #: owned by ``support_config`` (a non-blank env value wins there). Also the
 #: closed set of keys the editor may write under ``support``.
@@ -1510,9 +1605,7 @@ def _validate_artifacts_editor_assistant(editor_assistant: Any) -> None:
             detail="artifacts.editor_assistant.model must be a model id, or empty to use the AI settings model",
         )
     limit = editor_assistant.get("daily_limit_usd")
-    if limit is not None and (
-        isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 < limit <= 10000
-    ):
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 < limit <= 10000):
         raise HTTPException(
             status_code=422,
             detail="artifacts.editor_assistant.daily_limit_usd must be a number above 0 and at most 10000",
@@ -3721,6 +3814,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "attempts (that statement limit is twice this value). Read on every purge."
             ),
         },
+        "quiet_after_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Window (1-720 hours) for quiet telemetry: a person whose telemetry token is older than this, "
+                "who had a Claude Code or Codex session uploaded within it and from whom no "
+                "session telemetry arrived within it is listed as gone quiet. Needs the quiet_telemetry switch. "
+                "Read on every call."
+            ),
+        },
     },
     "knowledge": {
         "retrieval": {
@@ -4866,6 +4969,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
                 "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
                 "Read on every request; a save applies without a restart."
+            ),
+        },
+        "max_result_bytes": {
+            "kind": "int",
+            "default": 268_435_456,
+            "hint": (
+                "Approximate size, in bytes, of the rows one /api/query or /api/query/hybrid answer may "
+                "carry. Agnes stops taking rows once the next one would pass it; the answer holds the rows "
+                "that fit and says truncated: true, as when the row limit is reached. This bounds the copies "
+                "Agnes builds and the response, not the engine's own result, which the row limit and "
+                "query.timeout_s bound. Default 268435456 (256 MiB); a non-positive or invalid value uses "
+                "the default. Read on every request; a save applies without a restart."
             ),
         },
     },
@@ -6482,12 +6597,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "quiet_telemetry": {
+            "kind": "bool",
+            "default": _flag_default("features", "quiet_telemetry", False),
+            "hint": (
+                "Quiet telemetry: people with a telemetry token who were active within "
+                "session_telemetry.quiet_after_hours but sent no session telemetry in it are listed on the "
+                "Telemetry admin page and by the CLI and MCP; each person sees when their telemetry last arrived "
+                "in their telemetry status. OFF closes both routes and hides the section and tools. Needs a "
+                "Postgres-backed instance."
+            ),
+        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),
             "hint": (
                 "Add a Skills section to the Activity center leaderboard: the most used skills with their "
-                "author, and new and updated skills per week with the top contributors. Shown only while "
+                "author (only skills at least 3 people used), and new and updated skills per week with the top "
+                "contributors. Shown only while "
                 "instance.activity_leaderboard is on. OFF renders no Skills section."
             ),
         },
@@ -6932,9 +7059,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Every signed-in person reads everyone's rows of agnes_sessions, agnes_telemetry, agnes_turns and "
-                "agnes_llm_calls, not only their own. The audit log, issue reports and transcripts stay as they are. "
-                "OFF by default. Takes effect on the next query."
+                "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
+                "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
+                "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "artifact_editor_diagrams": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_editor_diagrams", False),
+            "hint": (
+                "The editor assistant draws a labelled diagram that the person accepts or rejects. The request "
+                "and nearby text go to the AI model. Needs the browser editor and the editor assistant. OFF by "
+                "default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {
@@ -9379,6 +9515,8 @@ def update_server_config(
     # The resolver falls back silently by design, so this is the only place a
     # typo surfaces to the operator who made it.
     _validate_session_analysis_section(request.sections)
+    _validate_bounded_numbers_in_patch(request.sections)
+    _validate_personal_agent_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
@@ -9595,6 +9733,7 @@ def update_server_config(
 # rejected with 422 — keeps a typo'd source_type from silently landing in
 # table_registry (where it would later confuse the orchestrator scan).
 _VALID_SOURCE_TYPES: tuple[str, ...] = ("keboola", "bigquery", "jira", "local", "databricks", "snowflake")
+_VALID_QUERY_MODES: tuple[str, ...] = ("local", "remote", "materialized")
 
 # Explicit allowlist of audit-payload keys whose values must be masked
 # before they reach `audit_log.params` — credentials AND, per the audit
@@ -9988,6 +10127,15 @@ class RegisterTableRequest(BaseModel):
         allowed = {"full_refresh", "incremental", "partitioned"}
         if v not in allowed:
             raise ValueError(f"sync_strategy must be one of {sorted(allowed)}, got {v!r}")
+        return v
+
+    @field_validator("query_mode", mode="before")
+    @classmethod
+    def _validate_query_mode(cls, v):
+        if v in (None, ""):
+            return "local"
+        if v not in _VALID_QUERY_MODES:
+            raise ValueError(f"query_mode must be one of {list(_VALID_QUERY_MODES)}, got {v!r}")
         return v
 
     @field_validator("partition_granularity", mode="before")
@@ -11238,6 +11386,15 @@ class UpdateTableRequest(BaseModel):
         allowed = {"full_refresh", "incremental", "partitioned"}
         if v not in allowed:
             raise ValueError(f"sync_strategy must be one of {sorted(allowed)}, got {v!r}")
+        return v
+
+    @field_validator("query_mode", mode="before")
+    @classmethod
+    def _validate_query_mode(cls, v):
+        if v in (None, ""):
+            return v
+        if v not in _VALID_QUERY_MODES:
+            raise ValueError(f"query_mode must be one of {list(_VALID_QUERY_MODES)}, got {v!r}")
         return v
 
     @field_validator("partition_granularity", mode="before")
@@ -14204,27 +14361,26 @@ def update_table(
                 # force query_mode='remote' / profile_after_sync=False (or to
                 # leave a materialized row alone) — apply the same coercion to
                 # `merged` so the persisted row matches.
-                synthetic = RegisterTableRequest(
-                    name=merged.get("name") or table_id,
-                    bucket=merged.get("bucket"),
-                    source_table=merged.get("source_table"),
-                    source_query=merged.get("source_query"),
-                    source_type="bigquery",
-                    query_mode=merged.get("query_mode") or "remote",
-                    profile_after_sync=bool(merged.get("profile_after_sync") or False),
-                    primary_key=merged.get("primary_key"),
-                    description=merged.get("description"),
-                    folder=merged.get("folder"),
-                    sync_strategy=merged.get("sync_strategy") or "full_refresh",
-                    sync_schedule=merged.get("sync_schedule"),
-                    # v74 (#607) — carry server_only into the synthetic so the
-                    # validator's post-coercion check fires when this PUT lands
-                    # the row in 'remote' mode; the merged-record check above
-                    # only saw the pre-coercion query_mode.
-                    server_only=bool(merged.get("server_only") or False),
-                    connection_id=merged.get("connection_id"),
-                    enforcement_mode=_final_enforcement_mode,
-                )
+                try:
+                    synthetic = RegisterTableRequest(
+                        name=merged.get("name") or table_id,
+                        bucket=merged.get("bucket"),
+                        source_table=merged.get("source_table"),
+                        source_query=merged.get("source_query"),
+                        source_type="bigquery",
+                        query_mode=merged.get("query_mode") or "remote",
+                        profile_after_sync=bool(merged.get("profile_after_sync") or False),
+                        primary_key=merged.get("primary_key"),
+                        description=merged.get("description"),
+                        folder=merged.get("folder"),
+                        sync_strategy=merged.get("sync_strategy") or "full_refresh",
+                        sync_schedule=merged.get("sync_schedule"),
+                        server_only=bool(merged.get("server_only") or False),
+                        connection_id=merged.get("connection_id"),
+                        enforcement_mode=_final_enforcement_mode,
+                    )
+                except ValidationError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
                 from src.source_access.modes import gate_table_change
 
                 gate_table_change(
@@ -18268,7 +18424,7 @@ async def admin_list_store_submissions(
     sort: str | None = None,
     order: str | None = None,
     limit: int = 100,
-    skip: int = 0,
+    skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -19602,7 +19758,9 @@ def _rejection_rows(rows: Any) -> list[RejectionRow]:
             RejectionRow(
                 doc_id=row.get("doc_id"),
                 reason=row.get("reason"),
-                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection")) if isinstance(doc, dict) else None,
+                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection"))
+                if isinstance(doc, dict)
+                else None,
             )
         )
     return out

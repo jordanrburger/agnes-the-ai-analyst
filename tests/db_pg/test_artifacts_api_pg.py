@@ -584,6 +584,14 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     forbidden_update = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Nope"}, headers=other_tok)
     assert forbidden_update.status_code == 403
 
+    for taken in (
+        c.post("/api/design-systems", json={"slug": "house", "name": "Again"}, headers=other_tok),
+        c.post("/api/design-systems/house/fork", json={"slug": "house", "name": "Dup"}, headers=other_tok),
+    ):
+        assert taken.status_code == 409, taken.text
+        assert taken.json()["detail"]["error"] == "slug_taken"
+        assert "design_systems" not in taken.json()["detail"]["message"]
+
     deleted = c.delete(f"/api/design-systems/{ds['slug']}", headers=tok)
     assert deleted.status_code == 204
     assert c.get(f"/api/design-systems/{ds['slug']}", headers=tok).status_code == 404

@@ -13,6 +13,7 @@ from app.api.agents_admin import _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_human_credential
 from app.chat.agent_conversations import require_conversations_enabled, require_topics_enabled
+from app.cursor import MAX_OFFSET
 from src.agent_tasks.commands import (
     TASK_RUN_KINDS,
     TaskRefusal,
@@ -138,7 +139,7 @@ def list_agent_tasks(
     agent_id: str,
     state: list[str] | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=LIST_MAX_PAGE_SIZE),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:

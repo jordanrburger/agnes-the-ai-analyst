@@ -7,6 +7,7 @@ import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
 import { DesignSystemRow, useDesignFonts } from './DesignSystemPicker'
+import { FontPicker } from './FontPicker'
 import { useInheritedDesignSystem } from './pageDesignSystems'
 import { DESIGN_BODY_VAR, DESIGN_HEADING_VAR, ensureFonts } from './pageFonts'
 import {
@@ -20,15 +21,12 @@ import type { EditorSlotContext } from './slots'
 import {
   BODY_LINE_HEIGHT,
   BODY_SIZE,
-  FONT_CHOICES,
   WIDTH_CHOICES,
   fontStack,
   widthValue,
-  type FontChoice,
   type WidthChoice,
 } from './typography'
 
-const FONT_LABEL: Record<FontChoice, string> = { default: 'Default', serif: 'Serif', sans: 'Sans' }
 const WIDTH_LABEL: Record<WidthChoice, string> = { normal: 'Normal', wide: 'Wide', full: 'Full' }
 
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
@@ -48,7 +46,7 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
   const settings = readPageSettings(context.frontMatter)
   const { heading, body } = settings
   const design = readDesignSystem(context.frontMatter)
-  useDesignFonts(design.kind === 'ref' ? design.ref : null)
+  const designFonts = useDesignFonts(design.kind === 'ref' ? design.ref : null)
   const inheritedRef = useInheritedDesignSystem(context.artifactId)
 
   useEffect(() => {
@@ -99,41 +97,24 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
             }
           />
           <Row id="page-heading-font" label="Heading font">
-            <Segmented
-              type="single"
-              size="small"
-              aria-labelledby="page-heading-font"
+            <FontPicker
+              labelledBy="page-heading-font"
               value={settings.heading}
-              onValueChange={(next) => {
-                const choice = FONT_CHOICES.find((c) => c === next)
-                if (choice)
-                  apply(writeFont(context.frontMatter, 'heading', choice), 'The heading font')
-              }}
-            >
-              {FONT_CHOICES.map((choice) => (
-                <Segmented.Item key={choice} value={choice}>
-                  {FONT_LABEL[choice]}
-                </Segmented.Item>
-              ))}
-            </Segmented>
+              designFamily={designFonts.heading}
+              onPick={(choice) =>
+                apply(writeFont(context.frontMatter, 'heading', choice), 'The heading font')
+              }
+            />
           </Row>
           <Row id="page-body-font" label="Body font">
-            <Segmented
-              type="single"
-              size="small"
-              aria-labelledby="page-body-font"
+            <FontPicker
+              labelledBy="page-body-font"
               value={settings.body}
-              onValueChange={(next) => {
-                const choice = FONT_CHOICES.find((c) => c === next)
-                if (choice) apply(writeFont(context.frontMatter, 'body', choice), 'The body font')
-              }}
-            >
-              {FONT_CHOICES.map((choice) => (
-                <Segmented.Item key={choice} value={choice}>
-                  {FONT_LABEL[choice]}
-                </Segmented.Item>
-              ))}
-            </Segmented>
+              designFamily={designFonts.body}
+              onPick={(choice) =>
+                apply(writeFont(context.frontMatter, 'body', choice), 'The body font')
+              }
+            />
           </Row>
           <Row id="page-width" label="Width">
             <Segmented

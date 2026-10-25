@@ -8,13 +8,18 @@ competition" community section.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import threading
+import time
+import uuid
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.coordination import CoordinationUnavailable, coordination
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
 from src.repositories import (
@@ -57,6 +62,12 @@ def resolve_activity_view(raw: str | None) -> str:
 
 DEFAULT_PERIOD_DAYS = 30
 
+_LEADERBOARD_FRESH_SECONDS = 600
+_LEADERBOARD_KEEP_SECONDS = 26 * 3600
+_LEADERBOARD_REFRESH_LEASE_SECONDS = 300
+_LEADERBOARD_LOCKS_GUARD = threading.Lock()
+_LEADERBOARD_LOCKS: dict[int, threading.Lock] = {}
+
 #: Active-day milestones shown in the "Your activity" strip, ascending.
 MILESTONES = (5, 10, 20)
 
@@ -77,7 +88,11 @@ _TOOLS_SCAN_LIMIT = 200
 #: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
 
+_TEAM_MIN_MEMBERS = 5
+OTHER_TEAM = "Other"
+
 _SKILLS_TOP_N = 10
+_SKILLS_MIN_USERS = 3
 _CONTRIBUTORS_TOP_N = 10
 UNKNOWN_AUTHOR = "Unknown"
 
@@ -377,6 +392,77 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
+def _leaderboard_rows_key(period_days: int) -> str:
+    return f"activity:leaderboard_rows:{period_days}"
+
+
+def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], bool] | None:
+    try:
+        raw = coordination().kv_get(key)
+    except CoordinationUnavailable:
+        logger.warning("could not read the cached leaderboard rows", exc_info=True)
+        return None
+    if raw is None:
+        return None
+    entry = json.loads(raw)
+    fresh = (
+        entry.get("since") == since.date().isoformat()
+        and time.time() - float(entry["computed_at"]) < _LEADERBOARD_FRESH_SECONDS
+    )
+    return entry["rows"], fresh
+
+
+def _store_leaderboard_rows(key: str, since: datetime) -> list[dict]:
+    rows = usage_repo().summary_active_days_by_user(since)
+    entry = json.dumps({"since": since.date().isoformat(), "computed_at": time.time(), "rows": rows})
+    try:
+        coordination().kv_set(key, entry, ttl_s=_LEADERBOARD_KEEP_SECONDS)
+    except CoordinationUnavailable:
+        logger.warning("could not cache the leaderboard rows", exc_info=True)
+    return rows
+
+
+def _refresh_leaderboard_rows(key: str, since: datetime, holder: str) -> None:
+    try:
+        _store_leaderboard_rows(key, since)
+    except Exception:
+        logger.warning("could not refresh the leaderboard rows", exc_info=True)
+    finally:
+        try:
+            coordination().lease_release(f"{key}:refresh", holder)
+        except CoordinationUnavailable:
+            logger.warning("could not release the leaderboard refresh lease", exc_info=True)
+
+
+def _refresh_leaderboard_rows_in_background(key: str, since: datetime) -> None:
+    holder = uuid.uuid4().hex
+    try:
+        acquired = coordination().lease_acquire(f"{key}:refresh", holder, ttl_s=_LEADERBOARD_REFRESH_LEASE_SECONDS)
+    except CoordinationUnavailable:
+        logger.warning("could not take the leaderboard refresh lease", exc_info=True)
+        return
+    if acquired:
+        threading.Thread(
+            target=_refresh_leaderboard_rows, args=(key, since, holder), name="leaderboard-refresh", daemon=True
+        ).start()
+
+
+def _leaderboard_rows(period_days: int, since: datetime) -> list[dict]:
+    key = _leaderboard_rows_key(period_days)
+    cached = _cached_leaderboard_rows(key, since)
+    if cached is None:
+        with _LEADERBOARD_LOCKS_GUARD:
+            lock = _LEADERBOARD_LOCKS.setdefault(period_days, threading.Lock())
+        with lock:
+            cached = _cached_leaderboard_rows(key, since)
+            if cached is None:
+                return _store_leaderboard_rows(key, since)
+    rows, fresh = cached
+    if not fresh:
+        _refresh_leaderboard_rows_in_background(key, since)
+    return rows
+
+
 def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
     from app.switches import switch_value
 
@@ -413,6 +499,21 @@ def _group_teams(
     return teams
 
 
+def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    kept: list[tuple[str, list[str]]] = []
+    small: list[str] = []
+    for name, member_ids in teams:
+        if name == OTHER_TEAM or len(member_ids) < _TEAM_MIN_MEMBERS:
+            small.extend(member_ids)
+        else:
+            kept.append((name, member_ids))
+    counted = {uid for _, member_ids in kept for uid in member_ids}
+    pooled = [uid for uid in dict.fromkeys(small) if uid not in counted]
+    if len(pooled) >= _TEAM_MIN_MEMBERS:
+        kept.append((OTHER_TEAM, pooled))
+    return kept
+
+
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
     from app.switches import switch_value
 
@@ -421,7 +522,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
 
     since = period_start(period_days)
     try:
-        rows = usage_repo().summary_active_days_by_user(since)
+        rows = _leaderboard_rows(period_days, since)
         all_users = users_repo().list_all()
         unit_by_user = _directory_units(all_users)
         groups: list[dict] = []
@@ -472,7 +573,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams]
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in _pooled_small_teams(teams)]
 
     return {
         "state": "ready",
@@ -576,7 +677,7 @@ def build_activity_skills(period_days: int) -> dict | None:
 
     since = period_start(period_days)
     try:
-        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N)
+        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N, min_users=_SKILLS_MIN_USERS)
         synthetic_names = sorted({name for name in map(_store_synthetic, top) if name})
         entities = store_entities_repo().list_contribution_facts(since, synthetic_names)
         plugins = marketplace_plugins_repo().list_all()

@@ -279,7 +279,7 @@ def pull_bundle(
 def store_info(
     json_out: bool = typer.Option(False, "--json"),
 ):
-    """Summary of the Store: total entities, breakdown by type, total size.
+    """Summary of the Store Items visible to you: count, breakdown by type, total size.
 
     Assembled client-side from a paginated /entities sweep so it stays
     in sync with what `pull` would emit.
@@ -318,7 +318,8 @@ def store_info(
     if json_out:
         typer.echo(json.dumps(summary, indent=2))
         return
-    typer.echo(f"Store: {total_entities} entit, {total_size:,} bytes total")
+    noun = "Store Item" if total_entities == 1 else "Store Items"
+    typer.echo(f"{total_entities} {noun} visible to you, {total_size:,} bytes total")
     for t in sorted(by_type):
         typer.echo(f"  {t:8s} {by_type[t]}")
 
