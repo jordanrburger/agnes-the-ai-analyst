@@ -40,6 +40,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
     value: ASSISTANT_TAB,
     label: 'Agnes',
     title: 'Ask Agnes',
+    fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
 }

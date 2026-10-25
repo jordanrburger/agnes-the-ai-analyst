@@ -166,6 +166,8 @@ export interface SidePanelProps {
   tabs?: SidePanelTabs
   bar?: SidePanelBar
   closeLabel?: string
+  /** The body is a column that never scrolls itself: a child with `flex: 1; min-height: 0` takes the free height and scrolls inside (a chat with a pinned composer). */
+  fill?: boolean
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
 }
@@ -205,6 +207,7 @@ function SheetPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -334,11 +337,13 @@ function SheetPanel({
                 <Sheet.Body
                   ref={bodyRef}
                   onScroll={onBodyScroll}
-                  className={
-                    footer
-                      ? 'side-panel__tabbed-body'
-                      : 'side-panel__tabbed-body side-panel__body--end'
-                  }
+                  className={[
+                    'side-panel__tabbed-body',
+                    footer ? '' : 'side-panel__body--end',
+                    fill ? 'side-panel__body--fill' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
                   {content}
                 </Sheet.Body>
@@ -387,7 +392,11 @@ function SheetPanel({
             <Sheet.Body
               ref={bodyRef}
               onScroll={onBodyScroll}
-              className={footer ? undefined : 'side-panel__body--end'}
+              className={
+                [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
             >
               {children}
             </Sheet.Body>
@@ -412,6 +421,7 @@ function DockedPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -448,7 +458,15 @@ function DockedPanel({
             ) : undefined
           }
           body={(content) => (
-            <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+            <div
+              ref={bodyRef}
+              className={
+                fill
+                  ? 'side-panel--docked__body side-panel__body--fill'
+                  : 'side-panel--docked__body'
+              }
+              onScroll={onBodyScroll}
+            >
               {content}
             </div>
           )}
@@ -469,7 +487,13 @@ function DockedPanel({
             {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
             {!hasRow && close}
           </div>
-          <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+          <div
+            ref={bodyRef}
+            className={
+              fill ? 'side-panel--docked__body side-panel__body--fill' : 'side-panel--docked__body'
+            }
+            onScroll={onBodyScroll}
+          >
             {children}
           </div>
         </>

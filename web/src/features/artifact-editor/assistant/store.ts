@@ -44,6 +44,14 @@ export interface SentComment {
   truncated: boolean
 }
 
+export interface TranscriptEntry {
+  instruction: string
+  reply: string
+  proposal: string | null
+  failure: AssistantFailure | null
+  comment: SentComment | null
+}
+
 export interface SlidesProposal {
   breaks: number
   slides: number
@@ -120,7 +128,8 @@ export interface AssistantState {
   slides: SlidesProposal | null
   appliedSlides: boolean
   appliedSummary: boolean
-  turns: HistoryTurn[]
+  transcript: TranscriptEntry[]
+  liveEntry: number | null
 }
 
 const IDLE: AssistantState = {
@@ -143,7 +152,8 @@ const IDLE: AssistantState = {
   slides: null,
   appliedSlides: false,
   appliedSummary: false,
-  turns: [],
+  transcript: [],
+  liveEntry: null,
 }
 
 export interface AssistantStore {
@@ -274,11 +284,44 @@ function create(): AssistantStore {
   let held: AssistantState | null = null
   let baseRevision: number | null = null
 
+  let log: TranscriptEntry[] = []
+  let lastAsked = ''
+  let loggedFailure: AssistantFailure | null = null
+
+  const record = (
+    instruction: string,
+    reply: string,
+    proposal: string | null,
+    comment: SentComment | null = null,
+  ) => {
+    log = [...log, { instruction, reply, proposal, failure: null, comment }]
+    lastAsked = ''
+  }
+
   const set = (next: AssistantState) => {
+    if (next.failure) {
+      if (next.failure !== loggedFailure) {
+        log = [
+          ...log,
+          {
+            instruction: lastAsked,
+            reply: '',
+            proposal: null,
+            failure: next.failure,
+            comment: null,
+          },
+        ]
+        lastAsked = ''
+      }
+      loggedFailure = next.failure
+    }
+    const live =
+      next.proposal !== null ? log.map((entry) => entry.proposal !== null).lastIndexOf(true) : -1
     state = {
       ...next,
       inThread: thread !== null,
-      turns: thread ? [...thread.turns] : pendingSummary ? [...pendingSummary.turns] : [],
+      transcript: log,
+      liveEntry: live >= 0 ? live : null,
     }
     for (const listener of Array.from(listeners)) listener()
   }
@@ -437,6 +480,7 @@ function create(): AssistantStore {
   ) => {
     const id = nextId()
     const asked = message ?? SUMMARY_LABEL
+    lastAsked = asked
     abort()
     controller = new AbortController()
     const mine = controller
@@ -482,14 +526,17 @@ function create(): AssistantStore {
               proposal_markdown: previous.proposal ?? '',
             })
             pendingSummary = data
+            record(asked, turn.reply, null)
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
           clearAll(ctx.editor)
+          record(asked, turn.reply, null)
           set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
           return
         }
         data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: turn.summary })
+        record(asked, turn.reply, turn.summary)
         pendingSummary = data
         showSummary(ctx.editor, data.position, turn.summary)
         set({
@@ -544,6 +591,8 @@ function create(): AssistantStore {
     const message = input.message?.trim()
     const comment = input.comment
     if (!input.action && !message && !comment) return
+    lastAsked = askLabel(input, Boolean(comment))
+    if (!follow) log = []
     let t: Thread
     let previous: AssistantState | null = null
     if (follow) {
@@ -660,10 +709,12 @@ function create(): AssistantStore {
               reply: turn.reply,
               proposal_markdown: previous.proposal ?? '',
             })
+            record(asked, turn.reply, null, turn.comment ?? null)
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
           clearAll(ctx.editor)
+          record(asked, turn.reply, null, turn.comment ?? null)
           set({
             ...IDLE,
             phase: 'reply',
@@ -676,6 +727,7 @@ function create(): AssistantStore {
           return
         }
         t.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: markdown })
+        record(asked, turn.reply, markdown, turn.comment ?? null)
         fillTarget(ctx.editor, t.id, markdown)
         const fits = fitsTarget(ctx.editor, t.kind, markdown)
         set({
@@ -727,6 +779,7 @@ function create(): AssistantStore {
         thread.seen = key
         return
       }
+      log = []
       endThread(editor)
     },
     endThread: (editor) => endThread(editor),
@@ -740,6 +793,8 @@ function create(): AssistantStore {
     },
     sendSlides: (ctx) => {
       if (state.phase === 'pending') return
+      lastAsked = 'Split into slides'
+      log = []
       if (ctx.getReadiness() !== 'ready') {
         fail({
           message: 'Wait until the document has finished saving, then ask again.',
@@ -793,11 +848,13 @@ function create(): AssistantStore {
             return
           }
           if (turn.breaks.length === 0) {
+            record(state.asked, turn.reply, null)
             set({ ...IDLE, phase: 'reply', requestId: id, asked: state.asked, reply: turn.reply })
             return
           }
           const positions = turn.breaks.map((index) => outline.starts[index] ?? -1)
           pendingSlides = { doc, positions, generation, frontMatter }
+          record(state.asked, turn.reply, null)
           showSlideBreaks(ctx.editor, positions)
           set({
             ...IDLE,
@@ -817,6 +874,8 @@ function create(): AssistantStore {
     },
     sendSummary: (ctx) => {
       if (state.phase === 'pending') return
+      lastAsked = SUMMARY_LABEL
+      log = []
       if (ctx.getReadiness() !== 'ready') {
         fail({
           message: 'Wait until the document has finished saving, then ask again.',
@@ -844,6 +903,7 @@ function create(): AssistantStore {
       const message = input.message?.trim()
       const data = pendingSummary
       if (!message || !data || state.phase !== 'summary' || !state.canApply) return
+      lastAsked = message
       if (ctx.getReadiness() !== 'ready') {
         set({
           ...state,
@@ -864,6 +924,7 @@ function create(): AssistantStore {
       runSummary(ctx, data, message, state)
     },
     cancel: (editor) => {
+      lastAsked = ''
       abort()
       const previous = held
       held = null
@@ -942,10 +1003,13 @@ function create(): AssistantStore {
       )
         return
       abort()
+      lastAsked = ''
       clearAll(editor)
       set({ ...IDLE, phase: 'dropped', failure: { message, tone: 'warn' } })
     },
     reset: (editor) => {
+      log = []
+      lastAsked = ''
       abort()
       clearAll(editor)
       set(IDLE)
