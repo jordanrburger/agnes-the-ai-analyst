@@ -17902,18 +17902,18 @@ export interface paths {
         post?: never;
         /**
          * Delete Data App
-         * @description Runner stop + service-token revoke + registry row delete.
+         * @description Runner stop + service-token revoke + git repo, sharing and registry row delete.
          *
          *     204 No Content, no body (project convention — see
          *     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-         *     intentionally left on disk — deletion is a registry-only operation;
-         *     that fact is recorded in the audit log params, not the response body.
+         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+         *     ``(data_app, <slug>)`` grants are removed, so an app created later under
+         *     the same slug starts with an empty repository and is shared with nobody.
          *     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
          *     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
          *     ``services/apps_runner/api.py``) is different: it carries the
          *     now-revoked service JWT in plaintext, so it's removed best-effort as
-         *     hygiene rather than kept like the git repo.
+         *     hygiene.
          *
          *     Cascades to any live drafts: a prod app's drafts share its git repo and
          *     reference its id as ``parent_app_id``, so deleting the parent without

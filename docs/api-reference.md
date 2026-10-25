@@ -7737,6 +7737,14 @@ also removes the app's declared tables (registry rows, parquet, declarations) so
 slug can be created again and declare the same table; a table that cannot be removed
 (for example one that is a data package member) stays and is listed in the audit
 row's `tables_left_in_catalog`, and a cleanup failure never fails the delete.
+`DELETE /{slug}` also removes the app's git repository and its `(data_app, <slug>)` grants
+(a draft teardown removes the draft's own grants and deletes only its branch on the parent's
+repository), and `POST /api/data-apps` and `POST /{slug}/drafts` clear
+both for the slug they claim, so an app created under a slug that was used before starts
+with an empty repository and is shared with nobody. The removal on delete is best-effort: a
+failure is logged, a repository left on disk is recorded as `repo_dir_left_on_disk` in the
+audit row, and the delete still answers 204; the next create under the slug clears both
+again and fails rather than reuse them.
 `POST /{slug}/stop` on an app that was never deployed answers `200 {"state": "created"}`
 without calling the runner. A runner failure is reported as `502 runner_error: <one
 plain-text line, at most 300 characters, HTML stripped>` and the same line is stored as
