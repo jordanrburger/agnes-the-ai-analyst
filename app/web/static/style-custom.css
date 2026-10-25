@@ -232,6 +232,11 @@ body {
     min-height: 100vh;
 }
 
+:root[data-theme="dark"] ::selection {
+    background-color: color-mix(in srgb, var(--ds-primary) 38%, var(--ds-surface));
+    color: var(--ds-text-primary);
+}
+
 /* =====================================================
    Absorbed from the deleted app/web/static/style.css.
    Kept verbatim here so legacy classes used by login/auth
@@ -6333,7 +6338,7 @@ details.section-card > summary {
    quiet signals instead of one loud one — the old version repainted the
    whole element in a saturated tint AND set the text in the matching ink,
    which is why a rate limit that clears itself looked like a crash.
-   
+
    The surrounding hairline stays `--ds-border` in every tone, and only
    `border-left-color` is touched. Painting all four edges in a tone token
    does not survive the themes: `--ds-accent-danger-line` is the SOFT red in
