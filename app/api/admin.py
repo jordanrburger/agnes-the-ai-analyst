@@ -4971,6 +4971,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request; a save applies without a restart."
             ),
         },
+        "max_result_bytes": {
+            "kind": "int",
+            "default": 268_435_456,
+            "hint": (
+                "Approximate size, in bytes, of the rows one /api/query or /api/query/hybrid answer may "
+                "carry. Agnes stops taking rows once the next one would pass it; the answer holds the rows "
+                "that fit and says truncated: true, as when the row limit is reached. This bounds the copies "
+                "Agnes builds and the response, not the engine's own result, which the row limit and "
+                "query.timeout_s bound. Default 268435456 (256 MiB); a non-positive or invalid value uses "
+                "the default. Read on every request; a save applies without a restart."
+            ),
+        },
     },
     "agent_runtime": {
         "file_link_ttl_s": {

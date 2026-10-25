@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 
-from src.result_rows import fetch_rows
+from src.result_rows import cursor_rows
 from src.source_access.refusals import SourceAccessRefusal
 from src.sql_safe import SQL_INTROSPECTION_RE
 
@@ -455,6 +455,7 @@ class RemoteQueryEngine:
         max_bq_registration_rows: int = 500_000,
         max_memory_mb: float = 2048.0,
         max_result_rows: int = 100_000,
+        max_result_bytes: int = 0,
         timeout_seconds: int = 300,
     ) -> None:
         self._conn = conn
@@ -462,6 +463,7 @@ class RemoteQueryEngine:
         self.max_bq_registration_rows = max_bq_registration_rows
         self.max_memory_mb = max_memory_mb
         self.max_result_rows = max_result_rows
+        self.max_result_bytes = max_result_bytes
         self.timeout_seconds = timeout_seconds
 
         # Track which aliases have been registered in this session
@@ -626,7 +628,7 @@ class RemoteQueryEngine:
         self._run_sql_gate(sql)
 
         try:
-            result = fetch_rows(self._conn.execute(sql), self.max_result_rows + 1)
+            rows, truncated = cursor_rows(self._conn.execute(sql), self.max_result_rows, self.max_result_bytes)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
         except (RemoteQueryError, SourceAccessRefusal):
             raise
@@ -636,9 +638,6 @@ class RemoteQueryEngine:
                 error_type="query_error",
                 details={"original_error": str(exc)},
             ) from exc
-
-        truncated = len(result) > self.max_result_rows
-        rows = result[: self.max_result_rows]
 
         # Serialize non-standard types (mirrors app/api/query.py lines 92-96)
         serializable_rows = []

@@ -70,7 +70,7 @@ from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
-from src.result_rows import arrow_rows, fetch_rows
+from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -944,6 +944,7 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
+            max_bytes=max_result_bytes(),
             unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
@@ -2706,6 +2707,7 @@ def run_catalog_query(
                 )
                 _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
                 return QueryResult.planned(report, _t0)
+            result_bytes_cap = max_result_bytes()
             if _dbx_plan is not None:
                 # Databricks: the statement was rewritten to warehouse-native
                 # SQL by the planner and runs there whole — there is no local
@@ -2718,6 +2720,8 @@ def run_catalog_query(
                 columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(
                     _dbx_plan, request.limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
                 )
+                rows, bytes_truncated = iter_rows(rows, request.limit, result_bytes_cap)
+                truncated = truncated or bytes_truncated
                 _executed_engine = "databricks"
             elif _passthrough is not None:
                 try:
@@ -2740,7 +2744,7 @@ def run_catalog_query(
                     raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                 _executed_engine = "bigquery"
             else:
                 # Performance fix: rewrite user SQL referencing BQ-remote tables
@@ -2809,7 +2813,7 @@ def run_catalog_query(
                         raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                    columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                    columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                     _executed_engine = "bigquery"
                 else:
                     table = None
@@ -2841,20 +2845,20 @@ def run_catalog_query(
                             user_id,
                         )
                     if table is not None:
-                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
                         _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
-                            result = fetch_rows(
-                                analytics.execute(policy_rewritten_sql, policy_params), request.limit + 1
+                            rows, truncated = cursor_rows(
+                                analytics.execute(policy_rewritten_sql, policy_params), request.limit, result_bytes_cap
                             )
                         else:
-                            result = fetch_rows(analytics.execute(policy_rewritten_sql), request.limit + 1)
+                            rows, truncated = cursor_rows(
+                                analytics.execute(policy_rewritten_sql), request.limit, result_bytes_cap
+                            )
                         columns = [desc[0] for desc in analytics.description] if analytics.description else []
-                        truncated = len(result) > request.limit
-                        rows = result[: request.limit]
 
             # Post-flight: bill the dry-run estimate against the user's daily
             # quota. Do this AFTER execute so a downstream failure (e.g. BQ
@@ -5663,18 +5667,14 @@ def _materialize_databricks_select(
         raise HTTPException(status_code=exc.status, detail=exc.detail())
 
 
-def _arrow_table_to_rows(table, limit: int) -> tuple[list, list, bool]:
+def _arrow_table_to_rows(table, limit: int, max_bytes: int) -> tuple[list, list, bool]:
     """Convert a fully-materialized ``pyarrow.Table`` into the same
     ``(columns, rows, truncated)`` shape a DuckDB cursor's
     ``.fetchmany(limit + 1)`` call + slice produces, so a caller's
     existing "convert to serializable types" step (`execute_query`) works
     unchanged regardless of which execution path produced the result.
     """
-    columns = list(table.column_names)
-    truncated = table.num_rows > limit
-    if truncated:
-        table = table.slice(0, limit)
-    return columns, arrow_rows(table, columns), truncated
+    return arrow_rows(table, limit, max_bytes)
 
 
 def _view_targets_in(dry_run_set: list) -> list[str]:

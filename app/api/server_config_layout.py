@@ -3592,6 +3592,16 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
     },
+    "query.max_result_bytes": {
+        "label": "Max query answer size",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "A query answer stops growing at this size; it returns the rows that fit and is marked truncated. "
+        "The query engine's own result is bounded by the row limit and the query timeout instead.",
+    },
     "wallet.manifest_refetch_seconds": {
         "label": "Re-check a seller's prices at most every",
         "area": "server",

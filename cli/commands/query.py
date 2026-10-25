@@ -588,7 +588,15 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     for warning in (data.get("semantic_validation") or {}).get("warnings") or []:
         typer.echo(f"[semantic] {warning}", err=True)
     if data.get("truncated"):
-        typer.echo(f"(truncated at {limit} rows)", err=True)
+        shown = len(data["rows"])
+        if shown < limit:
+            typer.echo(
+                f"(truncated at {shown} rows: the result reached a server limit, the answer size "
+                "(query.max_result_bytes) or the row ceiling; select fewer columns or filter the rows)",
+                err=True,
+            )
+        else:
+            typer.echo(f"(truncated at {limit} rows)", err=True)
     # BigQuery dry-run scan estimate — present only for query_mode='remote'
     # rows; local queries return None and emit no line. Written to STDERR so
     # json/csv stdout stays pure (#393).
