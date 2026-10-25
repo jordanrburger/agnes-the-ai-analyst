@@ -915,3 +915,15 @@ def test_a_second_version_takes_its_own_snapshot(env):
     assert published.status_code == 200 and published.json()["version"] == 2
     assert _version_cover(first["artifact_id"], 2)[1] == _sha(other)
     assert _version_cover(first["artifact_id"], 1)[1] == _sha(_shot())
+
+
+def test_an_unexpected_decoding_failure_never_fails_the_publish(env, monkeypatch):
+    from src.artifacts import covers
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("decoder blew up")
+
+    monkeypatch.setattr(covers, "normalize_image", _boom)
+    published = _publish(env, _new(env), snapshot_cover=_shot())
+    assert published.status_code == 200, published.text
+    assert _version_cover(published.json()["artifact_id"], 1) == (None, None)

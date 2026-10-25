@@ -10,7 +10,7 @@ export const COVER_TIMEOUT_MS = 3000
 export const COVER_MAX_BYTES = 300 * 1024
 export const COVER_MAX_NODES = 4000
 export const COVER_MIN_HEIGHT = 40
-export const COVER_MAX_FONT_BYTES = 400 * 1024
+export const COVER_MAX_FONT_BYTES = 900 * 1024
 
 const FONT_PATH = '/static/artifacts/fonts/'
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
@@ -76,23 +76,31 @@ async function fontCss(root: HTMLElement, state: Run): Promise<string> {
   const rules: string[] = []
   let total = 0
   for (const family of families.filter((candidate) => used.includes(candidate.name))) {
-    const face = family.faces.find((f) => f.style === 'normal' && f.subset === 'latin')
-    if (!face || state.expired) continue
-    const url = faceUrl(family, face)
-    if (!bundled(url)) continue
+    if (state.expired) break
+    const faces = family.faces.filter(
+      (f) => f.style === 'normal' && (f.subset === 'latin' || f.subset === 'latin-ext'),
+    )
+    const familyRules: string[] = []
+    let familyBytes = 0
     try {
-      const response = await fetch(url, { credentials: 'same-origin' })
-      if (!response.ok) continue
-      const buffer = await response.arrayBuffer()
-      total += buffer.byteLength
-      if (total > COVER_MAX_FONT_BYTES) break
-      rules.push(
-        `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
-          `unicode-range:${face.unicode_range};src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
-      )
+      for (const face of faces) {
+        const url = faceUrl(family, face)
+        if (!bundled(url)) throw new Error('not bundled')
+        const response = await fetch(url, { credentials: 'same-origin' })
+        if (!response.ok) throw new Error('not found')
+        const buffer = await response.arrayBuffer()
+        familyBytes += buffer.byteLength
+        familyRules.push(
+          `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
+            `unicode-range:${face.unicode_range};src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
+        )
+      }
     } catch {
       continue
     }
+    if (familyRules.length === 0 || total + familyBytes > COVER_MAX_FONT_BYTES) continue
+    total += familyBytes
+    rules.push(...familyRules)
   }
   return rules.join('\n')
 }

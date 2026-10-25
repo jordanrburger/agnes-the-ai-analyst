@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import re
 import string
 import warnings
@@ -30,6 +31,7 @@ ALLOWED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
 MAX_EXTRACT_CANDIDATES = 8
 CARD_RENDERER_VERSION = 1
 CARD_SUMMARY_CHARS = 200
+log = logging.getLogger(__name__)
 SOURCES = ("author", "extracted", "generated")
 
 _FONT_DIR = Path(__file__).resolve().parent / "fonts"
@@ -225,7 +227,8 @@ def normalize_snapshot(value: Any) -> tuple[NormalizedCover | None, str | None]:
         return None, exc.reason
     except CoverImageTooLarge:
         return None, "too_large"
-    except (OSError, ValueError, MemoryError):
+    except Exception:
+        log.warning("artifacts: snapshot cover could not be decoded", exc_info=True)
         return None, "error"
 
 

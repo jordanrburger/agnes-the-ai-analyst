@@ -30,6 +30,7 @@ function page(html: string, tops: Record<string, number> = {}): HTMLElement {
 const clean = () => true
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
   vi.useRealTimers()
 })
@@ -118,6 +119,31 @@ describe('captureCover crop', () => {
     expect(seen.verdicts.a).toBe(true)
     expect(seen.verdicts.z).toBe(true)
     expect(seen.verdicts.b4999).toBe(false)
+  })
+})
+
+describe('captureCover fonts', () => {
+  it('embeds the latin and latin-ext faces of a family in use', async () => {
+    const fetched: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        fetched.push(url)
+        return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })
+      }),
+    )
+    const root = page('<p id="a">Hello</p>')
+    root.style.fontFamily = '"Inter", sans-serif'
+    let cssText = ''
+    const render: CoverRender = (_node, options) => {
+      cssText = options.font ? (options.font.cssText ?? '') : ''
+      return Promise.resolve(document.createElement('canvas'))
+    }
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(fetched.some((url) => url.endsWith('-latin.woff2'))).toBe(true)
+    expect(fetched.some((url) => url.endsWith('-latin-ext.woff2'))).toBe(true)
+    expect(cssText.match(/@font-face/g)).toHaveLength(2)
+    expect(cssText).toContain('data:font/woff2;base64,')
   })
 })
 
