@@ -678,7 +678,9 @@ def fenced_read_mismatches(payload: dict, rest: dict, token: str) -> list[str]:
     if token not in text:
         problems.append("planted token missing from the fenced text")
     unfenced = {k: v for k, v in payload.items() if k not in ("untrusted", "notice")} | {"text": text}
-    differing = sorted(k for k in unfenced.keys() | rest.keys() if unfenced.get(k) != rest.get(k))
+    differing = sorted(
+        k for k in unfenced.keys() | rest.keys() if k not in unfenced or k not in rest or unfenced[k] != rest[k]
+    )
     if differing:
         problems.append(f"differs from REST preview in {differing}")
     return problems
