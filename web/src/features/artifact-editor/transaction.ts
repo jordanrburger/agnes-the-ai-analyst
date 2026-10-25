@@ -3,6 +3,7 @@ import { closeHistory } from '@tiptap/pm/history'
 import { Node as PmNode, Slice } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 import { serializeBody, verifyRoundTrip } from './document'
+import type { EditorMode } from './frontMatter'
 import { findRefusal } from './guard'
 
 export interface RangeChange {
@@ -116,7 +117,12 @@ export function insertSlideBreaks(
 }
 
 function isBlankParagraph(node: PmNode): boolean {
-  return node.type.name === 'paragraph' && node.textContent.trim() === '' && node.childCount === 0
+  if (node.type.name !== 'paragraph') return false
+  let blank = true
+  node.forEach((child) => {
+    if (!child.isText || (child.text ?? '').trim() !== '') blank = false
+  })
+  return blank
 }
 
 const SUMMARY_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
@@ -130,19 +136,18 @@ function plainSummary(paragraph: PmNode): boolean {
   return plain
 }
 
-export function summaryPosition(doc: PmNode): number {
-  let title = 0
+export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): number {
+  const isRule = (i: number) => doc.child(i).type.name === 'horizontalRule'
+  let leading = 0
+  while (leading < doc.childCount && isRule(leading)) leading += 1
+  let title = mode === 'slides' ? leading : 0
   while (
     title < doc.childCount &&
-    (doc.child(title).type.name === 'horizontalRule' || isBlankParagraph(doc.child(title)))
+    ((mode === 'document' && isRule(title)) || isBlankParagraph(doc.child(title)))
   )
     title += 1
   const first = title < doc.childCount ? doc.child(title) : null
-  let index = 0
-  if (first?.type.name === 'heading') index = title + 1
-  else {
-    while (index < doc.childCount && doc.child(index).type.name === 'horizontalRule') index += 1
-  }
+  const index = first?.type.name === 'heading' ? title + 1 : leading
   let position = 0
   for (let i = 0; i < index; i += 1) position += doc.child(i).nodeSize
   return position
@@ -153,10 +158,11 @@ export function insertSummary(
   position: number,
   markdown: string,
   extensions: () => AnyExtension[],
+  mode: EditorMode = 'document',
 ): ApplyResult {
   if (editor.isDestroyed || !editor.isEditable) return 'refused'
   const { doc, schema } = editor.state
-  if (position !== summaryPosition(doc)) return 'refused'
+  if (position !== summaryPosition(doc, mode)) return 'refused'
   const text = markdown.replace(/\r\n/g, '\n')
   if (!text.trim() || findRefusal(text) !== null) return 'refused'
   const manager = editor.markdown

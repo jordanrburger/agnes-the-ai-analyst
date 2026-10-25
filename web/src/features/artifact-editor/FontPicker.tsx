@@ -80,7 +80,12 @@ export function FontPicker({
   }, [designFamily, value])
 
   return (
-    <div className="tw:contents" onFocusCapture={onFocusCapture} onClickCapture={onClickCapture}>
+    <div
+      className="tw:contents"
+      onFocusCapture={onFocusCapture}
+      onClickCapture={onClickCapture}
+      onPointerDownCapture={() => ensurePreviewFaces(LISTED)}
+    >
       <Combobox<FontOption, FontGroup>
         aria-labelledby={labelledBy}
         items={items}

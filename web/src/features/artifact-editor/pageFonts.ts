@@ -11,6 +11,7 @@ export const DESIGN_HEADING_VAR = '--agnes-design-heading-font'
 export const DESIGN_BODY_VAR = '--agnes-design-body-font'
 
 const requested = new Set<string>()
+const retried = new Set<string>()
 
 function loadFace(family: Family, face: Face): void {
   const url = faceUrl(family, face)
@@ -25,7 +26,11 @@ function loadFace(family: Family, face: Face): void {
   font
     .load()
     .then((loaded) => document.fonts.add(loaded))
-    .catch(() => requested.delete(url))
+    .catch(() => {
+      if (retried.has(url)) return
+      retried.add(url)
+      requested.delete(url)
+    })
 }
 
 function load(family: Family): void {

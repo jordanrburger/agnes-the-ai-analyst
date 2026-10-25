@@ -300,8 +300,8 @@ what the link shows. The cover comes from one of three places, in this order:
    the cover it had until you publish a new version or upload a cover. When
    the document names none and you publish from the web editor, {{ brand }}
    uses a picture of the top of your document, laid out on a narrow page so the
-   text stays readable at link-preview size; a document with a table too wide to
-   fit it gets no such picture.
+   text stays readable at link-preview size; a document whose top part holds a
+   table with more than six columns gets no such picture.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 

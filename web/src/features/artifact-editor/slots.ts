@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import type { ReactNode } from 'react'
 import type { EditorApi } from './api'
+import type { EditorMode } from './frontMatter'
 import type { EditorSnapshot } from './snapshot'
 import type { ApplyResult, RangeChange } from './transaction'
 
@@ -33,4 +34,5 @@ export interface EditorSlotContext {
   applyRange: (change: RangeChange) => ApplyResult
   insertSlideBreaks: (positions: number[]) => ApplyResult
   insertSummary: (position: number, markdown: string) => ApplyResult
+  getMode?: () => EditorMode
 }

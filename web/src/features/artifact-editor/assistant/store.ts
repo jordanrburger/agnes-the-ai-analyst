@@ -826,7 +826,7 @@ function create(): AssistantStore {
       const data: PendingSummary = {
         doc: ctx.editor.state.doc,
         text: body.text,
-        position: summaryPosition(ctx.editor.state.doc),
+        position: summaryPosition(ctx.editor.state.doc, ctx.getMode?.() ?? 'document'),
         generation: ctx.getGeneration(),
         revision: ctx.getRevision(),
         turns: [],

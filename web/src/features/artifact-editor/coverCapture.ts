@@ -11,6 +11,7 @@ export const COVER_TIMEOUT_MS = 3000
 export const COVER_MAX_BYTES = 300 * 1024
 export const COVER_MAX_NODES = 4000
 export const COVER_MAX_CLONE_NODES = 20000
+export const COVER_MIN_COLUMN = 90
 export const COVER_MIN_HEIGHT = 40
 export const COVER_MAX_FONT_BYTES = 900 * 1024
 
@@ -49,9 +50,8 @@ function isPixels(value: string): boolean {
   return value.endsWith('px')
 }
 
-function normalizeClone(clone: HTMLElement, live: HTMLElement): boolean {
+function normalizeClone(clone: HTMLElement, live: HTMLElement): void {
   const nodes = clone.querySelectorAll<HTMLElement>('*')
-  if (nodes.length > COVER_MAX_CLONE_NODES) return false
   const liveImages = live.querySelectorAll('img')
   let image = 0
   for (const el of nodes) {
@@ -100,13 +100,12 @@ function normalizeClone(clone: HTMLElement, live: HTMLElement): boolean {
   rootStyle.margin = '0'
   rootStyle.boxSizing = 'border-box'
   rootStyle.overflow = 'visible'
-  return true
 }
 
-function stage(root: HTMLElement, state: Run): HTMLElement | null {
+function stage(root: HTMLElement, state: Run): HTMLElement {
   const clone = root.cloneNode(true) as HTMLElement
   for (const chrome of clone.querySelectorAll(CHROME)) chrome.remove()
-  if (!normalizeClone(clone, root)) return null
+  normalizeClone(clone, root)
   const host = document.createElement('div')
   host.setAttribute('aria-hidden', 'true')
   host.setAttribute('data-cover-skip', '')
@@ -118,9 +117,20 @@ function stage(root: HTMLElement, state: Run): HTMLElement | null {
   return clone
 }
 
+function columnsOf(table: HTMLTableElement): number {
+  let widest = 0
+  for (const row of table.rows) {
+    let columns = 0
+    for (const cell of row.cells) columns += cell.colSpan
+    widest = Math.max(widest, columns)
+  }
+  return widest
+}
+
 function overflowsFlow(clone: HTMLElement, cropHeight: number, cloneTop: number): boolean {
   for (const table of clone.querySelectorAll('table')) {
     if (top(table, cloneTop) >= cropHeight) continue
+    if (columnsOf(table) * COVER_MIN_COLUMN > COVER_FLOW_WIDTH) return true
     const width = Math.max(table.scrollWidth, table.getBoundingClientRect().width)
     if (width > COVER_FLOW_WIDTH + 1) return true
   }
@@ -246,9 +256,10 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
   const width = root.getBoundingClientRect().width
   const renderable = (root.textContent ?? '').trim() || root.querySelector(RENDERABLE)
   if (width < 100 || !renderable) return null
+  if (root.querySelectorAll('*').length > COVER_MAX_CLONE_NODES) return null
   const background = backgroundOf(root)
   const clone = stage(root, state)
-  if (!clone) return null
+  void clone.offsetHeight
   if (typeof document !== 'undefined' && document.fonts) {
     await document.fonts.ready.catch(() => undefined)
   }

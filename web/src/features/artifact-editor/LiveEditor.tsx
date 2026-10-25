@@ -660,7 +660,8 @@ export function LiveEditor({
       insertSlideBreaks: (positions: number[]) =>
         insertSlideBreaks(editor, positions, () => editorExtensions()),
       insertSummary: (position: number, markdown: string) =>
-        insertSummary(editor, position, markdown, () => editorExtensions()),
+        insertSummary(editor, position, markdown, () => editorExtensions(), modeRef.current),
+      getMode: () => modeRef.current,
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 

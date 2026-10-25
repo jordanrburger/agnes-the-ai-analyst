@@ -34,6 +34,19 @@ function page(html: string, tops: Record<string, number> = {}): HTMLElement {
 
 const clean = () => true
 
+function captureHosts(): number {
+  return document.querySelectorAll('[data-cover-skip]').length
+}
+
+function stubCanvas(): void {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    fillStyle: '',
+    fillRect: () => undefined,
+    drawImage: () => undefined,
+  } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AAAA')
+}
+
 beforeEach(() => {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     return rect(
@@ -100,18 +113,53 @@ describe('captureCover', () => {
     const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
     expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
     expect(render).not.toHaveBeenCalled()
-    expect(document.body.children).toHaveLength(1)
+    expect(captureHosts()).toBe(0)
+  })
+
+  it('skips the cover for a table with too many columns, without any measured widths', async () => {
+    const cells = Array.from({ length: 10 }, (_, i) => `<td>c${i}</td>`).join('')
+    const root = page(`<table id="t"><tr>${cells}</tr></table>`)
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    const few = page('<table id="t"><tr><td>a</td><td>b</td><td>c</td></tr></table>')
+    await captureCover({ root: few, mode: 'document', isClean: clean, render })
+    expect(render).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not clone a document with too many elements', async () => {
+    const root = page(`<p id="a">${'<b>x</b>'.repeat(20001)}</p>`)
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBeNull()
+    expect(render).not.toHaveBeenCalled()
+    expect(captureHosts()).toBe(0)
+  })
+
+  it('removes the capture host when the renderer throws', async () => {
+    const root = page('<p id="a">Hello</p>')
+    const render: CoverRender = () => Promise.reject(new Error('boom'))
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(captureHosts()).toBe(0)
+  })
+
+  it('removes the capture host when the time budget runs out', async () => {
+    vi.useFakeTimers()
+    const root = page('<p id="a">Hello</p>')
+    const render: CoverRender = () => new Promise(() => undefined)
+    const pending = captureCover({
+      root,
+      mode: 'document',
+      isClean: clean,
+      render,
+      timeoutMs: 3000,
+    })
+    await vi.advanceTimersByTimeAsync(3001)
+    await pending
+    expect(captureHosts()).toBe(0)
   })
 
   it('shrinks an over-wide image to the narrow layout and produces a cover', async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      fillStyle: '',
-      fillRect: () => undefined,
-      drawImage: () => undefined,
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
-      'data:image/jpeg;base64,AAAA',
-    )
+    stubCanvas()
     const root = page(
       '<p id="a">Text</p><img id="i" alt="" width="900" height="300" style="width:900px" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
     )
@@ -155,8 +203,12 @@ describe('captureCover', () => {
 
   it('does not capture when the document changed during the capture', async () => {
     const root = page('<p id="a">Hello</p>')
+    stubCanvas()
     let calls = 0
     const render: CoverRender = () => Promise.resolve(document.createElement('canvas'))
+    expect(await captureCover({ root, mode: 'document', isClean: clean, render })).toBe(
+      'data:image/jpeg;base64,AAAA',
+    )
     expect(
       await captureCover({
         root,
