@@ -54,6 +54,10 @@ EXCLUDED_FROM_SWEEP = {
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
+    "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
+    "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
+    "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
@@ -195,7 +199,6 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "agent_glass_avatars": SweptFlag(("features", "agent_glass_avatars_enabled")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture")),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -231,18 +234,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
-    "artifact_comment_emails": SweptFlag(
-        ("features", "artifact_comment_emails"),
-        (
-            StatusProbe(
-                "analyst_a",
-                "/api/me/preferences/artifact-comment-emails",
-                (409,),
-                (200,),
-                off_code="artifact_comment_emails_disabled",
-            ),
-        ),
-    ),
     "artifact_editor_assistant": SweptFlag(("features", "artifact_editor_assistant")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
@@ -255,7 +246,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("company_decisions", "enabled"),
         (StatusProbe("analyst_a", "/api/decisions", (404,), (200,)),),
     ),
-    "corporate_memory_v2": SweptFlag(("corporate_memory_v2", "enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (
@@ -302,7 +292,6 @@ SWEEP: dict[str, SweptFlag] = {
     "semantic_annotations": SweptFlag(("semantic_layer", "annotations_enabled")),
     "session_analysis_failure_issues": SweptFlag(("session_analysis", "failure_issues", "enabled")),
     "session_analysis_hierarchy": SweptFlag(("session_analysis", "hierarchy", "enabled")),
-    "standing_instructions": SweptFlag(("features", "standing_instructions_enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "voice_calls": SweptFlag(("voice", "enabled")),
 }
