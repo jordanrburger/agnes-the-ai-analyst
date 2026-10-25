@@ -3,18 +3,30 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Selection, type Transaction } from '@tiptap/pm/state'
 import { ApiError } from '../../../api/errors'
 import { toast } from '../../../patterns/toast'
-import { type AssistOutcome, errorBody, errorCode, isNetworkError, readableError } from '../api'
+import {
+  type AssistOutcome,
+  type AssistTurn,
+  errorBody,
+  errorCode,
+  isNetworkError,
+  type MessageTurn,
+  readableError,
+} from '../api'
 import { parseFigure } from '../diagramSvg'
 import { withMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import { summaryPosition } from '../transaction'
 import {
   anchorBlock,
+  anchorTouched,
+  type AnchorKind,
+  blockEnd,
   DIAGRAM_LABEL,
   diagramAnchor,
   followAnchor,
   NEEDS_SUBJECT,
   nearbyText,
+  placementLabel,
   TOO_LONG_INSTRUCTION,
   MAX_INSTRUCTION_CHARS,
 } from './diagram'
@@ -29,7 +41,15 @@ import {
 } from './proposal'
 import { readRange, readSelection, type SelectionReading } from './selection'
 import { buildOutline, clearSlideBreaks, showSlideBreaks, slideBreaksShown } from './slides'
-import { clearSummary, documentText, showSummary, summaryShown } from './summary'
+import {
+  clearSummary,
+  documentSnapshot,
+  documentText,
+  type DocumentSnapshot,
+  MAX_DOCUMENT_CHARS,
+  showSummary,
+  summaryShown,
+} from './summary'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -62,6 +82,7 @@ export interface TranscriptEntry {
   failure: AssistantFailure | null
   comment: SentComment | null
   diagram?: DiagramProposal | null
+  placement?: string | null
 }
 
 export interface SlidesProposal {
@@ -124,6 +145,7 @@ export interface AssistantState {
     | 'slides'
     | 'summary'
     | 'diagram'
+    | 'insert'
     | 'reply'
     | 'failed'
     | 'dropped'
@@ -150,6 +172,9 @@ export interface AssistantState {
   liveEntry: number | null
   diagram: DiagramProposal | null
   appliedDiagram: boolean
+  insertion: { placement: string } | null
+  appliedInsert: boolean
+  canInsertBelow: boolean
 }
 
 const IDLE: AssistantState = {
@@ -176,6 +201,9 @@ const IDLE: AssistantState = {
   liveEntry: null,
   diagram: null,
   appliedDiagram: false,
+  insertion: null,
+  appliedInsert: false,
+  canInsertBelow: false,
 }
 
 export interface AssistantStore {
@@ -196,6 +224,9 @@ export interface AssistantStore {
   followUpSummary: (ctx: EditorSlotContext, input: { message?: string }) => void
   sendDiagram: (ctx: EditorSlotContext, input: { message?: string }) => void
   askDiagramAgain: (ctx: EditorSlotContext) => void
+  askAgain: (ctx: EditorSlotContext) => void
+  sendRouted: (ctx: EditorSlotContext, input: { message: string; onAccepted?: () => void }) => void
+  insertBelow: (ctx: EditorSlotContext) => void
   transacted: (transaction: Transaction) => void
   diagramLive: (ctx: EditorSlotContext) => boolean
   cancel: (editor: Editor) => void
@@ -320,8 +351,9 @@ function create(): AssistantStore {
     proposal: string | null,
     comment: SentComment | null = null,
     diagram: DiagramProposal | null = null,
+    placement: string | null = null,
   ) => {
-    log = [...log, { instruction, reply, proposal, failure: null, comment, diagram }]
+    log = [...log, { instruction, reply, proposal, failure: null, comment, diagram, placement }]
     lastAsked = ''
   }
 
@@ -386,10 +418,20 @@ function create(): AssistantStore {
     generation: number
     revision: number
     figure: string
+    markdown: string
+    kind: AnchorKind
+  }
+
+  interface Routed {
+    snapshot: DocumentSnapshot
+    kind: AnchorKind
+    position: number
+    onAccepted?: () => void
   }
 
   let pendingDiagram: PendingDiagram | null = null
   let lastDiagram: { instruction: string; selection: string } | null = null
+  let lastRouted: string | null = null
 
   const clearAll = (editor: Editor) => {
     pendingSlides = null
@@ -538,6 +580,140 @@ function create(): AssistantStore {
     toast.success('Diagram added. Undo removes it.')
   }
 
+  const presentDiagram = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    id: string,
+    asked: string,
+    turn: { reply: string; turn_id: string; figure_html?: string | null },
+  ) => {
+    if (diagramStale(ctx, data)) {
+      clearAll(ctx.editor)
+      set({
+        ...IDLE,
+        phase: 'dropped',
+        failure: {
+          message:
+            'The paragraph changed while Agnes was working, so the drawing was dropped. Ask again.',
+          tone: 'warn',
+        },
+      })
+      return
+    }
+    if (!turn.figure_html) {
+      clearAll(ctx.editor)
+      record(asked, turn.reply, null)
+      set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
+      return
+    }
+    const shown = parseFigure(turn.figure_html)
+    if (shown === null) {
+      clearAll(ctx.editor)
+      fail({
+        message:
+          'The editor could not check the drawing Agnes returned, so nothing was added. The request still counts against your daily limit.',
+        tone: 'danger',
+      })
+      return
+    }
+    data.figure = turn.figure_html
+    const proposal = { caption: shown.caption, src: shown.src }
+    record(asked, turn.reply, shown.caption, null, proposal)
+    set({
+      ...IDLE,
+      phase: 'diagram',
+      requestId: id,
+      turnId: turn.turn_id,
+      asked,
+      reply: turn.reply,
+      proposal: shown.caption,
+      canApply: true,
+      diagram: proposal,
+    })
+  }
+
+  const presentInsert = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    id: string,
+    asked: string,
+    turn: { reply: string; turn_id: string; insertion?: { markdown: string } | null },
+  ) => {
+    if (diagramStale(ctx, data)) {
+      clearAll(ctx.editor)
+      set({
+        ...IDLE,
+        phase: 'dropped',
+        failure: {
+          message:
+            'The paragraph changed while Agnes was working, so the addition was dropped. Ask again.',
+          tone: 'warn',
+        },
+      })
+      return
+    }
+    const markdown = turn.insertion?.markdown ?? ''
+    if (!markdown.trim()) {
+      clearAll(ctx.editor)
+      record(asked, turn.reply, null)
+      set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
+      return
+    }
+    data.markdown = markdown
+    const placement = placementLabel(ctx.editor.state.doc, data.position, data.kind)
+    record(asked, turn.reply, markdown, null, null, placement)
+    set({
+      ...IDLE,
+      phase: 'insert',
+      requestId: id,
+      turnId: turn.turn_id,
+      asked,
+      reply: turn.reply,
+      proposal: markdown,
+      canApply: true,
+      insertion: { placement },
+    })
+  }
+
+  const presentRouted = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    id: string,
+    asked: string,
+    turn: MessageTurn,
+  ) => {
+    if (turn.kind === 'diagram') {
+      presentDiagram(ctx, data, id, asked, turn)
+      return
+    }
+    if (turn.kind === 'insert') {
+      presentInsert(ctx, data, id, asked, turn)
+      return
+    }
+    clearAll(ctx.editor)
+    record(asked, turn.reply, null)
+    set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
+  }
+
+  const acceptInsert = (ctx: EditorSlotContext) => {
+    const data = pendingDiagram
+    const editor = ctx.editor
+    if (!data || state.phase !== 'insert' || !state.canApply) return
+    pendingDiagram = null
+    if (ctx.getReadiness() !== 'ready' || diagramStale(ctx, data)) {
+      refuseDiagram('The paragraph changed since Agnes wrote this. Nothing was changed. Ask again.')
+      return
+    }
+    if (ctx.insertMarkdown(data.position, data.markdown) !== 'applied') {
+      refuseDiagram('Agnes could not add the text safely. Nothing was changed.')
+      return
+    }
+    editor.view.focus()
+    reportOutcome(ctx, state.turnId, 'accepted')
+    set({ ...IDLE, phase: 'applied', appliedInsert: true })
+    toast.success('Added. Undo removes it.')
+  }
+
   const runDiagram = (
     ctx: EditorSlotContext,
     data: PendingDiagram,
@@ -566,49 +742,7 @@ function create(): AssistantStore {
       )
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted) return
-        if (diagramStale(ctx, data)) {
-          clearAll(ctx.editor)
-          set({
-            ...IDLE,
-            phase: 'dropped',
-            failure: {
-              message:
-                'The paragraph changed while Agnes was working, so the drawing was dropped. Ask again.',
-              tone: 'warn',
-            },
-          })
-          return
-        }
-        if (!turn.figure_html) {
-          clearAll(ctx.editor)
-          record(asked, turn.reply, null)
-          set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
-          return
-        }
-        const shown = parseFigure(turn.figure_html)
-        if (shown === null) {
-          clearAll(ctx.editor)
-          fail({
-            message:
-              'The editor could not check the drawing Agnes returned, so nothing was added. The request still counts against your daily limit.',
-            tone: 'danger',
-          })
-          return
-        }
-        data.figure = turn.figure_html
-        const proposal = { caption: shown.caption, src: shown.src }
-        record(asked, turn.reply, shown.caption, null, proposal)
-        set({
-          ...IDLE,
-          phase: 'diagram',
-          requestId: id,
-          turnId: turn.turn_id,
-          asked,
-          reply: turn.reply,
-          proposal: shown.caption,
-          canApply: true,
-          diagram: proposal,
-        })
+        presentDiagram(ctx, data, id, asked, turn)
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
@@ -617,9 +751,8 @@ function create(): AssistantStore {
       })
   }
 
-  const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
+  const anchoredData = (ctx: EditorSlotContext, position: number, kind: AnchorKind) => {
     const editor = ctx.editor
-    const position = diagramAnchor(editor)
     const block = anchorBlock(editor.state.doc, position)
     const data: PendingDiagram = {
       doc: editor.state.doc,
@@ -629,7 +762,102 @@ function create(): AssistantStore {
       generation: ctx.getGeneration(),
       revision: ctx.getRevision(),
       figure: '',
+      markdown: '',
+      kind,
     }
+    return data
+  }
+
+  const messageBody = (message: string, routed: Routed, revision: number) => ({
+    message,
+    document_snapshot: { markdown: routed.snapshot.text, excluded: routed.snapshot.excluded },
+    anchor_kind: routed.kind,
+    base_revision: revision,
+  })
+
+  const runRouted = (ctx: EditorSlotContext, message: string, routed: Routed) => {
+    const data = anchoredData(ctx, routed.position, routed.kind)
+    log = []
+    lastAsked = message
+    clearAll(ctx.editor)
+    const id = nextId()
+    pendingDiagram = data
+    abort()
+    controller = new AbortController()
+    const mine = controller
+    set({ ...IDLE, phase: 'pending', requestId: id, asked: message, startedAt: Date.now() })
+    void ctx.api
+      .assistMessage(ctx.workingCopyId, messageBody(message, routed, data.revision), mine.signal)
+      .then((turn) => {
+        if (state.requestId !== id || mine.signal.aborted) return
+        routed.onAccepted?.()
+        presentRouted(ctx, data, id, message, turn)
+      })
+      .catch((error: unknown) => {
+        if (state.requestId !== id || mine.signal.aborted) return
+        clearAll(ctx.editor)
+        fail(describe(error))
+      })
+  }
+
+  const WAIT_SAVING = 'Wait until the document has finished saving, then ask again.'
+  const ROUTED_TOO_LONG =
+    'This document is too long for Agnes to read in one go. Select the part you want to change and ask again.'
+
+  const sendRouted = (
+    ctx: EditorSlotContext,
+    input: { message: string; onAccepted?: () => void },
+  ) => {
+    if (state.phase === 'pending') return
+    const message = input.message.trim()
+    if (!message) return
+    if (Array.from(message).length > MAX_INSTRUCTION_CHARS) {
+      fail({ message: TOO_LONG_INSTRUCTION, tone: 'warn' })
+      return
+    }
+    if (ctx.getReadiness() !== 'ready') {
+      fail({ message: WAIT_SAVING, tone: 'warn' })
+      return
+    }
+    const editor = ctx.editor
+    const reading = editor.state.selection.empty ? null : readSelection(editor)
+    if (reading && !reading.ok) {
+      fail({ message: reading.reason, tone: 'warn' })
+      return
+    }
+    const snapshot = documentSnapshot(editor)
+    if (Array.from(snapshot.text).length > MAX_DOCUMENT_CHARS) {
+      if (reading) {
+        lastRouted = null
+        ask(ctx, { message }, false)
+        input.onAccepted?.()
+        return
+      }
+      lastAsked = message
+      log = []
+      clearAll(editor)
+      record(message, ROUTED_TOO_LONG, null)
+      set({ ...IDLE, phase: 'reply', requestId: nextId(), asked: message, reply: ROUTED_TOO_LONG })
+      return
+    }
+    lastRouted = message
+    lastDiagram = null
+    const routed: Routed = {
+      snapshot,
+      kind: reading ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
+      position: diagramAnchor(editor),
+      onAccepted: input.onAccepted,
+    }
+    if (reading) {
+      ask(ctx, { message }, false, routed)
+      return
+    }
+    runRouted(ctx, message, routed)
+  }
+
+  const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
+    const editor = ctx.editor
+    const data = anchoredData(ctx, diagramAnchor(editor), 'after_cursor')
     clearAll(editor)
     runDiagram(ctx, data, instruction, selection)
   }
@@ -750,6 +978,7 @@ function create(): AssistantStore {
     ctx: EditorSlotContext,
     input: { action?: QuickAction; message?: string; comment?: CommentAsk },
     follow: boolean,
+    routed?: Routed,
   ) => {
     if (state.phase === 'pending') return
     const message = input.message?.trim()
@@ -805,6 +1034,7 @@ function create(): AssistantStore {
       beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
       thread = t
       baseRevision = t.revision
+      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
     }
     const id = nextId()
     const asked = askLabel(input, Boolean(comment))
@@ -831,19 +1061,45 @@ function create(): AssistantStore {
           ...(input.action ? { action: input.action } : { message }),
           ...(t.commentId ? { comment_id: t.commentId } : {}),
         }
-    void ctx.api
-      .assist(
-        ctx.workingCopyId,
-        {
-          ...request,
-          ...(history.length > 0 ? { history } : {}),
-          selection: { markdown: t.markdown, context: t.context },
-          base_revision: t.revision,
-        },
-        mine.signal,
-      )
+    const call: Promise<AssistTurn | MessageTurn> =
+      routed && message
+        ? ctx.api.assistMessage(
+            ctx.workingCopyId,
+            {
+              ...messageBody(message, routed, t.revision),
+              selection: { markdown: t.markdown, context: t.context },
+            },
+            mine.signal,
+          )
+        : ctx.api.assist(
+            ctx.workingCopyId,
+            {
+              ...request,
+              ...(history.length > 0 ? { history } : {}),
+              selection: { markdown: t.markdown, context: t.context },
+              base_revision: t.revision,
+            },
+            mine.signal,
+          )
+    void call
       .then((turn) => {
         if (state.requestId !== id || mine.signal.aborted || thread !== t) return
+        routed?.onAccepted?.()
+        if (
+          routed &&
+          pendingDiagram &&
+          'kind' in turn &&
+          turn.kind !== 'rewrite' &&
+          turn.kind !== 'reply'
+        ) {
+          const data = pendingDiagram
+          thread = null
+          held = null
+          baseRevision = null
+          clearTarget(ctx.editor)
+          presentRouted(ctx, data, id, asked, turn)
+          return
+        }
         const target = currentTarget(ctx.editor)
         if (
           !threadLive(ctx, t) ||
@@ -865,6 +1121,8 @@ function create(): AssistantStore {
           return
         }
         held = null
+        pendingDiagram = null
+        const sentComment = 'comment' in turn ? turn.comment : null
         const markdown = turn.operation?.markdown ?? null
         if (markdown === null) {
           if (previous) {
@@ -873,25 +1131,25 @@ function create(): AssistantStore {
               reply: turn.reply,
               proposal_markdown: previous.proposal ?? '',
             })
-            record(asked, turn.reply, null, turn.comment ?? null)
+            record(asked, turn.reply, null, sentComment ?? null)
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
           clearAll(ctx.editor)
-          record(asked, turn.reply, null, turn.comment ?? null)
+          record(asked, turn.reply, null, sentComment ?? null)
           set({
             ...IDLE,
             phase: 'reply',
             requestId: id,
             asked,
             reply: turn.reply,
-            comment: turn.comment ?? null,
+            comment: sentComment ?? null,
             viaComment: Boolean(comment),
           })
           return
         }
         t.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: markdown })
-        record(asked, turn.reply, markdown, turn.comment ?? null)
+        record(asked, turn.reply, markdown, sentComment ?? null)
         fillTarget(ctx.editor, t.id, markdown)
         const fits = fitsTarget(ctx.editor, t.kind, markdown)
         set({
@@ -902,13 +1160,14 @@ function create(): AssistantStore {
           turnId: turn.turn_id,
           asked,
           reply: turn.reply,
-          comment: turn.comment ?? null,
+          comment: sentComment ?? null,
           viaComment: t.commentId !== null,
           proposal: markdown,
           canApply: fits,
+          canInsertBelow: !fits,
           applyNote: fits
             ? null
-            : 'This proposal changes the structure of the text, which cannot be applied in place. Copy it instead.',
+            : 'This proposal changes the structure of the text, so it cannot replace the selection in place. You can add it below the selection instead.',
         })
       })
       .catch((error: unknown) => {
@@ -921,6 +1180,54 @@ function create(): AssistantStore {
         clearAll(ctx.editor)
         fail(describe(error))
       })
+  }
+
+  const askAgain = (ctx: EditorSlotContext) => {
+    if (state.phase === 'pending') return
+    if (lastRouted !== null) {
+      sendRouted(ctx, { message: lastRouted })
+      return
+    }
+    if (lastDiagram === null) return
+    if (ctx.getReadiness() !== 'ready') {
+      fail({ message: WAIT_SAVING, tone: 'warn' })
+      return
+    }
+    beginDiagram(ctx, lastDiagram.instruction, lastDiagram.selection)
+  }
+
+  const insertBelow = (ctx: EditorSlotContext) => {
+    const editor = ctx.editor
+    if (state.phase !== 'proposal' || state.proposal === null || !state.canInsertBelow) return
+    const t = thread
+    const target = currentTarget(editor)
+    const note = (applyNote: string) => set({ ...state, canInsertBelow: false, applyNote })
+    if (baseRevision !== null && ctx.getRevision() !== baseRevision) {
+      note(
+        'The document was saved again since Agnes looked at it. Nothing was changed. Copy the proposal instead, or ask again.',
+      )
+      return
+    }
+    if (ctx.getReadiness() !== 'ready') {
+      set({ ...state, failure: { message: WAIT_SAVING, tone: 'warn' } })
+      return
+    }
+    if (!t || !threadLive(ctx, t) || !target || target.id !== t.id || !target.valid) {
+      note('The text changed, so this can no longer be added below it. Copy the proposal instead.')
+      return
+    }
+    const position = blockEnd(editor.state.doc, target.to)
+    if (ctx.insertMarkdown(position, state.proposal) !== 'applied') {
+      note('Agnes could not add this below the selection safely. Copy the proposal instead.')
+      return
+    }
+    reportOutcome(ctx, state.turnId, 'accepted')
+    thread = null
+    baseRevision = null
+    clearTarget(editor)
+    editor.view.focus()
+    set({ ...IDLE, phase: 'applied', appliedInsert: true })
+    toast.success('Added below the selection. Undo removes it.')
   }
 
   return {
@@ -1118,19 +1425,13 @@ function create(): AssistantStore {
         fail({ message: NEEDS_SUBJECT, tone: 'warn' })
         return
       }
+      lastRouted = null
       beginDiagram(ctx, instruction, selection)
     },
-    askDiagramAgain: (ctx) => {
-      if (state.phase === 'pending' || lastDiagram === null) return
-      if (ctx.getReadiness() !== 'ready') {
-        fail({
-          message: 'Wait until the document has finished saving, then ask again.',
-          tone: 'warn',
-        })
-        return
-      }
-      beginDiagram(ctx, lastDiagram.instruction, lastDiagram.selection)
-    },
+    askDiagramAgain: (ctx) => askAgain(ctx),
+    askAgain: (ctx) => askAgain(ctx),
+    sendRouted,
+    insertBelow: (ctx) => insertBelow(ctx),
     transacted: (transaction) => {
       if (pendingDiagram === null || !transaction.docChanged) return
       const next = followAnchor(
@@ -1165,6 +1466,10 @@ function create(): AssistantStore {
       }
       if (state.phase === 'diagram') {
         acceptDiagram(ctx)
+        return
+      }
+      if (state.phase === 'insert') {
+        acceptInsert(ctx)
         return
       }
       if (state.phase !== 'proposal' || !state.targetId || !state.canApply) return
@@ -1212,7 +1517,8 @@ function create(): AssistantStore {
         (state.phase === 'proposal' ||
           state.phase === 'slides' ||
           state.phase === 'summary' ||
-          state.phase === 'diagram') &&
+          state.phase === 'diagram' ||
+          state.phase === 'insert') &&
         state.canApply
       ) {
         reportOutcome(ctx, state.turnId, 'rejected')

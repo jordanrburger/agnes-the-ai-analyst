@@ -36,7 +36,12 @@ def switches(monkeypatch):
     from app import switches as registry
 
     real = registry.switch_value
-    state = {"artifact_web_editor": True, "artifact_editor_assistant": True, "artifact_editor_diagrams": True}
+    state = {
+        "artifact_web_editor": True,
+        "artifact_editor_assistant": True,
+        "artifact_editor_diagrams": True,
+        "artifact_editor_message_routing": True,
+    }
     monkeypatch.setattr(registry, "switch_value", lambda name: state[name] if name in state else real(name))
     return state
 
@@ -1304,3 +1309,291 @@ def test_a_rewrite_still_goes_stale_when_the_document_is_saved_during_the_call(e
     answer = _ask(env)
     assert answer.status_code == 409
     assert answer.json()["detail"]["error"] == "stale_revision"
+
+
+class Sequence(FakeExtractor):
+    def __init__(self, *results):
+        super().__init__(results[0])
+        self.results = list(results)
+
+    def extract_json(self, *args, **kwargs):
+        self.result = self.results[min(self.calls, len(self.results) - 1)]
+        return super().extract_json(*args, **kwargs)
+
+
+DOCUMENT = f"Plan\n\n{SELECTION}"
+PM_ASK = "udělej mi schéma koloběhu vody v přírodě"
+
+
+def _route(
+    env, message=PM_ASK, *, selection=None, document=DOCUMENT, anchor="end", who="owner", revision=None, **extra
+):
+    body = {
+        "message": message,
+        "document_snapshot": {"markdown": document, "excluded": ["link_targets"]},
+        "anchor_kind": anchor,
+        "base_revision": env["wc"]["revision"] if revision is None else revision,
+        **extra,
+    }
+    if selection is not None:
+        body["selection"] = {"markdown": selection, "context": "Plan"}
+    return env["c"].post(f"{BASE}/{env['wc']['id']}/assist/message", json=body, headers=env[who])
+
+
+def _row(turn_id):
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    return artifact_editor_assist_spend_repo().get(turn_id)
+
+
+def _router(kind, **over):
+    return {"kind": kind, "reply": "Okay.", "markdown": "", "drawing_brief": "", **over}
+
+
+WATER = _router("diagram", reply="Drawing it.", drawing_brief="Water cycle: sea, clouds, rain, river.")
+DRAWN = {"reply": "Drew it.", "caption": "Koloběh vody", "svg": DIAGRAM_SVG}
+
+
+def _save_meanwhile(env):
+    from src.repositories import artifact_working_copies_repo
+
+    def save():
+        artifact_working_copies_repo().update_if_revision(
+            env["wc"]["id"],
+            USER,
+            expected_revision=env["wc"]["revision"],
+            title="Plan",
+            markdown="# Plan\n\nChanged meanwhile.\n",
+            mode="document",
+        )
+
+    return save
+
+
+def test_a_drawing_request_without_a_selection_routes_to_one_diagram_and_counts_one_proposal(env):
+    extractor = Sequence(WATER, DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "diagram" and body["figure_html"].startswith('<figure class="agnes-diagram"')
+    assert extractor.calls == 2 and body["routing_turn_id"] and body["routing_turn_id"] != body["turn_id"]
+    assert "Water cycle" in extractor.prompts[1] and "<selection>" not in extractor.prompts[1]
+    assert _row(body["routing_turn_id"])["proposal_at"] is None
+    assert _row(body["turn_id"])["proposal_at"] is not None
+    assert _row(body["routing_turn_id"])["action"] == "message" and _row(body["turn_id"])["action"] == "diagram"
+    assert _outcome(env, body["turn_id"], "accepted").status_code == 204
+    assert _outcome(env, body["routing_turn_id"], "accepted").status_code == 404
+
+
+def test_the_server_refuses_a_diagram_when_diagrams_are_off_even_if_the_model_chooses_one(env, switches):
+    switches["artifact_editor_diagrams"] = False
+    extractor = Sequence(WATER, DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "reply" and body["figure_html"] is None and extractor.calls == 1
+    assert "not available" in body["reply"]
+    assert "never answer with kind `diagram`" in extractor.system_seen[0]
+
+
+def test_a_selected_heading_with_a_drawing_request_is_drawn_from_the_selection_not_rewritten(env):
+    extractor = Sequence(WATER, DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, selection="Koloběh vody", anchor="after_selection")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["kind"] == "diagram" and answer.json()["operation"] is None
+    assert "Koloběh vody" in extractor.prompts[1] and "<selection>" in extractor.prompts[1]
+
+
+def test_a_rewrite_with_a_selection_returns_the_proposal_shape_and_follow_ups_keep_working(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("rewrite", markdown="A fast brown fox."))
+    answer = _route(env, "make it shorter", selection=SELECTION, anchor="after_selection")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "rewrite" and body["operation"] == {"kind": "replace", "markdown": "A fast brown fox."}
+    assert _row(body["turn_id"])["proposal_at"] is not None
+    env["holder"]["extractor"] = FakeExtractor({"reply": "Shorter.", "markdown": "A fox."})
+    follow = _follow(
+        env,
+        history=[{"instruction": "make it shorter", "reply": "Okay.", "proposal_markdown": "A fast brown fox."}],
+        action=None,
+        message="even shorter",
+    )
+    assert follow.status_code == 200 and follow.json()["operation"]["markdown"] == "A fox."
+
+
+def test_a_rewrite_chosen_without_a_selection_is_refused_but_charged(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("rewrite", markdown="Something."))
+    answer = _route(env, "tidy")
+    assert answer.status_code == 422
+    detail = answer.json()["detail"]
+    assert detail["error"] == "proposal_rejected" and detail["turn_id"] and detail["charged"] == "settled"
+
+
+def test_a_rewrite_is_stale_after_a_save_during_the_call(env):
+    extractor = FakeExtractor(_router("rewrite", markdown="A fast brown fox."))
+    extractor.during = _save_meanwhile(env)
+    env["holder"]["extractor"] = extractor
+    stale = _route(env, "shorter", selection=SELECTION, anchor="after_selection")
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+
+
+def test_an_insert_survives_a_save_during_the_call_and_reports_the_current_revision(env):
+    extractor = FakeExtractor(_router("insert", markdown="An intro."))
+    extractor.during = _save_meanwhile(env)
+    env["holder"]["extractor"] = extractor
+    fresh = _route(env, "add an intro")
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["base_revision"] == env["wc"]["revision"] + 1
+
+
+def test_an_insert_returns_markdown_for_the_frozen_anchor_and_is_the_only_proposal(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="A short intro for the reader."))
+    answer = _route(env, "add a short intro", anchor="after_cursor")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "insert"
+    assert body["insertion"] == {"markdown": "A short intro for the reader.", "anchor_kind": "after_cursor"}
+    assert _row(body["turn_id"])["proposal_at"] is not None
+    assert _outcome(env, body["turn_id"], "accepted").status_code == 204
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "An intro <b>bold</b>.",
+        "An intro.\n\n<div>raw</div>",
+        "An intro ![chart](https://example.com/a.png).",
+        "An intro with [a source](https://unknown.example/x).",
+        "An intro with [a trick](javascript:alert(1)).",
+        "An intro with [mail](data:text/html;base64,AAAA).",
+        "# A title\n\nAn intro.",
+        "\n\n".join(f"Paragraph number {i} with its own words." for i in range(13)),
+        "Plan\n\n" + SELECTION + " " + SELECTION + " " + SELECTION,
+        "```\ncode\n```",
+        "An intro.\n\n---\n\nMore.",
+    ],
+)
+def test_an_unsafe_or_disguised_insert_is_refused_but_charged_and_is_not_a_proposal(env, markdown):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown=markdown))
+    document = f"Plan\n\n{SELECTION} The quick brown fox jumps over the lazy dog again and again and again."
+    answer = _route(env, "add an intro", document=document)
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()["detail"]
+    assert detail["error"] == "proposal_rejected" and detail["turn_id"] and detail["charged"] == "settled"
+    assert _row(detail["turn_id"])["proposal_at"] is None
+
+
+def test_a_link_the_person_wrote_in_the_message_is_allowed_in_an_insert(env):
+    env["holder"]["extractor"] = FakeExtractor(
+        _router("insert", markdown="See [the report](https://example.com/report).")
+    )
+    answer = _route(env, "add a line pointing to https://example.com/report")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["kind"] == "insert"
+
+
+def test_an_insert_that_would_push_the_document_over_its_size_limit_is_refused(env, monkeypatch):
+    from src.artifacts.working_copies import WorkingCopies
+
+    monkeypatch.setattr(WorkingCopies, "_copy_limit", lambda self: 60)
+    env["holder"]["extractor"] = FakeExtractor(
+        _router("insert", markdown="A sentence that is long enough to go over the limit.")
+    )
+    answer = _route(env, "add a sentence")
+    assert answer.status_code == 422 and answer.json()["detail"]["error"] == "proposal_rejected"
+
+
+def test_an_empty_document_still_accepts_an_insert_and_a_reply(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="First words."))
+    assert _route(env, "write the first words", document="").json()["kind"] == "insert"
+    env["holder"]["extractor"] = FakeExtractor(_router("reply", reply="The document is empty."))
+    assert _route(env, "what is in it?", document="").json()["kind"] == "reply"
+
+
+def test_a_document_over_the_bound_is_refused_before_anything_is_reserved(env):
+    extractor = FakeExtractor(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, document="x" * 16001)
+    assert answer.status_code == 400 and answer.json()["detail"]["reason"] == "document_too_long"
+    assert extractor.calls == 0
+
+
+def test_an_unaffordable_diagram_child_reports_the_routing_charge_once(env, monkeypatch):
+    extractor = Sequence(WATER, DRAWN)
+    env["holder"]["extractor"] = extractor
+    real = spend.reserve
+    seen = []
+
+    def reserve(*args, **kwargs):
+        seen.append(1)
+        if len(seen) == 2:
+            raise AssistDailyLimit("the assistant's daily limit is used up")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(spend, "reserve", reserve)
+    answer = _route(env)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "reply" and body["figure_html"] is None and extractor.calls == 1
+    assert "not enough" in body["reply"] and body["charged"] == "settled"
+    assert _row(body["turn_id"])["state"] == "settled"
+
+
+def test_a_refused_drawing_names_both_turns(env):
+    hostile = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300"><script/></svg>'
+    env["holder"]["extractor"] = Sequence(WATER, {"reply": "x", "caption": "c", "svg": hostile})
+    answer = _route(env)
+    assert answer.status_code == 422
+    detail = answer.json()["detail"]
+    assert detail["turn_id"] and detail["routing_turn_id"] and detail["turn_id"] != detail["routing_turn_id"]
+
+
+def test_routing_off_answers_404_before_any_call_and_switching_it_off_during_the_call_keeps_the_charge(env, switches):
+    switches["artifact_editor_message_routing"] = False
+    extractor = FakeExtractor(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    answer = _route(env)
+    assert answer.status_code == 404
+    assert answer.json()["detail"]["error"] == "artifact_editor_message_routing_disabled" and extractor.calls == 0
+    switches["artifact_editor_message_routing"] = True
+
+    def flip():
+        switches["artifact_editor_message_routing"] = False
+
+    extractor = FakeExtractor(_router("insert", markdown="An intro."))
+    extractor.during = flip
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "add an intro")
+    detail = answer.json()["detail"]
+    assert answer.status_code == 404 and detail["turn_id"] and detail["charged"] == "settled"
+
+
+def test_the_message_route_audits_the_routed_kind_without_the_message_or_the_document(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="An intro for readers."))
+    body = _route(env, "add an intro about water").json()
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist", limit=20)
+    mine = [row for row in rows if body["turn_id"] in str(row)]
+    assert mine and "insert" in str(mine)
+    assert "water" not in str(mine) and "intro" not in str(mine) and "quick brown" not in str(mine)
+
+
+def test_the_telemetry_event_of_a_routed_proposal_carries_the_kind_and_no_text(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
+    env["holder"]["extractor"] = Sequence(WATER, DRAWN)
+    _route(env)
+    proposals = [event for event in events if event["agnes.assist.stage"] == "proposal"]
+    assert len(proposals) == 1 and proposals[0]["agnes.assist.action"] == "diagram"
+    events.clear()
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="An intro for readers."))
+    _route(env, "add an intro")
+    assert [event["agnes.assist.routed"] for event in events] == ["insert"]
+    assert "intro" not in str(events)

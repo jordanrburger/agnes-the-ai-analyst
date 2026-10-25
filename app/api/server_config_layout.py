@@ -3293,6 +3293,16 @@ FIELDS: dict[str, _Field] = {
         "browser editor and the editor assistant.",
         "control": "toggle",
     },
+    "features.artifact_editor_message_routing": {
+        "label": "Message routing in the artifact editor assistant",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The assistant composer in the browser editor always sends: Agnes answers, rewrites the selection, "
+        "adds text or draws a diagram, then the person accepts or rejects it. The message and the document text go "
+        "to the AI model. Needs the browser editor and the editor assistant.",
+        "control": "toggle",
+    },
     "features.artifact_static_previews": {
         "label": "Static artifact previews",
         "area": "integrations",

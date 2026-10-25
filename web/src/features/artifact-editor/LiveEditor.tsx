@@ -42,6 +42,7 @@ import { TopBar } from './TopBar'
 import {
   applyRange,
   insertDiagram,
+  insertMarkdown,
   insertSlideBreaks,
   insertSummary,
   type RangeChange,
@@ -670,6 +671,8 @@ export function LiveEditor({
       getMode: () => modeRef.current,
       insertDiagram: (position: number, figureHtml: string) =>
         insertDiagram(editor, position, figureHtml, () => editorExtensions()),
+      insertMarkdown: (position: number, markdown: string) =>
+        insertMarkdown(editor, position, markdown, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 

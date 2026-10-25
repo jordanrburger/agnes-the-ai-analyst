@@ -199,6 +199,19 @@ goes away when you publish or discard the working copy.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
+  When your administrator has turned on message routing, the box in the **{{ brand }}** tab
+  sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
+  she answers a question about the document, rewrites the selected text, adds new text, or
+  draws a diagram (a selected heading is drawn from, not rewritten). New text shows where it
+  will go, for example "after the paragraph you were in" or "at the end of the document";
+  **Accept** adds it as one step and **Undo** removes it, and it needs fresh text if you edit
+  that paragraph meanwhile. Your message, the selected text and the text of the whole document
+  (without code, diagrams, web addresses behind links and images) are sent to the AI model
+  your administrator configured, and the request counts against the same daily limit; a
+  diagram counts as two requests. If a request is refused, your text stays in the box. To
+  change the whole document, select the part you want changed and ask again. When a rewrite
+  would change the structure of the selected text, **Insert below the selection** adds it
+  under the selection and **Copy text** copies it.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:

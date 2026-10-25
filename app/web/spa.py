@@ -1620,6 +1620,7 @@ def _editor_assistant_settings() -> dict[str, bool]:
         "enabled": True,
         "configured": llm_configured(),
         "diagrams": bool(switch_value("artifact_editor_diagrams")),
+        "message_routing": bool(switch_value("artifact_editor_message_routing")),
     }
 
 

@@ -11,6 +11,7 @@ from app.artifacts import access as pub_access
 from src.artifacts import (
     editor_assistant,
     editor_assistant_diagram,
+    editor_assistant_message,
     editor_assistant_slides,
     editor_assistant_summary,
 )
@@ -200,20 +201,80 @@ class DiagramTurnOut(BaseModel):
     )
 
 
+class DocumentSnapshot(BaseModel):
+    markdown: str = Field(
+        max_length=100000,
+        description=(
+            "The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left "
+            f"out. Over {editor_assistant_message.MAX_DOCUMENT_CHARS} characters it is refused before any model call."
+        ),
+    )
+    excluded: list[Literal["code", "diagrams", "images", "link_targets", "embedded"]] = Field(
+        default_factory=list,
+        max_length=5,
+        description="The kinds of content left out of markdown.",
+    )
+
+
+class MessageRequest(BaseModel):
+    message: str = Field(
+        min_length=1,
+        max_length=editor_assistant.MAX_MESSAGE_CHARS,
+        description="What the person typed in the composer.",
+    )
+    selection: AssistSelection | None = Field(
+        default=None, description="The selected text, when the person marked some. Untrusted input."
+    )
+    document_snapshot: DocumentSnapshot
+    anchor_kind: Literal["after_selection", "after_cursor", "end"] = Field(
+        description="Where new content would go: after the selection, after the paragraph with the cursor, or at the end."
+    )
+    base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+
+
+class MessageInsertion(BaseModel):
+    markdown: str
+    anchor_kind: Literal["after_selection", "after_cursor", "end"]
+
+
+class MessageTurnOut(BaseModel):
+    kind: Literal["reply", "rewrite", "insert", "diagram"]
+    turn_id: str = Field(description="The turn that carries the proposal; for a diagram, the drawing turn.")
+    reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
+    operation: AssistOperation | None = Field(default=None, description="Set for kind rewrite.")
+    insertion: MessageInsertion | None = Field(default=None, description="Set for kind insert.")
+    figure_html: str | None = Field(default=None, description="Set for kind diagram: the sanitised figure.")
+    routing_turn_id: str | None = Field(default=None, description="For kind diagram, the turn that chose to draw.")
+    base_revision: int
+    charged: Literal["settled", "unknown"] = Field(
+        description="unknown: the cost could not be confirmed and the turn is held at its worst-case amount."
+    )
+
+
 def _audit(
-    user_id: str, working_copy_id: str, action: str, comment: bool, turn_id: str, outcome: str, model: Any
+    user_id: str,
+    working_copy_id: str,
+    action: str,
+    comment: bool,
+    turn_id: str,
+    outcome: str,
+    model: Any,
+    routed: str | None = None,
 ) -> None:
+    params: dict[str, Any] = {
+        "turn_id": turn_id,
+        "action": action,
+        "outcome": outcome,
+        "model": model,
+        "comment": comment,
+    }
+    if routed:
+        params["routed"] = routed
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.assist",
         resource=working_copy_id,
-        params={
-            "turn_id": turn_id,
-            "action": action,
-            "outcome": outcome,
-            "model": model,
-            "comment": comment,
-        },
+        params=params,
     )
 
 
@@ -392,6 +453,74 @@ def assist_diagram(
         "proposal" if result["figure_html"] else "reply",
         result["model"],
     )
+    return result
+
+
+@router.post("/{working_copy_id}/assist/message", response_model=MessageTurnOut)
+def assist_message(
+    working_copy_id: str,
+    body: MessageRequest,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    """Send what the person typed in the composer and let Agnes decide what to do with it.
+
+    The message, the text of the whole document without code, diagrams, link
+    targets and image contents, and the selection if any are sent to the
+    configured model. The answer is a reply, a rewrite of the selection, new
+    text to insert, or a diagram. Nothing is written: the proposal comes back
+    for the person to accept in the editor. A diagram needs the
+    artifact_editor_diagrams switch and costs a second turn. Needs the
+    artifact_editor_message_routing switch. Held against the person's daily
+    limit like any assistant turn.
+    """
+    _user, user_id = who
+    try:
+        result = editor_assistant_message.route(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            base_revision=body.base_revision,
+            message=body.message,
+            selection_markdown=body.selection.markdown if body.selection else None,
+            selection_context=body.selection.context if body.selection else "",
+            document_markdown=body.document_snapshot.markdown,
+            excluded=list(body.document_snapshot.excluded),
+            anchor_kind=body.anchor_kind,
+        )
+    except ArtifactError as exc:
+        turn_id = exc.extra.get("turn_id")
+        routing_turn = exc.extra.get("routing_turn_id")
+        if routing_turn:
+            _audit(user_id, working_copy_id, "message", False, str(routing_turn), "routed", None, "diagram")
+            if turn_id:
+                _audit(user_id, working_copy_id, "diagram", False, str(turn_id), exc.code, getattr(exc, "model", None))
+        elif turn_id:
+            _audit(user_id, working_copy_id, "message", False, str(turn_id), exc.code, getattr(exc, "model", None))
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    kind = result["kind"]
+    if kind == "diagram":
+        _audit(user_id, working_copy_id, "message", False, result["routing_turn_id"], "routed", None, "diagram")
+        _audit(
+            user_id,
+            working_copy_id,
+            "diagram",
+            False,
+            result["turn_id"],
+            "proposal" if result["figure_html"] else "reply",
+            result["model"],
+        )
+    else:
+        _audit(
+            user_id,
+            working_copy_id,
+            "message",
+            False,
+            result["turn_id"],
+            "reply" if kind == "reply" else "proposal",
+            result["model"],
+            kind,
+        )
     return result
 
 

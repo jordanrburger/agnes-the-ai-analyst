@@ -2337,6 +2337,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_editor_message_routing",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-25",
+        config_keys=("features", "artifact_editor_message_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Agnes composer in the browser artifact editor always sends. Agnes reads what the person typed "
+            "and decides whether to answer, rewrite the selected text, add new text at a stated place or draw a "
+            "diagram, then shows the result for the person to accept or reject. The message, the selection and "
+            "the text of the whole document without code, diagrams, link targets and image contents go to the "
+            "instance's AI model; each person has a daily spend limit. A diagram also needs "
+            "`artifact_editor_diagrams`. Needs `artifact_web_editor`, `artifact_editor_assistant` and a configured "
+            "AI model. Off: the composer without a selection stays disabled and the message route answers 404."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,

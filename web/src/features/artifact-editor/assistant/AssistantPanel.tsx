@@ -153,6 +153,9 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
       {entry.instruction && <MessageBubble variant="user">{entry.instruction}</MessageBubble>}
       {entry.comment && <SentComment comment={entry.comment} />}
       {entry.reply && <MessageBubble variant="assistant">{entry.reply}</MessageBubble>}
+      {entry.placement && (
+        <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>{entry.placement}</span>
+      )}
       {entry.diagram ? (
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
@@ -167,10 +170,12 @@ export function AssistantPanel({
   context,
   configured,
   diagrams = false,
+  routing = false,
 }: {
   context: EditorSlotContext
   configured: boolean
   diagrams?: boolean
+  routing?: boolean
 }) {
   const store = storeFor(context.editor)
   const state = useSyncExternalStore(store.subscribe, store.get)
@@ -266,28 +271,39 @@ export function AssistantPanel({
     ? summaryOpen && state.canApply && !pending
     : conversing
       ? followUps && !pending
-      : reading.ok && !pending
+      : routing
+        ? !pending
+        : reading.ok && !pending
   const focusInput = () => composer.current?.focus()
   const sendMessage = (text: string) => {
     if (!canAsk || !text.trim()) return
     stuck.current = true
     if (summarizing) store.followUpSummary(context, { message: text })
     else if (conversing) store.followUp(context, { message: text })
-    else store.send(context, { message: text })
+    else if (routing) {
+      store.sendRouted(context, {
+        message: text,
+        onAccepted: () => setMessage((current) => (current.trim() === text ? '' : current)),
+      })
+      return
+    } else store.send(context, { message: text })
     setMessage('')
   }
 
   const empty = state.phase === 'idle' && state.transcript.length === 0
   const selectionChips = reading.ok && !conversing && !summarizing
   const blocked = message.trim() !== '' && !canAsk && !pending
+  const blockedHint =
+    !conversing && !summarizing
+      ? hasSelection && !reading.ok
+        ? reading.reason
+        : 'Select text in the document, then send this.'
+      : 'This proposal can no longer be changed, so this cannot be sent.'
   const words = reading.ok ? wordCount(reading.text) : 0
 
   let contextLine = 'On the whole document'
   if (blocked) {
-    contextLine =
-      !conversing && !summarizing && !reading.ok
-        ? 'Select text in the document to send this.'
-        : 'This proposal can no longer be changed, so this cannot be sent.'
+    contextLine = conversing || summarizing ? blockedHint : 'On the whole document'
   } else if (diagramming) {
     contextLine = 'On the proposed diagram'
   } else if (summarizing) {
@@ -309,7 +325,9 @@ export function AssistantPanel({
       : 'Or tell Agnes what to do'
   const placeholder = summarizing
     ? 'For example: make it shorter, or less formal.'
-    : 'For example: make it friendlier, or explain it to a new colleague.'
+    : routing && !reading.ok && !conversing
+      ? 'Ask Agnes about the document, or ask her to add something'
+      : 'For example: make it friendlier, or explain it to a new colleague.'
   const stack = { display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' } as const
   const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } as const
 
@@ -352,8 +370,9 @@ export function AssistantPanel({
       >
         {empty && (
           <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Select some text and Agnes can rewrite or shorten it. You can also ask Agnes to split
-            the whole document into slides or add a summary.
+            {routing
+              ? 'Tell Agnes what you want: ask about the document, ask her to add something, or select text to change it. You can also ask Agnes to split the whole document into slides or add a summary.'
+              : 'Select some text and Agnes can rewrite or shorten it. You can also ask Agnes to split the whole document into slides or add a summary.'}
           </span>
         )}
 
@@ -420,7 +439,7 @@ export function AssistantPanel({
                 ))}
               </div>
             )}
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {state.canApply ? (
                 <Button
                   type="button"
@@ -434,17 +453,32 @@ export function AssistantPanel({
                   Accept
                 </Button>
               ) : (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="small"
-                  onClick={() => {
-                    void copyText(state.proposal ?? '')
-                    focusInput()
-                  }}
-                >
-                  Copy text
-                </Button>
+                <>
+                  {state.canInsertBelow && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="small"
+                      onClick={() => {
+                        store.insertBelow(context)
+                        if (store.get().phase !== 'applied') focusInput()
+                      }}
+                    >
+                      Insert below the selection
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant={state.canInsertBelow ? 'secondary' : 'primary'}
+                    size="small"
+                    onClick={() => {
+                      void copyText(state.proposal ?? '')
+                      focusInput()
+                    }}
+                  >
+                    Copy text
+                  </Button>
+                </>
               )}
               <Button
                 type="button"
@@ -485,6 +519,47 @@ export function AssistantPanel({
                   variant="primary"
                   size="small"
                   onClick={() => store.askDiagramAgain(context)}
+                >
+                  Ask again
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              >
+                Reject
+              </Button>
+            </div>
+          </>
+        )}
+
+        {!pending && state.phase === 'insert' && state.insertion !== null && (
+          <>
+            {!diagramLive && state.canApply && (
+              <Note tone="warn">The paragraph changed, so this text can no longer be added.</Note>
+            )}
+            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {state.canApply && diagramLive ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.accept(context)}
+                >
+                  Accept
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.askAgain(context)}
                 >
                   Ask again
                 </Button>
@@ -574,6 +649,12 @@ export function AssistantPanel({
           </>
         )}
 
+        {state.phase === 'applied' && state.appliedInsert && (
+          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            Added. Undo removes it.
+          </span>
+        )}
+
         {state.phase === 'applied' && state.appliedDiagram && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Diagram added. Undo removes it.
@@ -596,6 +677,7 @@ export function AssistantPanel({
         {state.phase === 'applied' &&
           !state.appliedSlides &&
           !state.appliedSummary &&
+          !state.appliedInsert &&
           !state.appliedDiagram && (
             <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Applied. Undo brings the original text back.
@@ -678,6 +760,13 @@ export function AssistantPanel({
                 Add a summary at the top: the document is sent to the AI model without code, images
                 or embedded blocks. You accept the text before it is added.
               </span>
+              {routing && (
+                <span>
+                  A message you type: Agnes reads it with your selection and the text of the whole
+                  document, without code, diagrams, link targets and image contents. You accept what
+                  she proposes before it is added.
+                </span>
+              )}
               {diagrams && (
                 <span>
                   Diagram: Agnes draws it from what you type or from the selected text, and also
@@ -703,6 +792,7 @@ export function AssistantPanel({
           onSubmit={sendMessage}
           busy={pending}
           sendDisabled={!canAsk}
+          hint={blocked ? blockedHint : undefined}
           maxRows={6}
         />
       </div>

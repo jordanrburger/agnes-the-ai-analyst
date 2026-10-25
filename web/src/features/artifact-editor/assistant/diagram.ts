@@ -59,11 +59,33 @@ export function followAnchor(anchor: AnchorBlock, transaction: Transaction): Anc
   return { from, to, invalid }
 }
 
+export function anchorTouched(editor: Editor): boolean {
+  return anchorKey.getState(editor.state) === true
+}
+
+export function placementLabel(doc: PmNode, position: number, kind: AnchorKind): string {
+  if (kind === 'end') return 'Will be added at the end of the document'
+  const before = doc.resolve(position).nodeBefore
+  const words = (before?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .slice(0, 6)
+    .join(' ')
+  return words ? `Will be added after “${words}”` : 'Will be added after the previous block'
+}
+
+export function blockEnd(doc: PmNode, position: number): number {
+  const $pos = doc.resolve(position)
+  return $pos.depth === 0 ? $pos.pos : $pos.after(1)
+}
+
+export type AnchorKind = 'after_selection' | 'after_cursor' | 'end'
+
 export function diagramAnchor(editor: Editor): number {
   const { selection, doc } = editor.state
   if (anchorKey.getState(editor.state) !== true) return doc.content.size
-  const $to = doc.resolve(selection.to)
-  return $to.depth === 0 ? $to.pos : $to.after(1)
+  return blockEnd(doc, selection.to)
 }
 
 export function isBoundary(doc: PmNode, position: number): boolean {

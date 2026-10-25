@@ -45,7 +45,12 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       editor_assistant: z
-        .object({ enabled: z.boolean(), configured: z.boolean(), diagrams: z.boolean().optional() })
+        .object({
+          enabled: z.boolean(),
+          configured: z.boolean(),
+          diagrams: z.boolean().optional(),
+          message_routing: z.boolean().optional(),
+        })
         .optional(),
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),

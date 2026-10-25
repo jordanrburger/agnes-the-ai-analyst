@@ -183,6 +183,36 @@ export function insertSummary(
   }
 }
 
+export function insertMarkdown(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  const text = markdown.replace(/\r\n/g, '\n')
+  if (!text.trim() || findRefusal(text) !== null) return 'refused'
+  if (position !== doc.content.size && !topLevelStarts(doc).includes(position)) return 'refused'
+  const manager = editor.markdown
+  if (!manager) return 'refused'
+  try {
+    const parsed = PmNode.fromJSON(schema, manager.parse(text))
+    if (parsed.childCount === 0) return 'refused'
+    const blankOnly = doc.childCount === 1 && isBlankParagraph(doc.child(0))
+    const tr = blankOnly
+      ? editor.state.tr.replaceWith(0, doc.content.size, parsed.content)
+      : editor.state.tr.insert(position, parsed.content)
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}
+
 export function insertDiagram(
   editor: Editor,
   position: number,

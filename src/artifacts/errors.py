@@ -293,6 +293,11 @@ class DiagramsDisabled(_Coded):
     STATUS = 404
 
 
+class MessageRoutingDisabled(_Coded):
+    CODE = "artifact_editor_message_routing_disabled"
+    STATUS = 404
+
+
 class AssistantNotConfigured(_Coded):
     CODE = "llm_not_configured"
     STATUS = 409
@@ -424,6 +429,7 @@ CODE_STATUS: dict[str, int] = {
         WorkingCopyLimit,
         AssistantDisabled,
         DiagramsDisabled,
+        MessageRoutingDisabled,
         AssistantNotConfigured,
         AssistInProgress,
         AssistHistoryInvalid,

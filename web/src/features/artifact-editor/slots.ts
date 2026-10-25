@@ -37,4 +37,5 @@ export interface EditorSlotContext {
   insertSummary: (position: number, markdown: string) => ApplyResult
   getMode?: () => EditorMode
   insertDiagram: (position: number, figureHtml: string) => ApplyResult
+  insertMarkdown: (position: number, markdown: string) => ApplyResult
 }

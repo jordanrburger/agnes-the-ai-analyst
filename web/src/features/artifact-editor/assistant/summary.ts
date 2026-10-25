@@ -48,19 +48,19 @@ function plainOf(node: JSONContent): string {
   return scrub(rawOf(node)).replace(/\s+/g, ' ').trim()
 }
 
-function tableRows(node: JSONContent): JSONContent[] {
+function tableRows(node: JSONContent, separator: string): JSONContent[] {
   const rows: JSONContent[] = []
   for (const row of node.content ?? []) {
     const text = (row.content ?? [])
       .map(plainOf)
       .filter((cell) => cell)
-      .join(' ')
+      .join(separator)
     if (text) rows.push({ type: 'paragraph', content: [{ type: 'text', text }] })
   }
   return rows
 }
 
-function visible(node: JSONContent): JSONContent[] {
+function visible(node: JSONContent, separator = ' '): JSONContent[] {
   const type = String(node.type)
   if (DROPPED.has(type)) return []
   if (type === 'text' || type === 'image') {
@@ -71,19 +71,49 @@ function visible(node: JSONContent): JSONContent[] {
     const text = plainOf(node)
     return [{ ...node, content: text ? [{ type: 'text', text }] : [] }]
   }
-  if (type === 'table') return tableRows(node)
+  if (type === 'table') return tableRows(node, separator)
   if (!node.content) return [node]
-  const content = node.content.flatMap(visible)
+  const content = node.content.flatMap((child) => visible(child, separator))
   if (content.length === 0 && !KEEP_EMPTY.has(type) && type !== 'doc') return []
   return [{ ...node, content }]
 }
 
 export function documentText(editor: Editor): DocumentText {
-  const content = (editor.getJSON().content ?? []).flatMap(visible)
+  const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node))
   const text = serializeContent(editor, { type: 'doc', content })
   if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
   if (Array.from(text).length > MAX_DOCUMENT_CHARS) return { ok: false, reason: TOO_LONG }
   return { ok: true, text }
+}
+
+export type ExcludedPart = 'code' | 'diagrams' | 'images' | 'link_targets' | 'embedded'
+
+export interface DocumentSnapshot {
+  text: string
+  excluded: ExcludedPart[]
+}
+
+export function excludedParts(doc: PmNode): ExcludedPart[] {
+  const found = new Set<ExcludedPart>()
+  doc.descendants((node) => {
+    const name = node.type.name
+    if (name === 'codeBlock') found.add('code')
+    else if (name === 'image') found.add('images')
+    else if (name === 'opaqueBlock') {
+      found.add(String(node.attrs.raw ?? '').includes('agnes-diagram') ? 'diagrams' : 'embedded')
+    } else if (node.isText) {
+      if (node.marks.some((mark) => mark.type.name === 'code')) found.add('code')
+      if (node.marks.some((mark) => mark.type.name === 'link')) found.add('link_targets')
+    }
+    return true
+  })
+  return Array.from(found)
+}
+
+export function documentSnapshot(editor: Editor): DocumentSnapshot {
+  const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node, ' | '))
+  const text = serializeContent(editor, { type: 'doc', content })
+  return { text: text.trim() ? text : '', excluded: excludedParts(editor.state.doc) }
 }
 
 export function hasSummarizableText(doc: PmNode): boolean {

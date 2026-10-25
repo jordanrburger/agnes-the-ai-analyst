@@ -47,6 +47,14 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
+  it('shows the hint as text while a draft is blocked from sending', async () => {
+    render(<Harness sendDisabled hint="Select text first." />)
+    expect(screen.queryByText('Select text first.')).toBeNull()
+    await userEvent.type(screen.getByRole('textbox'), 'draft')
+    expect(screen.getByText('Select text first.')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveAccessibleDescription('Select text first.')
+  })
+
   it('offers Stop while Agnes works', async () => {
     const onStop = vi.fn()
     render(<Harness busy onStop={onStop} value="draft" />)

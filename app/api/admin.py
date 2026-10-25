@@ -7013,6 +7013,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Takes effect on the next request."
             ),
         },
+        "artifact_editor_message_routing": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_editor_message_routing", False),
+            "hint": (
+                "The Agnes composer in the browser editor always sends: Agnes answers, rewrites the selection, adds "
+                "text or draws a diagram. The message and the document text go to the AI model. Needs the browser "
+                "editor and the editor assistant. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),
