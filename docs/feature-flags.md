@@ -274,7 +274,14 @@ a pull request.
 5. Add a row to this doc's flag list below (or update the section it belongs
    to) so operators reading `docs/feature-flags.md` see it without reading
    the registry source.
-6. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
+6. An editable, live, off-by-default `bool` switch gets an entry in the RC
+   flag sweep, `SWEEP` in `tests/remote/test_admin_config.py`: at least a
+   `SweptFlag(<config_keys>)`, plus a probe when the description states an
+   off-state contract (a status and error code, or a field that is null while
+   off). A switch that must not be toggled on a shared instance goes into
+   `EXCLUDED_FROM_SWEEP` with its reason instead. `tests/test_switches.py`
+   fails the PR that adds a switch without either.
+7. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
    tracked row there too.
 
 ## Current flags
