@@ -34,6 +34,7 @@ for ROUTE in /auth/password/login /auth/bootstrap; do
   curl -s --max-time 30 -o "$WORK/session.json" -w '%{http_code}' -X POST "$BASE$ROUTE" -H 'Content-Type: application/json' \
     -d @"$WORK/request.json" >"$WORK/status"
   [[ "$(cat "$WORK/status")" != 200 ]] || break
+  [[ "$(cat "$WORK/status")" != 429 ]] || { echo "bootstrap: POST $ROUTE is rate limited (429); wait a minute and run bootstrap-admin.sh again" >&2; exit 1; }
 done
 if [[ "$(cat "$WORK/status")" != 200 ]]; then
   echo "bootstrap: POST $ROUTE answered $(cat "$WORK/status"): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("detail"))' "$WORK/session.json" 2>/dev/null)" >&2

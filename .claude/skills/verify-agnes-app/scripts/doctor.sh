@@ -23,7 +23,7 @@ if [[ "$AUTH" == real ]]; then
   [[ "$ANON" == 401 ]] || fail "$BASE/api/me/profile without a token answered $ANON, expected 401 in real-auth mode"
   [[ -s "$RUN_DIR/state/cli.token" ]] || fail "admin bootstrap has not finished; read $RUN_DIR/state/bootstrap.log"
   ME="$(python3 -c 'import sys; print("Authorization: Bearer " + open(sys.argv[1]).read().strip())' "$RUN_DIR/state/cli.token" \
-    | curl -sf --max-time 5 -H @- "$BASE/api/me/profile")" || fail "$BASE/api/me/profile refuses the bootstrapped admin PAT"
+    | curl -sf --max-time 5 -H @- "$BASE/api/me/profile")" || fail "$BASE/api/me/profile refuses the admin PAT in state/cli.token; delete that file and run bootstrap-admin.sh to mint a new one"
   EXPECTED="admin@verify.localhost"
 else
   ME="$(curl -sf --max-time 5 "$BASE/api/me/profile")" || fail "$BASE/api/me/profile does not answer; LOCAL_DEV_MODE is off?"

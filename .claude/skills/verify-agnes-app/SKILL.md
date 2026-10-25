@@ -84,7 +84,9 @@ from before this marker counts as dev); launching it in the other mode refuses
 with a pointer to Cleanup. Relaunching a real run that already holds
 `state/cli.token` keeps its admin and skips the bootstrap; without it, the
 helper first signs the admin in with `state/admin.password` and only then
-tries the bootstrap, so a bootstrap whose PAT was never written recovers. A request
+tries the bootstrap, so a bootstrap whose PAT was never written recovers. If
+the admin PAT stops working (revoked or expired), delete `state/cli.token` and
+run `scripts/bootstrap-admin.sh` with the same `AGNES_VERIFY_PORT`. A request
 without a token is a 401 in this mode, so plain `curl` no longer works; send
 `-H @<header file>` built from a token file rather than putting a token on the
 command line.
