@@ -94,20 +94,27 @@ SETTLE_JS = """async (args) => {
     promise.then(done, done);
   });
   const frame = () => within(new Promise(resolve => requestAnimationFrame(() => resolve())));
-  if (!(await within(document.fonts.ready))) return 'web fonts still loading';
+  const rendered = (el) => el.checkVisibility ? el.checkVisibility({visibilityProperty: true})
+    : el.getClientRects().length > 0;
+  const loading = () => Array.from(document.querySelectorAll(args.placeholders)).some(rendered);
+  const animating = () => document.getAnimations().filter(a => a.playState === 'running' && a.effect
+    && Number.isFinite(a.effect.getComputedTiming().endTime));
   for (;;) {
-    while (document.querySelector(args.placeholders)) {
+    if (!(await within(document.fonts.ready))) return 'web fonts still loading';
+    while (loading()) {
       if (left() <= 0 || !(await frame())) return 'loading placeholders still shown';
     }
-    const running = document.getAnimations().filter(a => a.playState === 'running' && a.effect
-      && Number.isFinite(a.effect.getComputedTiming().endTime));
-    if (!running.length) break;
-    if (left() <= 0 || !(await within(Promise.allSettled(running.map(a => a.finished))))) {
-      return 'animations still running';
+    const running = animating();
+    if (running.length) {
+      if (left() <= 0 || !(await within(Promise.allSettled(running.map(a => a.finished))))) {
+        return 'animations still running';
+      }
+      continue;
     }
+    if (!(await frame()) || !(await frame())) return 'no animation frame rendered';
+    if (document.fonts.status === 'loaded' && !loading() && !animating().length) return null;
+    if (left() <= 0) return 'page kept changing';
   }
-  if (!(await frame()) || !(await frame())) return 'no animation frame rendered';
-  return null;
 }"""
 
 HSCROLL_JS = """() => {
