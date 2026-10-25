@@ -131,7 +131,7 @@ describe('the composer always sends when message routing is on', () => {
     expect(screen.queryByText('Copy text')).not.toBeInTheDocument()
   })
 
-  it('turns a rewrite into the proposal card and lets a follow-up use the selection thread', async () => {
+  it('turns a rewrite into the proposal card and lets a follow-up chip use the selection thread', async () => {
     const editor = open()
     const assistMessage = vi.fn(async () =>
       turn('rewrite', { operation: { kind: 'replace', markdown: 'A quick fox.' } }),
@@ -148,8 +148,7 @@ describe('the composer always sends when message routing is on', () => {
     select(editor, 'The quick brown fox jumps over the lazy dog.')
     await send('make it shorter')
     expect(await screen.findByText('A quick fox.')).toBeInTheDocument()
-    await userEvent.type(screen.getByRole('textbox'), 'even shorter')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Shorten' }))
     await waitFor(() => expect(assist).toHaveBeenCalledTimes(1))
     const body = (assist.mock.calls[0] as unknown[])[1] as {
       history: { proposal_markdown: string }[]
@@ -700,7 +699,7 @@ describe('a typed message while a proposal is open goes through the router', () 
       history: { instruction: string }[]
     }
     expect(body.history.map((item) => item.instruction)).toEqual(['make it shorter'])
-    expect(await screen.findByRole('button', { name: 'Shorter' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Shorten' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
     expect(serializeBody(editor)).toContain('A fox.')
     expect(serializeBody(editor)).not.toContain('A quick fox.')
