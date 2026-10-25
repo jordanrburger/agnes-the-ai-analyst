@@ -299,7 +299,18 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
-    "session_analysis_hierarchy": SweptFlag(("session_analysis", "hierarchy", "enabled")),
+    "session_analysis_hierarchy": SweptFlag(
+        ("session_analysis", "hierarchy", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/facets?q={slug_prefix}none",
+                (404,),
+                (200,),
+                off_code="session_analysis_hierarchy_disabled",
+            ),
+        ),
+    ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
 }
 
