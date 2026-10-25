@@ -99,7 +99,9 @@ Personas: `.claude/skills/verify-agnes-app/scripts/persona.sh <email> [<label>
 with a generated password, then `POST /auth/tokens` from that session) and
 writes the PAT to `state/personas/<email>/<label>.token` and the password to
 `state/personas/<email>/password` (the email lower-cased). If the setup call
-fails, the invite is kept in `setup.json` there and a rerun retries it. A second call for the same email signs in
+fails, the invite is kept in `setup.json` there and a rerun retries it; an
+invite that setup rejects with 400 (expired after seven days, or used) cannot be
+retried, so pick another email. A second call for the same email signs in
 with that password and mints another PAT, so
 `persona.sh analyst@verify.localhost stack '{"surface":"stack"}'` adds a
 narrowed token; the admin's own narrowed token is `persona.sh
