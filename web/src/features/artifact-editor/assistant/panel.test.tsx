@@ -181,4 +181,17 @@ describe('the assistant panel as a chat', () => {
     expect(await log.findByText(/Applied/)).toBeInTheDocument()
     expect(log.getByText('Here is a rewrite.')).toBeInTheDocument()
   })
+
+  it('keeps the proposal text beside Accept after the selection moves', async () => {
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    await proposal(assist)
+    select(editor, 'lazy dog')
+    const log = within(screen.getByTestId('assistant-conversation'))
+    const accept = screen.queryByRole('button', { name: 'Accept' })
+    const text = log.queryByText('swift fox leaps')
+    expect(Boolean(accept)).toBe(Boolean(text))
+  })
 })

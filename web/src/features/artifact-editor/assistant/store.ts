@@ -779,7 +779,9 @@ function create(): AssistantStore {
         thread.seen = key
         return
       }
-      log = []
+      if (state.phase !== 'proposal' && state.phase !== 'slides' && state.phase !== 'summary') {
+        log = []
+      }
       endThread(editor)
     },
     endThread: (editor) => endThread(editor),
