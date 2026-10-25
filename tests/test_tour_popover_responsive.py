@@ -116,7 +116,8 @@ def _width_limited(prelude: str) -> bool:
         media is not None
         and not re.search(r"\b(or|not)\b", condition)
         and all(
-            (bound := re.search(r"max-width\s*:\s*(\d+)px", alternative)) and int(bound.group(1)) < DESKTOP_MIN_PX
+            (bound := re.search(r"max-width\s*:\s*(\d+(?:\.\d+)?)px", alternative))
+            and float(bound.group(1)) < DESKTOP_MIN_PX
             for alternative in condition.split(",")
         )
     )

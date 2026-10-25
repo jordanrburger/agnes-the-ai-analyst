@@ -329,12 +329,18 @@ function stubDesktop() {
   )
 }
 
-function Docked({ onOpenChange = () => undefined }: { onOpenChange?: (open: boolean) => void }) {
+function Docked({
+  onOpenChange = () => undefined,
+  docked = true,
+}: {
+  onOpenChange?: (open: boolean) => void
+  docked?: boolean
+}) {
   const [tab, setTab] = useState('runs')
   return (
     <SidePanel
       open
-      docked
+      docked={docked}
       onOpenChange={onOpenChange}
       title="Close checker"
       closeLabel="Close agent panel"
@@ -381,6 +387,18 @@ describe('SidePanel docked', () => {
       </SidePanel>,
     )
     expect(screen.queryByRole('region', { name: 'Panel' })).toBeNull()
+  })
+
+  it('shows an undocked panel as the overlay sheet, with the tabs pinned above the body', async () => {
+    stubDesktop()
+    render(<Docked docked={false} />)
+    const dialog = await screen.findByRole('dialog', { name: 'Close checker' })
+    const tablist = within(dialog).getByRole('radiogroup')
+    expect(within(tablist).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Showing runs').closest('[class*="side-panel__tabrow"]'),
+    ).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Close agent panel' })).toBeInTheDocument()
   })
 
   it('puts the action bar and Close on the header row above the title block', async () => {
