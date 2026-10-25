@@ -31,7 +31,7 @@ export function FontPicker({
   useEffect(() => {
     const el = input.current
     if (!el) return
-    const selectAll = () => el.select()
+    const selectAll = () => el.setSelectionRange(0, el.value.length)
     el.addEventListener('focus', selectAll)
     el.addEventListener('click', selectAll)
     return () => {
