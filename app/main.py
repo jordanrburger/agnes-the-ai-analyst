@@ -4711,6 +4711,12 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
+        from app.logging_config import request_id_var
+
+        request_id = request_id_var.get() or request.scope.get("agnes_request_id")
+        request_id_var.set(request_id)
+        headers = {"x-request-id": request_id} if request_id else None
+
         logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
         path_is_api = _is_api_path(request)
@@ -4724,19 +4730,20 @@ def create_app() -> FastAPI:
             # connection strings. Match the JSON branch's debug_on guard.
             # Devin BUG_0001 on PR #136 (b1c6ee9 review).
             visible_message = str(exc) if debug_on else "Internal server error"
-            return await _render_error(request, 500, visible_message, tb_str)
+            page = await _render_error(request, 500, visible_message, tb_str)
+            if headers:
+                page.headers.update(headers)
+            return page
 
         from fastapi.responses import JSONResponse
 
-        from app.logging_config import request_id_var
-
         body: dict[str, str | None] = {
             "detail": "Internal server error",
-            "request_id": request_id_var.get(),
+            "request_id": request_id,
         }
         if debug_on:
             body["error"] = str(exc)
-        return JSONResponse(body, status_code=500)
+        return JSONResponse(body, status_code=500, headers=headers)
 
     _patch_openapi_auth_errors(app)
 
