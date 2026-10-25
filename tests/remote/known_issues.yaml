@@ -22,10 +22,6 @@ test_content_store.py::test_archive_delete[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
   match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
-test_findings.py::test_catalog_description_names_no_internal_id:
-  issue: TEAG-777
-  note: an uploaded table's catalog description names the internal collection id
-  match: "W2B-20: a collection table's description names the internal collection id"
 test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test

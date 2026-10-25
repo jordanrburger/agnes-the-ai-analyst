@@ -8,6 +8,17 @@ SERVED_UNDER_REGISTRY_ID = frozenset({"collection"})
 _UPLOAD_DESCRIPTION = re.compile(r"^Uploaded file (\S+) in collection ")
 
 
+def upload_description(base: str, collection_name: str) -> str:
+    return f"Uploaded file {base} in collection {collection_name}"
+
+
+def renamed_upload_description(description: str, old_names: tuple[str, ...], new_name: str) -> str | None:
+    match = _UPLOAD_DESCRIPTION.match(description)
+    if not match or description[match.end() :] not in old_names:
+        return None
+    return upload_description(match.group(1), new_name)
+
+
 def view_name_for_registry_row(row: Mapping[str, Any]) -> str:
     if (row.get("source_type") or "") in SERVED_UNDER_REGISTRY_ID and row.get("id"):
         return str(row["id"])

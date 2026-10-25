@@ -72,6 +72,7 @@ from src.collection_sources import collection_source, collection_sources, connec
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.registry_view_name import renamed_upload_description
 from src.repositories import (
     corpus_chunks_repo,
     corpus_file_events_repo,
@@ -852,6 +853,19 @@ def _policied_derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
     ]
 
 
+def _rename_upload_descriptions(corpus_id: str, old_name: str, new_name: str) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    repo = table_registry_repo()
+    for r in repo.list_by_source("collection"):
+        if r.get("bucket") != corpus_id:
+            continue
+        renamed = renamed_upload_description(r.get("description") or "", (old_name, corpus_id), new_name)
+        if renamed is not None:
+            repo.set_description(r["id"], renamed)
+            invalidate_for_table(r["id"])
+
+
 def _refuse_reingest_of_policied_file(corpus_id: str, file_id: str) -> None:
     """Fail closed before a RE-INGEST purges a policied derived table.
 
@@ -1045,6 +1059,8 @@ async def update_collection(
         # Deleted between the read above and the write (or by a concurrent
         # caller) — 404 matches every other entity-scoped read of a gone row.
         raise HTTPException(status_code=404, detail="collection_not_found")
+    if fields.get("name", row["name"]) != row["name"]:
+        _rename_upload_descriptions(collection_id, row["name"], fields["name"])
 
     # Field NAMES, never their values: this row lands in the audit trail, and
     # what an admin needs from it is "who changed what about this collection",
