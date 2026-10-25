@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ VOLUME_HEAVY = "heavy"
 VOLUMES = (VOLUME_STANDARD, VOLUME_HEAVY)
 ENV_SADPATH = "AGNES_RC_SADPATH"
 ENV_DISPOSABLE = "AGNES_RC_DISPOSABLE"
+HASHED_SLUG_TAG = "rq-"
+HASHED_SLUG_DIGITS = 8
 
 NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_HTTP_TIMEOUT_S": 30.0,
@@ -116,6 +119,11 @@ class RemoteConfig:
 
     def __repr__(self) -> str:
         return f"RemoteConfig(base_url={self.base_url!r}, run_id={self.run_id!r}, configured={self.configured})"
+
+
+def hashed_slug_prefix(prefix: str) -> str:
+    digest = hashlib.sha256(prefix.lower().encode()).hexdigest()[:HASHED_SLUG_DIGITS]
+    return f"{HASHED_SLUG_TAG}{digest}-"
 
 
 def _flag(name: str) -> bool:

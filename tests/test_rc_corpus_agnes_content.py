@@ -8,8 +8,10 @@ import pytest
 
 from tests.remote import _corpus_agnes_content as content
 from tests.remote import _purge
+from tests.remote._config import hashed_slug_prefix
 
 PREFIX = "rcqa-t4-unit-"
+WORKFLOW_PREFIX = "rcqa-gh-40070356255-1-baseline-"
 
 
 def _resolve(kind: str, name: str) -> str:
@@ -123,19 +125,23 @@ def test_store_docs_cover_every_allowed_doc_type(tmp_path):
     assert validate_image_file(photo.name, photo.read_bytes()[:16]).ok
 
 
+@pytest.mark.parametrize("variant", [None, "fork", "bind"])
+@pytest.mark.parametrize("prefix", [PREFIX, WORKFLOW_PREFIX])
 @pytest.mark.parametrize(
     "entry", content.agnes_entries("design_system"), ids=_ids(content.agnes_entries("design_system"))
 )
-def test_design_system_payload_validates(entry):
+def test_design_system_payload_validates(entry, prefix, variant):
     from app.api.design_systems import BundleSubmit, DesignSystemCreate
     from app.instance_config import artifacts_limits
     from src.artifacts.designs import DesignLimits, validate_bundle
 
-    create, bundle = content.design_system_payload(entry, prefix=PREFIX)
+    create, bundle = content.design_system_payload(entry, prefix=prefix, variant=variant)
     DesignSystemCreate(**create)
     BundleSubmit(bundle=bundle)
     assert len(create["slug"]) <= entry["slug_max_len"]
-    assert create["slug"] == f"rcqa-t4-unit-{entry['slug']}"
+    value = f"{variant}-{entry['slug']}" if variant else entry["slug"]
+    assert create["slug"] == f"{hashed_slug_prefix(prefix)}{value}"
+    assert _purge._prefixed(prefix, create["name"])
     normalized, warnings = validate_bundle(
         bundle, limits=DesignLimits.from_config(artifacts_limits()["design_systems"])
     )
@@ -179,7 +185,7 @@ def test_content_names_carry_the_prefix_the_purge_finds():
         content.agent_payload(e, prefix=PREFIX, resolve=_resolve)[0]["slug"]
         for e in content.agnes_entries("agent_profile")
     ]
-    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["slug"]]
+    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["name"]]
     names += [content.artifact_payload(e, prefix=PREFIX)["title"] for e in content.agnes_entries("artifact")]
     missed = [n for n in names if not _purge._prefixed(PREFIX, n)]
     assert not missed, f"the orphan purge would not find {missed[:3]}"
