@@ -206,12 +206,13 @@ off, the plugin is neither served nor listed: the browse page and its category
 counts, `agnes marketplace search` and MCP `marketplace_search`, the Library
 and the admin person page's "What their Library shows", the v2 `/skills`
 endpoint and knowledge search leave it out, and the per-plugin curated
-endpoints (detail, inner skill/agent pages, served docs, install) answer 404;
-the two cover-art paths keep serving its images, as for a disabled plugin. The
-switch is read on every call, so the plugin is listed again as soon as its
-feature is switched on, with its grants untouched. Unlike an admin disable, the
-`/admin/marketplaces` Details modal and the group Access tab's grant UI still
-show it, so an admin can grant it before switching the feature on.
+endpoints (detail, inner skill/agent pages, `/doc/`, install) answer 404, and
+`agnes library show|add|remove` answer `not_found`; the two cover-art paths
+(including mirrored docs under `…/mirrored/`) keep serving, as for a disabled
+plugin. The switch is read on every call, so the plugin is listed again as soon
+as its feature is switched on, with its grants untouched. Unlike an admin
+disable, the group Access tab's grant UI still lists it, so an admin can grant
+it before switching the feature on.
 
 The disable/enable pair is also scriptable: `agnes admin marketplace
 disable-plugin <marketplace>/<plugin> [--revoke-grants]` and
