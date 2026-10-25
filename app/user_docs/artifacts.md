@@ -812,6 +812,7 @@ you have ticked one, selecting another card or row ticks or unticks it
 instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
+With the web editor on, a card also shows the artifact's tags by default; untick **Tags** in Display to hide them. Summary, my labels and marks stay off cards until you tick them.
 
 Display then sets the order under **Ordering**: last edited, created, title or
 most opened, and best match while you search. When the order is not the default, Display

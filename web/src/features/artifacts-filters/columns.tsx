@@ -216,6 +216,7 @@ export function rowTags(
       <span
         key={`${source}-more`}
         className="tw:text-xs"
+        data-row-activate-ignore
         style={{ color: T.textMuted }}
         title={tags.slice(2).join(', ')}
       >

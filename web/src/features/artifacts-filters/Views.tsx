@@ -107,7 +107,8 @@ export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
   return (
     a.group === b.group &&
     [...a.hidden].sort().join() === [...b.hidden].sort().join() &&
-    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join()
+    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join() &&
+    [...(a.cardHidden ?? [])].sort().join() === [...(b.cardHidden ?? [])].sort().join()
   )
 }
 
