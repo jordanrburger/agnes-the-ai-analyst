@@ -1,5 +1,5 @@
 import { Combobox } from '@keboola/design'
-import { useMemo } from 'react'
+import { useMemo, useRef, type SyntheticEvent } from 'react'
 import { matchesAllTerms } from '../../patterns'
 import { familyByKey, familyOf, namedFamilies, type FontChoice } from './typography'
 
@@ -26,6 +26,23 @@ export function FontPicker({
   designFamily: string | null
   onPick: (choice: FontChoice) => void
 }) {
+  const justFocused = useRef(false)
+
+  const onFocusCapture = (event: SyntheticEvent) => {
+    const el = event.target
+    if (el instanceof HTMLInputElement) {
+      justFocused.current = true
+      el.setSelectionRange(0, el.value.length)
+    }
+  }
+
+  const onClickCapture = (event: SyntheticEvent) => {
+    const el = event.target
+    if (el instanceof HTMLInputElement && justFocused.current)
+      el.setSelectionRange(0, el.value.length)
+    justFocused.current = false
+  }
+
   const { items, options } = useMemo(() => {
     const defaultName =
       (designFamily ? familyByKey(designFamily)?.name : undefined) ?? familyOf('default').name
@@ -49,19 +66,21 @@ export function FontPicker({
   }, [designFamily, value])
 
   return (
-    <Combobox<FontOption, FontGroup>
-      aria-labelledby={labelledBy}
-      items={items}
-      value={options.find((option) => option.value === value) ?? options[0] ?? null}
-      allowClear={false}
-      empty="No font matches"
-      groupToLabel={(group) => group.label ?? null}
-      filter={(item, query) => matchesAllTerms(item.label, query)}
-      itemToStringLabel={(item) => item.label}
-      isItemEqualToValue={(a, b) => a.value === b.value}
-      onValueChange={(next) => {
-        if (next) onPick(next.value)
-      }}
-    />
+    <div className="tw:contents" onFocusCapture={onFocusCapture} onClickCapture={onClickCapture}>
+      <Combobox<FontOption, FontGroup>
+        aria-labelledby={labelledBy}
+        items={items}
+        value={options.find((option) => option.value === value) ?? options[0] ?? null}
+        allowClear={false}
+        empty="No font matches"
+        groupToLabel={(group) => group.label ?? null}
+        filter={(item, query) => matchesAllTerms(item.label, query)}
+        itemToStringLabel={(item) => item.label}
+        isItemEqualToValue={(a, b) => a.value === b.value}
+        onValueChange={(next) => {
+          if (next) onPick(next.value)
+        }}
+      />
+    </div>
   )
 }
