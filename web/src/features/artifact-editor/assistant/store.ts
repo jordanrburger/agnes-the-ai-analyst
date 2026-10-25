@@ -566,12 +566,7 @@ function create(): AssistantStore {
       const key = selectionKey(editor, reading)
       if (key === null || key === thread.seen) return
       const target = currentTarget(editor)
-      if (
-        reading.ok &&
-        target &&
-        target.from === reading.from &&
-        target.to === reading.to
-      ) {
+      if (reading.ok && target && target.from === reading.from && target.to === reading.to) {
         thread.seen = key
         return
       }

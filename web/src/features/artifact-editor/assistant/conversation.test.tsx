@@ -310,7 +310,9 @@ describe('when the conversation ends', () => {
   })
 
   it('ends when an unsupported range is selected explicitly but not on a caret', async () => {
-    const editor = open('# Plan\n\nThe quick brown fox jumps over the lazy dog.\n\n```js\nconst a = 1\n```\n')
+    const editor = open(
+      '# Plan\n\nThe quick brown fox jumps over the lazy dog.\n\n```js\nconst a = 1\n```\n',
+    )
     const h = harness(editor)
     await firstProposal(h, editor)
     editor.commands.setTextSelection(3)

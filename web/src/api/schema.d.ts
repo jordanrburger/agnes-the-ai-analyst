@@ -38663,7 +38663,7 @@ export interface components {
             instruction: string;
             /**
              * Proposal Markdown
-             * @description The replacement the assistant proposed in that turn.
+             * @description The replacement the assistant proposed in that turn. Never empty.
              */
             proposal_markdown: string;
             /**
