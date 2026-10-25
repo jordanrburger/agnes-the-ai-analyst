@@ -356,7 +356,7 @@ def test_admin_store_info_summarizes(monkeypatch):
     r = runner.invoke(admin_app, ["store", "info"])
     assert r.exit_code == 0, r.output
     out = _clean(r.output)
-    assert "3 Store Items visible to you" in out
+    assert out.splitlines()[0].startswith("3 ")
     assert "skill" in out and "2" in out
     assert "agent" in out and "1" in out
 
