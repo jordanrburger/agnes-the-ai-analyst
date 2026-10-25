@@ -231,8 +231,14 @@ def test_library_search_finds_tables_by_name(analyst_a, seeded_tables):
         if isinstance(row, dict)
     ]
     kinds = sorted({str(r.get("kind")) for r in rows})
-    tables = [r for r in rows if "table" in str(r.get("kind")) or r.get("id") == seeded_tables.granted]
-    assert tables, f"W2B-19: library search for a table's name must list the table, got only kinds={kinds}"
+    tables = [
+        r
+        for r in rows
+        if "table" in str(r.get("kind")) or r.get("id") in (seeded_tables.granted, seeded_tables.granted_package_id)
+    ]
+    assert tables, (
+        f"W2B-19: library search for a table's name must list the table or its data package, got only kinds={kinds}"
+    )
 
 
 def test_catalog_description_names_no_internal_id(analyst_a, seeded_tables):

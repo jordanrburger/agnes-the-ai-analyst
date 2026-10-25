@@ -5339,7 +5339,8 @@ def register_foundation_tools(
 
         Args:
             tab:    ``knowledge`` or ``capabilities``; empty for both.
-            query:  Substring to match against names and descriptions.
+            query:  Substring to match against names and descriptions; a
+                    data package also matches the names and ids of its tables.
             limit:  Rows per page; 0 (default) leaves it to the server's own
                     default rather than this tool re-hardcoding it (mirrors
                     ``agnes library list``'s own reasoning — see

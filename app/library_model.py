@@ -912,6 +912,24 @@ class LibraryRowModel:
     page: dict
 
 
+def _package_table_terms() -> dict[str, str]:
+    from src.registry_view_name import display_name_for_registry_row
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    members = data_packages_repo().list_member_ids_bulk()
+    if not members:
+        return {}
+    rows = {r["id"]: r for r in table_registry_repo().list_all()}
+    terms: dict[str, str] = {}
+    for pkg_id, table_ids in members.items():
+        words: list[str] = []
+        for table_id in table_ids:
+            row = rows.get(table_id) or {"id": table_id}
+            words.extend((table_id, str(row.get("name") or ""), display_name_for_registry_row(row)))
+        terms[pkg_id] = " ".join(w for w in dict.fromkeys(words) if w)
+    return terms
+
+
 #: The Library's own row vocabulary, in the shape `_owner_block`,
 #: `_sharing_block` and `_access_block` all key on. Reused here so the
 #: `query`/`filters`/`sort`/`in_stack` predicates below read the identical
@@ -2091,6 +2109,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         owner_key=None,
         in_stack=True,
         droppable=False,
+        extra_search="",
     ) -> None:
         """Append one access-granted row (never owner-shareable).
 
@@ -2121,8 +2140,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 requirement=requirement,
                 tags=tags,
                 owner_key=owner_key or "workspace",
+                extra_search=extra_search,
             )
         )
+        if extra_search:
+            items[-1]["search_terms"] = extra_search.lower()
         # What this column can offer depends on which membership mode the
         # instance runs, because the two modes disagree about what a
         # subscription DOES.
@@ -2203,6 +2225,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     except Exception:
         pkg_slugs = {}
     try:
+        pkg_table_terms = _package_table_terms()
+    except Exception as exc:
+        logger.warning("/library: could not index data-package tables for search: %s", exc)
+        pkg_table_terms = {}
+    try:
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
         dom_slugs = {}
@@ -2274,6 +2301,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # unchanged); classic → required ∪ subscribed only.
                     in_stack=e.in_stack,
                     droppable=(not _auto_membership and e.in_stack and e.requirement != "required"),
+                    extra_search=pkg_table_terms.get(e.id, "") if type_key == "data_package" else "",
                 )
         except Exception as e:
             _lost(_RT_LABELS.get(rt.value, rt.value), e)

@@ -46,10 +46,6 @@ test_content_store.py::test_archive_delete[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
   match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
-test_findings.py::test_library_search_finds_tables_by_name:
-  issue: TEAG-776
-  note: Library search does not find a data package by the name of its table
-  match: "W2B-19: library search for a table's name must list the table"
 test_findings.py::test_catalog_description_names_no_internal_id:
   issue: TEAG-777
   note: an uploaded table's catalog description names the internal collection id
