@@ -382,7 +382,9 @@ whether they can open the app itself.
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
-the owner (and admins, via god-mode) can see an upload, in every surface at
+the owner (and admins on a full-surface credential, via god-mode; a
+narrowed `surface='stack'` admin credential reaches collections like any
+analyst) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
