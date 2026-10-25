@@ -1583,6 +1583,32 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
     refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
 
 
+_RESOURCE_FOREIGN_KEYS = {
+    f"fk_resource_grants_{resource_type}": resource_type
+    for resource_type in ("table", "data_package", "memory_domain", "memory_item", "recipe")
+}
+
+
+def _missing_resource_type(exc: Exception) -> str | None:
+    orig = getattr(exc, "orig", None)
+    if getattr(orig, "sqlstate", None) != "23503":
+        return None
+    return _RESOURCE_FOREIGN_KEYS.get(getattr(getattr(orig, "diag", None), "constraint_name", None) or "")
+
+
+def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={
+            "error": "resource_not_found",
+            "message": (
+                f"No {resource_type} has the id {resource_id!r}. "
+                f"resource_id takes the {resource_type}'s id, not its slug or name."
+            ),
+        },
+    )
+
+
 def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     guard_right_grant(rt.value, user)
@@ -1791,7 +1817,9 @@ def create_grant(
             requirement=payload.requirement,
             scope=scope,
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        if _missing_resource_type(exc):
+            raise _resource_not_found(rt.value, payload.resource_id)
         raise HTTPException(
             status_code=409,
             detail="Grant already exists for this group/resource_type/resource_id",
@@ -2116,6 +2144,21 @@ def _batch_item_error(index: int, exc: HTTPException) -> GrantBatchItemError:
     return GrantBatchItemError(index=index, status=exc.status_code, error=error, message=message)
 
 
+def _missing_resource_items(
+    exc: Exception, creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]]
+) -> list[GrantBatchItemError]:
+    resource_type = _missing_resource_type(exc)
+    if resource_type is None:
+        return []
+    candidates = [(index, request) for index, request, rt, _scope in creates if rt.value == resource_type]
+    detail = getattr(getattr(getattr(exc, "orig", None), "diag", None), "message_detail", None) or ""
+    named = [(index, request) for index, request in candidates if f"=({request.resource_id})" in detail]
+    return [
+        _batch_item_error(index, _resource_not_found(resource_type, request.resource_id))
+        for index, request in (named or candidates)
+    ]
+
+
 def _refuse_batch(user: dict, errors: list[GrantBatchItemError], total: int) -> None:
     log_safe(
         user_id=user.get("id"),
@@ -2353,7 +2396,10 @@ def batch_grants(
             len(payload.items),
         )
         raise
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        missing = _missing_resource_items(exc, creates)
+        if missing:
+            _refuse_batch(user, missing, len(payload.items))
         log_safe(
             user_id=user.get("id"),
             action="resource_grant.batch_applied",
