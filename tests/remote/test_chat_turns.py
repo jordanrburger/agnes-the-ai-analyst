@@ -209,11 +209,9 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
         assert ack, "F3 setup: the queued message was never acknowledged"
         target = _turn_id_of(analyst_a, chat, short_id)
         assert target, "F3 setup: the queued message's user row carries no turn_id"
-        cancel = _cancel_turns(analyst_a, chat, [target])
         if ws.count("done"):
-            pytest.skip(
-                "F3: the long turn ended before the Stop reached the queued turn; the run is not valid evidence"
-            )
+            pytest.skip("F3: the long turn ended before the Stop was sent; the run is not valid evidence")
+        cancel = _cancel_turns(analyst_a, chat, [target])
         assert cancel.status_code == 202 and _decisions(cancel) == [(target, "requested")], (
             f"C5-002: a Stop naming the queued turn must be accepted for that turn alone; {brief(cancel)}"
         )
