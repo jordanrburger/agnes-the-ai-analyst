@@ -148,7 +148,7 @@ HSCROLL_OFFENDERS_JS = """(args) => {
   return records;
 }"""
 
-_CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}) ?")
+_CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
