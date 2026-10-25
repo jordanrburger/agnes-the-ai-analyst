@@ -109,10 +109,10 @@ def _rules_with_ancestors(css: str) -> list[tuple[str, str, list[str]]]:
 
 
 def _width_limited(prelude: str) -> bool:
-    prelude = prelude.lower()
-    condition = prelude[len("@media ") :]
+    media = re.match(r"@media\b\s*(.*)", prelude, flags=re.IGNORECASE | re.DOTALL)
+    condition = media.group(1).lower() if media else ""
     return (
-        prelude.startswith("@media ")
+        media is not None
         and not re.search(r"\b(or|not)\b", condition)
         and all("max-width" in alternative for alternative in condition.split(","))
     )
