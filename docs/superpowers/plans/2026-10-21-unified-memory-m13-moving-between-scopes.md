@@ -141,11 +141,15 @@ PR 1 is independent and can land first. PR 2 does not need #5101; its session ch
 - Produces:
   - `class ScopeMoveRefused(Exception)` with `status: int` and `code: str`.
   - `ORGANISATION_REVIEW = "organisation-review"`, the target of a promotion or a pending suggest.
-  - `refuse_move(note: Mapping[str, Any], target: str, *, private_now: Callable[[Mapping[str, Any]], bool] = live_private) -> None`. Order:
-    1. `private_source_at` set, or `private_now(note)`, and `target != note["scope"]` → `422 private_source_note`.
-    2. `source_kind == "personal_repo"` and `target` is an `agent:` scope → `422 repository_derived_note`.
-    3. `target` is a scope string and `rescope_target(note) != target` → `409 memory_not_shareable`.
-  - `rescope_target(note: Mapping[str, Any]) -> str | None`: `agent:<A>/user:<w>` ⇄ `agent:<A>`, and `None` for any `user:` note.
+  - `ORGANISATION_CAPTURE = "organisation-capture"`, the target of the assistant's `remember(scope="organization")` and of `write_memory`'s organisation path.
+  - `refuse_leaving(note: Mapping[str, Any], target: str, *, private_now: Callable[[Mapping[str, Any]], bool] = live_private) -> None`, a no-op when `target == note["scope"]`. Otherwise, in order:
+    1. `source_kind == "personal_repo"` and `target != ORGANISATION_REVIEW` → `422 repository_derived_note`. This covers both agent scopes and `ORGANISATION_CAPTURE`, so a repository-derived note never reaches the organisation through the assistant's capture or a pending suggest. It leaves only through a reviewed promotion of a generalised statement.
+    2. `private_source_at` set, or `private_now(note)` → `422 private_source_note`.
+  - `move()` refuses a note outside an agent's two scopes with `409 memory_not_shareable`, and calls `refuse_leaving` only for a share (an unshare only narrows).
+  - `rescope_target(note: Mapping[str, Any]) -> str | None`:
+    - `agent:<A>/user:<w>` → `agent:<A>`;
+    - `agent:<A>` → `agent:<A>/user:<w>`, where `w` is the note's original writer (revision 1's `created_by`, or the agent's owner when it has none), never the person who unshares it;
+    - `None` for any `user:` note.
   - `live_private(note) -> bool`: False when `source_kind` is null. For `personal_repo` it reads the cited path's current label from the repository index once it exists (#5101), and fails closed (True) when the index cannot be read (default D3).
   - `@dataclass(frozen=True) class ScopeMovePermit: note_id: str; target: str`. Only `_permit(note, target)` in this module constructs it, and only after `refuse_move` passes.
   - `move(note_id: str, action: Literal["share", "unshare"], *, actor_user_id: str | None, reader: MemoryReader) -> dict`, the only caller of `rescope`. PR 3 adds `"promote"` and `"withdraw"`, and Q3 adds `"suggest"`.
