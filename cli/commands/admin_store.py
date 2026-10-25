@@ -14,7 +14,6 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -202,17 +201,17 @@ def lint_dismiss(
 
 @admin_store_app.command("pull")
 def pull_bundle(
-    type: Optional[str] = typer.Option(None, "--type", help="skill | agent | plugin"),
-    category: Optional[str] = typer.Option(None, "--category"),
-    owner: Optional[str] = typer.Option(None, "--owner", help="Filter by owner user_id"),
-    search: Optional[str] = typer.Option(None, "--search", "-q"),
+    type: str | None = typer.Option(None, "--type", help="skill | agent | plugin"),
+    category: str | None = typer.Option(None, "--category"),
+    owner: str | None = typer.Option(None, "--owner", help="Filter by owner user_id"),
+    search: str | None = typer.Option(None, "--search", "-q"),
     out: Path = typer.Option(
         Path("flea.zip"),
         "-o",
         "--out",
         help="Where to save the ZIP (default: ./flea.zip)",
     ),
-    unpack: Optional[Path] = typer.Option(
+    unpack: Path | None = typer.Option(
         None,
         "--unpack",
         help="Instead of saving the ZIP, unpack it into this directory. "
@@ -279,7 +278,7 @@ def pull_bundle(
 def store_info(
     json_out: bool = typer.Option(False, "--json"),
 ):
-    """Summary of the Store: total entities, breakdown by type, total size.
+    """Summary of the Store Items visible to you: count, breakdown by type, total size.
 
     Assembled client-side from a paginated /entities sweep so it stays
     in sync with what `pull` would emit.
@@ -318,8 +317,8 @@ def store_info(
     if json_out:
         typer.echo(json.dumps(summary, indent=2))
         return
-    noun = "entity" if total_entities == 1 else "entities"
-    typer.echo(f"Store: {total_entities} {noun}, {total_size:,} bytes total (items visible to you)")
+    noun = "Store Item" if total_entities == 1 else "Store Items"
+    typer.echo(f"{total_entities} {noun} visible to you, {total_size:,} bytes total")
     for t in sorted(by_type):
         typer.echo(f"  {t:8s} {by_type[t]}")
 
@@ -351,7 +350,7 @@ def push_bundle(
     # If source is a directory, zip it client-side. The expected layout is
     # the same as `agnes store pull --unpack` produces: manifest.json at
     # the top, entities/<id>/ subtrees.
-    cleanup: Optional[Path] = None
+    cleanup: Path | None = None
     try:
         if source.is_dir():
             if not (source / "manifest.json").is_file():
