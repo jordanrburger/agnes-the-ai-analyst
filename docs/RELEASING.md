@@ -1271,14 +1271,17 @@ the release customers run now).
   MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
   chat, and UI pages in Chromium, Firefox and WebKit at 768 and 1440 px.
   Phone widths are out of scope until the mobile interface is supported.
-  The run removes what it created afterwards.
+  Afterwards the run removes what it created, best effort: resolved issue
+  reports cannot be deleted and stay, and a failed cleanup only warns in the
+  run's log.
 - **Verdict.** The semaphore compares the run with the newest successful
   baseline run on `main` from the last 24 hours:
-  - **RED**: the suite did not finish, or a test fails on the candidate and
-    passes on the baseline.
-  - **AMBER**: otherwise, when a test fails on both, or its failure cannot be
-    compared (no baseline, the test file or shared test code differs between
-    the two test commits, the baseline skipped or lacks the test).
+  - **RED**: the suite did not finish, or a test fails on the candidate,
+    passes on the baseline, and its test file and the shared test code are
+    the same in both test commits.
+  - **AMBER**: otherwise, when any other test fails (it fails on the baseline
+    too, its test file or the shared test code differs, the baseline skipped
+    or lacks it), or when there is no usable baseline, even if nothing fails.
   - **GREEN**: the suite finished, was compared with a baseline and nothing
     fails outside the known issues.
 
