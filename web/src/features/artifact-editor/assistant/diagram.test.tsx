@@ -1,0 +1,290 @@
+import { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { serializeBody } from '../document'
+import { editorExtensions } from '../extensions'
+import type { EditorSlotContext } from '../slots'
+import { insertDiagram } from '../transaction'
+import { diagramAnchor } from './diagram'
+import { storeFor } from './store'
+
+const made: Editor[] = []
+
+function open(markdown: string): Editor {
+  const editor = new Editor({
+    extensions: editorExtensions(),
+    content: markdown,
+    contentType: 'markdown',
+  })
+  made.push(editor)
+  return editor
+}
+
+const SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300">' +
+  '<text x="1" y="1">Kotel</text></svg>'
+const FIGURE = `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>Parní stroj</figcaption>${SVG}</figure>`
+
+function turn(figure = FIGURE) {
+  return {
+    turn_id: 't1',
+    reply: 'Drew it.',
+    figure_html: figure,
+    base_revision: 1,
+    charged: 'settled' as const,
+  }
+}
+
+function harness(editor: Editor, answer = turn(), options: { revision?: () => number } = {}) {
+  const assistDiagram = vi.fn(async () => answer)
+  const assistOutcome = vi.fn(async () => undefined)
+  const ctx = {
+    editor,
+    workingCopyId: 'wc',
+    getGeneration: () => 0,
+    getReadiness: () => 'ready',
+    getRevision: options.revision ?? (() => 1),
+    getFrontMatter: () => '',
+    insertDiagram: (position: number, figure: string) =>
+      insertDiagram(editor, position, figure, editorExtensions),
+    api: { assistDiagram, assistOutcome },
+  } as unknown as EditorSlotContext
+  return { ctx, store: storeFor(editor), assistDiagram, assistOutcome }
+}
+
+function place(editor: Editor, at: number): void {
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)))
+}
+
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+afterEach(() => {
+  while (made.length) made.pop()?.destroy()
+})
+
+describe('where the diagram goes', () => {
+  it('goes after the top-level block holding the cursor, a list included', () => {
+    const editor = open('# Plan\n\nFirst.\n\n- one\n- two\n\nLast.\n')
+    let start = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'two') start = pos + 1
+    })
+    place(editor, start)
+    const { ctx } = harness(editor)
+    expect(ctx.insertDiagram(diagramAnchor(editor), FIGURE)).toBe('applied')
+    const body = serializeBody(editor)
+    expect(body.indexOf(FIGURE)).toBeGreaterThan(body.indexOf('- two'))
+    expect(body.indexOf(FIGURE)).toBeLessThan(body.indexOf('Last.'))
+  })
+
+  it('goes at the end of the document when the editor was never used', () => {
+    const editor = open('# Plan\n\nFirst.\n\nLast.\n')
+    expect(diagramAnchor(editor)).toBe(editor.state.doc.content.size)
+  })
+
+  it('refuses a position inside a block and a figure that is not canonical', () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    expect(insertDiagram(editor, 3, FIGURE, editorExtensions)).toBe('refused')
+    const end = editor.state.doc.content.size
+    expect(
+      insertDiagram(
+        editor,
+        end,
+        FIGURE.replace('<text', '<script>x</script><text'),
+        editorExtensions,
+      ),
+    ).toBe('refused')
+    expect(insertDiagram(editor, end, FIGURE.replace('Parní', '\n\nParní'), editorExtensions)).toBe(
+      'refused',
+    )
+    expect(serializeBody(editor)).toBe('# Plan\n\nFirst.\n')
+  })
+})
+
+describe('the anchor', () => {
+  it('honours a caret deliberately placed at the very start of the first paragraph', () => {
+    const editor = open('First.\n\nSecond.\n')
+    place(editor, 1)
+    const first = editor.state.doc.child(0).nodeSize
+    expect(diagramAnchor(editor)).toBe(first)
+  })
+
+  it('keeps a paid proposal valid across edits elsewhere and follows the anchor', async () => {
+    const editor = open('# Plan\n\nFirst.\n\nSecond.\n\nLast.\n')
+    let at = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'First.') at = pos + 2
+    })
+    place(editor, at)
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    editor.commands.insertContentAt(1, 'Intro ')
+    await settle()
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' more')
+    expect(store.get().phase).toBe('diagram')
+    expect(store.diagramLive(ctx)).toBe(true)
+    store.accept(ctx)
+    const body = serializeBody(editor)
+    expect(body.indexOf(FIGURE)).toBeGreaterThan(body.indexOf('First.'))
+    expect(body.indexOf(FIGURE)).toBeLessThan(body.indexOf('Second.'))
+  })
+
+  it('drops the proposal when the anchor paragraph itself is edited', async () => {
+    const editor = open('# Plan\n\nFirst.\n\nSecond.\n')
+    let at = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'First.') at = pos + 2
+    })
+    place(editor, at)
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    editor.commands.insertContentAt(at, 'x')
+    expect(store.diagramLive(ctx)).toBe(false)
+  })
+
+  it('asks again with the same request and a fresh anchor', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram } = harness(editor)
+    store.sendDiagram(ctx, { message: 'schema' })
+    await settle()
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' more')
+    store.askDiagramAgain(ctx)
+    await settle()
+    expect(assistDiagram).toHaveBeenCalledTimes(2)
+    const [, second] = assistDiagram.mock.calls[1] as unknown as [string, { instruction: string }]
+    expect(second.instruction).toBe('schema')
+    expect(store.diagramLive(ctx)).toBe(true)
+  })
+
+  it('refuses a request over the instruction limit before asking', () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x'.repeat(501) })
+    expect(store.get().phase).toBe('failed')
+    expect(store.get().failure?.message).toContain('500')
+    expect(assistDiagram).not.toHaveBeenCalled()
+  })
+})
+
+describe('the node view', () => {
+  it('shows only the canonical figure as a picture and never rewrites the stored source', () => {
+    const other = '<div>hello</div>'
+    const markdown = `Intro.\n\n${FIGURE}\n\n${other}\n`
+    const editor = open(markdown)
+    const shown = editor.view.dom.querySelectorAll('[data-agnes-diagram]')
+    expect(shown).toHaveLength(1)
+    const figure = shown[0] as HTMLElement
+    expect(figure.getAttribute('role')).toBe('figure')
+    expect(figure.getAttribute('aria-label')).toBe('Parní stroj')
+    expect(figure.tabIndex).toBe(0)
+    const image = figure.querySelector('img') as HTMLImageElement
+    expect(image.alt).toBe('Parní stroj')
+    expect(image.src.startsWith('data:image/svg+xml')).toBe(true)
+    expect(editor.view.dom.querySelectorAll('pre[data-opaque="html"]')).toHaveLength(1)
+    expect(serializeBody(editor)).toBe(markdown)
+  })
+
+  it('keeps a figure with a script as source', () => {
+    const bad = FIGURE.replace('<text', '<script>x</script><text')
+    const editor = open(`${bad}\n`)
+    expect(editor.view.dom.querySelector('[data-agnes-diagram]')).toBeNull()
+    expect(editor.view.dom.querySelector('pre[data-opaque="html"]')).not.toBeNull()
+    expect(serializeBody(editor)).toBe(`${bad}\n`)
+  })
+})
+
+describe('the diagram proposal', () => {
+  it('previews first, inserts once on accept, then reports the outcome', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'schema parniho stroje' })
+    await settle()
+    expect(store.get().phase).toBe('diagram')
+    expect(store.get().diagram?.caption).toBe('Parní stroj')
+    expect(assistDiagram).toHaveBeenCalledOnce()
+    expect(serializeBody(editor)).toBe('# Plan\n\nFirst.\n')
+    store.accept(ctx)
+    store.accept(ctx)
+    expect(serializeBody(editor)).toContain(FIGURE)
+    expect(serializeBody(editor).split('agnes-diagram').length - 1).toBe(2)
+    expect(assistOutcome).toHaveBeenCalledTimes(1)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted')
+    editor.commands.undo()
+    expect(serializeBody(editor)).toBe('# Plan\n\nFirst.\n')
+  })
+
+  it('does not count an acceptance whose insertion was refused', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistOutcome } = harness(editor)
+    ctx.insertDiagram = () => 'refused'
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    store.accept(ctx)
+    expect(assistOutcome).not.toHaveBeenCalled()
+    expect(store.get().canApply).toBe(false)
+  })
+
+  it('refuses to insert after the document changed and says so', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, 'more')
+    expect(store.diagramLive(ctx)).toBe(false)
+    store.accept(ctx)
+    expect(serializeBody(editor)).not.toContain('agnes-diagram')
+    expect(store.get().applyNote).toContain('changed')
+    expect(assistOutcome).not.toHaveBeenCalled()
+  })
+
+  it('drops an answer that arrives after the document changed', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, 'more')
+    await settle()
+    expect(store.get().phase).toBe('dropped')
+  })
+
+  it('shows nothing when the figure fails the editor check', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store } = harness(editor, turn(FIGURE.replace('<text', '<script>x</script><text')))
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    expect(store.get().phase).toBe('failed')
+    expect(store.get().diagram).toBeNull()
+  })
+
+  it('needs words or a selection and sends the selection as the source', async () => {
+    const editor = open('# Plan\n\nFirst steam.\n')
+    const { ctx, store, assistDiagram } = harness(editor)
+    store.sendDiagram(ctx, { message: '  ' })
+    expect(store.get().phase).toBe('failed')
+    expect(assistDiagram).not.toHaveBeenCalled()
+    const from = editor.state.doc.child(0).nodeSize + 1
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, from + 5)),
+    )
+    store.sendDiagram(ctx, { message: '' })
+    await settle()
+    expect(assistDiagram).toHaveBeenCalledOnce()
+    const [, body] = assistDiagram.mock.calls[0] as unknown as [
+      string,
+      { selection_markdown?: string },
+    ]
+    expect(body.selection_markdown).toBe('First')
+  })
+
+  it('reject reports the outcome and clears the proposal', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'x' })
+    await settle()
+    store.reject(ctx)
+    expect(store.get().phase).toBe('idle')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'rejected')
+  })
+})

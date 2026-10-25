@@ -8,7 +8,12 @@ from pydantic import BaseModel, Field
 
 from app.api.artifact_working_copies import _person, _wc
 from app.artifacts import access as pub_access
-from src.artifacts import editor_assistant, editor_assistant_slides, editor_assistant_summary
+from src.artifacts import (
+    editor_assistant,
+    editor_assistant_diagram,
+    editor_assistant_slides,
+    editor_assistant_summary,
+)
 from src.artifacts.errors import ArtifactError
 from src.artifacts.working_copies import WorkingCopies
 from src.audit_helpers import log_safe
@@ -162,6 +167,39 @@ class SummaryTurnOut(BaseModel):
     )
 
 
+class DiagramRequest(BaseModel):
+    instruction: str = Field(
+        max_length=editor_assistant.MAX_MESSAGE_CHARS,
+        description="What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.",
+    )
+    selection_markdown: str | None = Field(
+        default=None,
+        max_length=editor_assistant.MAX_SELECTION_CHARS,
+        description="The selected text as Markdown, to turn into a diagram. Untrusted input, sent to the model as data.",
+    )
+    context_markdown: str = Field(
+        default="",
+        max_length=editor_assistant_diagram.MAX_CONTEXT_CHARS,
+        description="The text near the place where the diagram will go, for tone and subject. Sent to the model as data.",
+    )
+    base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+
+
+class DiagramTurnOut(BaseModel):
+    turn_id: str
+    reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
+    figure_html: str = Field(
+        description=(
+            "The sanitised figure to insert into the document, as one block of HTML with no blank line in it. "
+            "Empty when the model only answered."
+        )
+    )
+    base_revision: int
+    charged: Literal["settled", "unknown"] = Field(
+        description="unknown: the cost could not be confirmed and the turn is held at its worst-case amount."
+    )
+
+
 def _audit(
     user_id: str, working_copy_id: str, action: str, comment: bool, turn_id: str, outcome: str, model: Any
 ) -> None:
@@ -308,6 +346,50 @@ def assist_summary(
         False,
         result["turn_id"],
         "proposal" if result["summary"] else "reply",
+        result["model"],
+    )
+    return result
+
+
+@router.post("/{working_copy_id}/assist/diagram", response_model=DiagramTurnOut)
+def assist_diagram(
+    working_copy_id: str,
+    body: DiagramRequest,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    """Ask the editor assistant to draw a diagram to insert into the document.
+
+    The request, the selected text if any, and up to 2000 characters of nearby
+    text are sent to the configured model. The drawing it returns is checked
+    on the server against a strict allowlist and rebuilt from the parsed tree,
+    never passed through. Nothing is written: the figure comes back for the
+    person to accept in the editor. Needs the artifact_editor_diagrams switch.
+    The request is held against the person's daily limit like any assistant turn.
+    """
+    _user, user_id = who
+    try:
+        result = editor_assistant_diagram.generate(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            base_revision=body.base_revision,
+            instruction=body.instruction,
+            selection_markdown=body.selection_markdown,
+            context_markdown=body.context_markdown,
+        )
+    except ArtifactError as exc:
+        turn_id = exc.extra.get("turn_id")
+        if turn_id:
+            _audit(user_id, working_copy_id, "diagram", False, str(turn_id), exc.code, getattr(exc, "model", None))
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    _audit(
+        user_id,
+        working_copy_id,
+        "diagram",
+        False,
+        result["turn_id"],
+        "proposal" if result["figure_html"] else "reply",
         result["model"],
     )
     return result

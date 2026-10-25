@@ -4517,6 +4517,11 @@ _EXEMPT: dict[str, str] = {
         "asks the editor assistant for a short summary to put at the top of the open document, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
     ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant to draw a diagram to insert into the open document, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "the editor reports whether the person accepted or rejected an assistant proposal, which only the browser knows. "

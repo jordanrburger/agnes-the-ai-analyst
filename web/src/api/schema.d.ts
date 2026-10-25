@@ -13687,6 +13687,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Diagram
+         * @description Ask the editor assistant to draw a diagram to insert into the document.
+         *
+         *     The request, the selected text if any, and up to 2000 characters of nearby
+         *     text are sent to the configured model. The drawing it returns is checked
+         *     on the server against a strict allowlist and rebuilt from the parsed tree,
+         *     never passed through. Nothing is written: the figure comes back for the
+         *     person to accept in the editor. Needs the artifact_editor_diagrams switch.
+         *     The request is held against the person's daily limit like any assistant turn.
+         */
+        post: operations["assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/assist/slides": {
         parameters: {
             query?: never;
@@ -45500,6 +45527,53 @@ export interface components {
              * @default false
              */
             confirm_detach: boolean;
+        };
+        /** DiagramRequest */
+        DiagramRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Context Markdown
+             * @description The text near the place where the diagram will go, for tone and subject. Sent to the model as data.
+             * @default
+             */
+            context_markdown: string;
+            /**
+             * Instruction
+             * @description What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.
+             */
+            instruction: string;
+            /**
+             * Selection Markdown
+             * @description The selected text as Markdown, to turn into a diagram. Untrusted input, sent to the model as data.
+             */
+            selection_markdown?: string | null;
+        };
+        /** DiagramTurnOut */
+        DiagramTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Figure Html
+             * @description The sanitised figure to insert into the document, as one block of HTML with no blank line in it. Empty when the model only answered.
+             */
+            figure_html: string;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** DigestItemOut */
         DigestItemOut: {
@@ -95406,6 +95480,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiagramRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramTurnOut"];
                 };
             };
             /** @description Not authenticated */

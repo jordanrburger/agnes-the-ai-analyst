@@ -14,7 +14,13 @@ import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
 import { slideBreaksShown } from './slides'
 import { hasSummarizableText, summaryShown } from './summary'
-import { QUICK_ACTIONS, storeFor, type AssistantFailure, type TranscriptEntry } from './store'
+import {
+  QUICK_ACTIONS,
+  storeFor,
+  type AssistantFailure,
+  type DiagramProposal,
+  type TranscriptEntry,
+} from './store'
 
 const CHIP_CHARS = 90
 const CONTEXT_CHARS = 80
@@ -92,6 +98,38 @@ function ProposalText({ children, live }: { children: string; live: boolean }) {
   )
 }
 
+function DiagramCard({ diagram, live }: { diagram: DiagramProposal; live: boolean }) {
+  return (
+    <div
+      data-testid={live ? 'assistant-proposal' : 'assistant-past-proposal'}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
+        background: 'var(--ds-primary-tint)',
+        borderRadius: 'var(--ds-radius-md)',
+        opacity: live ? 1 : 0.7,
+      }}
+    >
+      <span style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
+        {diagram.caption}
+      </span>
+      <img
+        src={diagram.src}
+        alt={diagram.caption}
+        style={{
+          display: 'block',
+          width: '100%',
+          height: 'auto',
+          background: '#ffffff',
+          borderRadius: 'var(--ds-radius-md)',
+        }}
+      />
+    </div>
+  )
+}
+
 function FailureNote({ failure }: { failure: AssistantFailure }) {
   return (
     <Note tone={failure.tone === 'danger' ? 'danger' : 'warn'}>
@@ -115,7 +153,11 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
       {entry.instruction && <MessageBubble variant="user">{entry.instruction}</MessageBubble>}
       {entry.comment && <SentComment comment={entry.comment} />}
       {entry.reply && <MessageBubble variant="assistant">{entry.reply}</MessageBubble>}
-      {entry.proposal !== null && <ProposalText live={live}>{entry.proposal}</ProposalText>}
+      {entry.diagram ? (
+        <DiagramCard diagram={entry.diagram} live={live} />
+      ) : (
+        entry.proposal !== null && <ProposalText live={live}>{entry.proposal}</ProposalText>
+      )}
       {entry.failure && <FailureNote failure={entry.failure} />}
     </div>
   )
@@ -124,9 +166,11 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
 export function AssistantPanel({
   context,
   configured,
+  diagrams = false,
 }: {
   context: EditorSlotContext
   configured: boolean
+  diagrams?: boolean
 }) {
   const store = storeFor(context.editor)
   const state = useSyncExternalStore(store.subscribe, store.get)
@@ -153,6 +197,10 @@ export function AssistantPanel({
   const canSummarize = useEditorState({
     editor: context.editor,
     selector: ({ editor }) => hasSummarizableText(editor.state.doc),
+  })
+  const diagramLive = useEditorState({
+    editor: context.editor,
+    selector: () => store.diagramLive(context),
   })
   const [message, setMessage] = useState('')
   const composer = useRef<ComposerHandle | null>(null)
@@ -213,6 +261,7 @@ export function AssistantPanel({
 
   const conversing = state.inThread && state.proposal !== null
   const summarizing = state.phase === 'summary'
+  const diagramming = state.phase === 'diagram'
   const canAsk = summarizing
     ? summaryOpen && state.canApply && !pending
     : conversing
@@ -239,6 +288,8 @@ export function AssistantPanel({
       !conversing && !summarizing && !reading.ok
         ? 'Select text in the document to send this.'
         : 'This proposal can no longer be changed, so this cannot be sent.'
+  } else if (diagramming) {
+    contextLine = 'On the proposed diagram'
   } else if (summarizing) {
     contextLine = 'On the proposed summary'
   } else if (conversing) {
@@ -410,6 +461,49 @@ export function AssistantPanel({
           </>
         )}
 
+        {!pending && state.phase === 'diagram' && state.diagram !== null && (
+          <>
+            {!diagramLive && state.canApply && (
+              <Note tone="warn">
+                The paragraph changed, so this diagram can no longer be added.
+              </Note>
+            )}
+            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {state.canApply && diagramLive ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.accept(context)}
+                >
+                  Accept
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.askDiagramAgain(context)}
+                >
+                  Ask again
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              >
+                Reject
+              </Button>
+            </div>
+          </>
+        )}
+
         {state.phase === 'slides' && state.slides && (
           <>
             <span style={{ fontSize: 13 }}>
@@ -480,6 +574,12 @@ export function AssistantPanel({
           </>
         )}
 
+        {state.phase === 'applied' && state.appliedDiagram && (
+          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            Diagram added. Undo removes it.
+          </span>
+        )}
+
         {state.phase === 'applied' && state.appliedSummary && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Summary added. Undo removes it.
@@ -493,14 +593,17 @@ export function AssistantPanel({
           </span>
         )}
 
-        {state.phase === 'applied' && !state.appliedSlides && !state.appliedSummary && (
-          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Applied. Undo brings the original text back.
-            {state.viaComment
-              ? " Mark the comment as Addressed on the published page when you're happy."
-              : ''}
-          </span>
-        )}
+        {state.phase === 'applied' &&
+          !state.appliedSlides &&
+          !state.appliedSummary &&
+          !state.appliedDiagram && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Applied. Undo brings the original text back.
+              {state.viaComment
+                ? " Mark the comment as Addressed on the published page when you're happy."
+                : ''}
+            </span>
+          )}
       </div>
 
       <div
@@ -550,6 +653,21 @@ export function AssistantPanel({
           >
             Add a summary at the top
           </Button>
+          {diagrams && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={pending || !(message.trim() || reading.ok || hasSelection)}
+              onClick={() => {
+                stuck.current = true
+                store.sendDiagram(context, { message })
+                setMessage('')
+              }}
+            >
+              Diagram
+            </Button>
+          )}
           <InfoTip label="What is sent to Agnes">
             <span style={{ ...stack, gap: 6 }}>
               <span>
@@ -560,6 +678,12 @@ export function AssistantPanel({
                 Add a summary at the top: the document is sent to the AI model without code, images
                 or embedded blocks. You accept the text before it is added.
               </span>
+              {diagrams && (
+                <span>
+                  Diagram: Agnes draws it from what you type or from the selected text, and also
+                  reads a little of the text around it. You accept the drawing before it is added.
+                </span>
+              )}
             </span>
           </InfoTip>
         </div>

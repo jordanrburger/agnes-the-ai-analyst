@@ -235,11 +235,14 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
     "artifact_editor_assistant": SweptFlag(
-        ("features", "artifact_editor_assistant"), inert_while_off=("artifact_web_editor",)
+        ("features", "artifact_editor_assistant"), inert_while_off=("artifact_web_editor", "artifact_editor_diagrams")
+    ),
+    "artifact_editor_diagrams": SweptFlag(
+        ("features", "artifact_editor_diagrams"), inert_while_off=("artifact_web_editor", "artifact_editor_assistant")
     ),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(
-        ("features", "artifact_web_editor"), inert_while_off=("artifact_editor_assistant",)
+        ("features", "artifact_web_editor"), inert_while_off=("artifact_editor_assistant", "artifact_editor_diagrams")
     ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(

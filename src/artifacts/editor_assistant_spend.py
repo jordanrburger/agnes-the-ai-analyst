@@ -35,20 +35,23 @@ def daily_limit() -> Decimal:
     return _money(float(artifacts_config()["editor_assistant_daily_limit_usd"]))
 
 
-def max_attempts(extractor: Any) -> int:
+def max_attempts(extractor: Any, limit: int | None = None) -> int:
     from connectors.llm import anthropic_provider, openai_compat
 
     strategies = getattr(extractor, "_get_strategies", None)
     if callable(strategies):
-        return max(1, len(strategies())) * openai_compat.MAX_RETRIES
-    return anthropic_provider.MAX_RETRIES
+        per_strategy = openai_compat.MAX_RETRIES if limit is None else max(1, min(openai_compat.MAX_RETRIES, limit))
+        return max(1, len(strategies())) * per_strategy
+    if limit is None:
+        return anthropic_provider.MAX_RETRIES
+    return max(1, min(anthropic_provider.MAX_RETRIES, limit))
 
 
-def worst_case_output_tokens(extractor: Any, max_output_tokens: int) -> int:
+def worst_case_output_tokens(extractor: Any, max_output_tokens: int, limit: int | None = None) -> int:
     from connectors.llm import anthropic_provider
 
-    if callable(getattr(extractor, "_get_strategies", None)):
-        return max_attempts(extractor) * max_output_tokens
+    if callable(getattr(extractor, "_get_strategies", None)) or limit is not None:
+        return max_attempts(extractor, limit) * max_output_tokens
     return sum(
         max_output_tokens
         * anthropic_provider.TRUNCATION_BUDGET_MULTIPLIER ** min(n, anthropic_provider.MAX_TRUNCATION_RETRIES)

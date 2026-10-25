@@ -7004,6 +7004,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
+        "artifact_editor_diagrams": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_editor_diagrams", False),
+            "hint": (
+                "The editor assistant draws a labelled diagram that the person accepts or rejects. The request "
+                "and nearby text go to the AI model. Needs the browser editor and the editor assistant. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),

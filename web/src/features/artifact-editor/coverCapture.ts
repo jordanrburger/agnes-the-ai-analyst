@@ -277,6 +277,13 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
   for (const opaque of clone.querySelectorAll('[data-opaque]')) {
     if (top(opaque, cloneTop) < cropHeight) return null
   }
+  for (const figure of clone.querySelectorAll('[data-agnes-diagram]')) {
+    if (top(figure, cloneTop) >= cropHeight) continue
+    const image = figure.querySelector('img')
+    if (!image) return null
+    if (typeof image.decode === 'function') await image.decode().catch(() => undefined)
+    if (state.expired || !image.complete || image.naturalWidth === 0) return null
+  }
   if (overflowsFlow(clone, cropHeight, cloneTop)) return null
   let visited = 0
   const options: Options = {

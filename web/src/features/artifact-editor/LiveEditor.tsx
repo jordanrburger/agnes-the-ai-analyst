@@ -39,7 +39,13 @@ import { captureSnapshot } from './snapshot'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
-import { applyRange, insertSlideBreaks, insertSummary, type RangeChange } from './transaction'
+import {
+  applyRange,
+  insertDiagram,
+  insertSlideBreaks,
+  insertSummary,
+  type RangeChange,
+} from './transaction'
 import { useViewportRest } from './useViewportRest'
 
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
@@ -662,6 +668,8 @@ export function LiveEditor({
       insertSummary: (position: number, markdown: string) =>
         insertSummary(editor, position, markdown, () => editorExtensions(), modeRef.current),
       getMode: () => modeRef.current,
+      insertDiagram: (position: number, figureHtml: string) =>
+        insertDiagram(editor, position, figureHtml, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 

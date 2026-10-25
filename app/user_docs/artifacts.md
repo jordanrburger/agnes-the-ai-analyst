@@ -191,6 +191,14 @@ goes away when you publish or discard the working copy.
   one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
   says so and adds nothing. Documents over about 16,000 characters are refused: select a
   part and use the selection actions instead. The request counts against the same daily limit.
+  To add a drawing, open the **{{ brand }}** tab and choose **Diagram** (this button appears
+  only when your administrator has turned diagrams on). Describe what to draw in the box, for
+  example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
+  shows the drawing with a caption; **Accept** inserts it as one step after the paragraph, list or table you were in (at the
+  end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
+  Your request, the selected text and up to 2,000 characters of the text around the insertion point
+  are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  A drawing in the editor is shown as a picture; to change it, delete it and ask again.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
