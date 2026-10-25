@@ -26,6 +26,7 @@ GZIPPED = SESSIONS[2]
 GZ_SUFFIX = ".gz"
 PROCESSED_FIELDS = ("tool_calls", "tool_errors", "mcp_calls", "subagent_dispatches", "primary_model")
 SESSION_ANALYSIS_FLAG = "session_analysis"
+URI_COMPONENT_SAFE = "!*'()"
 
 
 def _ids(items) -> list[str]:
@@ -97,11 +98,15 @@ def _download(admin, user_id: str, name: str):
     return admin.get(f"/api/admin/users/{user_id}/sessions/{name}/download")
 
 
+def _uri_component(value: str) -> str:
+    return quote(value, safe=URI_COMPONENT_SAFE)
+
+
 def _page_download_href(user_id: str, session_file: str) -> str:
     folder, slash, name = session_file.rpartition("/")
     if not slash:
-        return f"/api/admin/users/{quote(user_id, safe='')}/sessions/{quote(session_file, safe='')}/download"
-    return f"/api/admin/sessions/{quote(folder, safe='')}/{quote(name, safe='')}/download"
+        return f"/api/admin/users/{_uri_component(user_id)}/sessions/{_uri_component(session_file)}/download"
+    return f"/api/admin/sessions/{_uri_component(folder)}/{_uri_component(name)}/download"
 
 
 @pytest.mark.parametrize("entry", SESSIONS, ids=_ids(SESSIONS))
