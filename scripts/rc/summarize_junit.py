@@ -114,7 +114,7 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise InputError(f"{path}: unreadable ({type(exc).__name__})") from exc
     except yaml.YAMLError as exc:
         raise InputError(f"{path}: not valid YAML or JSON") from exc

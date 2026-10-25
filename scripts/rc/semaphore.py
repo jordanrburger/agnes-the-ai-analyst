@@ -424,7 +424,7 @@ def evaluate(
         try:
             known = summ.load_known(known_path)
         except summ.InputError as exc:
-            unfinished.append(f"tests: known_issues.yaml is invalid, so every failure counts as new ({exc})")
+            unfinished.append(summ.scanner.redact(f"tests: known_issues.yaml is invalid and was ignored ({exc})"))
     else:
         notes.append("known_issues.yaml was not in the tests artifact: every failure counts as new.")
     cases = None
