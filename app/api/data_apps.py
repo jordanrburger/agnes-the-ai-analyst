@@ -3554,7 +3554,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     call sites can't drift on what "delete a draft" actually tears down.
 
     A deployed draft has its own slug and container reachable via
-    ``/apps/<draft_slug>/``, so the container-stop step takes the SAME
+    ``/apps/<draft_slug>/``, so the teardown up to the config-dir removal holds the SAME
     ``dataapp:op:{draft_slug}`` lease every other runner-mutating operation
     serializes on (``deploy_data_app``/``stop_data_app``/``delete_data_app``/
     the ingress proxy's wake path) — without it, a concurrent wake-on-request
@@ -3569,34 +3569,38 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     draft_slug = draft["slug"]
     holder = require_op_lease(draft_slug)
     try:
-        await run_in_threadpool(_runner().stop, draft_slug, "recreate")
-    except (RunnerUnavailable, RunnerError):
-        logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        current = repo.get_by_slug(draft_slug)
+        if current is None or current["id"] != draft["id"]:
+            return
+        try:
+            await run_in_threadpool(_runner().stop, draft_slug, "recreate")
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+
+        _revoke_service_token(current)
+
+        from src.data_apps import tables_service
+        from src.data_apps.git_repos import delete_branch
+
+        try:
+            delete_branch(parent_slug, draft["draft_branch"])
+        except ValueError:
+            pass
+
+        # Never blocks the teardown below (a DuckDB app-state instance raises
+        # `RequiresPostgresBackend`; any other failure is logged and skipped).
+        try:
+            tables_service.purge_all_for_app(
+                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+
+        await run_in_threadpool(_release_slug, draft_slug)
+        repo.delete(draft["id"])
+        _rmtree_config_dir(draft_slug)
     finally:
         release_op_lease(draft_slug, holder)
-
-    _revoke_service_token(draft)
-
-    from src.data_apps import tables_service
-    from src.data_apps.git_repos import delete_branch
-
-    try:
-        delete_branch(parent_slug, draft["draft_branch"])
-    except ValueError:
-        pass
-
-    # Never blocks the teardown below (a DuckDB app-state instance raises
-    # `RequiresPostgresBackend`; any other failure is logged and skipped).
-    try:
-        tables_service.purge_all_for_app(
-            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-    await run_in_threadpool(_release_slug, draft_slug)
-    repo.delete(draft["id"])
-    _rmtree_config_dir(draft_slug)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
 
@@ -3761,7 +3765,7 @@ async def delete_data_app(
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
-        _revoke_service_token(row)
+        _revoke_service_token(current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
