@@ -31,7 +31,6 @@ belongs in the edit loop instead:
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
-* an import of the standalone ``click`` package under ``cli/`` (Typer >= 0.26 vendors click)
 
 Usage::
 
