@@ -5,7 +5,13 @@ import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
 import { applyRange, type RangeChange } from '../transaction'
 import { readSelection } from './selection'
-import { fitHistory, MAX_HISTORY_CHARS, MAX_HISTORY_TURNS, storeFor, type HistoryTurn } from './store'
+import {
+  fitHistory,
+  MAX_HISTORY_CHARS,
+  MAX_HISTORY_TURNS,
+  storeFor,
+  type HistoryTurn,
+} from './store'
 
 const made: Editor[] = []
 
@@ -40,7 +46,8 @@ function turnOf(n: number, spec: Reply) {
   return {
     turn_id: `t${n}`,
     reply: spec.reply ?? `reply ${n}`,
-    operation: spec.markdown === null ? null : { kind: 'replace' as const, markdown: spec.markdown },
+    operation:
+      spec.markdown === null ? null : { kind: 'replace' as const, markdown: spec.markdown },
     base_revision: 1,
     charged: 'settled' as const,
     comment: null,
@@ -91,7 +98,11 @@ afterEach(() => {
   while (made.length) made.pop()?.destroy()
 })
 
-async function firstProposal(h: ReturnType<typeof harness>, editor: Editor, markdown = 'swift fox leaps') {
+async function firstProposal(
+  h: ReturnType<typeof harness>,
+  editor: Editor,
+  markdown = 'swift fox leaps',
+) {
   select(editor, 'quick brown fox jumps')
   h.answer({ markdown })
   h.store.send(h.ctx, { action: 'rewrite' })
@@ -326,7 +337,10 @@ describe('the history sent with a follow-up', () => {
     const fitted = fitHistory(turns)
     expect(fitted).toEqual([turns[3]])
     const size = (list: HistoryTurn[]) =>
-      list.reduce((n, t) => n + t.instruction.length + t.reply.length + t.proposal_markdown.length, 0)
+      list.reduce(
+        (n, t) => n + t.instruction.length + t.reply.length + t.proposal_markdown.length,
+        0,
+      )
     expect(size(fitted)).toBeLessThanOrEqual(MAX_HISTORY_CHARS)
   })
 

@@ -230,16 +230,16 @@ export function AssistantPanel({
 
         {(state.phase === 'failed' || state.phase === 'dropped' || state.phase === 'proposal') &&
           state.failure && (
-          <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
-            {state.failure.message}
-            {state.failure.resetsAt ? (
-              <>
-                {' '}
-                It resets <Timestamp value={state.failure.resetsAt} mode="absolute" />.
-              </>
-            ) : null}
-          </Note>
-        )}
+            <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
+              {state.failure.message}
+              {state.failure.resetsAt ? (
+                <>
+                  {' '}
+                  It resets <Timestamp value={state.failure.resetsAt} mode="absolute" />.
+                </>
+              ) : null}
+            </Note>
+          )}
 
         {state.phase === 'reply' && (
           <>
