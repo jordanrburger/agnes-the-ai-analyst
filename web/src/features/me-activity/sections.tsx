@@ -394,7 +394,7 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
     header: 'Person',
     cell: (row) => (
       <div className="tw:flex tw:items-center tw:gap-3">
-        <Avatar user={{ name: row.display_name, email: undefined }} size={32} />
+        <Avatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
         <div>
           <div className="tw:flex tw:items-center tw:gap-2">
             <strong>{row.display_name}</strong>

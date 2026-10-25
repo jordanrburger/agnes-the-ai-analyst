@@ -93,7 +93,7 @@ def docs_api(
 
 @docs_app.command("list")
 def docs_list(
-    words: list[str] = typer.Argument(None, help="Search terms; omit to list every page"),
+    words: list[str] = typer.Argument(None, help="Search terms, at most 2,000 characters; omit to list every page"),
     limit: int = typer.Option(50, "--limit", help="Max pages"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:

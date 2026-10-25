@@ -3450,6 +3450,37 @@ text beside it, and Accept replaces the range as one undoable step.
   is refused the previous header is restored. `Cmd-Z` removes the breaks only; the
   mode stays Slides. Audit: the same `artifact.working_copy.assist` event with
   `action: "slides"`, never the text.
+- **Add a summary at the top**: `POST /api/artifacts/working-copies/{id}/assist/summary` (web
+  only; same switches, daily limit, one-in-flight rule and access recheck as `/assist`
+  through the shared turn runner). The body is `{markdown, base_revision, message?,
+  history?}`: the text of the whole document, serialised by the browser from the open
+  document as Markdown, and sent to the configured model provider. The browser leaves out
+  code (blocks and inline code), Mermaid and other embedded or raw HTML blocks, and images
+  (only the alt text is kept); tables are sent as their cell text and links as their
+  text, without the address, and web addresses typed as text are removed. Over 16,000
+  characters after that, or when the worst-case cost of the whole prompt (sized in UTF-8
+  bytes and priced at the configured model, the dearest tier when it is unknown) exceeds
+  `$1.00`, which only happens on the dearest models, the request answers `400
+  invalid_content` ("too long for a summary", with `reason` `document_too_long` or
+  `document_too_costly`) before anything is reserved: a prefix is never summarised. A
+  blank document answers `400 invalid_content`. The text travels as data inside
+  `<document>` with the prompt's own tags neutralised. The model answers `{reply,
+  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
+  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
+  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
+  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
+  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
+  become spaces and those three references are decoded. The editor also refuses to insert a
+  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
+  is a reply only (the model is told to reply instead when the document already opens
+  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  `history` (both or neither), checked like `/assist` history. The summary goes at the
+  start of the body, after the header and straight after a leading level-one heading
+  (leading slide breaks are skipped, so it never lands before a break); in Slides mode
+  that is the first slide. The editor shows it at that spot before Accept, and Accept
+  re-checks generation, readiness and that the document equals the one the request was
+  made for, then inserts one paragraph as one isolated history step. Audit: the same
+  `artifact.working_copy.assist` event with `action: "summary"`, never the text.
 - **Model**: the instance `ai:` structured-output client, or the model named in
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
@@ -5483,7 +5514,7 @@ resource is `service.name=agnes`, `service.version`,
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
 | `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
-| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected`. A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected`. A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |

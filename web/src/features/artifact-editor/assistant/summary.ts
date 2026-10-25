@@ -1,0 +1,179 @@
+import { Extension, type Editor, type JSONContent } from '@tiptap/core'
+import type { Node as PmNode } from '@tiptap/pm/model'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { serializeContent } from '../document'
+
+export const MAX_DOCUMENT_CHARS = 16000
+export const TOO_LONG =
+  'This document is too long for a summary. Select a part and use the selection actions.'
+export const NOTHING_TO_SUMMARIZE = 'Write something first, then ask Agnes for a summary.'
+
+const DROPPED: ReadonlySet<string> = new Set(['codeBlock', 'opaqueBlock', 'horizontalRule'])
+const KEEP_EMPTY: ReadonlySet<string> = new Set(['paragraph', 'heading'])
+
+export type DocumentText = { ok: true; text: string } | { ok: false; reason: string }
+
+function isCode(node: JSONContent): boolean {
+  return (node.marks ?? []).some((mark) => mark.type === 'code')
+}
+
+function imageAlt(node: JSONContent): string {
+  return String(node.attrs?.alt ?? '').trim()
+}
+
+const WEB_ADDRESS = /\b(?:(?:https?|ftp):\/\/|www\.|mailto:)\S*/gi
+
+function scrub(text: string): string {
+  return text.replace(WEB_ADDRESS, '')
+}
+
+const INLINE: ReadonlySet<string> = new Set(['text', 'image', 'hardBreak'])
+
+function rawOf(node: JSONContent): string {
+  const type = String(node.type)
+  if (DROPPED.has(type)) return ''
+  if (type === 'text') return isCode(node) ? '' : String(node.text ?? '')
+  if (type === 'image') return imageAlt(node)
+  if (type === 'hardBreak') return ' '
+  const children = node.content ?? []
+  if (children.every((child) => INLINE.has(String(child.type)))) return children.map(rawOf).join('')
+  return children
+    .map(rawOf)
+    .filter((part) => part.trim())
+    .join(' ')
+}
+
+function plainOf(node: JSONContent): string {
+  return scrub(rawOf(node)).replace(/\s+/g, ' ').trim()
+}
+
+function tableRows(node: JSONContent): JSONContent[] {
+  const rows: JSONContent[] = []
+  for (const row of node.content ?? []) {
+    const text = (row.content ?? [])
+      .map(plainOf)
+      .filter((cell) => cell)
+      .join(' ')
+    if (text) rows.push({ type: 'paragraph', content: [{ type: 'text', text }] })
+  }
+  return rows
+}
+
+function visible(node: JSONContent): JSONContent[] {
+  const type = String(node.type)
+  if (DROPPED.has(type)) return []
+  if (type === 'text' || type === 'image') {
+    const text = plainOf(node)
+    return text ? [{ type: 'text', text }] : []
+  }
+  if (type === 'paragraph' || type === 'heading') {
+    const text = plainOf(node)
+    return [{ ...node, content: text ? [{ type: 'text', text }] : [] }]
+  }
+  if (type === 'table') return tableRows(node)
+  if (!node.content) return [node]
+  const content = node.content.flatMap(visible)
+  if (content.length === 0 && !KEEP_EMPTY.has(type) && type !== 'doc') return []
+  return [{ ...node, content }]
+}
+
+export function documentText(editor: Editor): DocumentText {
+  const content = (editor.getJSON().content ?? []).flatMap(visible)
+  const text = serializeContent(editor, { type: 'doc', content })
+  if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
+  if (Array.from(text).length > MAX_DOCUMENT_CHARS) return { ok: false, reason: TOO_LONG }
+  return { ok: true, text }
+}
+
+export function hasSummarizableText(doc: PmNode): boolean {
+  let found = false
+  doc.descendants((node) => {
+    if (found || DROPPED.has(node.type.name)) return false
+    if (node.isText) {
+      if (node.text?.trim() && !node.marks.some((mark) => mark.type.name === 'code')) found = true
+    } else if (node.type.name === 'image' && String(node.attrs.alt ?? '').trim()) {
+      found = true
+    }
+    return true
+  })
+  return found
+}
+
+interface PreviewState {
+  position: number
+  text: string
+}
+
+export const summaryKey = new PluginKey<PreviewState | null>('artifactAssistantSummary')
+
+function previewWidget(text: string): HTMLElement {
+  const box = document.createElement('div')
+  box.setAttribute('contenteditable', 'false')
+  box.setAttribute('role', 'note')
+  box.dataset.assistantSummary = 'true'
+  box.style.cssText =
+    'display:block;margin:4px 0;padding:6px 10px;white-space:pre-wrap;' +
+    'background:var(--ds-primary-tint);color:var(--ds-text-primary);' +
+    'border-radius:var(--ds-radius-md)'
+  const label = document.createElement('span')
+  label.style.cssText =
+    'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
+  label.textContent = 'Proposed summary: '
+  const body = document.createElement('span')
+  body.textContent = text
+  box.append(label, body)
+  return box
+}
+
+export const SummaryPreview = Extension.create({
+  name: 'artifactAssistantSummary',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<PreviewState | null>({
+        key: summaryKey,
+        state: {
+          init: () => null,
+          apply(transaction, value) {
+            const meta = transaction.getMeta(summaryKey) as PreviewState | null | undefined
+            if (meta !== undefined) return meta
+            return transaction.docChanged ? null : value
+          },
+        },
+        props: {
+          decorations(state) {
+            const value = summaryKey.getState(state)
+            if (!value) return null
+            return DecorationSet.create(state.doc, [
+              Decoration.widget(value.position, () => previewWidget(value.text), {
+                side: -1,
+                key: `summary-${value.position}-${value.text}`,
+              }),
+            ])
+          },
+        },
+      }),
+    ]
+  },
+})
+
+function dispatch(editor: Editor, meta: PreviewState | null): void {
+  if (editor.isDestroyed) return
+  editor.view.dispatch(editor.state.tr.setMeta(summaryKey, meta).setMeta('addToHistory', false))
+}
+
+export function showSummary(editor: Editor, position: number, text: string): void {
+  dispatch(editor, { position, text })
+}
+
+export function clearSummary(editor: Editor): void {
+  if (!editor.isDestroyed && summaryKey.getState(editor.state)) dispatch(editor, null)
+}
+
+export function summaryPreview(editor: Editor): PreviewState | null {
+  return editor.isDestroyed ? null : (summaryKey.getState(editor.state) ?? null)
+}
+
+export function summaryShown(editor: Editor): boolean {
+  return summaryPreview(editor) !== null
+}

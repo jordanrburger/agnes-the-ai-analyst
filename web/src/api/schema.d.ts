@@ -13712,6 +13712,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Summary
+         * @description Ask the editor assistant for a short summary to put at the top of the document.
+         *
+         *     The text of the whole document, minus code, images and embedded blocks, is
+         *     sent to the configured model. Nothing is written: the summary comes back
+         *     for the person to accept in the editor. The request is held against the
+         *     person's daily limit like any assistant turn.
+         */
+        post: operations["assist_summary_api_artifacts_working_copies__working_copy_id__assist_summary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
         parameters: {
             query?: never;
@@ -17877,18 +17902,18 @@ export interface paths {
         post?: never;
         /**
          * Delete Data App
-         * @description Runner stop + service-token revoke + registry row delete.
+         * @description Runner stop + service-token revoke + git repo, sharing and registry row delete.
          *
          *     204 No Content, no body (project convention — see
          *     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-         *     intentionally left on disk — deletion is a registry-only operation;
-         *     that fact is recorded in the audit log params, not the response body.
+         *     repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+         *     ``(data_app, <slug>)`` grants are removed, so an app created later under
+         *     the same slug starts with an empty repository and is shared with nobody.
          *     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
          *     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
          *     ``services/apps_runner/api.py``) is different: it carries the
          *     now-revoked service JWT in plaintext, so it's removed best-effort as
-         *     hygiene rather than kept like the git repo.
+         *     hygiene.
          *
          *     Cascades to any live drafts: a prod app's drafts share its git repo and
          *     reference its id as ``parent_app_id``, so deleting the parent without
@@ -39181,6 +39206,11 @@ export interface components {
             confirm_password: string;
             /** Email */
             email: string;
+            /**
+             * Next
+             * @default
+             */
+            next: string;
             /** Password */
             password: string;
             /** Token */
@@ -63691,6 +63721,52 @@ export interface components {
             /** Locked By Env */
             locked_by_env?: string | null;
             model: components["schemas"]["SummariesModelInfo"];
+        };
+        /** SummaryRequest */
+        SummaryRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * History
+             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
+            /**
+             * Markdown
+             * @description The text of the whole document as Markdown, with code, images and embedded blocks left out. Over 16000 characters it is refused before any model call.
+             */
+            markdown: string;
+            /**
+             * Message
+             * @description A change to ask for when refining the latest summary. Send it together with history, or neither.
+             */
+            message?: string | null;
+        };
+        /** SummaryTurnOut */
+        SummaryTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Summary
+             * @description One paragraph of plain text with inline bold or italics only. Empty when the model only answered.
+             */
+            summary: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /**
          * SummaryUpdate
@@ -95380,6 +95456,57 @@ export interface operations {
             };
         };
     };
+    assist_summary_api_artifacts_working_copies__working_copy_id__assist_summary_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post: {
         parameters: {
             query?: never;
@@ -107166,7 +107293,7 @@ export interface operations {
     list_documentation_api_documentation_get: {
         parameters: {
             query?: {
-                /** @description Search terms; omit to list every page */
+                /** @description Search terms, at most 2,000 characters; omit to list every page */
                 q?: string | null;
                 limit?: number;
             };

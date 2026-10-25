@@ -1094,6 +1094,16 @@ def can_access_collection(
     return bool(row and row.get("created_by") == user_id)
 
 
+def can_user_access_collection(
+    user: dict,
+    collection_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> bool:
+    from src.rbac import _credential_surface
+
+    return can_access_collection(user["id"], collection_id, conn, admin_sees_all=_credential_surface(user) == "all")
+
+
 # Cap for the owned-collections lookup in ``accessible_collection_ids``.
 # Explicit and high for the same reason as ``_GRANT_PROJECTION_LIMIT``
 # (app/resource_types.py) and ``_COLLECTION_SCAN_LIMIT``
@@ -1119,7 +1129,9 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
 
     granted = get_accessible_ids(user, ResourceType.COLLECTION.value, conn)
     if granted is None and admin_sees_all and isinstance(user, dict) and user.get("id"):
-        admin_sees_all = _reaches_private_content(user["id"])
+        from src.rbac import _credential_surface
+
+        admin_sees_all = _reaches_private_content(user["id"]) and _credential_surface(user) == "all"
     if granted is None and not admin_sees_all:
         granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:
@@ -1255,9 +1267,9 @@ def require_collection_access(path_template: str):
             # and no ``user["id"]`` to subscript.
             allowed = can_access_session(user, ResourceType.COLLECTION.value, resource_id)
         else:
-            allowed = can_access_collection(user["id"], resource_id, conn)
+            allowed = can_user_access_collection(user, resource_id, conn)
             if not allowed and _maybe_resync_google_groups(user["id"], user.get("email", "")):
-                allowed = can_access_collection(user["id"], resource_id, conn)
+                allowed = can_user_access_collection(user, resource_id, conn)
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

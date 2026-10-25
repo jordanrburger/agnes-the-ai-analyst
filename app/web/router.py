@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
-from app.auth.access import is_user_admin, require_admin
+from app.auth.access import is_unrestricted_admin, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
@@ -3352,7 +3352,7 @@ def _resolve_library_file(
     ``can_parent`` False therefore means "reached through the file's own
     share", which the graph card needs to know (TEAG-237). Shared by the page
     and its lazy fragments so they can never disagree about who may look."""
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.resource_types import ResourceType
 
     _refuse_restricted_principal(user, "file_not_found")
@@ -3365,7 +3365,7 @@ def _resolve_library_file(
         raise HTTPException(status_code=404, detail="file_not_found")
 
     is_admin = is_user_admin(user["id"], conn)
-    can_parent = is_admin or can_access_collection(user["id"], col["id"], conn)
+    can_parent = is_unrestricted_admin(user, conn) or can_user_access_collection(user, col["id"], conn)
     file_granted = False
     if not can_parent:
         try:
@@ -3575,8 +3575,10 @@ def _cached_collection_facts_summary(
     ``tests/test_web_library_files_pagination.py``'s ``_FakeFactsRepo``)
     need not implement it, and simply never benefits from write-visible
     invalidation, which does not matter to what that test asserts."""
+    from src.rbac import _credential_surface
+
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
-    key = (corpus_id, user.get("id") or "", offset, version)
+    key = (corpus_id, user.get("id") or "", _credential_surface(user), offset, version)
     if scope.sp_enforced:
         key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
@@ -3714,15 +3716,13 @@ def library_folder_peek_rows(
     single event loop (Tier-1 convention, `tests/test_event_loop_offload_
     guard.py`; Devin Review on #2173).
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    is_admin = is_unrestricted_admin(user, conn)
+    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -3762,7 +3762,7 @@ async def library_matching_file_rows(
     An empty ``q`` returns nothing: this route answers a search, and a blank
     search is what the peek endpoint already answers.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     q_norm = (q or "").strip()
     if not q_norm:
@@ -3771,10 +3771,8 @@ async def library_matching_file_rows(
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    is_admin = is_unrestricted_admin(user, conn)
+    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -3799,7 +3797,7 @@ def library_detail(
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3812,9 +3810,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    if (
+        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
+    ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4046,16 +4044,16 @@ def library_graph_section(
     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
     in the thread pool rather than on the single event loop.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    if (
+        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
+    ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()

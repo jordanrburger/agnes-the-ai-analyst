@@ -84,8 +84,16 @@ def format_estimate_lines(d: dict) -> list[str]:
         lines.append(f"  estimated_scan_bytes:   {'n/a':>15}  ({engine} cannot price a statement before running it)")
     else:
         lines.append(f"  estimated_scan_bytes:   {scan_bytes:>15,} bytes")
-    lines.append(f"  estimated_result_rows:  {(d.get('estimated_result_rows') or 0):>15,}")
-    lines.append(f"  estimated_result_bytes: {(d.get('estimated_result_bytes') or 0):>15,} bytes")
+    result_rows = d.get("estimated_result_rows")
+    if result_rows is None:
+        lines.append(f"  estimated_result_rows:  {'unknown':>15}")
+    else:
+        lines.append(f"  estimated_result_rows:  {result_rows:>15,}")
+    result_bytes = d.get("estimated_result_bytes")
+    if result_bytes is None:
+        lines.append(f"  estimated_result_bytes: {'unknown':>15}")
+    else:
+        lines.append(f"  estimated_result_bytes: {result_bytes:>15,} bytes")
     cost = d.get("bq_cost_estimate_usd")
     if cost is not None:
         lines.append(f"  bq_cost_estimate_usd:   $ {cost:.4f}")

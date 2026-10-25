@@ -843,6 +843,7 @@ function CoverCard({
             node: (
               <span className="artifact-card__owner" title={owner}>
                 <Avatar
+                  aria-hidden
                   user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
                   size={16}
                 />

@@ -601,9 +601,12 @@ stay out here too.
    state restores it in `finally`.
 4. Add the entry to `tests/remote/known_issues.yaml`, keyed by the node id
    relative to `tests/remote`:
-   `<node id>: {finding: <id>, issue: <url or "">, note: <one line>}`.
-   The list only shrinks: when a fix lands, the summary shows the entry under
-   "now passing", and the fix PR removes it.
+   `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+   `issue` names the open tracker (file it first); `match` is searched in the
+   failure (`ExceptionType: message`), so a different failure of the same
+   test still fails the run. The list only shrinks: when a fix lands, the
+   night turns AMBER with the entry under "now passing", and the fix PR
+   removes it.
 5. Run the new test against `<rc-instance>` (it must fail as a known issue,
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must

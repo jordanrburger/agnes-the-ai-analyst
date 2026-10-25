@@ -367,7 +367,7 @@ def search_sessions(
     `--scope auto` would be this. The command-UX standard's scope model
     governs commands that must decide BETWEEN places to look (`agnes query`,
     `agnes search`); what it asks of a single-scope command is that the
-    output say where it looked and never narrow silently — the `[scope]`
+    output say where it looked and never narrow silently — the `\\[scope]`
     note below and the coverage line do exactly that.
     """
     params: dict = {

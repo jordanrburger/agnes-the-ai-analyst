@@ -57,7 +57,8 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
-    can_access_collection,
+    can_user_access_collection,
+    is_unrestricted_admin,
     is_user_admin,
     require_collection_access,
 )
@@ -976,7 +977,7 @@ async def update_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
@@ -1073,7 +1074,7 @@ async def delete_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
@@ -2244,7 +2245,7 @@ async def move_file(
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
-    if not can_access_collection(user["id"], target_id):
+    if not can_user_access_collection(user, target_id):
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")
@@ -2640,7 +2641,7 @@ def _collection_or_grant_file_or_404(collection_id: str, file_id: str, user: dic
             return row
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    if can_access_collection(user["id"], collection_id):
+    if can_user_access_collection(user, collection_id):
         return row
 
     from src.repositories import resource_grants_repo

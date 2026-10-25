@@ -114,3 +114,58 @@ export function insertSlideBreaks(
     return 'refused'
   }
 }
+
+function isBlankParagraph(node: PmNode): boolean {
+  return node.type.name === 'paragraph' && node.textContent.trim() === '' && node.childCount === 0
+}
+
+const SUMMARY_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
+
+function plainSummary(paragraph: PmNode): boolean {
+  let plain = true
+  paragraph.forEach((child) => {
+    if (!child.isText || child.marks.some((mark) => !SUMMARY_MARKS.has(mark.type.name)))
+      plain = false
+  })
+  return plain
+}
+
+export function summaryPosition(doc: PmNode): number {
+  let index = 0
+  while (index < doc.childCount && doc.child(index).type.name === 'horizontalRule') index += 1
+  let title = index
+  while (title < doc.childCount && isBlankParagraph(doc.child(title))) title += 1
+  const first = title < doc.childCount ? doc.child(title) : null
+  if (first?.type.name === 'heading' && first.attrs.level === 1) index = title + 1
+  let position = 0
+  for (let i = 0; i < index; i += 1) position += doc.child(i).nodeSize
+  return position
+}
+
+export function insertSummary(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  if (position !== summaryPosition(doc)) return 'refused'
+  const text = markdown.replace(/\r\n/g, '\n')
+  if (!text.trim() || findRefusal(text) !== null) return 'refused'
+  const manager = editor.markdown
+  if (!manager) return 'refused'
+  try {
+    const parsed = PmNode.fromJSON(schema, manager.parse(text))
+    if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== 'paragraph') return 'refused'
+    if (!plainSummary(parsed.firstChild)) return 'refused'
+    const tr = editor.state.tr.insert(position, parsed.content)
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}

@@ -1108,6 +1108,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/working-copies/{working_copy_id}/rebase": "artifact.working_copy.rebase",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/slides": "artifact.working_copy.assist",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist/summary": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": "artifact.working_copy.assist_outcome",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",

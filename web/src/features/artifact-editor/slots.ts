@@ -32,4 +32,5 @@ export interface EditorSlotContext {
   snapshot: () => EditorSnapshot
   applyRange: (change: RangeChange) => ApplyResult
   insertSlideBreaks: (positions: number[]) => ApplyResult
+  insertSummary: (position: number, markdown: string) => ApplyResult
 }
