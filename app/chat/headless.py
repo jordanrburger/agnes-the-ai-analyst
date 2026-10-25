@@ -477,7 +477,8 @@ def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = No
         failed_kind = interrupted.get("error_kind")
         if failed_kind:
             failure = interrupted.get("error_message") or failed_kind
-            return {"answer": content or None, "error": {"kind": str(failed_kind), "message": str(failure)}}
+            answer = content if (content or "").strip() else None
+            return {"answer": answer, "error": {"kind": str(failed_kind), "message": str(failure)}}
         reason = str(interrupted.get("reason") or "interrupted")
         return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
     return {"answer": content, "error": None} if content else None

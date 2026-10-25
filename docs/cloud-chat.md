@@ -1485,14 +1485,21 @@ error_kind, error_message}` marker even when it has text (for either budget
 refusal kind), so a reload shows the run-budget notice under the partial
 answer; like any failed turn's row, it is finalized as interrupted and sends
 no away-reply notification. What a caller of
-`POST /api/v1/agents/{slug}/responses` gets depends on how the turn is
-collected. A turn bound to an agent job (`background: true`, schedules) fails
-with `run_budget_exhausted` and no answer, text or not. A turn the synchronous
-call collects itself, on this replica or by reading the stored row from
-another one, answers `502 {code: "run_budget_exhausted"}` and records the run
-`failed` when it wrote no text, and answers `200` with the text (run
-`succeeded`) when it wrote some first, as for every failed turn that wrote
-text on that path. The pause keeps the `turn_paused` ending when the profile
+`POST /api/v1/agents/{slug}/responses` gets follows the
+`agent_job_durable_runs` switch. With it on, every agent run (synchronous or
+`background: true`) is a durable `agent_run` job whose turn is bound to the
+job, and a budget-refused turn fails with `run_budget_exhausted` and no
+answer, text or not: a synchronous call answers
+`502 {code: "run_budget_exhausted"}`. With it off (the default), the turn is
+collected by `run_one_shot`, and a turn that wrote no text fails with
+`run_budget_exhausted` (a synchronous call answers `502`, the run is
+`failed`) while a turn that wrote text first returns that text as its answer
+(`200`, the run `succeeded`), as for every failed turn that wrote text on that
+path. The same holds for a `background: true` run (the legacy
+`agent_response` job ends `done` with the text or `failed`) and for the
+continue job behind a synchronous call that returned `202`, which reads the
+stored row when another replica owns the session; its result arrives through
+`GET /api/v1/jobs/{id}`, never as a `502`. The pause keeps the `turn_paused` ending when the profile
 lookup fails, when the turn already failed on an engine `error` event, and when
 a Stop or another local cause (a question or approval timeout) ended it first;
 a turn that already failed on a broker budget refusal keeps that refusal and
