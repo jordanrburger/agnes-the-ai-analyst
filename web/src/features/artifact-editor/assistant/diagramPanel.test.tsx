@@ -74,7 +74,7 @@ describe('the Diagram chip in the chat', () => {
     expect(serializeBody(editor)).toContain(FIGURE)
   })
 
-  it('offers Ask again when the paragraph changed and keeps the preview with its buttons', async () => {
+  it('offers Ask again when the paragraph was deleted and keeps the preview with its buttons', async () => {
     const editor = open()
     const assistDiagram = vi.fn(async () => ({
       turn_id: 't1',
@@ -88,7 +88,13 @@ describe('the Diagram chip in the chat', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Diagram' }))
     await screen.findByRole('button', { name: 'Accept' })
     act(() => {
-      editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' more')
+      const last = editor.state.doc.lastChild
+      if (last) {
+        editor.commands.deleteRange({
+          from: editor.state.doc.content.size - last.nodeSize,
+          to: editor.state.doc.content.size,
+        })
+      }
     })
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument()

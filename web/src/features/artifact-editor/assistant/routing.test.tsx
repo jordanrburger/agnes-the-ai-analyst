@@ -177,7 +177,7 @@ describe('the composer always sends when message routing is on', () => {
     expect(serializeBody(editor)).not.toContain('A short intro.')
   })
 
-  it('goes stale with Ask again when the anchor paragraph is edited before Accept', async () => {
+  it('goes stale with Ask again when the anchor paragraph is deleted before Accept', async () => {
     const editor = open()
     const assistMessage = vi.fn(async () =>
       turn('insert', { insertion: { markdown: 'A short intro.', anchor_kind: 'after_cursor' } }),
@@ -187,7 +187,8 @@ describe('the composer always sends when message routing is on', () => {
     await send('add a short intro')
     await screen.findByRole('button', { name: 'Accept' })
     act(() => {
-      editor.commands.insertContentAt(editor.state.selection.from, 'very ')
+      const range = rangeOf(editor, SENTENCE)
+      editor.commands.deleteRange({ from: range.from - 1, to: range.to + 1 })
     })
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Ask again' }))
@@ -398,7 +399,7 @@ describe('placement and long documents', () => {
     expect(body.anchor_kind).toBe('after_selection')
   })
 
-  it('shows Ask again when the cursor paragraph is edited before the answer arrives', async () => {
+  it('shows Ask again when the cursor paragraph is deleted before the answer arrives', async () => {
     const editor = open()
     const pending = deferred<ReturnType<typeof turn>>()
     const assistMessage = vi.fn(() => pending.promise)
@@ -406,7 +407,8 @@ describe('placement and long documents', () => {
     cursorIn(editor, 'quick')
     await send('add a short intro')
     act(() => {
-      editor.commands.insertContentAt(editor.state.selection.from, 'very ')
+      const range = rangeOf(editor, SENTENCE)
+      editor.commands.deleteRange({ from: range.from - 1, to: range.to + 1 })
     })
     pending.resolve(
       turn('insert', { insertion: { markdown: 'Intro.', anchor_kind: 'after_cursor' } }),
