@@ -234,14 +234,12 @@ def test_only_known_failures_is_green(tmp_path):
     assert verdict.failures == []
 
 
-def test_a_known_test_failing_outside_its_match_is_a_failure(tmp_path):
+def test_a_known_test_failing_outside_its_match_is_a_regression(tmp_path):
     junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit)
-    assert [(f.node_id, f.cls) for f in verdict.failures] == [
-        ("test_auth_guards.py::test_known", sem.CLASS_IN_PRODUCTION)
-    ]
+    assert [(f.node_id, f.cls) for f in verdict.failures] == [("test_auth_guards.py::test_known", sem.CLASS_REGRESSION)]
     assert verdict.known_failing == []
-    assert verdict.colour == sem.AMBER
+    assert verdict.colour == sem.RED
 
 
 def test_a_known_issue_now_passing_is_amber(tmp_path):

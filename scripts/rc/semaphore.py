@@ -34,6 +34,7 @@ REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
 REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
+REASON_OUTSIDE_KNOWN_ISSUE = "fails outside its known issue; the baseline failed only the known way"
 NO_BASELINE_VERDICT = (
     "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
 )
@@ -176,6 +177,10 @@ def classify(
             outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
             if outcome == "passed":
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_REGRESSION))
+            elif outcome == "xfailed" and summ.match_known(case.node_id, known) is not None:
+                verdict.failures.append(
+                    Failure(case.node_id, case.message, CLASS_REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE)
+                )
             elif outcome in summ.BASELINE_FAILING:
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_IN_PRODUCTION))
             elif outcome == "skipped":

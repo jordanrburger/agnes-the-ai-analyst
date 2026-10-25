@@ -1282,7 +1282,8 @@ the release customers run now).
   - **RED**: the suite did not finish, or a test fails on the candidate,
     passes on the baseline, and its test file and the shared test code are
     the same in both test commits. A known issue that passes on the baseline
-    counts here too.
+    counts here too, and so does a known test that fails outside its
+    `match` while the baseline failed it only the known way.
   - **AMBER**: otherwise, when any other test fails (it fails on the baseline
     too, its test file or the shared test code differs, the baseline skipped
     or lacks it), when a known issue now passes, or when there is no usable
