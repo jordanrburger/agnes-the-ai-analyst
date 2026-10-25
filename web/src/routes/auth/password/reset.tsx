@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { follow, passwordApi, searchString } from '../../../features/password/api'
 import { Note } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
+import { flashToast } from '../../../patterns/toast'
 
 export const Route = createFileRoute('/auth/password/reset')({
   component: PasswordResetRoute,
@@ -14,6 +15,7 @@ interface ResetLink {
   email: string
   token: string
   forced: boolean
+  next: string
 }
 
 function PasswordResetRoute() {
@@ -25,7 +27,12 @@ function PasswordResetRoute() {
   const token = searchString(search, 'token')
   const link: ResetLink | null =
     email && token
-      ? { email, token, forced: searchString(search, 'reason') === 'must_change' }
+      ? {
+          email,
+          token,
+          forced: searchString(search, 'reason') === 'must_change',
+          next: searchString(search, 'next'),
+        }
       : null
   const query = { data: link, isPending: false, isError: false }
 
@@ -73,16 +80,15 @@ function PasswordResetRoute() {
     values: {},
     submitLabel: 'Reset Password',
     onSubmit: async (values) => {
-      setDone(
-        follow(
-          await client.confirmReset({
-            email: reset.email,
-            token: reset.token,
-            password: String(values.password ?? ''),
-            confirm_password: String(values.confirm_password ?? ''),
-          }),
-        ),
-      )
+      const outcome = await client.confirmReset({
+        email: reset.email,
+        token: reset.token,
+        password: String(values.password ?? ''),
+        confirm_password: String(values.confirm_password ?? ''),
+        next: reset.next,
+      })
+      if ('redirect' in outcome) flashToast('Password changed', 'success')
+      setDone(follow(outcome))
     },
   })
 

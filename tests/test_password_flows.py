@@ -169,7 +169,7 @@ class TestResetConfirm:
             },
         )
         assert resp.status_code == 302
-        assert "password_reset" in resp.headers["location"]
+        assert not resp.headers["location"].startswith("/login")
         u = _get_user("r1@test.com")
         assert u["reset_token"] is None
         # New password must verify

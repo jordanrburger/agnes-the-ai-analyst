@@ -30,6 +30,7 @@ export function passwordApi(api: ApiClient) {
       token: string
       password: string
       confirm_password: string
+      next: string
     }) => post('/auth/password/reset/confirm', body),
     confirmSetup: (body: {
       email: string
