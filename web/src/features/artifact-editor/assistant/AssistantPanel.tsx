@@ -302,9 +302,7 @@ export function AssistantPanel({
   const words = reading.ok ? wordCount(reading.text) : 0
 
   let contextLine = 'On the whole document'
-  if (blocked) {
-    contextLine = conversing || summarizing ? blockedHint : 'On the whole document'
-  } else if (diagramming) {
+  if (diagramming) {
     contextLine = 'On the proposed diagram'
   } else if (summarizing) {
     contextLine = 'On the proposed summary'
@@ -699,7 +697,16 @@ export function AssistantPanel({
       >
         <span
           data-testid="assistant-context"
-          style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}
+          title={contextLine}
+          style={{
+            fontSize: 12,
+            lineHeight: '16px',
+            minHeight: 16,
+            color: 'var(--ds-text-muted)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
         >
           {contextLine}
         </span>

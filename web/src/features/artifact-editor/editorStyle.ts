@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { parseFigure } from './diagramSvg'
 import type { EditorMode } from './frontMatter'
 import { PARAGRAPH_MARGIN, headingStyle } from './typography'
 
@@ -13,6 +14,10 @@ export const SLIDE_BREAK_STYLE =
 export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-primary)'
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
+
+function isDiagram(node: PmNode): boolean {
+  return node.attrs.kind === 'html' && parseFigure(String(node.attrs.raw)) !== null
+}
 
 function nodeStyle(
   node: PmNode,
@@ -52,6 +57,7 @@ function nodeStyle(
     case 'tableCell':
       return `border:${BORDER};padding:.375rem .625rem;vertical-align:top`
     case 'opaqueBlock':
+      if (isDiagram(node)) return 'margin:0 0 .75rem;user-select:none'
       return `margin:0 0 .75rem;padding:.625rem .875rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);font-family:${MONO};font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ds-text-secondary);user-select:none`
     default:
       return null
@@ -119,7 +125,7 @@ export const EditorStyle = Extension.create<{ getMode: () => EditorMode }>({
                   Decoration.widget(pos, caption('Page break'), { side: -1, key: `pb-${mode}` }),
                 )
               }
-              if (node.type.name === 'opaqueBlock') {
+              if (node.type.name === 'opaqueBlock' && !isDiagram(node)) {
                 const text = OPAQUE_CAPTION[String(node.attrs.kind)] ?? OPAQUE_CAPTION.html ?? ''
                 decorations.push(
                   Decoration.widget(pos, caption(text), { side: -1, key: `op-${text}` }),
