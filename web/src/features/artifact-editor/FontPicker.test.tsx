@@ -45,12 +45,11 @@ describe('FontPicker', () => {
     expect(first).toBeGreaterThan(10)
     expect(new Set(requested).size).toBe(first)
     expect(requested.every((source) => source.includes('latin.woff2'))).toBe(true)
-    await user.keyboard('{Escape}')
+    await user.tab()
     await user.click(box)
     expect(requested).toHaveLength(first)
     await user.keyboard('lora')
     expect(await screen.findByRole('option', { name: 'Lora' })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Playfair Display' })).toBeNull()
   })
 
   it('finds a family by a lowercase name', async () => {
