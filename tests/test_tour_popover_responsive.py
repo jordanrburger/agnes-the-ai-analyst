@@ -127,7 +127,7 @@ def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
         ancestors
         for prelude, body, ancestors in _rules_with_ancestors(css)
         if target in (" ".join(selector.split()) for selector in prelude.split(","))
-        and re.search(r"flex-direction:\s*column", body)
+        and re.search(r"(?<![\w-])flex-direction\s*:\s*column\b", body, flags=re.IGNORECASE)
     ]
     assert stacking
     assert all(any(_width_limited(a) for a in ancestors) for ancestors in stacking), (
