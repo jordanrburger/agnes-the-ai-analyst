@@ -1802,8 +1802,15 @@ class KaiEngineHandle:
             self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
         completion = COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED
-        if state.paused_for_spend and await self._paused_by_run_budget():
+        if (
+            state.paused_for_spend
+            and not state.failed
+            and not self._stop_requested
+            and state.local_cause is None
+            and await self._paused_by_run_budget()
+        ):
             state.run_budget_spent = True
+            await self._stop_within_budget("run-budget")
             self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=completion)
             return
         self._finish_turn(state, completion=completion)

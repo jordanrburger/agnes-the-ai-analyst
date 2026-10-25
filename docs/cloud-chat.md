@@ -1473,14 +1473,22 @@ execution profile sets `run_budget_usd` reaches the engine as the
 with the same `turn-budget` pause, usually before the broker's own
 `run_budget_exhausted` refusal can fire. When the paused turn's session
 belongs to such an agent, the provider ends it as a run-budget refusal rather
-than a pause: an `error` frame `{kind: "run_budget_exhausted", message}` with
-the run-budget message and no `resumable`, the turn's `run_end` facts carrying
-`local_cause: "run_budget_exhausted"`, and an `assistant_message` without
-`interrupted_reason` when the turn said anything. The synchronous
-`POST /api/v1/agents/{slug}/responses` then answers
-`502 {code: "run_budget_exhausted"}` and the run is recorded `failed` with
-`error_code: run_budget_exhausted`, the same as the broker's refusal. A failed
-profile lookup keeps the `turn_paused` ending.
+than a pause. It posts a stop to the engine, so the paused turn is not resumed
+by the next message, then sends an `error` frame
+`{kind: "run_budget_exhausted", message}` with the run-budget message and no
+`resumable`, then an `assistant_message` without `interrupted_reason` when the
+turn wrote text or called a tool, then `run_end` with
+`local_cause: "run_budget_exhausted"` and `done`. The manager stores that
+answer with the `{interrupted: true, reason: "turn_failed", error_kind,
+error_message}` marker even when it has text (for any budget refusal kind), so
+a reload shows the run-budget notice under the partial answer. A turn without
+text is answered `502 {code: "run_budget_exhausted"}` by the synchronous
+`POST /api/v1/agents/{slug}/responses` and its run is recorded `failed` with
+`error_code: run_budget_exhausted`, the same as the broker's refusal; a turn
+that wrote text first is answered `200` with that text, as for every turn
+failure after text. The pause keeps the `turn_paused` ending when the profile
+lookup fails, when the turn already failed on an engine `error` event, and when
+a Stop or another local cause ended it first.
 
 Dropped on purpose:
 
