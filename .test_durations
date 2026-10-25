@@ -53721,7 +53721,7 @@
     "tests/test_rc_summarize_junit.py::test_invalid_known_file_exits_two[\"x.py::t\": {\"issue\": \"\"}\\n]": 0.009329649999926914,
     "tests/test_rc_summarize_junit.py::test_invalid_known_file_exits_two[- a\\n- b\\n]": 0.0065,
     "tests/test_rc_summarize_junit.py::test_invalid_known_file_exits_two[a: [\\n]": 0.007,
-    "tests/test_rc_summarize_junit.py::test_known_key_without_params_covers_parametrized_case": 0.0045,
+    "tests/test_rc_summarize_junit.py::test_known_key_names_the_exact_node_like_the_collection_hook": 0.0045,
     "tests/test_rc_summarize_junit.py::test_long_message_is_truncated_and_markup_is_neutralised": 0.0065,
     "tests/test_rc_summarize_junit.py::test_messages_are_redacted": 0.0085,
     "tests/test_rc_summarize_junit.py::test_node_id_is_relative_to_tests_remote[-test_bare-test_bare]": 0.003,

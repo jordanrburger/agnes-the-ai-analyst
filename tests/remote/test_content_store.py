@@ -19,12 +19,29 @@ PENDING_REVIEW = ("pending_inline", "pending_llm")
 REVIEW_ERROR = "review_error"
 PRIVATE_SUBMISSION = "unpublished"
 UPLOADED_ID_RX = re.compile(r"Uploaded: id=([0-9a-f]{32})")
+VALIDATION_ISSUE_RX = re.compile(r"[a-z_]+(?::[a-z_]+)?")
 STORE_IDS = [e["entity_type"] for e in content.store_entries()]
 
 
 def _body(response) -> dict:
     body = json_or_none(response)
     return body if isinstance(body, dict) else {}
+
+
+def _validation_issues(response) -> list[str]:
+    detail = _body(response).get("detail")
+    checks = detail.get("checks") if isinstance(detail, dict) else None
+    if not isinstance(checks, dict):
+        return []
+    issues = [
+        issue.get("code") if isinstance(issue, dict) else issue
+        for check in ("manifest", "content")
+        if isinstance(checks.get(check), dict)
+        for issue in checks[check].get("issues") or []
+    ]
+    return sorted(
+        issue if isinstance(issue, str) and VALIDATION_ISSUE_RX.fullmatch(issue) else "unnamed" for issue in issues
+    )
 
 
 def _entry(kind: str) -> dict:
@@ -107,7 +124,8 @@ def _create(client: RemoteClient, entry: dict, tmp: Path, prefix: str, *, name: 
         },
     )
     assert response.status_code == 201, (
-        f"store: POST /entities must create the {entry['entity_type']}; {brief(response)}"
+        f"store: POST /entities must create the {entry['entity_type']}; {brief(response)} "
+        f"issues={_validation_issues(response)}"
     )
     return _body(response)
 
