@@ -34,13 +34,14 @@ def _validation_issues(response) -> list[str]:
     if not isinstance(checks, dict):
         return []
     issues = [
-        issue
+        issue.get("code") if isinstance(issue, dict) else issue
         for check in ("manifest", "content")
         if isinstance(checks.get(check), dict)
         for issue in checks[check].get("issues") or []
-        if isinstance(issue, str)
     ]
-    return sorted(issue for issue in issues if VALIDATION_ISSUE_RX.fullmatch(issue))
+    return sorted(
+        issue if isinstance(issue, str) and VALIDATION_ISSUE_RX.fullmatch(issue) else "unnamed" for issue in issues
+    )
 
 
 def _entry(kind: str) -> dict:
