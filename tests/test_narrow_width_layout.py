@@ -188,6 +188,20 @@ def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
     assert not state["gapTakesTap"], state
 
 
+def test_chat_thread_menu_opens_session_files_with_focus_on_a_tablet(open_page, seeded_app):
+    page = _open_chat_thread(open_page, seeded_app, TABLET)
+    page.evaluate("() => document.querySelector('.cloud-chat-thread-more').classList.add('has-own-actions')")
+    page.locator(".cloud-chat-thread-more").click()
+    items = page.evaluate(
+        """() => [...document.querySelectorAll('.chat-rowmenu:not([hidden]) [role=menuitem]')]
+            .map(i => i.textContent.trim())"""
+    )
+    assert "Session files" in items, items
+
+    page.locator(".chat-rowmenu__item[data-action=files]").click()
+    assert page.evaluate("() => document.activeElement.id") == "chat-files-title"
+
+
 def test_chat_answer_table_shows_it_scrolls_on_a_tablet(open_page, seeded_app):
     page = _open_chat_thread(open_page, seeded_app, TABLET)
     page.evaluate(
