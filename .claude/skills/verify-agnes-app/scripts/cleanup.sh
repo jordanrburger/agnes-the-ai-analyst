@@ -6,6 +6,14 @@ TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
 
+if [[ -f "$RUN_DIR/bootstrap.pid" ]]; then
+  PID="$(cat "$RUN_DIR/bootstrap.pid")"
+  if ps -p "$PID" -o command= 2>/dev/null | grep -q "verify-agnes-app/scripts/bootstrap-admin.sh"; then
+    kill "$PID"
+  fi
+  rm -f "$RUN_DIR/bootstrap.pid"
+fi
+
 if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
   PID="$(cat "$RUN_DIR/uvicorn.pid")"
   LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"

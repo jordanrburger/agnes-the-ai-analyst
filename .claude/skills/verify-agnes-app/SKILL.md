@@ -66,16 +66,20 @@ the 401 path cannot be checked in it. For those, launch with
 The launcher then:
 
 - leaves `LOCAL_DEV_MODE` unset and exports a `JWT_SECRET_KEY` generated once
-  per run into `state/jwt.secret` (`TESTING=1` stays, for the LLM-key checks;
-  its built-in fallback JWT key is never used because the key is set);
+  per run into `state/jwt.secret`. `TESTING=1` stays as in dev mode: it skips
+  the LLM, chat and sandbox startup checks and forces the scripted builder stub
+  (`app/api/builder_core.py`); its fallback JWT key is never used because the
+  key is set;
 - once `/api/health` answers, runs `scripts/bootstrap-admin.sh` in the
   background: the normal first-run `POST /auth/bootstrap` makes
   `admin@verify.localhost` the first admin with a password generated into
   `state/admin.password`, and its session mints the admin PAT into
-  `state/cli.token`. Progress and errors go to `state/bootstrap.log`.
+  `state/cli.token`. Progress and errors go to `state/bootstrap.log`; Cleanup
+  stops it if it is still waiting.
 
-Bootstrap only succeeds on an instance without an admin, so a run dir reused
-from an earlier launch (dev or real) fails it: run Cleanup first. A request
+A run dir keeps the auth mode it was created in (`state/auth.mode`); launching
+it in the other mode refuses with a pointer to Cleanup. Relaunching a real run
+that already holds `state/cli.token` keeps its admin and skips the bootstrap. A request
 without a token is a 401 in this mode, so plain `curl` no longer works; send
 `-H @<header file>` built from a token file rather than putting a token on the
 command line.
@@ -85,7 +89,8 @@ Personas: `.claude/skills/verify-agnes-app/scripts/persona.sh <email> [<label>
 (`POST /api/users` with an invite as the admin, `POST /auth/password/setup`
 with a generated password, then `POST /auth/tokens` from that session) and
 writes the PAT to `state/personas/<email>/<label>.token` and the password to
-`state/personas/<email>/password`. A second call for the same email signs in
+`state/personas/<email>/password` (the email lower-cased). If the setup call
+fails, the invite is kept in `setup.json` there and a rerun retries it. A second call for the same email signs in
 with that password and mints another PAT, so
 `persona.sh analyst@verify.localhost stack '{"surface":"stack"}'` adds a
 narrowed token; the admin's own narrowed token is `persona.sh

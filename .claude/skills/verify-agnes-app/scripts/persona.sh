@@ -11,7 +11,8 @@ ADMIN_EMAIL="admin@verify.localhost"
 
 usage() { echo "usage: persona.sh <email> [<label> [<token request JSON, e.g. '{\"surface\":\"stack\"}'>]]" >&2; exit 2; }
 [[ $# -ge 1 && $# -le 3 ]] || usage
-EMAIL="$1"
+EMAIL="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+[[ "$EMAIL" =~ ^[a-z0-9._+-]+@[a-z0-9.-]+$ && "$EMAIL" != .* ]] || { echo "persona: '$1' is not a plain email address" >&2; exit 2; }
 LABEL="${2:-general}"
 EXTRA="${3:-}"
 [[ -n "$EXTRA" ]] || EXTRA='{}'
@@ -40,21 +41,21 @@ else
   PASSWORD_FILE="$DIR/password"
 fi
 
+SETUP_FILE="$DIR/setup.json"
 if [[ ! -s "$PASSWORD_FILE" ]]; then
-  STATUS="$(EMAIL="$EMAIL" python3 -c 'import json,os; e=os.environ["EMAIL"]; print(json.dumps({"email": e, "name": e.split("@")[0], "send_invite": True}))' \
-    | call POST /api/users "$WORK/admin.header" "$WORK/user.json")"
-  [[ "$STATUS" == 201 || "$STATUS" == 200 ]] || { echo "persona: POST /api/users answered $STATUS: $(detail "$WORK/user.json")" >&2; exit 1; }
-  python3 -c 'import secrets; print(secrets.token_urlsafe(18))' >"$WORK/password"
-  STATUS="$(python3 - "$WORK/user.json" "$WORK/password" <<'PY' | call POST /auth/password/setup "" "$WORK/session.json"
-import json, sys
-from urllib.parse import parse_qs, urlparse
-user = json.load(open(sys.argv[1]))
-query = parse_qs(urlparse(user["invite_url"]).query)
-print(json.dumps({"email": query["email"][0], "token": query["token"][0], "password": open(sys.argv[2]).read().strip()}))
-PY
-)"
-  [[ "$STATUS" == 200 ]] || { echo "persona: POST /auth/password/setup answered $STATUS: $(detail "$WORK/session.json")" >&2; exit 1; }
+  if [[ ! -s "$SETUP_FILE" ]]; then
+    STATUS="$(EMAIL="$EMAIL" python3 -c 'import json,os; e=os.environ["EMAIL"]; print(json.dumps({"email": e, "name": e.split("@")[0], "send_invite": True}))' \
+      | call POST /api/users "$WORK/admin.header" "$WORK/user.json")"
+    [[ "$STATUS" == 201 ]] || { echo "persona: POST /api/users answered $STATUS: $(detail "$WORK/user.json")" >&2; exit 1; }
+    python3 -c 'import json,secrets,sys; from urllib.parse import parse_qs,urlparse; q=parse_qs(urlparse(json.load(open(sys.argv[1]))["invite_url"]).query); print(json.dumps({"email": q["email"][0], "token": q["token"][0], "password": secrets.token_urlsafe(18)}))' \
+      "$WORK/user.json" >"$WORK/setup.json"
+    mv "$WORK/setup.json" "$SETUP_FILE"
+  fi
+  STATUS="$(call POST /auth/password/setup "" "$WORK/session.json" <"$SETUP_FILE")"
+  [[ "$STATUS" == 200 ]] || { echo "persona: POST /auth/password/setup answered $STATUS: $(detail "$WORK/session.json"); rerun to retry with the same invite" >&2; exit 1; }
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$SETUP_FILE" >"$WORK/password"
   mv "$WORK/password" "$PASSWORD_FILE"
+  rm -f "$SETUP_FILE"
 else
   STATUS="$(EMAIL="$EMAIL" python3 -c 'import json,os,sys; print(json.dumps({"email": os.environ["EMAIL"], "password": open(sys.argv[1]).read().strip()}))' "$PASSWORD_FILE" \
     | call POST /auth/password/login "" "$WORK/session.json")"
