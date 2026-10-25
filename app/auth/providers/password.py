@@ -786,9 +786,17 @@ async def reset_confirm(
     # after the floor so it is never caught by its own revocation.
     repo.revoke_sessions(user["id"])
 
+    from app.api.source_credentials import sign_in_landing
     from app.auth._common import safe_next_path
 
-    response = _redirect(request, safe_next_path(next_path, user_id=user["id"]), status_code=302)
+    target = await sign_in_landing(
+        request, user["id"], safe_next_path(next_path, user_id=user["id"]), provider="password"
+    )
+    response: Response
+    if _wants_json(request):
+        response = JSONResponse({"redirect": target, "password_changed": True})
+    else:
+        response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # A completed reset signs the person straight in, so it owes the trail the
     # same row the login routes write. No `account_activated` beside it: this

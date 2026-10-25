@@ -87,7 +87,9 @@ function PasswordResetRoute() {
         confirm_password: String(values.confirm_password ?? ''),
         next: reset.next,
       })
-      if ('redirect' in outcome) flashToast('Password changed', 'success')
+      if ('redirect' in outcome && outcome.password_changed) {
+        flashToast('Password changed', 'success')
+      }
       setDone(follow(outcome))
     },
   })
