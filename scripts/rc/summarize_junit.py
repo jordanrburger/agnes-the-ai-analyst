@@ -150,7 +150,7 @@ def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
         return
     try:
         re.compile(_text(pattern) or "(")
-    except (re.error, OverflowError) as exc:
+    except (re.error, OverflowError, RecursionError) as exc:
         raise InputError(f"{path}: entry {key!r} has an invalid `match`") from exc
 
 
