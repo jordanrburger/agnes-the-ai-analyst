@@ -16,6 +16,7 @@ from tests.remote._chat import (
     LONG_TAIL,
     SHORT_PROMPT,
     WS_ACK_S,
+    WS_POLL_S,
     WsChat,
     assistant_rows_for,
     content_of,
@@ -31,7 +32,7 @@ from tests.remote._chat import (
     user_rows,
     wait_for_rows,
 )
-from tests.remote._client import brief
+from tests.remote._client import brief, json_or_none
 
 pytestmark = [pytest.mark.remote, pytest.mark.llm]
 
@@ -63,6 +64,35 @@ def _skip_if_rate_limited(*turns) -> None:
     limited = [t.summary() for t in turns if t.rate_limited]
     if limited:
         pytest.skip(f"the engine's per-user burst limit refused a turn (429), not valid evidence; {limited}")
+
+
+def _turn_id_of(client, chat_id: str, client_msg_id: str) -> str | None:
+    rows = user_rows(transcript(client, chat_id))
+    return next((r.get("turn_id") for r in rows if r.get("client_msg_id") == client_msg_id), None)
+
+
+def _cancel_turns(client, chat_id: str, turn_ids: list[str]):
+    return client.post(f"/api/chat/sessions/{chat_id}/turns/cancel", json={"turn_ids": turn_ids})
+
+
+def _decisions(response) -> list[tuple[str | None, str | None]]:
+    turns = (json_or_none(response) or {}).get("turns") or []
+    return [(t.get("turn_id"), t.get("state")) for t in turns]
+
+
+def _turn_record(client, chat_id: str, turn_id: str) -> dict:
+    response = client.get(f"/api/chat/sessions/{chat_id}/status", params={"turn_ids": turn_id})
+    turns = (json_or_none(response) or {}).get("turns") or []
+    return next((t for t in turns if t.get("turn_id") == turn_id), {})
+
+
+def _settled_stop(client, chat_id: str, turn_id: str) -> dict:
+    deadline = time.monotonic() + WS_ACK_S
+    record = _turn_record(client, chat_id, turn_id)
+    while record.get("stop") == "requested" and time.monotonic() < deadline:
+        time.sleep(WS_POLL_S)
+        record = _turn_record(client, chat_id, turn_id)
+    return record
 
 
 def _cancel_at(analyst_a, session_id: str, at_s: float, t0: float, into: dict) -> threading.Thread:
@@ -162,11 +192,12 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
             lambda f: f.get("type") == "user_message_ack" and f.get("client_msg_id") == short_id, WS_ACK_S
         )
         assert ack, "F3 setup: the queued message was never acknowledged"
-        target = next(
-            (f.get("turn_id") for f in ws.frames if f.get("client_msg_id") == short_id and f.get("turn_id")),
-            ack.get("message_id"),
+        target = _turn_id_of(analyst_a, chat, short_id)
+        assert target, "F3 setup: the queued message's user row carries no turn_id"
+        cancel = _cancel_turns(analyst_a, chat, [target])
+        assert cancel.status_code == 202 and _decisions(cancel) == [(target, "requested")], (
+            f"C5-002: a Stop naming the queued turn must be accepted for that turn alone; {brief(cancel)}"
         )
-        ws.send({"type": "cancel", "turn_id": target})
         ws.wait_for(lambda f: f.get("type") == "done" and ws.count("done") >= 2, remote_config.stream_timeout_s)
         errors = [frame_brief(f) for f in ws.frames if f.get("type") == "error"]
     if any(mentions_rate_limit(f.get("message")) for f in errors):
@@ -180,6 +211,11 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
         "C5-002: a cancel naming the queued turn must drop that turn and leave the running one to finish; "
         f"long_answer_chars={len(long_answer)} queued_answered={bool(queued_answer)} errors={errors}"
     )
+    if (json_or_none(cancel) or {}).get("durable"):
+        record = _settled_stop(analyst_a, chat, target)
+        assert (record.get("stop"), record.get("state")) == ("confirmed", "stopped"), (
+            f"C5-002: with durable turns the dropped turn must end stopped with its Stop confirmed; {record}"
+        )
 
 
 def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, chat):
@@ -194,19 +230,26 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
         )
         done = ws.wait_for(lambda f: f.get("type") == "done", remote_config.stream_timeout_s)
         assert ack and done, "C5-003 setup: the short turn must be acknowledged and finish"
+        target = _turn_id_of(analyst_a, chat, short_id)
+        assert target, "C5-003 setup: the answered message's user row carries no turn_id"
         before_rows = len(transcript(analyst_a, chat))
         seen = len(ws.frames)
-        ws.send({"type": "cancel", "turn_id": ack.get("message_id")})
+        targeted = _cancel_turns(analyst_a, chat, [target])
         ws.send({"type": "cancel"})
 
-        def both_cancel_results() -> list[dict] | None:
-            results = [f for f in list(ws.frames[seen:]) if f.get("type") == "cancel_result"]
-            return results if len(results) >= 2 else None
+        def socket_cancel_result() -> dict | None:
+            return next((f for f in list(ws.frames[seen:]) if f.get("type") == "cancel_result"), None)
 
-        outcomes = [f.get("outcome") for f in wait_until(both_cancel_results, timeout=WS_ACK_S)]
+        outcome = wait_until(socket_cancel_result, timeout=WS_ACK_S).get("outcome")
         after = [frame_brief(f) for f in ws.frames[seen:] if f.get("type") in QUIET_FRAME_TYPES]
-    assert set(outcomes) <= {"not_running", "no_runner"}, (
-        f"C5-003: a Stop after the answer must reach no running turn; outcomes={outcomes}"
+    body = json_or_none(targeted) or {}
+    settled = "finished" if body.get("durable") else "requested"
+    signals = [d.get("signal") for d in body.get("turns") or []]
+    assert targeted.status_code < 300 and _decisions(targeted) == [(target, settled)] and "delivered" not in signals, (
+        f"C5-003: a Stop naming the answered turn must reach no running turn; {brief(targeted)}"
+    )
+    assert outcome in {"not_running", "no_runner"}, (
+        f"C5-003: a socket Stop after the answer must reach no running turn; outcome={outcome}"
     )
     after_rows = len(transcript(analyst_a, chat))
     assert not after and after_rows == before_rows, (
