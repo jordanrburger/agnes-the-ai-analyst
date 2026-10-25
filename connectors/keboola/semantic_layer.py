@@ -696,7 +696,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
     import hashlib
     from datetime import datetime
 
-    from src.repositories import semantic_model_repo
+    from src.repositories import resource_grants_repo, semantic_model_repo
     from src.semantic.document_validation import validate_document
     from src.semantic.projection import _model_key
 
@@ -763,7 +763,9 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             validated_at=datetime.now(UTC),
         )
 
-    repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+    grants = resource_grants_repo()
+    for model_id in repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs):
+        grants.delete_by_resource("semantic_model", model_id)
     return parsed_documents
 
 

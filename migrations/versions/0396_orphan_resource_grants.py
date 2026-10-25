@@ -27,14 +27,12 @@ def upgrade() -> None:
     for resource_type, owner in OWNERS:
         if owner not in tables:
             continue
-        match = "CAST(o.id AS TEXT) = g.resource_id"
+        keys = ["id"]
         if "slug" in {c["name"] for c in inspector.get_columns(owner)}:
-            match += " OR o.slug = g.resource_id"
+            keys.append("slug")
+        live = " ".join(f"AND NOT EXISTS (SELECT 1 FROM {owner} o WHERE o.{key} = g.resource_id)" for key in keys)
         bind.execute(
-            sa.text(
-                "DELETE FROM resource_grants g WHERE g.resource_type = :rtype "
-                f"AND NOT EXISTS (SELECT 1 FROM {owner} o WHERE {match})"
-            ),
+            sa.text(f"DELETE FROM resource_grants g WHERE g.resource_type = :rtype {live}"),
             {"rtype": resource_type},
         )
 

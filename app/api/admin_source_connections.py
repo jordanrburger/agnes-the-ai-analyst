@@ -2324,10 +2324,11 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
     _step("the derived MCP source", lambda: mcp_sources_repo().delete(source_id))
-    _step(
-        "the derived MCP source's group grants",
-        lambda: resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id),
-    )
+    if "the derived MCP source" not in failed:
+        _step(
+            "the derived MCP source's group grants",
+            lambda: resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id),
+        )
     _step("the copied credential", lambda: shared_secrets_repo().delete(source_id))
     _step("per-user credentials", _drop_per_user_secrets)
     if failed:
