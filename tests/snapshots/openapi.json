@@ -16018,16 +16018,19 @@
         "properties": {
           "instruction": {
             "description": "What the person asked in that turn: the action label or the free message.",
+            "maxLength": 500,
             "title": "Instruction",
             "type": "string"
           },
           "proposal_markdown": {
-            "description": "The replacement the assistant proposed in that turn.",
+            "description": "The replacement the assistant proposed in that turn. Never empty.",
+            "maxLength": 8000,
             "title": "Proposal Markdown",
             "type": "string"
           },
           "reply": {
             "description": "What the assistant said in that turn.",
+            "maxLength": 600,
             "title": "Reply",
             "type": "string"
           }

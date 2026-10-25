@@ -24,12 +24,6 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-const FOLLOW_UP_LABELS: Record<string, string> = {
-  shorten: 'Shorter',
-  rewrite: 'Rewrite',
-  formal: 'More formal',
-}
-
 function Waiting({ since }: { since: number | null }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -94,6 +88,10 @@ export function AssistantPanel({
   }, [store, editor, reading])
 
   useEffect(() => () => store.endThread(editor), [store, editor])
+
+  useEffect(() => {
+    store.syncThread(context)
+  })
 
   if (!configured) {
     return (
@@ -209,23 +207,7 @@ export function AssistantPanel({
 
       <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {pending && (
-          <>
-            <StateView state="loading" message={`Agnes is working on “${chipText(state.asked)}”`} />
-            <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-              Waiting <Waiting since={state.startedAt} />. Cancelling only stops the wait here: the
-              request may still finish on the server and count against your daily limit.
-            </span>
-            <div>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                onClick={() => store.cancel(context.editor)}
-              >
-                Cancel waiting
-              </Button>
-            </div>
-          </>
+          <StateView state="loading" message={`Agnes is working on “${chipText(state.asked)}”`} />
         )}
 
         {(state.phase === 'failed' || state.phase === 'dropped' || state.phase === 'proposal') &&
@@ -297,7 +279,7 @@ export function AssistantPanel({
                     disabled={!canAsk}
                     onClick={() => store.followUp(context, { action: item.value })}
                   >
-                    {FOLLOW_UP_LABELS[item.value]}
+                    {item.label}
                   </Button>
                 ))}
               </div>
@@ -404,6 +386,28 @@ export function AssistantPanel({
           </span>
         )}
       </div>
+
+      {pending && (
+        <>
+          <Note tone="neutral">
+            Agnes is still working. If you cancel, the answer may still arrive and count toward your
+            daily limit.
+          </Note>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              onClick={() => store.cancel(context.editor)}
+            >
+              Cancel waiting
+            </Button>
+            <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+              <Waiting since={state.startedAt} />
+            </span>
+          </div>
+        </>
+      )}
     </div>
   )
 }

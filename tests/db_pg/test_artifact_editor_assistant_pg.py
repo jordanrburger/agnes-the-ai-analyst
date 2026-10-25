@@ -675,16 +675,27 @@ def _follow(env, history=None, **body):
     "history",
     [
         [_turn() for _ in range(7)],
-        [_turn(instruction="x" * 501)],
-        [_turn(reply="x" * 601)],
-        [_turn(proposal_markdown="x" * 8001)],
         [_turn(proposal_markdown="y" * 8000), _turn(proposal_markdown="y" * 8000)],
+        [_turn(proposal_markdown="")],
+        [_turn(instruction="")],
+        [_turn(instruction="  ")],
     ],
 )
-def test_a_history_over_any_bound_is_refused_before_anything_is_reserved(env, history):
+def test_a_history_over_any_bound_or_without_a_proposal_is_refused_before_anything_is_reserved(env, history):
     answer = _follow(env, history)
     assert answer.status_code == 400, answer.text
     assert answer.json()["detail"]["error"] == "assist_history_invalid"
+    assert env["holder"]["extractor"].calls == 0
+    assert _outstanding() == 0
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [_turn(instruction="x" * 501), _turn(reply="x" * 601), _turn(proposal_markdown="x" * 8001)],
+)
+def test_a_history_field_over_its_bound_is_refused_while_parsing(env, turn):
+    answer = _follow(env, [turn])
+    assert answer.status_code == 422, answer.text
     assert env["holder"]["extractor"].calls == 0
     assert _outstanding() == 0
 
@@ -788,3 +799,25 @@ def test_the_reservation_grows_with_the_history(env):
     long = _follow(env, [_turn(proposal_markdown="p" * 8000)]).json()["turn_id"]
     repo = artifact_editor_assist_spend_repo()
     assert Decimal(repo.get(long)["reserved_usd"]) > Decimal(repo.get(plain)["reserved_usd"])
+
+
+def test_a_document_saved_during_a_split_makes_it_stale_and_returns_no_breaks(env):
+    from src.repositories import artifact_working_copies_repo
+
+    def save():
+        artifact_working_copies_repo().update_if_revision(
+            env["wc"]["id"],
+            USER,
+            expected_revision=env["wc"]["revision"],
+            title="Plan",
+            markdown="# Plan\n\nChanged meanwhile.\n",
+            mode="document",
+        )
+
+    env["holder"]["extractor"] = FakeExtractor({"reply": "Two sections.", "breaks": [2]})
+    env["holder"]["extractor"].during = save
+    answer = _split(env)
+    assert answer.status_code == 409
+    detail = answer.json()["detail"]
+    assert detail["error"] == "stale_revision" and detail["turn_id"] and detail["charged"] == "settled"
+    assert "breaks" not in detail

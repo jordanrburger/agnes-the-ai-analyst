@@ -226,6 +226,8 @@ def _check_history(history: list[dict] | None) -> list[dict]:
             value = turn.get(key)
             if not isinstance(value, str):
                 raise AssistHistoryInvalid(f"a history turn needs {key} as text")
+            if key != "reply" and not value.strip():
+                raise AssistHistoryInvalid(f"a history turn needs a non-empty {key}")
             if len(value) > limit:
                 raise AssistHistoryInvalid(f"a history {key} is over {limit} characters")
             total += len(value)

@@ -35,9 +35,15 @@ class AssistSelection(BaseModel):
 
 
 class AssistHistoryTurn(BaseModel):
-    instruction: str = Field(description="What the person asked in that turn: the action label or the free message.")
-    reply: str = Field(description="What the assistant said in that turn.")
-    proposal_markdown: str = Field(description="The replacement the assistant proposed in that turn.")
+    instruction: str = Field(
+        max_length=editor_assistant.MAX_MESSAGE_CHARS,
+        description="What the person asked in that turn: the action label or the free message.",
+    )
+    reply: str = Field(max_length=editor_assistant.MAX_REPLY_CHARS, description="What the assistant said in that turn.")
+    proposal_markdown: str = Field(
+        max_length=editor_assistant.MAX_PROPOSAL_CHARS,
+        description="The replacement the assistant proposed in that turn. Never empty.",
+    )
 
 
 class AssistRequest(BaseModel):

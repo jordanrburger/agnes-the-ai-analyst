@@ -70,6 +70,12 @@ export function fitHistory(turns: HistoryTurn[]): HistoryTurn[] {
   return kept
 }
 
+function selectionKey(editor: Editor, reading: SelectionReading): string | null {
+  if (reading.ok) return `${reading.from}-${reading.to}`
+  const { empty, from, to } = editor.state.selection
+  return empty ? null : `${from}-${to}`
+}
+
 interface Thread {
   id: string
   kind: TargetKind
@@ -137,6 +143,7 @@ export interface AssistantStore {
   observeSelection: (editor: Editor, reading: SelectionReading) => void
   endThread: (editor: Editor) => void
   docChanged: () => void
+  syncThread: (ctx: EditorSlotContext) => void
   sendSlides: (ctx: EditorSlotContext) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
@@ -423,7 +430,7 @@ function create(): AssistantStore {
         doc: ctx.editor.state.doc,
         commentId: comment?.id ?? null,
         turns: [],
-        seen: started.ok ? `${started.from}-${started.to}` : null,
+        seen: selectionKey(ctx.editor, started),
       }
       beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
       thread = t
@@ -491,6 +498,11 @@ function create(): AssistantStore {
         const markdown = turn.operation?.markdown ?? null
         if (markdown === null) {
           if (previous) {
+            t.turns.push({
+              instruction: asked,
+              reply: turn.reply,
+              proposal_markdown: previous.proposal ?? '',
+            })
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
@@ -550,17 +562,25 @@ function create(): AssistantStore {
     followUp: (ctx, input) => ask(ctx, input, true),
     canFollowUp,
     observeSelection: (editor, reading) => {
-      if (!thread || !reading.ok) return
-      const key = `${reading.from}-${reading.to}`
-      if (key === thread.seen) return
+      if (!thread) return
+      const key = selectionKey(editor, reading)
+      if (key === null || key === thread.seen) return
       const target = currentTarget(editor)
-      if (target && target.from === reading.from && target.to === reading.to) {
+      if (
+        reading.ok &&
+        target &&
+        target.from === reading.from &&
+        target.to === reading.to
+      ) {
         thread.seen = key
         return
       }
       endThread(editor)
     },
     endThread: (editor) => endThread(editor),
+    syncThread: (ctx) => {
+      if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread(ctx.editor)
+    },
     docChanged: () => {
       if (!thread || state.phase === 'pending') return
       thread = null
