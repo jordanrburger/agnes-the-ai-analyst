@@ -474,8 +474,9 @@ After the lift, `F` and the revisions between `R` and `P` sit on two sibling
 lines, so they run in either order: the patched database runs `F` first, one
 already at `P` runs `F` after them. `F` must therefore commute with them: when
 `F` needs something one of them creates, or both touch the same table, column,
-index, constraint, default or rows (a backfill counts), the order changes the
-result and the fix waits for the next full release.
+index, constraint, default or rows (a backfill counts), treat the order as
+changing the result: proving otherwise takes more review than a patch is worth,
+so the fix waits for the next full release.
 
 A database that a `main` build migrated to exactly `F` (its build had `F` as the
 head) really holds both lines, but the lifted chain reads a lone `F` as missing
