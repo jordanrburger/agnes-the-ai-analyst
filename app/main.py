@@ -3372,6 +3372,10 @@ def create_app() -> FastAPI:
         enabled=csrf_origin_enforce,
     )
 
+    from app.middleware.nul_character import NulCharacterMiddleware
+
+    app.add_middleware(NulCharacterMiddleware)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -4549,6 +4553,22 @@ def create_app() -> FastAPI:
                 "table_id": exc.table_id,
             },
         )
+
+    import sqlalchemy.exc as _sa_exc
+
+    from app.middleware.nul_character import NUL_REFUSAL, is_nul_rejection
+
+    @app.exception_handler(_sa_exc.DataError)
+    async def _nul_character_handler(request, exc: _sa_exc.DataError):
+        if not is_nul_rejection(exc):
+            raise exc
+        logger.warning(
+            "NUL character refused by Postgres on %s %s (%s)",
+            request.method,
+            redact_secret_path(request.url.path),
+            type(exc.orig).__name__,
+        )
+        return JSONResponse(status_code=422, content=NUL_REFUSAL)
 
     @app.exception_handler(ServiceAccountAdminGroupForbidden)
     async def _service_account_admin_group_forbidden_handler(request, exc: ServiceAccountAdminGroupForbidden):
