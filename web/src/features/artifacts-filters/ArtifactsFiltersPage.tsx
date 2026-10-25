@@ -1027,7 +1027,8 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
-    show: (property) => shows(display, property, lookNext ? layout : 'list'),
+    show: (property) =>
+      shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -1415,6 +1416,7 @@ export function ArtifactsFiltersPage({
       compact={compact}
       kinds={appsMerged}
       cards={lookNext}
+      cardTags={instanceSettings?.web_editor === true}
       onChange={setDisplay}
       onPatch={patch}
     />
