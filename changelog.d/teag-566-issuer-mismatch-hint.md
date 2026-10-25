@@ -1,0 +1,6 @@
+### Fixed
+- **`agnes auth login` no longer tells you to sign in to the server named in a
+  mismatched sign-in callback.** When the browser callback names a server other
+  than the one you started the sign-in for, the sign-in is still refused. The
+  message no longer names that other server; it warns that the callback came
+  from a different server and offers `--server` with the server you chose.

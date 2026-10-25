@@ -58,7 +58,10 @@ def issuer_mismatch_message(expected: str, got: str | None) -> str:
             f"the server did not identify itself in the sign-in callback; expected {expected}. "
             f"Update the server or sign in with --server {expected}"
         )
-    return f"the server identified itself as {got}, but this sign-in was started for {expected}; sign in with --server {got}"
+    return (
+        f"the sign-in callback came from a different server than {expected}, so the sign-in was refused. "
+        f"Do not sign in to a server you did not choose; to sign in to {expected}, run agnes auth login --server {expected} again"
+    )
 
 
 def capture_code_via_browser(
@@ -84,7 +87,7 @@ def capture_code_via_browser(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):  # noqa: N802 (stdlib casing)
+        def do_GET(self):
             parsed = urlparse(self.path)
             if parsed.path != "/callback":
                 self._respond(204, b"")
