@@ -58,12 +58,14 @@ class ArtifactEditorAssistSpendPgRepository:
         day: date,
         model: str,
         reserved_usd: Decimal,
+        action: str | None = None,
+        from_comment: bool | None = None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO artifact_editor_assist_spend "
-                "(attempt_id, user_id, working_copy_id, day, model, reserved_usd) "
-                "VALUES (:attempt_id, :user_id, :wc, :day, :model, :reserved)"
+                "(attempt_id, user_id, working_copy_id, day, model, reserved_usd, action, from_comment) "
+                "VALUES (:attempt_id, :user_id, :wc, :day, :model, :reserved, :action, :from_comment)"
             ),
             {
                 "attempt_id": attempt_id,
@@ -72,6 +74,8 @@ class ArtifactEditorAssistSpendPgRepository:
                 "day": day,
                 "model": model,
                 "reserved": reserved_usd,
+                "action": action,
+                "from_comment": from_comment,
             },
         )
 
@@ -118,4 +122,50 @@ class ArtifactEditorAssistSpendPgRepository:
                 ),
                 {"id": attempt_id, "now": now},
             )
+        return bool(result.rowcount)
+
+    def mark_proposal(self, conn: Connection, attempt_id: str, now: datetime) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifact_editor_assist_spend SET proposal_at = :now "
+                "WHERE attempt_id = :id AND proposal_at IS NULL"
+            ),
+            {"id": attempt_id, "now": now},
+        )
+        return bool(result.rowcount)
+
+    def proposal_of(
+        self, conn: Connection, attempt_id: str, user_id: str, working_copy_id: str
+    ) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT action, from_comment, outcome FROM artifact_editor_assist_spend "
+                    "WHERE attempt_id = :id AND user_id = :uid AND working_copy_id = :wc "
+                    "AND proposal_at IS NOT NULL"
+                ),
+                {"id": attempt_id, "uid": user_id, "wc": working_copy_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def set_outcome(
+        self,
+        conn: Connection,
+        attempt_id: str,
+        user_id: str,
+        working_copy_id: str,
+        outcome: str,
+        now: datetime,
+    ) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifact_editor_assist_spend SET outcome = :outcome, outcome_at = :now "
+                "WHERE attempt_id = :id AND user_id = :uid AND working_copy_id = :wc "
+                "AND proposal_at IS NOT NULL AND outcome IS NULL"
+            ),
+            {"id": attempt_id, "uid": user_id, "wc": working_copy_id, "outcome": outcome, "now": now},
+        )
         return bool(result.rowcount)

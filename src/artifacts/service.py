@@ -63,7 +63,14 @@ from sqlalchemy.engine import Connection
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
-from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, design_header_of
+from src.artifacts.builder import (
+    BuildError,
+    BuiltDocument,
+    build_from_html,
+    design_header_of,
+    page_settings_of,
+    slides_mode,
+)
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
@@ -604,6 +611,42 @@ class ArtifactsService:
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
+
+    @classmethod
+    def _publish_attributes(cls, content: Any, publish_token: str | None) -> dict[str, Any]:
+        try:
+            if not cls._web_editor_on():
+                return {}
+            attrs: dict[str, Any] = {
+                "agnes.version.source": "web_editor" if str(publish_token or "").startswith("wc:") else "other"
+            }
+            if not (isinstance(content, dict) and isinstance(content.get("markdown"), str)):
+                return attrs
+            markdown = content["markdown"]
+            settings = page_settings_of(markdown)
+            try:
+                design = design_header_of(markdown).kind == "replace"
+            except DesignSystemInvalid:
+                design = False
+            attrs.update(
+                {
+                    "agnes.page.font.heading": settings.heading,
+                    "agnes.page.font.body": settings.body,
+                    "agnes.page.width": settings.width,
+                    "agnes.page.design_system_used": design,
+                    "agnes.page.slides": slides_mode(markdown),
+                    "agnes.page.settings_used": (
+                        settings.heading != "default"
+                        or settings.body != "default"
+                        or settings.width != "normal"
+                        or design
+                    ),
+                }
+            )
+            return attrs
+        except Exception:
+            log.warning("usage telemetry: could not derive page attributes", exc_info=True)
+            return {}
 
     @staticmethod
     def _web_editor_on() -> bool:
@@ -1255,7 +1298,11 @@ class ArtifactsService:
             usage_telemetry.EVENT_VERSION,
             created,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": created.get("head_version"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         product_events.record(
             "artifact.created",
@@ -1450,7 +1497,11 @@ class ArtifactsService:
             usage_telemetry.EVENT_VERSION,
             artifact_id,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": written.get("number"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         published_number = written.get("number")
         product_events.record(

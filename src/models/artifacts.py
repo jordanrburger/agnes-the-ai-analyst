@@ -1148,11 +1148,20 @@ class ArtifactEditorAssistSpend(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    action: Mapped[str | None] = mapped_column(String, nullable=True)
+    from_comment: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    proposal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
             "state IN ('reserved', 'settled', 'released', 'unknown')",
             name="ck_artifact_editor_assist_spend_state",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('accepted', 'rejected')",
+            name="ck_artifact_editor_assist_spend_outcome",
         ),
         Index("ix_artifact_editor_assist_spend_user_day", "user_id", "day"),
     )

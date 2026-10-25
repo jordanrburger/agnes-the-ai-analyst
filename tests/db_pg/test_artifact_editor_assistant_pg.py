@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import threading
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -526,3 +528,131 @@ def test_an_excerpt_of_120_emoji_is_accepted(env):
     answer = _split(env, blocks=blocks)
     assert answer.status_code == 200, answer.text
     assert "😀" * 120 in env["holder"]["extractor"].prompts[0]
+
+
+def _outcome(env, turn_id, outcome, *, who="owner"):
+    return env["c"].post(
+        f"{BASE}/{env['wc']['id']}/assist/{turn_id}/outcome", json={"outcome": outcome}, headers=env[who]
+    )
+
+
+def test_the_first_outcome_of_a_proposal_wins_and_is_reported_once(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append((name, kw["attributes"])))
+    turn_id = _ask(env).json()["turn_id"]
+    assert events[-1][1]["agnes.assist.stage"] == "proposal"
+    events.clear()
+
+    assert _outcome(env, turn_id, "accepted", who="other").status_code == 404
+    assert _outcome(env, "eas_missing", "accepted").status_code == 404
+    assert _outcome(env, turn_id, "accepted").status_code == 204
+    assert _outcome(env, turn_id, "rejected").status_code == 204
+
+    assert [(name, attrs["agnes.assist.stage"]) for name, attrs in events] == [
+        (usage_telemetry.EVENT_ASSIST, "accepted")
+    ]
+    assert events[0][1]["agnes.assist.action"] == "rewrite"
+    row = artifact_editor_assist_spend_repo().get(turn_id)
+    assert row["outcome"] == "accepted" and row["outcome_at"] is not None and row["proposal_at"] is not None
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist_outcome", limit=20)
+
+    def results(wanted):
+        found = []
+        for audited in rows:
+            params = audited["params"]
+            params = json.loads(params) if isinstance(params, str) else params
+            if params.get("turn_id") == wanted:
+                found.append((params["result"], audited["result"]))
+        return found
+
+    assert sorted(results(turn_id)) == [("recorded", "success"), ("refused", "denied"), ("unchanged", "success")]
+    assert results("eas_missing") == [("refused", "denied")]
+
+
+def test_a_reply_without_a_proposal_has_no_outcome(env):
+    env["holder"]["extractor"].result = {"reply": "It reads well already.", "markdown": ""}
+    answer = _ask(env, action=None, message="Is this fine?")
+    assert answer.status_code == 200 and answer.json()["operation"] is None
+    assert _outcome(env, answer.json()["turn_id"], "accepted").status_code == 404
+
+
+def test_a_failed_outbox_write_rolls_the_outcome_back_so_a_retry_records_it(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+    from src.repositories import artifact_editor_assist_spend_repo, artifacts_repo
+
+    monkeypatch.setattr(usage_telemetry, "_telemetry_config", lambda: {"enabled": True, "events": True})
+    monkeypatch.setattr(usage_telemetry, "_use_pg", lambda: True)
+    turn_id = _ask(env).json()["turn_id"]
+
+    repo = artifacts_repo()
+    real = type(repo).append_usage_event
+    calls = []
+
+    def failing(self, conn, **kw):
+        calls.append(kw["attributes"]["agnes.assist.stage"])
+        raise RuntimeError("internal outbox detail")
+
+    monkeypatch.setattr(type(repo), "append_usage_event", failing)
+    failed = _outcome(env, turn_id, "accepted")
+    assert failed.status_code == 500 and "internal outbox detail" not in failed.text
+    assert artifact_editor_assist_spend_repo().get(turn_id)["outcome"] is None
+
+    monkeypatch.setattr(type(repo), "append_usage_event", real)
+    assert _outcome(env, turn_id, "accepted").status_code == 204
+    assert artifact_editor_assist_spend_repo().get(turn_id)["outcome"] == "accepted"
+    assert calls == ["accepted"]
+
+
+def test_a_failed_proposal_record_leaves_the_proposal_unrecorded_but_still_returns_it(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+    from src.repositories import artifact_editor_assist_spend_repo, artifacts_repo
+
+    monkeypatch.setattr(usage_telemetry, "_telemetry_config", lambda: {"enabled": True, "events": True})
+    monkeypatch.setattr(usage_telemetry, "_use_pg", lambda: True)
+
+    def failing(self, conn, **kw):
+        raise RuntimeError("outbox down")
+
+    monkeypatch.setattr(type(artifacts_repo()), "append_usage_event", failing)
+    answer = _ask(env)
+    assert answer.status_code == 200 and answer.json()["operation"] is not None
+    turn_id = answer.json()["turn_id"]
+    assert artifact_editor_assist_spend_repo().get(turn_id)["proposal_at"] is None
+    assert _outcome(env, turn_id, "accepted").status_code == 404
+
+
+def test_an_assist_event_without_an_artifact_is_queued_without_artifact_attributes(state_backend, monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+    from src.repositories import artifacts_repo
+
+    config = {"enabled": True, "events": True, "scope": "all"}
+    monkeypatch.setattr(ut, "_telemetry_config", lambda: config)
+    monkeypatch.setattr(ut, "_use_pg", lambda: True)
+    attrs = {
+        "agnes.assist.turn_id": "eas_artifactless",
+        "agnes.assist.action": "rewrite",
+        "agnes.assist.from_comment": False,
+        "agnes.assist.stage": "proposal",
+    }
+    assert ut.emit(ut.EVENT_ASSIST, None, actor={"id": USER, "agent_id": None}, attributes=attrs) is not None
+
+    def queued():
+        return [
+            e
+            for e in artifacts_repo().due_usage_events(limit=500, now=datetime.now(UTC) + timedelta(days=1))
+            if (e.get("attributes") or {}).get("agnes.assist.turn_id") == "eas_artifactless"
+        ]
+
+    (event,) = queued()
+    assert event["artifact_id"] is None
+    assert not any(key.startswith("agnes.artifact.") for key in event["attributes"])
+
+    config["scope"] = "live"
+    assert ut.emit(ut.EVENT_ASSIST, None, actor={"id": USER, "agent_id": None}, attributes=attrs) is None
+    assert len(queued()) == 1

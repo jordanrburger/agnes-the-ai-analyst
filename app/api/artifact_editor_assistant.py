@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifact_working_copies import _person, _wc
@@ -11,6 +12,8 @@ from src.artifacts import editor_assistant, editor_assistant_slides
 from src.artifacts.errors import ArtifactError
 from src.artifacts.working_copies import WorkingCopies
 from src.audit_helpers import log_safe
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/artifacts/working-copies",
@@ -211,3 +214,54 @@ def assist_split_slides(
         result["model"],
     )
     return result
+
+
+class AssistOutcomeRequest(BaseModel):
+    outcome: Literal["accepted", "rejected"] = Field(
+        description="What the person did with the proposal. The first outcome sent for a turn wins."
+    )
+
+
+@router.post("/{working_copy_id}/assist/{turn_id}/outcome", status_code=204, response_class=Response)
+def record_assist_outcome(
+    working_copy_id: str,
+    turn_id: str,
+    body: AssistOutcomeRequest,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> Response:
+    """Record whether the person accepted or rejected an assistant proposal.
+
+    Measurement only: the first outcome of a turn wins and later calls change
+    nothing. The turn must be the caller's, belong to this working copy and
+    have produced a proposal.
+    """
+    _user, user_id = who
+
+    column = {"recorded": "success", "unchanged": "success", "refused": "denied", "failed": "error"}
+
+    def audit(result: str, code: str | None = None) -> None:
+        params: dict[str, Any] = {"turn_id": turn_id, "outcome": body.outcome, "result": result}
+        if code:
+            params["code"] = code
+        log_safe(
+            user_id=user_id,
+            action="artifact.working_copy.assist_outcome",
+            resource=working_copy_id,
+            params=params,
+            result=column[result],
+        )
+
+    try:
+        recorded = editor_assistant.record_outcome(
+            svc, user_id=user_id, working_copy_id=working_copy_id, turn_id=turn_id, outcome=body.outcome
+        )
+    except ArtifactError as exc:
+        audit("refused", exc.code)
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    except Exception as exc:
+        logger.warning("editor assistant: outcome of %s not recorded", turn_id, exc_info=True)
+        audit("failed", "outcome_not_recorded")
+        raise HTTPException(status_code=500, detail={"code": "outcome_not_recorded"}) from exc
+    audit("recorded" if recorded else "unchanged")
+    return Response(status_code=204)

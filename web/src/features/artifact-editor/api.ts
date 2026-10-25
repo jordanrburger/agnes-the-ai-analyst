@@ -14,6 +14,7 @@ export type AssistRequest = components['schemas']['AssistRequest']
 export type AssistTurn = components['schemas']['AssistTurnOut']
 export type SlidesRequest = components['schemas']['SlidesRequest']
 export type SlidesTurn = components['schemas']['SlidesTurnOut']
+export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -143,6 +144,13 @@ export function editorApi(api: ApiClient) {
           ...workingCopyPath(id),
           body,
           signal,
+        }),
+      ),
+    assistOutcome: (id: string, turnId: string, outcome: AssistOutcome) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome', {
+          params: { path: { working_copy_id: id, turn_id: turnId } },
+          body: { outcome },
         }),
       ),
     versions: (artifactId: string) =>

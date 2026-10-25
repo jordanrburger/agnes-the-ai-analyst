@@ -16033,6 +16033,24 @@
         "title": "AssistOperation",
         "type": "object"
       },
+      "AssistOutcomeRequest": {
+        "properties": {
+          "outcome": {
+            "description": "What the person did with the proposal. The first outcome sent for a turn wins.",
+            "enum": [
+              "accepted",
+              "rejected"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "AssistOutcomeRequest",
+        "type": "object"
+      },
       "AssistRequest": {
         "properties": {
           "action": {
@@ -142658,6 +142676,83 @@
           }
         },
         "summary": "Assist Split Slides",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
+      "post": {
+        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nMeasurement only: the first outcome of a turn wins and later calls change\nnothing. The turn must be the caller's, belong to this working copy and\nhave produced a proposal.",
+        "operationId": "record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Assist Outcome",
         "tags": [
           "artifacts"
         ]

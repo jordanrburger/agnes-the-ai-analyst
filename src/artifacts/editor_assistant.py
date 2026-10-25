@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -286,11 +287,13 @@ def run_turn(
     schema_name: str,
     max_output_tokens: int,
     recheck: Any = None,
+    action: str | None = None,
+    from_comment: bool | None = None,
 ) -> tuple[Any, dict]:
     from connectors.llm.exceptions import LLMError, LLMTimeoutError
     from src.observability import llm_context
 
-    turn_id = spend.reserve(user_id, working_copy_id, model, bound)
+    turn_id = spend.reserve(user_id, working_copy_id, model, bound, action, from_comment)
 
     submitted = False
     result: Any = None
@@ -352,6 +355,74 @@ def run_turn(
     return result, detail
 
 
+def _assist_actor(user_id: str) -> dict:
+    return {"id": user_id, "agent_id": None}
+
+
+def _emit_assist(
+    row: dict,
+    user_id: str,
+    turn_id: str,
+    action: str,
+    from_comment: bool,
+    stage: str,
+    *,
+    conn: Any = None,
+    strict: bool = False,
+) -> None:
+    from src.artifacts import usage_telemetry
+
+    usage_telemetry.emit(
+        usage_telemetry.EVENT_ASSIST,
+        row.get("artifact_id"),
+        actor=_assist_actor(user_id),
+        attributes={
+            "agnes.assist.turn_id": turn_id,
+            "agnes.assist.action": action,
+            "agnes.assist.from_comment": from_comment,
+            "agnes.assist.stage": stage,
+        },
+        conn=conn,
+        strict=strict,
+    )
+
+
+def record_proposal(row: dict, user_id: str, turn_id: str, action: str, from_comment: bool) -> None:
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    repo = artifact_editor_assist_spend_repo()
+    try:
+        with repo.engine.begin() as conn:
+            repo.mark_proposal(conn, turn_id, datetime.now(UTC))
+            _emit_assist(row, user_id, turn_id, action, from_comment, "proposal", conn=conn, strict=True)
+    except Exception:
+        log.warning("editor assistant: could not record the proposal of %s", turn_id, exc_info=True)
+
+
+def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> bool:
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    row = _authorize(svc, user_id, working_copy_id)
+    repo = artifact_editor_assist_spend_repo()
+    with repo.engine.begin() as conn:
+        turn = repo.proposal_of(conn, turn_id, user_id, working_copy_id)
+        if turn is None:
+            raise NotFound("no such assistant turn")
+        if not repo.set_outcome(conn, turn_id, user_id, working_copy_id, outcome, datetime.now(UTC)):
+            return False
+        _emit_assist(
+            row,
+            user_id,
+            turn_id,
+            str(turn["action"] or "message"),
+            bool(turn["from_comment"]),
+            outcome,
+            conn=conn,
+            strict=True,
+        )
+    return True
+
+
 def assist(
     svc: Any,
     *,
@@ -411,6 +482,8 @@ def assist(
         schema_name="editor_assistant_turn",
         max_output_tokens=MAX_OUTPUT_TOKENS,
         recheck=still_open,
+        action=action or "message",
+        from_comment=comment_id is not None,
     )
     charged = detail["charged"]
     turn_id = detail["turn_id"]
@@ -420,6 +493,8 @@ def assist(
             validate_proposal(selection_markdown, markdown)
     except ProposalRejected as exc:
         raise rejection(exc, detail, model) from None
+    if markdown:
+        record_proposal(row, user_id, turn_id, action or "message", comment_id is not None)
     return {
         "model": model,
         "turn_id": turn_id,

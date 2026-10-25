@@ -5420,7 +5420,8 @@ resource is `service.name=agnes`, `service.version`,
 | `event.name` | When | Extra attributes |
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
-| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`, `agnes.assist.from_comment`, `agnes.assist.stage` = `proposal`/`accepted`/`rejected`. A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
@@ -5429,6 +5430,20 @@ resource is `service.name=agnes`, `service.version`,
 
 Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
+
+**Measuring the web editor and its assistant.** A pilot is measured with
+`enabled`, `events: true` and `scope: all`: the editor events are not part of
+the daily summary, so `events: false` drops them, and `static` or `live` hides
+the artifacts and the unpublished drafts outside it. A turn with no
+`accepted` or `rejected` record is "no observed outcome", not "abandoned": the
+person may have closed the tab before the browser could report, or the report
+failed. `agnes.assist.turn_id` is the same id the on-instance audit event
+`artifact.working_copy.assist` and the LLM call ledger carry, so a receiver
+that holds that turn id can join the two; with `include_identity` off the
+record itself names nobody. An `accepted` or `rejected` record whose turn has
+no `proposal` record is to be ignored by receivers (telemetry was switched on
+or off in the middle of the turn). The data mode of an assist event, and so
+whether `scope` lets it through, is the artifact's at the moment of the event.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
 person carries `user.id`, `user.email` and `user.full_name` — lifecycle

@@ -3,7 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Selection } from '@tiptap/pm/state'
 import { ApiError } from '../../../api/errors'
 import { toast } from '../../../patterns/toast'
-import { errorBody, errorCode, isNetworkError, readableError } from '../api'
+import { type AssistOutcome, errorBody, errorCode, isNetworkError, readableError } from '../api'
 import { withMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import {
@@ -49,6 +49,7 @@ export interface SlidesProposal {
 export interface AssistantState {
   phase: 'idle' | 'pending' | 'proposal' | 'slides' | 'reply' | 'failed' | 'dropped' | 'applied'
   requestId: string | null
+  turnId: string | null
   asked: string
   reply: string
   proposal: string | null
@@ -64,6 +65,7 @@ export interface AssistantState {
 const IDLE: AssistantState = {
   phase: 'idle',
   requestId: null,
+  turnId: null,
   asked: '',
   reply: '',
   proposal: null,
@@ -86,12 +88,33 @@ export interface AssistantStore {
   sendSlides: (ctx: EditorSlotContext) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
-  reject: (editor: Editor) => void
+  reject: (ctx: EditorSlotContext) => void
   drop: (editor: Editor, message: string) => void
   reset: (editor: Editor) => void
 }
 
 let counter = 0
+
+const OUTCOME_RETRY_DELAYS_MS = [500, 1500]
+
+function shouldRetryOutcome(error: unknown): boolean {
+  return isNetworkError(error) || (error instanceof ApiError && error.status >= 500)
+}
+
+function reportOutcome(ctx: EditorSlotContext, turnId: string | null, outcome: AssistOutcome) {
+  if (!turnId) return
+  const attempt = async (retry: number): Promise<void> => {
+    try {
+      await ctx.api.assistOutcome(ctx.workingCopyId, turnId, outcome)
+    } catch (error) {
+      const delay = OUTCOME_RETRY_DELAYS_MS[retry]
+      if (delay === undefined || !shouldRetryOutcome(error)) return
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      await attempt(retry + 1)
+    }
+  }
+  void attempt(0)
+}
 
 function nextId(): string {
   counter += 1
@@ -246,6 +269,7 @@ function create(): AssistantStore {
     pendingSlides = null
     clearSlideBreaks(editor)
     editor.view.focus()
+    reportOutcome(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedSlides: true })
     toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
   }
@@ -350,6 +374,7 @@ function create(): AssistantStore {
             ...IDLE,
             phase: 'proposal',
             requestId: id,
+            turnId: turn.turn_id,
             asked: state.asked,
             reply: turn.reply,
             comment: turn.comment ?? null,
@@ -426,6 +451,7 @@ function create(): AssistantStore {
             ...IDLE,
             phase: 'slides',
             requestId: id,
+            turnId: turn.turn_id,
             asked: state.asked,
             reply: turn.reply,
             canApply: true,
@@ -463,6 +489,7 @@ function create(): AssistantStore {
           )
           ctx.editor.view.focus()
         }
+        reportOutcome(ctx, state.turnId, 'accepted')
         set({ ...IDLE, phase: 'applied', viaComment: state.viaComment })
         toast.success('Applied. Undo brings the original text back.')
         return
@@ -474,8 +501,11 @@ function create(): AssistantStore {
           'Agnes could not apply this safely because the text or the document changed. Copy the proposal instead.',
       })
     },
-    reject: (editor) => {
-      clearAll(editor)
+    reject: (ctx) => {
+      if ((state.phase === 'proposal' || state.phase === 'slides') && state.canApply) {
+        reportOutcome(ctx, state.turnId, 'rejected')
+      }
+      clearAll(ctx.editor)
       set(IDLE)
     },
     drop: (editor, message) => {

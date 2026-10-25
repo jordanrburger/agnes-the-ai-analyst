@@ -64,7 +64,14 @@ def reservation_bound(model: str, input_bytes: int, output_tokens: int, attempts
     return _money(max(as_input, as_cache_write))
 
 
-def reserve(user_id: str, working_copy_id: str, model: str, bound: Decimal) -> str:
+def reserve(
+    user_id: str,
+    working_copy_id: str,
+    model: str,
+    bound: Decimal,
+    action: str | None = None,
+    from_comment: bool | None = None,
+) -> str:
     from src.repositories import artifact_editor_assist_spend_repo
 
     repo = artifact_editor_assist_spend_repo()
@@ -104,6 +111,8 @@ def reserve(user_id: str, working_copy_id: str, model: str, bound: Decimal) -> s
             day=day,
             model=model,
             reserved_usd=bound,
+            action=action,
+            from_comment=from_comment,
         )
     return attempt_id
 
