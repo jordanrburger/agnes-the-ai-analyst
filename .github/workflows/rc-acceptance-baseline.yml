@@ -1,4 +1,4 @@
-name: RC baseline
+name: RC acceptance baseline
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rc-baseline
+  group: rc-acceptance-baseline
   cancel-in-progress: false
 
 env:
@@ -138,7 +138,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rc-baseline
+          name: rc-acceptance-baseline
           path: |
             ${{ env.RESULTS }}/junit.xml
             ${{ env.RESULTS }}/summary.md
@@ -159,6 +159,6 @@ jobs:
             exit 1
           fi
           if [ "${SCAN}" != "clean" ]; then
-            echo "::error::the junit report is ${SCAN}; the night run has no baseline to compare with"
+            echo "::error::the junit report is ${SCAN}; the acceptance run has no baseline to compare with"
             exit 1
           fi

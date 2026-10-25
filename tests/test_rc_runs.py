@@ -45,10 +45,10 @@ def test_latest_successful_run_asks_for_the_newest_success_and_sends_the_token()
         )
 
     github = runs.GitHub("https://api.github.com", "tok", 9, opener)
-    assert github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch")["id"] == 7
+    assert github.latest_successful_run("o/r", "rc-acceptance-baseline.yml", branch="main", event="workflow_dispatch")["id"] == 7
     assert seen == [
         (
-            "/repos/o/r/actions/workflows/rc-baseline.yml/runs",
+            "/repos/o/r/actions/workflows/rc-acceptance-baseline.yml/runs",
             {"status": ["success"], "branch": ["main"], "event": ["workflow_dispatch"], "per_page": ["1"]},
             "Bearer tok",
             9,
@@ -60,14 +60,14 @@ def test_latest_successful_run_is_none_without_a_success():
     github = runs.GitHub(
         "https://api.github.com", "t", 1, lambda request, timeout_s: FakeResponse(b'{"workflow_runs": []}')
     )
-    assert github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch") is None
+    assert github.latest_successful_run("o/r", "rc-acceptance-baseline.yml", branch="main", event="workflow_dispatch") is None
 
 
 NOW = datetime(2026, 10, 16, 12, 0, tzinfo=UTC)
 JOB = "Run tests/remote on qa-baseline"
 BASELINE = {
     "id": 7,
-    "path": ".github/workflows/rc-baseline.yml",
+    "path": ".github/workflows/rc-acceptance-baseline.yml",
     "head_repository": {"full_name": "o/r"},
     "head_branch": "main",
     "event": "workflow_dispatch",
@@ -83,7 +83,7 @@ def _unusable(run=BASELINE, jobs=JOBS):
         run,
         jobs,
         repo="o/r",
-        workflow="rc-baseline.yml",
+        workflow="rc-acceptance-baseline.yml",
         branch="main",
         event="workflow_dispatch",
         job=JOB,
@@ -99,7 +99,7 @@ def test_a_fresh_main_dispatch_whose_job_passed_is_a_baseline():
 @pytest.mark.parametrize(
     ("run", "jobs", "fragment"),
     [
-        ({**BASELINE, "path": ".github/workflows/other.yml"}, JOBS, "not of 'rc-baseline.yml'"),
+        ({**BASELINE, "path": ".github/workflows/other.yml"}, JOBS, "not of 'rc-acceptance-baseline.yml'"),
         ({**BASELINE, "head_repository": {"full_name": "fork/r"}}, JOBS, "outside o/r"),
         ({**BASELINE, "head_branch": "feature/x"}, JOBS, "not 'main'"),
         ({**BASELINE, "event": "push"}, JOBS, "not 'workflow_dispatch'"),
@@ -135,7 +135,7 @@ def test_github_client_maps_http_errors_without_the_token():
 
     github = runs.GitHub("https://api.github.com", "secret-token-value", 1, opener)
     with pytest.raises(runs.GitHubError) as caught:
-        github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch")
+        github.latest_successful_run("o/r", "rc-acceptance-baseline.yml", branch="main", event="workflow_dispatch")
     assert caught.value.status == 404
     assert "secret-token-value" not in str(caught.value)
 

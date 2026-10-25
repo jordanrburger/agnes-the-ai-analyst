@@ -1254,6 +1254,47 @@ run reads it. Run it now with
 `gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
+### RC acceptance suite: `rc-acceptance.yml`
+
+The deterministic acceptance test of a release candidate. It has no
+schedule: the `agnes-release` skill in keboola/agnes-fleet dispatches it once
+the fleet has deployed the candidate to rc-qa, after
+`rc-acceptance-baseline.yml` has passed on qa-baseline (the instance that runs
+the release customers run now).
+
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`. The
+  run refuses to start unless rc-qa's `/api/version` names that tag and
+  digest.
+- **What it runs.** `tests/remote` from the candidate's commit, against
+  rc-qa, as an admin, marker `remote and not codex`. The suite covers REST,
+  MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
+  chat, and UI pages in Chromium, Firefox and WebKit at 768 and 1440 px.
+  Phone widths are out of scope until the mobile interface is supported.
+  The run removes what it created afterwards.
+- **Verdict.** The semaphore compares the run with the newest successful
+  baseline run on `main` from the last 24 hours:
+  - **RED**: a test fails on the candidate and passes on the baseline.
+  - **AMBER**: a test fails on both, or there is no baseline to compare with.
+  - **GREEN**: nothing fails outside the known issues.
+
+  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
+  listed separately.
+- **Where it goes.** Slack #agnes-release-semafor (secret
+  `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
+  `rc-acceptance-semaphore` artifact, and test telemetry
+  (`service:agnes-rc-regression`, `suite:rc-acceptance`). keboola/agnes-fleet
+  draws the telemetry on a Datadog dashboard.
+- **It never blocks a release.** It is input for the release owner. The
+  exploratory half of release testing is the `agnes-rc-regression` skill,
+  which reuses this run's results.
+
+Dispatch by hand only when the release skill is not driving the release:
+
+```bash
+gh workflow run rc-acceptance-baseline.yml --ref main
+gh workflow run rc-acceptance.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
+```
+
 ### Module versioning
 
 The customer-instance Terraform module under `infra/modules/customer-instance/`

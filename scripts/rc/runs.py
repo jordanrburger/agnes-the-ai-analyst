@@ -201,7 +201,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "Write found, run_id and run_url of the newest successful run of a workflow on a branch, started by an "
         "event, whose named job succeeded and that is not older than a maximum age."
     )
-    latest.add_argument("--workflow", required=True, help="the workflow file name, e.g. rc-baseline.yml")
+    latest.add_argument("--workflow", required=True, help="the workflow file name, e.g. rc-acceptance-baseline.yml")
     latest.add_argument("--branch", required=True, help="the only branch whose runs count")
     latest.add_argument("--event", required=True, help="the only event whose runs count, e.g. workflow_dispatch")
     latest.add_argument("--job", required=True, help="the job that must have succeeded in the run")

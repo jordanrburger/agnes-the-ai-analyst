@@ -8,8 +8,8 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent, Monitor
 # agnes-rc-regression
 
 The deterministic part of release testing is `tests/remote/` (run from this
-repository's nightly workflow once the fleet has deployed the candidate to the
-test instance; the fleet only deploys and hands over, and the run never blocks
+repository's `rc-acceptance.yml` workflow once the fleet has deployed the candidate to the
+test instance, see `docs/RELEASING.md` § RC acceptance suite; the fleet only deploys and hands over, and the run never blocks
 anything). This skill is
 the other part: an exploratory, change-driven regression a person starts by
 hand for one release candidate. Its output is information and never blocks the
@@ -142,8 +142,8 @@ copy the token anywhere.
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
    Upstream's suites write to the same instances: nothing is written until
-   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-nightly.yml --status in_progress`,
-   the same for `rc-baseline.yml` and `--status queued`). The release session
+   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-acceptance.yml --status in_progress`,
+   the same for `rc-acceptance-baseline.yml` and `--status queued`). The release session
    dispatches them first; this run starts writing after both finished. The
    `rcqa-gh-<run id>-*` users a finished suite left behind are not activity;
    leave them to the release's cleanup.
@@ -187,9 +187,9 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
-   When upstream's `rc-nightly.yml` and `rc-baseline.yml` both tested this
+   When upstream's `rc-acceptance.yml` and `rc-acceptance-baseline.yml` both tested this
    candidate's commit (each run's `test-commit.txt` artifact names it;
-   `rc-baseline.yml` tests the commit it was dispatched on, so a baseline run
+   `rc-acceptance-baseline.yml` tests the commit it was dispatched on, so a baseline run
    from a later `main` does not count) after both instances reached the converged
    configuration of step 1 (convergence enables features, such as agent
    profiles, whose tests skip without them), use their results instead of a
