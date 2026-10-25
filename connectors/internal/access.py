@@ -1652,7 +1652,8 @@ def execute_internal_query(
     # `terminate_subquery_body` guards a trailing line comment (left behind
     # once the `;` above is stripped) from swallowing the closing paren.
     wrapper_prefix = f"{cte_prefix} SELECT * FROM (\n"
-    wrapped = f"{wrapper_prefix}{terminate_subquery_body(sql)}) AS _agnes_user_query"
+    body = terminate_subquery_body(sql)
+    wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
@@ -1691,7 +1692,7 @@ def execute_internal_query(
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     except duckdb.Error as exc:
-        unwrapped = error_without_prefix(exc, wrapper_prefix)
+        unwrapped = error_without_prefix(exc, wrapper_prefix, body)
         if unwrapped is exc:
             raise
         raise unwrapped from exc

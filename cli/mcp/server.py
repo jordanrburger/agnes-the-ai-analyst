@@ -194,7 +194,7 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            unwrapped = error_without_prefix(exc, prefix)
+            unwrapped = error_without_prefix(exc, prefix, body)
             if unwrapped is exc:
                 raise
             raise unwrapped from exc
