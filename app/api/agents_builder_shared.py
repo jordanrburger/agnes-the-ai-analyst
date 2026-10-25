@@ -76,7 +76,10 @@ def _slug_tracks_name(slug: str, name: Any) -> bool:
     a nameless agent.
     """
     base = _auto_slug((name or "").strip() if isinstance(name, str) else "")
-    return slug == base or re.fullmatch(rf"{re.escape(base)}-\d+", slug) is not None
+    suffixed = re.fullmatch(r"(.+)(-\d+)", slug)
+    return slug == base or (
+        suffixed is not None and suffixed.group(1) == base[: 100 - len(suffixed.group(2))].rstrip("-")
+    )
 
 
 def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str) -> str | None:
@@ -177,14 +180,16 @@ def _unique_slug(base: str, owner_user_id: str) -> str:
     ):
         return base
     for n in range(2, 1000):
-        candidate = f"{base}-{n}"[:100].strip("-")
+        suffix = f"-{n}"
+        candidate = f"{base[: 100 - len(suffix)].rstrip('-')}{suffix}"
         if repo.get_by_slug(owner_user_id, candidate, include_deleted=True) is None:
             return candidate
     # Pathological (999 same-named agents) — fall back to a random suffix
     # rather than raising, so creation never hard-fails on naming alone.
     import secrets
 
-    return f"{base}-{secrets.token_hex(4)}"[:100]
+    suffix = f"-{secrets.token_hex(4)}"
+    return f"{base[: 100 - len(suffix)].rstrip('-')}{suffix}"
 
 
 def _decode(raw: Any, fallback: Any) -> Any:
