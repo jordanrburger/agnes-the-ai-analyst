@@ -6,6 +6,7 @@ import { toast } from '../../../patterns/toast'
 import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
 import { slideBreaksShown } from './slides'
+import { hasSummarizableText, summaryShown } from './summary'
 import { QUICK_ACTIONS, storeFor } from './store'
 
 const CHIP_CHARS = 90
@@ -79,6 +80,14 @@ export function AssistantPanel({
     editor: context.editor,
     selector: ({ editor }) => slideBreaksShown(editor),
   })
+  const summaryOpen = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => summaryShown(editor),
+  })
+  const canSummarize = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => hasSummarizableText(editor.state.doc),
+  })
   const [message, setMessage] = useState('')
   const messageId = useId()
   const editor = context.editor
@@ -104,13 +113,19 @@ export function AssistantPanel({
 
   const pending = state.phase === 'pending'
   const conversing = state.inThread && state.proposal !== null
-  const canAsk = conversing ? followUps && !pending : reading.ok && !pending
+  const summarizing = state.phase === 'summary'
+  const canAsk = summarizing
+    ? summaryOpen && state.canApply && !pending
+    : conversing
+      ? followUps && !pending
+      : reading.ok && !pending
   const showProposal =
     state.proposal !== null && (state.phase === 'proposal' || (pending && state.followup))
   const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
-    if (conversing) store.followUp(context, { message })
+    if (summarizing) store.followUpSummary(context, { message })
+    else if (conversing) store.followUp(context, { message })
     else store.send(context, { message })
     setMessage('')
   }
@@ -119,7 +134,7 @@ export function AssistantPanel({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <Label>Whole document</Label>
-        <div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <Button
             type="button"
             variant="secondary"
@@ -129,10 +144,28 @@ export function AssistantPanel({
           >
             Split into slides
           </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={pending || !canSummarize}
+            onClick={() => store.sendSummary(context)}
+          >
+            Add a summary at the top
+          </Button>
         </div>
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          Agnes only picks where each slide starts. Your text is not changed.
+          Split into slides: Agnes only picks where each slide starts. Your text is not changed.
         </span>
+        <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+          Add a summary at the top: the document is sent to the AI model without code, images or
+          embedded blocks. You accept the text before it is added.
+        </span>
+        {!canSummarize && (
+          <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+            Write something first, then ask Agnes for a summary.
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -155,7 +188,7 @@ export function AssistantPanel({
         )}
       </div>
 
-      {!conversing && (
+      {!conversing && !summarizing && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {QUICK_ACTIONS.map((item) => (
             <Button
@@ -174,7 +207,11 @@ export function AssistantPanel({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <Label htmlFor={messageId}>
-          {conversing ? 'Ask for a change to this proposal' : 'Or tell Agnes what to do'}
+          {summarizing
+            ? 'Ask for a change to this summary'
+            : conversing
+              ? 'Ask for a change to this proposal'
+              : 'Or tell Agnes what to do'}
         </Label>
         <Textarea
           id={messageId}
@@ -183,7 +220,11 @@ export function AssistantPanel({
           minRows={2}
           maxRows={6}
           maxLength={500}
-          placeholder="For example: make it friendlier, or explain it to a new colleague."
+          placeholder={
+            summarizing
+              ? 'For example: make it shorter, or less formal.'
+              : 'For example: make it friendlier, or explain it to a new colleague.'
+          }
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault()
@@ -370,6 +411,70 @@ export function AssistantPanel({
           </>
         )}
 
+        {state.phase === 'summary' && state.proposal !== null && (
+          <>
+            {state.reply && (
+              <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.reply}</p>
+            )}
+            <div
+              style={{
+                fontSize: 13,
+                padding: '8px 10px',
+                background: 'var(--ds-primary-tint)',
+                color: 'var(--ds-text-primary)',
+                borderRadius: 'var(--ds-radius-md)',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {state.proposal}
+            </div>
+            {state.answer && (
+              <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>
+                Agnes replied: {state.answer}
+              </p>
+            )}
+            {state.failure && (
+              <Note tone={state.failure.tone === 'danger' ? 'danger' : 'warn'}>
+                {state.failure.message}
+              </Note>
+            )}
+            {!summaryOpen && (
+              <Note tone="warn">The document changed. Reject this and ask again.</Note>
+            )}
+            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {state.canApply && summaryOpen && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.accept(context)}
+                >
+                  Accept
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              >
+                Reject
+              </Button>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'applied' && state.appliedSummary && (
+          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            Summary added. Undo removes it.
+          </span>
+        )}
+
         {state.phase === 'applied' && state.appliedSlides && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Split into slides. Undo removes the page breaks. The page stays in Slides mode: use the
@@ -377,7 +482,7 @@ export function AssistantPanel({
           </span>
         )}
 
-        {state.phase === 'applied' && !state.appliedSlides && (
+        {state.phase === 'applied' && !state.appliedSlides && !state.appliedSummary && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Applied. Undo brings the original text back.
             {state.viaComment

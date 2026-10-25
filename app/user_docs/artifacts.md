@@ -181,6 +181,15 @@ goes away when you publish or discard the working copy.
   **Undo** removes the page breaks only: the page stays in Slides, and the **Document / Slides**
   toggle switches it back. Very long documents are refused, and the request counts against
   the same daily limit.
+  To put a summary at the top of a document, open the **{{ brand }}** tab and choose
+  **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
+  paragraph at the top, under the title if there is one (on the first slide in Slides).
+  The whole text is sent to the AI model your administrator configured, except code,
+  images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
+  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
+  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
+  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  part and use the selection actions instead. The request counts against the same daily limit.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
