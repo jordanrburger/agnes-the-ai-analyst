@@ -34,9 +34,11 @@ def is_legacy_xls(ext: str | None) -> bool:
     return (ext or "").lower().lstrip(".") == "xls"
 
 
-def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None) -> str:
+def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None, empty_as_varchar: bool = False) -> str:
     quoted = str(path).replace("'", "''")
     options = ", all_varchar=true" if all_varchar else ""
+    if empty_as_varchar:
+        options += ", empty_as_varchar=true"
     if sheet is not None:
         quoted_sheet = sheet.replace("'", "''")
         options += f", sheet='{quoted_sheet}'"
@@ -53,15 +55,16 @@ def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader
     except Exception as exc:
         raise ExcelExtensionUnavailable(str(exc)) from exc
 
-    typed = _relation(path, all_varchar=False, sheet=sheet)
-    try:
-        _scan_completes(conn, typed)
-        return XlsxReader(relation=typed, columns_read_as_text=False)
-    except duckdb.InvalidInputException:
-        pass
-    except duckdb.Error as exc:
-        logger.warning("xlsx unreadable: %s", exc)
-        raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
+    for empty_as_varchar in (False, True):
+        typed = _relation(path, all_varchar=False, sheet=sheet, empty_as_varchar=empty_as_varchar)
+        try:
+            _scan_completes(conn, typed)
+            return XlsxReader(relation=typed, columns_read_as_text=False)
+        except duckdb.InvalidInputException:
+            pass
+        except duckdb.Error as exc:
+            logger.warning("xlsx unreadable: %s", exc)
+            raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
 
     as_text = _relation(path, all_varchar=True, sheet=sheet)
     try:
