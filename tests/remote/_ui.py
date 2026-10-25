@@ -156,6 +156,7 @@ HSCROLL_OFFENDERS_JS = """(args) => {
 
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)")
+_CSS_ESCAPED_EQUALS = re.compile(r"\\(?:=|0{0,4}3[dD](?![0-9a-fA-F]))")
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
 
 
@@ -305,7 +306,8 @@ def redact_query_strings(selector: str) -> str:
         else:
             out.append(char)
             i += 1
-    return "".join(out)
+    redacted = "".join(out)
+    return '"REDACTED"' if _CSS_ESCAPED_EQUALS.search(redacted) else redacted
 
 
 def unescape_css(selector: str) -> str:
