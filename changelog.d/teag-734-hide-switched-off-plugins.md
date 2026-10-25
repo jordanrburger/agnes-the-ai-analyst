@@ -4,6 +4,7 @@
   `data-app-builder` are left out of the Marketplace listing and its category counts
   (`GET /api/marketplace/items`, `agnes marketplace search`, MCP `marketplace_search`), the Library and the
   admin person page's "What their Library shows", the skills list (`GET /api/v2/marketplace/skills`) and
-  knowledge search. Their detail (`agnes marketplace detail`, MCP `marketplace_detail`) answers 404
-  `plugin_not_found`, as for a plugin an admin disabled. They were shown as in the stack although they
-  were never delivered; they appear again as soon as the feature is switched on.
+  knowledge search. Their detail (`agnes marketplace detail`, MCP `marketplace_detail`) and install
+  (`agnes library add`, `POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install`, which
+  answered 409 before) answer 404 `plugin_not_found`, as for a plugin an admin disabled. They were shown as
+  in the stack although they were never delivered; they appear again as soon as the feature is switched on.
