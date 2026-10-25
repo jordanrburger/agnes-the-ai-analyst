@@ -1,5 +1,5 @@
 import { readAgnesEntry, readAgnesRaw, setAgnesEntry, YAML_NULL } from './frontMatter'
-import { FONT_CHOICES, WIDTH_CHOICES, type FontChoice, type WidthChoice } from './typography'
+import { WIDTH_CHOICES, isFontChoice, type FontChoice, type WidthChoice } from './typography'
 
 export interface PageSettings {
   heading: FontChoice
@@ -14,7 +14,7 @@ export const DEFAULT_PAGE_SETTINGS: PageSettings = {
 }
 
 function fontOf(value: string | undefined): FontChoice {
-  return FONT_CHOICES.find((choice) => choice === value) ?? 'default'
+  return isFontChoice(value) ? value : 'default'
 }
 
 function widthOf(value: unknown): WidthChoice {
@@ -40,8 +40,7 @@ function fontIsPlain(frontMatter: string): boolean {
   if (font === null) return true
   if (typeof font !== 'object') return false
   return Object.entries(font).every(
-    ([key, value]) =>
-      (key === 'heading' || key === 'body') && FONT_CHOICES.some((choice) => choice === value),
+    ([key, value]) => (key === 'heading' || key === 'body') && isFontChoice(value),
   )
 }
 

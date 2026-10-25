@@ -206,6 +206,19 @@ def test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist(limits):
     assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}]
 
 
+def test_an_external_font_href_validates_but_warns_and_is_never_emitted(limits):
+    from src.artifacts.designkit import _font_links
+
+    href = "https://fonts.googleapis.com/css2?family=Inter:wght@400&family=Comic+Neue&display=swap"
+    raw = good()
+    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": href}]
+    out, warnings = validate_bundle(raw, limits=limits)
+    assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}, {"href": href}]
+    message = next(w["message"] for w in warnings if w["path"] == "/bundle/fonts/1/href")
+    assert "Inter is bundled" in message and "Comic Neue is not bundled" in message and "fallback is Inter" in message
+    assert _font_links(out) == '<link rel="stylesheet" href="/_static/fonts/fonts.css">'
+
+
 def test_whole_bundle_size_limit(limits):
     small = dataclasses.replace(limits, max_bundle_bytes=200)
     assert _err(good(), small) == [{"path": "/bundle", "message": "bundle exceeds 200 bytes after normalisation"}]

@@ -31,7 +31,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from src.artifacts.tokens import (
     EMITTED_TYPES,
@@ -270,6 +270,23 @@ def _check_role(
             return
 
 
+def _external_font_message(href: str) -> str:
+    from src.artifacts.page_settings import bundled_family_names
+
+    parts = urlsplit(href)
+    bundled = {name.casefold(): name for name in bundled_family_names()}
+    names = []
+    for value in parse_qs(parts.query).get("family", []):
+        name = value.split(":")[0].replace("+", " ").strip()
+        if name and name not in names:
+            names.append(name)
+    prefix = f"{parts.hostname} is never loaded on a published page or in the preview"
+    if not names:
+        return f"{prefix}; add {BUNDLED_FONTS_HREF} for the fonts Agnes bundles, otherwise the fallback is Inter"
+    notes = [f"{n} is {'bundled' if n.casefold() in bundled else 'not bundled'}" for n in names]
+    return f"{prefix}; {', '.join(notes)}; use {BUNDLED_FONTS_HREF} for bundled fonts, otherwise the fallback is Inter"
+
+
 def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[str, str]]]:
     """Validate and normalise a submitted bundle. Returns ``(bundle, warnings)``."""
     findings: list[dict[str, str]] = []
@@ -435,6 +452,7 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
             findings.append(_f(p, "host must be one of " + ", ".join(limits.font_hosts)))
         else:
             norm_fonts.append({"href": href})
+            warnings.append({"path": p, "message": _external_font_message(str(href))})
     out["fonts"] = norm_fonts
 
     if findings:

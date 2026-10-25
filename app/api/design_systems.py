@@ -130,23 +130,9 @@ def _bundle_preview(store: Any, bundle_key: str) -> tuple[dict[str, Any], tuple[
 
 
 def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
-    from urllib.parse import urlsplit
-
     from src.artifacts.designs import BUNDLED_FONTS_HREF
 
-    hosts = _limits().font_hosts
-    links: list[str] = []
-    for href in hrefs:
-        if href == BUNDLED_FONTS_HREF:
-            link = APP_FONTS_HREF
-        else:
-            parts = urlsplit(href)
-            if any(c.isspace() or ord(c) < 32 for c in href) or parts.scheme != "https" or parts.hostname not in hosts:
-                continue
-            link = href
-        if link not in links:
-            links.append(link)
-    return links
+    return [APP_FONTS_HREF] if BUNDLED_FONTS_HREF in hrefs else []
 
 
 def head_preview(meta: dict, repo: Any = None) -> dict[str, Any] | None:

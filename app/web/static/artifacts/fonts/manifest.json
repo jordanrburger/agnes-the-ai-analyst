@@ -1,0 +1,1352 @@
+{
+  "tool": {
+    "name": "artifact_fonts",
+    "version": 1
+  },
+  "sources": {
+    "css_api": "https://fonts.googleapis.com/css2",
+    "license_base": "https://raw.githubusercontent.com/google/fonts/main/",
+    "hosts": [
+      "fonts.googleapis.com",
+      "fonts.gstatic.com",
+      "raw.githubusercontent.com"
+    ]
+  },
+  "fonts": {
+    "default": "inter",
+    "sans": "inter",
+    "serif": "source-serif-4"
+  },
+  "families": {
+    "archivo": {
+      "name": "Archivo",
+      "category": "sans",
+      "directory": "archivo",
+      "stack": "\"Archivo\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "108b4e57c9c796d3d38d0428ca7ee39de47ad93187302718d9b2d8864b9b716b"
+      },
+      "faces": [
+        {
+          "file": "archivo-normal-400-800-latin.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "7150c0ec5ad356453013d11affec1fbab95de0dd2dcecb043b4f1cb7f87c4ba4"
+        },
+        {
+          "file": "archivo-normal-400-800-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "a999e009fdcd0f939c138e04043b3b2ad083b26252b644e8f94c083d48b77af0"
+        }
+      ]
+    },
+    "crimson-pro": {
+      "name": "Crimson Pro",
+      "category": "serif",
+      "directory": "crimson-pro",
+      "stack": "\"Crimson Pro\", Georgia, \"Times New Roman\", serif",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "1820869bd5baa1c2d88fa87c89eea532cf9442d841008acab720654b7f82823d"
+      },
+      "faces": [
+        {
+          "file": "crimson-pro-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "f6e346888097c3dd29a15620fdd1a727af7df5a71d7dc3c2c84f8682bc2cd716"
+        },
+        {
+          "file": "crimson-pro-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "0ad667be0c601c5a843945ef747d88e12558e264023d1bec92ea1f51257835fb"
+        },
+        {
+          "file": "crimson-pro-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "89374859da8085dbce486eed120a12abcab5a90e725f8b9c41a3e2b32bd010f6"
+        },
+        {
+          "file": "crimson-pro-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "0ff3122e6772fdfd6835723dfd60f11f244fc6f87720d6811317a4cc580a065c"
+        }
+      ]
+    },
+    "dm-sans": {
+      "name": "DM Sans",
+      "category": "sans",
+      "directory": "dm-sans",
+      "stack": "\"DM Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/dmsans/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "dm-sans-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/dmsans/v17/rP2Wp2ywxg089UriCZaSExd86J3t9jz86MvyyKy58Q.woff2",
+          "sha256": "f1a235db5bcb8730707844188d35201ecdf63e56c5dcce97bab24a9c7066091d"
+        },
+        {
+          "file": "dm-sans-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/dmsans/v17/rP2Wp2ywxg089UriCZaSExd86J3t9jz86MvyyKK58VXh.woff2",
+          "sha256": "6e646d2022808fb4532e77d38a9348e4dcf832796be2acc43a79052b60900db2"
+        },
+        {
+          "file": "dm-sans-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/dmsans/v17/rP2Yp2ywxg089UriI5-g4vlH9VoD8Cmcqbu0-K4.woff2",
+          "sha256": "9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543"
+        },
+        {
+          "file": "dm-sans-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/dmsans/v17/rP2Yp2ywxg089UriI5-g4vlH9VoD8Cmcqbu6-K6h9Q.woff2",
+          "sha256": "a5d38fe99f930275684999b462c7123faa063d9e44e73b4b241723d884aa0f49"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "ibm-plex-mono": {
+      "name": "IBM Plex Mono",
+      "category": "mono",
+      "directory": "ibm-plex-mono",
+      "stack": "\"IBM Plex Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+      },
+      "faces": [
+        {
+          "file": "ibm-plex-mono-normal-400-latin.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "c36f509c0a8f9f85f29cb44bc8701d8a9e0b14c499e77a884f789ead7093a7ac"
+        },
+        {
+          "file": "ibm-plex-mono-normal-500-latin.woff2",
+          "style": "normal",
+          "weight": "500",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "a76f53ca6612e7b3828eec2311098675b7f9849ae4169a8bcef6302aec02a6c0"
+        },
+        {
+          "file": "ibm-plex-mono-normal-700-latin.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "9e1455e6e9c5866f607e464fffb7855486dcf575b7e69b83a3d234e587fce41b"
+        },
+        {
+          "file": "ibm-plex-mono-normal-400-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "f1050dc5317b43434c0aeda599d4624c774ffc162e87a8cf204b949b6a85816d"
+        },
+        {
+          "file": "ibm-plex-mono-normal-500-latin-ext.woff2",
+          "style": "normal",
+          "weight": "500",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "77f03e26f981c582bdba3a7abed4baa2d3149211c01366bb3ab3ba7622ec4ae5"
+        },
+        {
+          "file": "ibm-plex-mono-normal-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "099842414ddad0cb366cf984641b14e75c01a2c6e3f42fa13a6e89d1f4c3fc20"
+        }
+      ]
+    },
+    "ibm-plex-sans": {
+      "name": "IBM Plex Sans",
+      "category": "sans",
+      "directory": "ibm-plex-sans",
+      "stack": "\"IBM Plex Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+      },
+      "faces": [
+        {
+          "file": "ibm-plex-sans-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "add25efa61ce6904468e321727e4de5d875d8007f4eb00a777182a60a89142ef"
+        },
+        {
+          "file": "ibm-plex-sans-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "8e5c23cef16278755c741e7079994506495d44d102890a1842c564b941131ee6"
+        },
+        {
+          "file": "ibm-plex-sans-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "056e4e2459f57a0033c8c9c844ff19d6e42ac8602027803d4345823bcc939818"
+        },
+        {
+          "file": "ibm-plex-sans-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "ae1d854fefa1167a79071f1afe01d4d51b60c5840c1be36dd74bd5fe7375b405"
+        }
+      ]
+    },
+    "inter": {
+      "name": "Inter",
+      "category": "sans",
+      "directory": "inter",
+      "stack": "\"Inter\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+      },
+      "faces": [
+        {
+          "file": "inter-normal-400-800-latin.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "c940764593d0fe5d596be327ca7558855e018039fb78509aa21921fd3644c3e4"
+        },
+        {
+          "file": "inter-normal-400-800-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "a28eb6d3ccb534ae0c94ca999371df024aab60b08c3c8a5720ee9e32fa0faaa2"
+        }
+      ]
+    },
+    "jetbrains-mono": {
+      "name": "JetBrains Mono",
+      "category": "mono",
+      "directory": "jetbrains-mono",
+      "stack": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
+      },
+      "faces": [
+        {
+          "file": "jetbrains-mono-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "2c32b9b3ee358c119e210f6f5195f9bd34894d78a785ff2e95d60e718e400af4"
+        },
+        {
+          "file": "jetbrains-mono-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "9c38cb2d0d2d93c1ee6e21fa78db76f13ea7e15e15cc64214c7ca89b6aaa35c4"
+        }
+      ]
+    },
+    "lato": {
+      "name": "Lato",
+      "category": "sans",
+      "directory": "lato",
+      "stack": "\"Lato\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "static": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/lato/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "lato-italic-400-latin.woff2",
+          "style": "italic",
+          "weight": "400",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u8w4BMUTPHjxsAXC-q.woff2",
+          "sha256": "bca1d88ada544d9c80872d4da27133fab6d347361fa26e932b47ec9559088fd0"
+        },
+        {
+          "file": "lato-italic-700-latin.woff2",
+          "style": "italic",
+          "weight": "700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u_w4BMUTPHjxsI5wq_Gwft.woff2",
+          "sha256": "6c84348296ebe2e2a0830c3962eb02156419d9bc76371c2eadaf7329d827d550"
+        },
+        {
+          "file": "lato-italic-400-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u8w4BMUTPHjxsAUi-qJCY.woff2",
+          "sha256": "077a69d5b698467f49de34980815c848fecb40e35f4b3969b42a703b8b916953"
+        },
+        {
+          "file": "lato-italic-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u_w4BMUTPHjxsI5wq_FQft1dw.woff2",
+          "sha256": "72373c5fe499b7b978e186b6550ee6c4a8dc0c9b77fb46a4d76a572c1986466e"
+        },
+        {
+          "file": "lato-normal-400-latin.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6uyw4BMUTPHjx4wXg.woff2",
+          "sha256": "918b7dc3e2e2d015c16ce08b57bcb64d2253bafc1707658f361e72865498e537"
+        },
+        {
+          "file": "lato-normal-700-latin.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u9w4BMUTPHh6UVSwiPGQ.woff2",
+          "sha256": "c447dd7677b419db7b21dbdfc6277c7816a913ffda76fd2e52702df538de0e49"
+        },
+        {
+          "file": "lato-normal-400-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6uyw4BMUTPHjxAwXjeu.woff2",
+          "sha256": "8b9fc9737043f88c1a9a7195c27a239bd329cc33d928ffb67736c61ae7a1dbbd"
+        },
+        {
+          "file": "lato-normal-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lato/v25/S6u9w4BMUTPHh6UVSwaPGR_p.woff2",
+          "sha256": "3a5797f440bc67b59830cad81e59a71011e35cb45ed7f747b61a69b0a9b0d6ae"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400;1,700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "lora": {
+      "name": "Lora",
+      "category": "serif",
+      "directory": "lora",
+      "stack": "\"Lora\", Georgia, \"Times New Roman\", serif",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/lora/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "lora-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lora/v37/0QIhMX1D_JOuMw_LIftL.woff2",
+          "sha256": "d824d807d4d832d12c87932d0b8ec1314dcfd502157a56dee6bb04cf8a3768ae"
+        },
+        {
+          "file": "lora-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lora/v37/0QIhMX1D_JOuMw_LL_tLp_A.woff2",
+          "sha256": "45f989df83f3a9f40007d2ecdea98bff248c8767a1a0bbe60e94fb37b605ecee"
+        },
+        {
+          "file": "lora-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/lora/v37/0QIvMX1D_JOuMwr7Iw.woff2",
+          "sha256": "ddb8c66035104e233fc024669183aad3738b6daa16deee2ebb1241bd0f98ace1"
+        },
+        {
+          "file": "lora-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/lora/v37/0QIvMX1D_JOuMwT7I-NP.woff2",
+          "sha256": "2a2d9c22c9863086a23f5013fede1428585321812b25f2662542c39d02967c5e"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "1d9a970809ac804b582a6ce7f0ebc4e7fefcbfd7ff6299cad35ee656a21be716",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "manrope": {
+      "name": "Manrope",
+      "category": "sans",
+      "directory": "manrope",
+      "stack": "\"Manrope\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b"
+      },
+      "faces": [
+        {
+          "file": "manrope-normal-400-800-latin.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "e310b55a7fd9677f5e3555e6c6c4d064fa1f1d24393f0ddbe217cea12a8c432f"
+        },
+        {
+          "file": "manrope-normal-400-800-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "ce093b341d9c10658ee1eaa85c5f8042ff3307bc6ccfc5f405616eb437f0009e"
+        }
+      ]
+    },
+    "merriweather": {
+      "name": "Merriweather",
+      "category": "serif",
+      "directory": "merriweather",
+      "stack": "\"Merriweather\", Georgia, \"Times New Roman\", serif",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/merriweather/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "merriweather-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/merriweather/v33/u-4c0qyriQwlOrhSvowK_l5-eTxCVx0ZbwLvKH2Gk9hLmp0v5yA-xXPqCzLvF-udrA.woff2",
+          "sha256": "caa1da88ecea68d5d4b79881792675c76e691f5141ae3fef85bd472920436053"
+        },
+        {
+          "file": "merriweather-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/merriweather/v33/u-4c0qyriQwlOrhSvowK_l5-eTxCVx0ZbwLvKH2Gk9hLmp0v5yA-xXPqCzLvF-WdrGGj.woff2",
+          "sha256": "f11472cb2bef38bdb05eb91911e9672e8e45dd80756cb87a7f316ac9ec910e1f"
+        },
+        {
+          "file": "merriweather-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/merriweather/v33/u-4e0qyriQwlOrhSvowK_l5UcA6zuSYEqOzpPe3HOZJ5eX1WtLaQwmYiSeqqJ-k.woff2",
+          "sha256": "4fbe8dd9c23b1fd62a988bb8a69b8e692d810f773d9ef6ebca2ba2760c7b11ee"
+        },
+        {
+          "file": "merriweather-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/merriweather/v33/u-4e0qyriQwlOrhSvowK_l5UcA6zuSYEqOzpPe3HOZJ5eX1WtLaQwmYiSeqkJ-mFqA.woff2",
+          "sha256": "8ca0880997847953a13964d6769b6712c57aa2dc2f881f4e6e805719791daed8"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "715bd349bfa6116f99e351e1548321dcfa25b91df65502d22ca8d624557697d2",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "montserrat": {
+      "name": "Montserrat",
+      "category": "sans",
+      "directory": "montserrat",
+      "stack": "\"Montserrat\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/montserrat/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "montserrat-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/montserrat/v31/JTUQjIg1_i6t8kCHKm459WxRyS7m.woff2",
+          "sha256": "0eb22e3d769a66a92dbd82e3aefa5740e5bc21afa4485f62f92b22656d49182a"
+        },
+        {
+          "file": "montserrat-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/montserrat/v31/JTUQjIg1_i6t8kCHKm459WxRxy7mw9c.woff2",
+          "sha256": "9f7c3dc0c1fdbc8b09d53d1beb4aca048a5aff376ac5423878e03e83e89a7fe8"
+        },
+        {
+          "file": "montserrat-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/montserrat/v31/JTUSjIg1_i6t8kCHKm459Wlhyw.woff2",
+          "sha256": "06b16db7a969135d48d38c49183be7fb88d4452e2a3011957c7851941f4e4879"
+        },
+        {
+          "file": "montserrat-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/montserrat/v31/JTUSjIg1_i6t8kCHKm459Wdhyzbi.woff2",
+          "sha256": "54d9a78b7ff60b689ad9f3017ffac8547b5d871afec733f6c1c3ae36577ee504"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "nunito": {
+      "name": "Nunito",
+      "category": "sans",
+      "directory": "nunito",
+      "stack": "\"Nunito\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "580df76c95a1ec5ab878ceb25bb3d85c6a076804e9c970c8c6972aea775fdf65"
+      },
+      "faces": [
+        {
+          "file": "nunito-italic-400-800-latin.woff2",
+          "style": "italic",
+          "weight": "400 800",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "60ad29f2b640800bcd6a5bf81b4583a41de31b8f5153f31e5c9894430e749a8a"
+        },
+        {
+          "file": "nunito-italic-400-800-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 800",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "53d1ee66575cebe7a441ddfcfd5cacfdd757717011928bf05e9bbf7253f7a78f"
+        },
+        {
+          "file": "nunito-normal-400-800-latin.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "20fc9b6fc618e7c3c68d3ac750a2a5dfbceb8521675458d2cea580b5693e4798"
+        },
+        {
+          "file": "nunito-normal-400-800-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 800",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "511ce967375fd2d924483d798f1086a533259fc675181f62944ec1176fe8786d"
+        }
+      ]
+    },
+    "open-sans": {
+      "name": "Open Sans",
+      "category": "sans",
+      "directory": "open-sans",
+      "stack": "\"Open Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/opensans/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "open-sans-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/opensans/v44/memtYaGs126MiZpBA-UFUIcVXSCEkx2cmqvXlWqWuU6F.woff2",
+          "sha256": "186836b74ceac07b2764c07c0379420e3014efb30fe918461c235e0ef6cbc4a2"
+        },
+        {
+          "file": "open-sans-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/opensans/v44/memtYaGs126MiZpBA-UFUIcVXSCEkx2cmqvXlWqWt06F15M.woff2",
+          "sha256": "a6fa0e8ac2a665c121a19c2e2434fb286e3afdef7b9288739a73c7cb6849108c"
+        },
+        {
+          "file": "open-sans-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/opensans/v44/memvYaGs126MiZpBA-UvWbX2vVnXBbObj2OVTS-muw.woff2",
+          "sha256": "d8e4fe0452aa2076429a9bb5d8757d00a994dd95986cf950e9a1a371b9a072a0"
+        },
+        {
+          "file": "open-sans-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/opensans/v44/memvYaGs126MiZpBA-UvWbX2vVnXBbObj2OVTSGmu1aB.woff2",
+          "sha256": "d5bab8e28732fe3d10dcef4f77b9c248605bbb2a87d289a2539251ceafab536a"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "fbbbcfef55318de350562559b671360de6d597112ecc5c73881b05092db89602",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "playfair-display": {
+      "name": "Playfair Display",
+      "category": "serif",
+      "directory": "playfair-display",
+      "stack": "\"Playfair Display\", Georgia, \"Times New Roman\", serif",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/playfairdisplay/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "playfair-display-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFkD-vYSZviVYUb_rj3ij__anPXDTnogkk7.woff2",
+          "sha256": "54af24bd0f911f0fd7399d5445ea2023ff501d6a69f2d728f1213072f977ab14"
+        },
+        {
+          "file": "playfair-display-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFkD-vYSZviVYUb_rj3ij__anPXDTnojEk72xU.woff2",
+          "sha256": "b9dff4aec6d8ef27af595330c808c455fcc3ff46881642aa6028ed4e27a96f89"
+        },
+        {
+          "file": "playfair-display-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFiD-vYSZviVYUb_rj3ij__anPXDTzYgA.woff2",
+          "sha256": "e0c764a8e9e1cce92163c55bac4b2ad6cd4cf8c696ce2289ab5c41565e65b7e2"
+        },
+        {
+          "file": "playfair-display-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFiD-vYSZviVYUb_rj3ij__anPXDTLYgFE_.woff2",
+          "sha256": "42898ad49a6b23f32b109243e1df596edf831015ed685f429e4dafbb181d599d"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "poppins": {
+      "name": "Poppins",
+      "category": "sans",
+      "directory": "poppins",
+      "stack": "\"Poppins\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "static": [
+            400,
+            600,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/poppins/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "poppins-italic-400-latin.woff2",
+          "style": "italic",
+          "weight": "400",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiGyp8kv8JHgFVrJJLucHtA.woff2",
+          "sha256": "50d0c1742d80ac71f4cde20e8c04d41a24806af342831f479938b527fbff0972"
+        },
+        {
+          "file": "poppins-italic-600-latin.woff2",
+          "style": "italic",
+          "weight": "600",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiDyp8kv8JHgFVrJJLmr19VF9eO.woff2",
+          "sha256": "3ad6c8bd3624555dd79177efe91f0aca20e7f28597fa6b49762c27f337500d8d"
+        },
+        {
+          "file": "poppins-italic-700-latin.woff2",
+          "style": "italic",
+          "weight": "700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiDyp8kv8JHgFVrJJLmy15VF9eO.woff2",
+          "sha256": "4b0864712c6e7ca75f8c003f7bc1a9270af33d6becd4119463771593274c48d2"
+        },
+        {
+          "file": "poppins-italic-400-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiGyp8kv8JHgFVrJJLufntAKPY.woff2",
+          "sha256": "1e91b430ebe5aa347934e70dcd76ca3c594e34d41d14ba3e2f1a7e1dcbc0cfc6"
+        },
+        {
+          "file": "poppins-italic-600-latin-ext.woff2",
+          "style": "italic",
+          "weight": "600",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiDyp8kv8JHgFVrJJLmr19VGdeOcEg.woff2",
+          "sha256": "10a9b6414cbebd6948c3a3a96838480b1ee019e0468033245ea1ddf1143bcda8"
+        },
+        {
+          "file": "poppins-italic-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiDyp8kv8JHgFVrJJLmy15VGdeOcEg.woff2",
+          "sha256": "4c05ae2d20c308c3b949b4578256e5438d0af62a7d32ac6dfcc63a230246adb0"
+        },
+        {
+          "file": "poppins-normal-400-latin.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiEyp8kv8JHgFVrJJfecg.woff2",
+          "sha256": "7d93459d86585bfcdbb7e0376056226adb25821ee54b96236fe2123e9560929f"
+        },
+        {
+          "file": "poppins-normal-600-latin.woff2",
+          "style": "normal",
+          "weight": "600",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiByp8kv8JHgFVrLEj6Z1xlFQ.woff2",
+          "sha256": "f4e80d9dfd374d02989b87a27b5ed4cb78fbb177c27f1478e9a8b0afb7513149"
+        },
+        {
+          "file": "poppins-normal-700-latin.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiByp8kv8JHgFVrLCz7Z1xlFQ.woff2",
+          "sha256": "9338e65fc077355c7a87ae0d64cc101e23b9bf8ad78ae65f0f319c857311b526"
+        },
+        {
+          "file": "poppins-normal-400-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiEyp8kv8JHgFVrJJnecmNE.woff2",
+          "sha256": "0b1fcab42c18b69bcfe9ce4799fcbff5af1621c53ffcfdc4723c6f5ec4ee3ffb"
+        },
+        {
+          "file": "poppins-normal-600-latin-ext.woff2",
+          "style": "normal",
+          "weight": "600",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiByp8kv8JHgFVrLEj6Z1JlFc-K.woff2",
+          "sha256": "bb1f2d582e7fba586ab70c91ef062d3becaf78b887654953863521b73665d171"
+        },
+        {
+          "file": "poppins-normal-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/poppins/v24/pxiByp8kv8JHgFVrLCz7Z1JlFc-K.woff2",
+          "sha256": "ccfd87f69ef00d811da3d06488cec4e79ec99d289cfbcbe4be42031cecae775a"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,600;0,700;1,400;1,600;1,700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "raleway": {
+      "name": "Raleway",
+      "category": "sans",
+      "directory": "raleway",
+      "stack": "\"Raleway\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/raleway/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "raleway-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/raleway/v37/1Ptsg8zYS_SKggPNyCg4TYFq.woff2",
+          "sha256": "8c08eb8b1fdd16dcdd6270e42a8b24fcf7ddc7e63d4363a55c174d110f90005f"
+        },
+        {
+          "file": "raleway-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/raleway/v37/1Ptsg8zYS_SKggPNyCg4Q4FqPfE.woff2",
+          "sha256": "263c505d5216c4431265e258c83785ba7c96d9d31ba2759f2e761c45de08e42d"
+        },
+        {
+          "file": "raleway-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/raleway/v37/1Ptug8zYS_SKggPNyC0ITw.woff2",
+          "sha256": "b1bef1f03a77a36fc257c5525e32a1dd621bb6f935b743a419da7ed0b18dc8f5"
+        },
+        {
+          "file": "raleway-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/raleway/v37/1Ptug8zYS_SKggPNyCMIT5lu.woff2",
+          "sha256": "2d603982caea60f15b741581c9e7bd88d1a7680fc52978137f9bc67c2dec61e0"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "7e946cf1171784d1015279e7dc35f827957a6b5d1f1f659ae0c98e5f5e37ed9b",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/raleway/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "roboto": {
+      "name": "Roboto",
+      "category": "sans",
+      "directory": "roboto",
+      "stack": "\"Roboto\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/roboto/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "roboto-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/roboto/v51/KFO5CnqEu92Fr1Mu53ZEC9_Vu3r1gIhOszmkBnka.woff2",
+          "sha256": "14f23757c6b41b4b6c0b967ca3fa74ff47a868728158373461c4e6e4b6368f19"
+        },
+        {
+          "file": "roboto-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/roboto/v51/KFO5CnqEu92Fr1Mu53ZEC9_Vu3r1gIhOszmkCHkaWzU.woff2",
+          "sha256": "7f21d061a9de1ea78a858938ff3b8e677869656b10bad470fc6039f8f3daf329"
+        },
+        {
+          "file": "roboto-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/roboto/v51/KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3yUBA.woff2",
+          "sha256": "1404ca348bd75ef836f4dd8b6f2cc719458642d1237c368296b2fc652dca47dc"
+        },
+        {
+          "file": "roboto-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/roboto/v51/KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3KUBGEe.woff2",
+          "sha256": "cedb374b05a35034cf96db185db4eeb8f8ce49e1a56197673702ff11b5533d6e"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "source-sans-3": {
+      "name": "Source Sans 3",
+      "category": "sans",
+      "directory": "source-sans-3",
+      "stack": "\"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/sourcesans3/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "source-sans-3-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/sourcesans3/v20/nwpMtKy2OAdR1K-IwhWudF-R3woqZ-LY.woff2",
+          "sha256": "5fbc14d56cea35e60596c72ca969b349443c6a536f74e11748eed8b3a396e61d"
+        },
+        {
+          "file": "source-sans-3-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/sourcesans3/v20/nwpMtKy2OAdR1K-IwhWudF-R3woqaeLY1HY.woff2",
+          "sha256": "6fe10a66ec416f77a26309b645471d032ad8175063bb605b886e9b7e57efaaa8"
+        },
+        {
+          "file": "source-sans-3-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/sourcesans3/v20/nwpStKy2OAdR1K-IwhWudF-R3w8aZQ.woff2",
+          "sha256": "19143dca075972bc84e3fd9eab7416dd40cc565dccb2435a044bdfabe060c7d5"
+        },
+        {
+          "file": "source-sans-3-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/sourcesans3/v20/nwpStKy2OAdR1K-IwhWudF-R3wEaZfrc.woff2",
+          "sha256": "a85a7459bdb3cdc1136751e151a506bae653fc29ada3ca86237477df6f1b59e6"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "09746787287a289323b0ec3cff4d1a4a801331b82b7207c1e186f5d26619a392",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    },
+    "source-serif-4": {
+      "name": "Source Serif 4",
+      "category": "serif",
+      "directory": "source-serif-4",
+      "stack": "\"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+      "origin": "bundled",
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "5f94c3fd3a23131a417ab5a0c8452de57e70c3cfb9f604d88241f7065ebf9fd9"
+      },
+      "faces": [
+        {
+          "file": "source-serif-4-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "ad17ab41cc010420d6a8886d8b8b4a2fc58550c68fee51e54d59f1c7b255a4e4"
+        },
+        {
+          "file": "source-serif-4-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "6731b0496c98d042793679e405a58420908601905672b76db3646b1935ff98cd"
+        },
+        {
+          "file": "source-serif-4-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "sha256": "286e05e5e444f44e50724df445808458dea58507e9805bba012b3b12d08ca122"
+        },
+        {
+          "file": "source-serif-4-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "sha256": "1ed39fb3055e4573ff8cdfb790a13b6a085fd288e3f81915907e3679b3c9391b"
+        }
+      ]
+    },
+    "work-sans": {
+      "name": "Work Sans",
+      "category": "sans",
+      "directory": "work-sans",
+      "stack": "\"Work Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+      "origin": "google-fonts",
+      "request": {
+        "styles": [
+          "normal",
+          "italic"
+        ],
+        "weights": {
+          "range": [
+            400,
+            700
+          ]
+        },
+        "subsets": [
+          "latin",
+          "latin-ext"
+        ],
+        "license_path": "ofl/worksans/OFL.txt"
+      },
+      "faces": [
+        {
+          "file": "work-sans-italic-400-700-latin.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/worksans/v24/QGYqz_wNahGAdqQ43Rh_eZDrv_0.woff2",
+          "sha256": "73468c2b5cc7c31456ee0c297ac87b2bfb7eb626bc79688dc3a320151fddcd2f"
+        },
+        {
+          "file": "work-sans-italic-400-700-latin-ext.woff2",
+          "style": "italic",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/worksans/v24/QGYqz_wNahGAdqQ43Rh_eZDlv_1w4A.woff2",
+          "sha256": "7ad4dd06ed7836bad7fef7c5cb75a93229d549c8db9671aff1aa798dc1682a70"
+        },
+        {
+          "file": "work-sans-normal-400-700-latin.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin",
+          "unicode_range": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+          "url": "https://fonts.gstatic.com/s/worksans/v24/QGYsz_wNahGAdqQ43Rh_fKDp.woff2",
+          "sha256": "1dd49afc07fb2231b2ff686cbf007725fb2742271bb1f28ebd98f22a0d817343"
+        },
+        {
+          "file": "work-sans-normal-400-700-latin-ext.woff2",
+          "style": "normal",
+          "weight": "400 700",
+          "subset": "latin-ext",
+          "unicode_range": "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF",
+          "url": "https://fonts.gstatic.com/s/worksans/v24/QGYsz_wNahGAdqQ43Rh_cqDpp_k.woff2",
+          "sha256": "2aa17fc7b072e46652e84bbe3dbba9ec57cdea320d89e8c951ed7cf3218c300b"
+        }
+      ],
+      "license": {
+        "file": "OFL.txt",
+        "sha256": "749aca05078664ce682dce1b1b10096ac397cb088c1a6df4e1bb56f0092a9272",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/worksans/OFL.txt"
+      },
+      "source": {
+        "css_url": "https://fonts.googleapis.com/css2?family=Work+Sans:ital,wght@0,400..700;1,400..700&display=swap",
+        "fetched": "2026-10-25",
+        "tool_version": 1
+      }
+    }
+  }
+}

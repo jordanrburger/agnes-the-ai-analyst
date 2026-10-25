@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,24 @@ def test_the_editor_carries_a_byte_copy_of_the_typography_and_the_fonts_ship_the
         folder = ROOT / "app" / "web" / "static" / "artifacts" / "fonts" / family["directory"]
         assert (folder / "OFL.txt").is_file()
         assert all((folder / face["file"]).is_file() for face in family["faces"])
+
+
+def test_the_bundled_fonts_match_their_manifest():
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "artifact_fonts.py"), "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_named_family_is_stored_by_key_and_embedded_alone():
+    markdown = _header("  font:\n    heading: playfair-display\n    body: lato\n")
+    assert page_settings_of(markdown) == page_settings.PageSettings(heading="playfair-display", body="lato")
+    html = render_markdown(markdown, None, web_editor=True).html
+    assert "Playfair Display" in html and "Lato" in html and "Source Serif 4" not in html
+    assert "/_static/fonts" not in html
 
 
 def _doc(agnes: str = "", body: str = "# Report\n\nText.\n") -> str:
