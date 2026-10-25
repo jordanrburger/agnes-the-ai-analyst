@@ -188,15 +188,26 @@ def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
     assert not state["gapTakesTap"], state
 
 
-def test_chat_thread_menu_opens_session_files_with_focus_on_a_tablet(open_page, seeded_app):
+def test_chat_thread_menu_names_the_thread_and_opens_session_files_with_focus_on_a_tablet(open_page, seeded_app):
     page = _open_chat_thread(open_page, seeded_app, TABLET)
+    page.evaluate(_LONG_NAMES)
     page.evaluate("() => document.querySelector('.cloud-chat-thread-more').classList.add('has-own-actions')")
     page.locator(".cloud-chat-thread-more").click()
-    items = page.evaluate(
-        """() => [...document.querySelectorAll('.chat-rowmenu:not([hidden]) [role=menuitem]')]
-            .map(i => i.textContent.trim())"""
+    menu = page.evaluate(
+        """() => {
+            const m = document.querySelector('.chat-rowmenu:not([hidden])');
+            return m && {
+                title: m.querySelector('.chat-rowmenu__title').textContent,
+                sub: m.querySelector('.chat-rowmenu__sub').textContent,
+                items: [...m.querySelectorAll('[role=menuitem]')].map(i => i.textContent.trim()),
+            };
+        }"""
     )
-    assert "Session files" in items, items
+    assert menu == {
+        "title": "Quarterly revenue reconciliation for every region of the whole world",
+        "sub": "with Financial Planning and Analysis Assistant",
+        "items": ["Session files", "Copy transcript"],
+    }, menu
 
     page.locator(".chat-rowmenu__item[data-action=files]").click()
     assert page.evaluate("() => document.activeElement.id") == "chat-files-title"

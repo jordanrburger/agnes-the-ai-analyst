@@ -50437,7 +50437,7 @@
     "tests/test_narrow_width_layout.py::test_chat_header_stays_hidden_without_a_thread": 1.3415,
     "tests/test_narrow_width_layout.py::test_chat_tablet_header_keeps_one_labelled_row": 1.7235,
     "tests/test_narrow_width_layout.py::test_chat_thread_header_fits_the_room_the_layout_reserves": 1.6505,
-    "tests/test_narrow_width_layout.py::test_chat_thread_menu_opens_session_files_with_focus_on_a_tablet": 1.99,
+    "tests/test_narrow_width_layout.py::test_chat_thread_menu_names_the_thread_and_opens_session_files_with_focus_on_a_tablet": 1.99,
     "tests/test_narrow_width_layout.py::test_how_it_works_contents_bar_pins_below_the_tablet_top_bar": 1.1425,
     "tests/test_narrow_width_layout.py::test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen[mouse]": 1.4735,
     "tests/test_narrow_width_layout.py::test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen[touch]": 1.756,
