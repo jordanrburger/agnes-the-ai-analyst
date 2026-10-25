@@ -111,8 +111,9 @@ Europe/Prague, or that is not above the current `pyproject.toml` version. The
 cut ships the entire current `[Unreleased]` content and every fragment. A
 hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
 the branch's version, in its own week, refused on any other branch.
-A patch that carries an Alembic revision needs that revision lifted on `main`
-first, never a plain cherry-pick or a re-parent on the release branch only:
+A patch that carries an Alembic revision whose parent is not the release's head
+needs that revision lifted on `main` first, never a plain cherry-pick or a
+re-parent on the release branch only:
 `docs/migrations.md` § A migration a patch release carries.
 
 ## Landing PRs: the merge queue

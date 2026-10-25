@@ -316,7 +316,8 @@ not above the current `pyproject.toml` version. Every pending fragment ships
 in the cut. The one exception is a hotfix cut on a release branch:
 `scripts/release_cut.py --patch --version YYYY.W.P` on `release/YYYY.W` cuts
 the next patch of the version that branch carries, in its own week.
-A patch that carries an Alembic revision first lifts it on `main`: see
+A patch that carries an Alembic revision whose parent is not the release's head
+first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
 ### Landing PRs through the merge queue
