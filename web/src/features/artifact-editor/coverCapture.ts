@@ -10,11 +10,13 @@ export const COVER_TIMEOUT_MS = 3000
 export const COVER_MAX_BYTES = 300 * 1024
 export const COVER_MAX_NODES = 4000
 export const COVER_MIN_HEIGHT = 40
+export const COVER_MAX_FONT_BYTES = 400 * 1024
 
 const FONT_PATH = '/static/artifacts/fonts/'
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const CHROME =
   'button, .ProseMirror-widget, .ProseMirror-gapcursor, .ProseMirror-separator, .collaboration-cursor__caret, [data-cover-skip]'
+const RENDERABLE = 'img, table, hr, svg, canvas'
 const QUALITIES = [0.85, 0.7, 0.55, 0.4]
 
 export type CoverRender = (node: HTMLElement, options: Options) => Promise<HTMLCanvasElement>
@@ -49,32 +51,55 @@ function backgroundOf(el: Element): string {
   return 'white'
 }
 
-function fontCss(root: HTMLElement): string {
+function bundled(url: string): boolean {
+  try {
+    const parsed = new URL(url, window.location.href)
+    return parsed.origin === window.location.origin && parsed.pathname.startsWith(FONT_PATH)
+  } catch {
+    return false
+  }
+}
+
+function toBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+async function fontCss(root: HTMLElement, state: Run): Promise<string> {
   const style = getComputedStyle(root)
   const used = `${style.fontFamily} ${style.getPropertyValue('--agnes-heading-font')}`
   const families = Object.values(spec.families as Record<string, Family>)
-  return families
-    .filter((family) => used.includes(family.name))
-    .flatMap((family) =>
-      family.faces.map(
-        (face) =>
-          `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
-          `unicode-range:${face.unicode_range};src:url(${faceUrl(family, face)}) format("woff2");}`,
-      ),
-    )
-    .join('\n')
+  const rules: string[] = []
+  let total = 0
+  for (const family of families.filter((candidate) => used.includes(candidate.name))) {
+    const face = family.faces.find((f) => f.style === 'normal' && f.subset === 'latin')
+    if (!face || state.expired) continue
+    const url = faceUrl(family, face)
+    if (!bundled(url)) continue
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' })
+      if (!response.ok) continue
+      const buffer = await response.arrayBuffer()
+      total += buffer.byteLength
+      if (total > COVER_MAX_FONT_BYTES) break
+      rules.push(
+        `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
+          `unicode-range:${face.unicode_range};src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
+      )
+    } catch {
+      continue
+    }
+  }
+  return rules.join('\n')
 }
 
 async function fetchAllowed(url: string): Promise<string | false> {
-  if (url.startsWith('data:')) return false
-  try {
-    const parsed = new URL(url, window.location.href)
-    const bundled =
-      parsed.origin === window.location.origin && parsed.pathname.startsWith(FONT_PATH)
-    return bundled ? false : BLANK_IMAGE
-  } catch {
-    return BLANK_IMAGE
-  }
+  if (url.startsWith('data:') || bundled(url)) return false
+  return BLANK_IMAGE
 }
 
 function encode(canvas: HTMLCanvasElement): string | null {
@@ -91,7 +116,8 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
   if (!input.isClean()) return null
   const rootRect = root.getBoundingClientRect()
   const width = rootRect.width
-  if (width < 100 || !(root.textContent ?? '').trim()) return null
+  const renderable = (root.textContent ?? '').trim() || root.querySelector(RENDERABLE)
+  if (width < 100 || !renderable) return null
   const inner = COVER_WIDTH - 2 * COVER_PADDING
   const scale = inner / width
   let cropHeight = (COVER_HEIGHT - 2 * COVER_PADDING) / scale
@@ -113,19 +139,26 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
     height: cropHeight,
     scale,
     backgroundColor: backgroundOf(root),
-    font: { cssText: fontCss(root) },
+    font: { cssText: await fontCss(root, state) },
     fetchFn: fetchAllowed,
     fetch: { placeholderImage: BLANK_IMAGE },
     timeout: COVER_TIMEOUT_MS,
+    onCloneEachNode: (cloned) => {
+      if (cloned instanceof HTMLElement) {
+        cloned.style.outline = 'none'
+        cloned.classList.remove('ProseMirror-selectednode')
+      }
+    },
     filter: (node) => {
       if (state.expired) return false
+      if (node instanceof Element) {
+        if (node.matches(CHROME)) return false
+        if (node !== root && top(node, rootRect.top) >= cropHeight) return false
+      }
       if (++visited > COVER_MAX_NODES) {
         state.overflow = true
         return false
       }
-      if (!(node instanceof Element)) return true
-      if (node.matches(CHROME)) return false
-      if (node !== root && top(node, rootRect.top) >= cropHeight) return false
       return true
     },
   }

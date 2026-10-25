@@ -225,7 +225,7 @@ def normalize_snapshot(value: Any) -> tuple[NormalizedCover | None, str | None]:
         return None, exc.reason
     except CoverImageTooLarge:
         return None, "too_large"
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, MemoryError):
         return None, "error"
 
 

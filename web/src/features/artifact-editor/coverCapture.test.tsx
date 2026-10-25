@@ -80,6 +80,48 @@ describe('captureCover', () => {
   })
 })
 
+describe('captureCover crop', () => {
+  function recording() {
+    const seen: { options?: Parameters<CoverRender>[1] } = {}
+    const render: CoverRender = (node, options) => {
+      seen.options = options
+      return Promise.resolve(document.createElement('canvas'))
+    }
+    return { seen, render }
+  }
+
+  it('stops at the first page break in slides mode', async () => {
+    const root = page('<p id="a">One</p><hr id="h"><p id="b">Two</p>', { a: 10, h: 120, b: 160 })
+    const { seen, render } = recording()
+    await captureCover({ root, mode: 'slides', isClean: clean, render })
+    expect(seen.options?.height).toBe(120)
+    const filter = seen.options?.filter
+    expect(filter?.(root.querySelector('#a') as Element)).toBe(true)
+    expect(filter?.(root.querySelector('#h') as Element)).toBe(false)
+    expect(filter?.(root.querySelector('#b') as Element)).toBe(false)
+  })
+
+  it('captures a document that is only an image', async () => {
+    const root = page('<img id="a" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">')
+    const { render } = recording()
+    const spy = vi.fn(render)
+    await captureCover({ root, mode: 'document', isClean: clean, render: spy })
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('prunes what is below the crop before counting nodes', async () => {
+    const below = Array.from({ length: 5000 }, (_, i) => `<p id="b${i}">x</p>`).join('')
+    const tops: Record<string, number> = { a: 10 }
+    for (let i = 0; i < 5000; i += 1) tops[`b${i}`] = 5000
+    const root = page(`<p id="a">Top</p>${below}`, tops)
+    const { seen, render } = recording()
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    const filter = seen.options?.filter
+    root.querySelectorAll('[id^="b"]').forEach((el) => filter?.(el))
+    expect(filter?.(root.querySelector('#a') as Element)).toBe(true)
+  })
+})
+
 describe('publishWithCover', () => {
   const body = { revision: 3 }
 

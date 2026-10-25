@@ -850,8 +850,10 @@ def test_a_snapshot_becomes_the_versions_own_cover(env, store):
         "data:image/png;base64," + base64.b64encode(b"hello").decode(),
         "data:image/png;base64," + "A" * 3_000_000,
         12345,
+        ["data:image/png;base64,AA"],
+        {"url": "data:image/png;base64,AA"},
     ],
-    ids=["text", "not-an-image-type", "undecodable", "oversized", "not-a-string"],
+    ids=["text", "not-an-image-type", "undecodable", "oversized", "not-a-string", "list", "dict"],
 )
 def test_an_unusable_snapshot_never_fails_the_publish(env, store, bad):
     wc = _new(env)
@@ -902,3 +904,14 @@ def test_the_snapshot_is_ignored_while_the_editor_switch_is_off(env, switch, sto
     refused = _publish(env, wc, snapshot_cover=_shot())
     assert refused.status_code == 404
     assert not [k for k in store.objects if "/cover." in k]
+
+
+def test_a_second_version_takes_its_own_snapshot(env):
+    first = _publish(env, _new(env), snapshot_cover=_shot()).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    edited = _save(env, opened, markdown="# Plan\n\nsecond").json()
+    other = _shot((10, 200, 10))
+    published = _publish(env, edited, snapshot_cover=other)
+    assert published.status_code == 200 and published.json()["version"] == 2
+    assert _version_cover(first["artifact_id"], 2)[1] == _sha(other)
+    assert _version_cover(first["artifact_id"], 1)[1] == _sha(_shot())

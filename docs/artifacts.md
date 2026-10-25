@@ -1787,7 +1787,7 @@ change during capture, or too large a document. Toolbar, selection, resize
 handles, placeholders and widgets are left out, and only `data:` images and the
 bundled `/static/artifacts/fonts/` files are read. In Slides mode the capture
 stops at the first page break. The server treats the field as untrusted
-optional input: any problem (wrong type, too large, not an image) discards it,
+optional input: the model field is unbounded so a bad value never becomes a 422, the helper accepts images up to the same 2 MiB as covers (the browser aims for 300 KB), and any problem (wrong type, too large, not an image) discards it,
 logs a reason code and the ids, never the image, and the publish still
 succeeds; a `413` makes the browser retry once without it. A valid `og:image`
 in the document wins over the capture, and a malformed one falls back to it. A
