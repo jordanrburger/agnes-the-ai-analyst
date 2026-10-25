@@ -1263,8 +1263,9 @@ the fleet has deployed the candidate to rc-qa, after
 the release customers run now).
 
 - **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`. The
-  run refuses to start unless rc-qa's `/api/version` names that tag and
-  digest.
+  run refuses to start unless rc-qa's `/api/version` names that build tag;
+  the digest is recorded with the results as handed over, not checked
+  against the instance.
 - **What it runs.** `tests/remote` from the candidate's commit, against
   rc-qa, as an admin, marker `remote and not codex`. The suite covers REST,
   MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
@@ -1273,12 +1274,16 @@ the release customers run now).
   The run removes what it created afterwards.
 - **Verdict.** The semaphore compares the run with the newest successful
   baseline run on `main` from the last 24 hours:
-  - **RED**: a test fails on the candidate and passes on the baseline.
-  - **AMBER**: a test fails on both, or there is no baseline to compare with.
-  - **GREEN**: nothing fails outside the known issues.
+  - **RED**: the suite did not finish, or a test fails on the candidate and
+    passes on the baseline.
+  - **AMBER**: otherwise, when a test fails on both, or its failure cannot be
+    compared (no baseline, the test file or shared test code differs between
+    the two test commits, the baseline skipped or lacks the test).
+  - **GREEN**: the suite finished, was compared with a baseline and nothing
+    fails outside the known issues.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
-  listed separately.
+  listed separately; they do not change the colour.
 - **Where it goes.** Slack #agnes-release-semafor (secret
   `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
   `rc-acceptance-semaphore` artifact, and test telemetry
@@ -1288,7 +1293,11 @@ the release customers run now).
   exploratory half of release testing is the `agnes-rc-regression` skill,
   which reuses this run's results.
 
-Dispatch by hand only when the release skill is not driving the release:
+Dispatch by hand only when the release skill is not driving the release.
+Start the baseline, find its run with `gh run list --workflow
+rc-acceptance-baseline.yml`, wait with `gh run watch --exit-status <run id>`
+until it has succeeded, and only then start the acceptance run; a run started earlier compares with an older baseline or with
+none:
 
 ```bash
 gh workflow run rc-acceptance-baseline.yml --ref main
