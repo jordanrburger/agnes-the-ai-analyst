@@ -1754,19 +1754,46 @@ read, in order:
    `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
    tools). It is an attribute of the artifact, like its title: setting or
    clearing it publishes no version.
-2. **extracted** - the image the head version names for link previews: a
-   `data:` URI in `<meta property="og:image">`. Images elsewhere in the
-   document never become the cover, so the author stays in control of it.
-   `ArtifactsService._write_version` extracts it before the
-   version is finalized and stores it beside the version's other blobs
+2. **extracted** - an image derived from the head version's own document, set
+   when the version is written. It is the `data:` URI in
+   `<meta property="og:image">`; images elsewhere in the document never become
+   the cover, so the author stays in control of it. When the document names no
+   usable one, it is the web editor's capture of the top of the document
+   (below). `ArtifactsService._write_version` stores it before the version is
+   finalized, beside the version's other blobs
    (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
-   the version. Extraction examines at most 8 `data:` candidates and never fails
-   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+   the version (also when the publish is aborted after the blob went up).
+   Extraction examines at most 8 `data:` candidates and never fails a publish.
+   Agnes never fetches an `http(s)` image: only `data:` URIs count. The cover
+   belongs to the version: the card follows the head version, a pinned head
+   keeps its own, and a new head without one returns to the generated card,
+   never to an older screenshot.
 3. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
    It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
    input and the renderer version, so a changed input renders a new card and
    queues the stale one for deletion.
+
+**Editor capture.** With `artifact_web_editor` on, the web editor captures the
+top of the document when a person presses Publish (`web/src/features/artifact-editor/coverCapture.ts`,
+the MIT `modern-screenshot` library, loaded on demand): the editor's own page
+width, fonts and settings, cropped to 1200x630 and sent as JPEG (at most
+300 KB) in the optional `snapshot_cover` field of
+`POST /api/artifacts/working-copies/{id}/publish`. Capture runs after autosave
+has settled, on the revision being published, with editing blocked, makes one
+attempt of about 3 seconds and is skipped when it cannot be trusted: a raw HTML
+or diagram block in the crop, an open assistant proposal or quote highlight, a
+change during capture, or too large a document. Toolbar, selection, resize
+handles, placeholders and widgets are left out, and only `data:` images and the
+bundled `/static/artifacts/fonts/` files are read. In Slides mode the capture
+stops at the first page break. The server treats the field as untrusted
+optional input: any problem (wrong type, too large, not an image) discards it,
+logs a reason code and the ids, never the image, and the publish still
+succeeds; a `413` makes the browser retry once without it. A valid `og:image`
+in the document wins over the capture, and a malformed one falls back to it. A
+retried publish of the same revision returns the original version and never
+replaces its cover. The screenshot shows document text, so a public cover can
+be cached by link previews on other services like any other cover.
 
 Every author and extracted image is normalised by `src/artifacts/covers.py`:
 scaled to fit and letterboxed on a colour sampled from the image edge, then

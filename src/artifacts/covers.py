@@ -216,6 +216,19 @@ def normalize_image(data_url: Any) -> NormalizedCover:
     return NormalizedCover(data=data, ext=ext, sha256=hashlib.sha256(data).hexdigest(), source_size=source_size)
 
 
+def normalize_snapshot(value: Any) -> tuple[NormalizedCover | None, str | None]:
+    if value is None:
+        return None, None
+    try:
+        return normalize_image(value), None
+    except CoverImageInvalid as exc:
+        return None, exc.reason
+    except CoverImageTooLarge:
+        return None, "too_large"
+    except Exception:  # noqa: BLE001
+        return None, "error"
+
+
 def _tags(html: str, lowered: str, name: str) -> Iterator[str]:
     needle = f"<{name}"
     position = lowered.find(needle)

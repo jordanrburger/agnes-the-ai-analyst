@@ -99,7 +99,12 @@ export function editorApi(api: ApiClient) {
     },
     publish: (
       id: string,
-      body: { revision: number; summary?: string | null; keywords?: string[] | null },
+      body: {
+        revision: number
+        summary?: string | null
+        keywords?: string[] | null
+        snapshot_cover?: string
+      },
     ) =>
       unwrap(
         api.POST('/api/artifacts/working-copies/{working_copy_id}/publish', {

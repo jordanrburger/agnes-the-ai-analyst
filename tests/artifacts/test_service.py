@@ -158,6 +158,28 @@ def test_upload_failure_leaves_no_live_version(svc, store):
     )
 
 
+def test_a_failed_finalisation_deletes_the_versions_cover_blob(svc, store, monkeypatch):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+
+    from src.artifacts import covers
+
+    buffer = BytesIO()
+    Image.new("RGB", (1200, 630), (30, 90, 200)).save(buffer, format="JPEG")
+    snapshot = covers.normalize_image("data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode())
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("finalise failed")
+
+    monkeypatch.setattr(svc.repo, "finalize_version", _boom)
+    with pytest.raises(RuntimeError):
+        _create(svc, snapshot_cover=snapshot)
+    assert any(k.endswith("/cover.jpg") for k in store.deleted)
+    assert not [k for k in store.objects if k.endswith("/cover.jpg")]
+
+
 def test_an_upload_outliving_its_reservation_fails_cleanly(svc, store):
     """A slow upload whose reservation the expiry job claimed meanwhile must
     not report success: the row is gone, so the publish is refused (a

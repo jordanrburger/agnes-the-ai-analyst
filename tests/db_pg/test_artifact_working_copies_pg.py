@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import base64
 import threading
+from io import BytesIO
 
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
@@ -18,9 +21,13 @@ MAIN = "https://agnes.example.com"
 BASE = "/api/artifacts/working-copies"
 
 
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
 @pytest.fixture(autouse=True)
-def _artifacts_env(monkeypatch):
-    store = FakeObjectStore()
+def _artifacts_env(monkeypatch, store):
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
@@ -799,3 +806,99 @@ def test_replaying_a_publish_never_moves_the_base_back_after_a_rebase(env):
     replay = _publish(env, saved)
     assert replay.status_code == 200 and replay.json()["version"] == 2
     assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["base_version"] == 3
+
+
+def _shot(color=(30, 90, 200)) -> str:
+    buffer = BytesIO()
+    Image.new("RGB", (1200, 630), color).save(buffer, format="JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def _version_cover(artifact_id: str, number: int) -> tuple[str | None, str | None]:
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get_version(artifact_id, number)
+    return row["cover_key"], row["cover_sha256"]
+
+
+def _cover_source(env, artifact_id: str) -> str:
+    return env["c"].get(f"/api/artifacts/{artifact_id}", headers=env["owner"]).json()["cover_source"]
+
+
+def _sha(url: str) -> str:
+    from src.artifacts import covers
+
+    return covers.normalize_image(url).sha256
+
+
+def test_a_snapshot_becomes_the_versions_own_cover(env, store):
+    wc = _new(env)
+    published = _publish(env, wc, snapshot_cover=_shot())
+    assert published.status_code == 200, published.text
+    artifact_id = published.json()["artifact_id"]
+    key, digest = _version_cover(artifact_id, 1)
+    assert key == f"artifacts/{artifact_id}/v1/cover.jpg" and key in store.objects
+    assert digest == _sha(_shot())
+    assert _cover_source(env, artifact_id) == "extracted"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not a data url",
+        "data:text/plain;base64,aGVsbG8=",
+        "data:image/png;base64," + base64.b64encode(b"hello").decode(),
+        "data:image/png;base64," + "A" * 3_000_000,
+        12345,
+    ],
+    ids=["text", "not-an-image-type", "undecodable", "oversized", "not-a-string"],
+)
+def test_an_unusable_snapshot_never_fails_the_publish(env, store, bad):
+    wc = _new(env)
+    published = _publish(env, wc, snapshot_cover=bad)
+    assert published.status_code == 200, published.text
+    artifact_id = published.json()["artifact_id"]
+    assert _version_cover(artifact_id, 1) == (None, None)
+    assert not [k for k in store.objects if k.endswith(("cover.jpg", "cover.png"))]
+    assert _cover_source(env, artifact_id) == "generated"
+
+
+def test_a_valid_og_image_wins_over_the_snapshot(env):
+    og = _shot((200, 40, 40))
+    wc = _new(env, markdown=f'# Plan\n\n<meta property="og:image" content="{og}">\n')
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _version_cover(artifact_id, 1)[1] == _sha(og)
+
+
+def test_a_malformed_og_image_falls_back_to_the_snapshot(env):
+    wc = _new(env, markdown='# Plan\n\n<meta property="og:image" content="data:image/png;base64,!!!">\n')
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _version_cover(artifact_id, 1)[1] == _sha(_shot())
+
+
+def test_a_retried_publish_of_the_same_revision_keeps_the_original_cover(env):
+    wc = _new(env)
+    first = _publish(env, wc, snapshot_cover=_shot()).json()
+    key, digest = _version_cover(first["artifact_id"], 1)
+    again = _publish(env, wc, snapshot_cover=_shot((10, 200, 10)))
+    assert again.status_code == 200 and again.json()["version"] == 1
+    assert _version_cover(first["artifact_id"], 1) == (key, digest)
+    assert _version_count(first["artifact_id"]) == 1
+
+
+def test_a_newer_version_without_a_snapshot_shows_the_generated_card_not_the_old_screenshot(env):
+    wc = _new(env)
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _cover_source(env, artifact_id) == "extracted"
+    later = _save(env, wc, markdown="# Plan\n\nsecond").json()
+    assert _publish(env, later).json()["version"] == 2
+    assert _version_cover(artifact_id, 2) == (None, None)
+    assert _cover_source(env, artifact_id) == "generated"
+
+
+def test_the_snapshot_is_ignored_while_the_editor_switch_is_off(env, switch, store):
+    wc = _new(env)
+    switch["on"] = False
+    refused = _publish(env, wc, snapshot_cover=_shot())
+    assert refused.status_code == 404
+    assert not [k for k in store.objects if "/cover." in k]
