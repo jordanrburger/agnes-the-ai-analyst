@@ -3438,6 +3438,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ArtifactsBodyLimitMiddleware)
 
+    from app.middleware.nul_character import NulCharacterMiddleware
+
+    app.add_middleware(NulCharacterMiddleware)
+
     # Baseline security response headers (non-breaking CSP subset,
     # X-Frame-Options, nosniff, Referrer-Policy, HSTS on https) — set at the app
     # layer so protection is independent of which TLS terminator is deployed,
@@ -4549,6 +4553,16 @@ def create_app() -> FastAPI:
                 "table_id": exc.table_id,
             },
         )
+
+    import sqlalchemy.exc as _sa_exc
+
+    from app.middleware.nul_character import NUL_REFUSAL, is_nul_rejection
+
+    @app.exception_handler(_sa_exc.DataError)
+    async def _nul_character_handler(request, exc: _sa_exc.DataError):
+        if not is_nul_rejection(exc):
+            raise exc
+        return JSONResponse(status_code=422, content=NUL_REFUSAL)
 
     @app.exception_handler(ServiceAccountAdminGroupForbidden)
     async def _service_account_admin_group_forbidden_handler(request, exc: ServiceAccountAdminGroupForbidden):
