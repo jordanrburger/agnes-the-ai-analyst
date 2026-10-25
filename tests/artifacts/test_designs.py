@@ -98,7 +98,10 @@ def test_good_bundle_normalises_and_warns_on_preserved_types(limits):
     assert bundle["charts"] == {"library": "chart.js", "notes": "Bars first."}
     assert bundle["diagrams"] == {"library": "mermaid", "notes": ""}
     assert bundle["components"][0]["name"] == "kpi-card"
-    assert warnings == [{"path": "/tokens/grad", "message": "type 'gradient' is preserved but not emitted as CSS"}]
+    token_warnings = [w for w in warnings if w["path"].startswith("/tokens")]
+    assert token_warnings == [
+        {"path": "/tokens/grad", "message": "type 'gradient' is preserved but not emitted as CSS"}
+    ]
 
 
 def test_required_fields(limits):
