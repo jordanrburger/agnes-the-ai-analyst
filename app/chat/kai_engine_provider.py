@@ -357,15 +357,16 @@ def _budget_refusal(session_id: str, ttl_s: int) -> str | None:
     return session_budget_refusal(session_id, ttl_s)
 
 
-def _has_run_budget(session_id: str) -> bool:
-    from app.agent_execution_policy import load_effective_profile
+def _run_budget_sets_fuse(session_id: str) -> bool:
+    from app.agent_execution_policy import ENGINE_TURN_SPEND_FUSE_USD, load_effective_profile
     from src.repositories import chat_session_repo
 
     session = chat_session_repo().get_session(session_id)
     agent_id = getattr(session, "agent_id", None) if session is not None else None
     if not agent_id:
         return False
-    return (load_effective_profile(agent_id) or {}).get("run_budget_usd") is not None
+    budget = (load_effective_profile(agent_id) or {}).get("run_budget_usd")
+    return budget is not None and float(budget) <= ENGINE_TURN_SPEND_FUSE_USD
 
 
 class _FrameReader(_StreamReaderAdapter):
@@ -1848,7 +1849,7 @@ class KaiEngineHandle:
 
     async def _paused_by_run_budget(self) -> bool:
         try:
-            return await asyncio.to_thread(_has_run_budget, self._chat_id)
+            return await asyncio.to_thread(_run_budget_sets_fuse, self._chat_id)
         except Exception:
             logger.warning("kai engine: run budget lookup after a pause failed for %s", self._chat_id, exc_info=True)
             return False
