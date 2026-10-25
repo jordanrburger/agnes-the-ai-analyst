@@ -12,4 +12,5 @@
   `agent_job_durable_runs` switch is on; with it off (the default) it still
   returns the text as its answer, as other failed turns do. In the chat the
   run-budget notice shows under the answer, also after a reload. A pause on an
-  agent without a run budget still answers `turn_paused`.
+  agent without a run budget, or with one above the engine's own $15 per-turn
+  spend fuse, still answers `turn_paused`.

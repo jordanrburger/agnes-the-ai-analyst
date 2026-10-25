@@ -1444,7 +1444,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets `run_budget_usd`, an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets a `run_budget_usd` at or below the engine's own per-turn spend fuse ($15), an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1469,11 +1469,16 @@ row through the job protocol like any answer, with an `error` outcome of kind
 
 **A turn the engine paused at the agent's run budget.** An agent whose
 execution profile sets `run_budget_usd` reaches the engine as the
-`sandbox_profile` claim's `turn_budget_usd`, so the engine enforces that cap
-with the same `turn-budget` pause, usually before the broker's own
+`sandbox_profile` claim's `turn_budget_usd`. The engine pauses a turn with
+`turn-budget` once its cost passes the lower of that claim and its own
+per-turn spend fuse ($15, `ENGINE_TURN_SPEND_FUSE_USD` in
+`app/agent_execution_policy.py` mirrors it), usually before the broker's own
 `run_budget_exhausted` refusal can fire. When the paused turn's session
-belongs to such an agent, the provider ends it as a run-budget refusal rather
-than a pause. It posts a best-effort stop to the engine (whether that clears
+belongs to an agent whose run budget is at or below that fuse, the pause can
+only mean the run reached its budget, and the provider ends it as a
+run-budget refusal rather than a pause. A larger run budget leaves the pause
+as `turn_paused`: it was the engine's own fuse, and the run budget is
+enforced by the broker's refusal and the pre-turn check. It posts a best-effort stop to the engine (whether that clears
 the engine's paused state is the engine's behaviour; once the recorded spend
 reaches the budget, the pre-turn budget check refuses the next message
 anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
