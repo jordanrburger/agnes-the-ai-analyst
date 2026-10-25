@@ -568,11 +568,11 @@ def test_the_first_outcome_of_a_proposal_wins_and_is_reported_once(env, monkeypa
             params = audited["params"]
             params = json.loads(params) if isinstance(params, str) else params
             if params.get("turn_id") == wanted:
-                found.append(params["result"])
+                found.append((params["result"], audited["result"]))
         return found
 
-    assert sorted(results(turn_id)) == ["recorded", "refused", "unchanged"]
-    assert results("eas_missing") == ["refused"]
+    assert sorted(results(turn_id)) == [("recorded", "success"), ("refused", "denied"), ("unchanged", "success")]
+    assert results("eas_missing") == [("refused", "denied")]
 
 
 def test_a_reply_without_a_proposal_has_no_outcome(env):

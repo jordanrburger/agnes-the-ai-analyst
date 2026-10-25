@@ -238,6 +238,8 @@ def record_assist_outcome(
     """
     _user, user_id = who
 
+    column = {"recorded": "success", "unchanged": "success", "refused": "denied", "failed": "error"}
+
     def audit(result: str, code: str | None = None) -> None:
         params: dict[str, Any] = {"turn_id": turn_id, "outcome": body.outcome, "result": result}
         if code:
@@ -247,6 +249,7 @@ def record_assist_outcome(
             action="artifact.working_copy.assist_outcome",
             resource=working_copy_id,
             params=params,
+            result=column[result],
         )
 
     try:
