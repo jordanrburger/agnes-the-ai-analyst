@@ -11,8 +11,9 @@
   `agnes agent create` and `agnes agent update` check `--budget` against the
   same range before calling the server. Duplicating an agent and creating one
   from a template clean the copied name instead of refusing it, and the
-  agent builder leaves out a proposed name with line breaks, control or
-  invisible formatting characters and keeps the rest of its proposal. Schedule names now also refuse the C1 control
+  agent builder trims a proposed name, leaves it out when line breaks,
+  control or invisible formatting characters remain inside it, and keeps the
+  rest of its proposal. Schedule names now also refuse the C1 control
   characters, the Unicode line and paragraph separators, and a leading or
   trailing line break that used to be trimmed away.
 - **A second agent with a name of 100 or more characters, or a copy of one, is
