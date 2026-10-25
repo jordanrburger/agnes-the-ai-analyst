@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -559,8 +560,19 @@ def test_the_first_outcome_of_a_proposal_wins_and_is_reported_once(env, monkeypa
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="artifact.working_copy.assist_outcome", limit=10)
-    assert len(rows) == 1
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist_outcome", limit=20)
+
+    def results(wanted):
+        found = []
+        for audited in rows:
+            params = audited["params"]
+            params = json.loads(params) if isinstance(params, str) else params
+            if params.get("turn_id") == wanted:
+                found.append(params["result"])
+        return found
+
+    assert sorted(results(turn_id)) == ["recorded", "refused", "unchanged"]
+    assert results("eas_missing") == ["refused"]
 
 
 def test_a_reply_without_a_proposal_has_no_outcome(env):

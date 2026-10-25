@@ -237,20 +237,28 @@ def record_assist_outcome(
     have produced a proposal.
     """
     _user, user_id = who
+
+    def audit(result: str, code: str | None = None) -> None:
+        params: dict[str, Any] = {"turn_id": turn_id, "outcome": body.outcome, "result": result}
+        if code:
+            params["code"] = code
+        log_safe(
+            user_id=user_id,
+            action="artifact.working_copy.assist_outcome",
+            resource=working_copy_id,
+            params=params,
+        )
+
     try:
         recorded = editor_assistant.record_outcome(
             svc, user_id=user_id, working_copy_id=working_copy_id, turn_id=turn_id, outcome=body.outcome
         )
     except ArtifactError as exc:
+        audit("refused", exc.code)
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
     except Exception as exc:
         logger.warning("editor assistant: outcome of %s not recorded", turn_id, exc_info=True)
+        audit("failed", "outcome_not_recorded")
         raise HTTPException(status_code=500, detail={"code": "outcome_not_recorded"}) from exc
-    if recorded:
-        log_safe(
-            user_id=user_id,
-            action="artifact.working_copy.assist_outcome",
-            resource=working_copy_id,
-            params={"turn_id": turn_id, "outcome": body.outcome},
-        )
+    audit("recorded" if recorded else "unchanged")
     return Response(status_code=204)
