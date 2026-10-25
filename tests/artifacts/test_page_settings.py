@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -89,13 +88,11 @@ def test_the_editor_carries_a_byte_copy_of_the_typography_and_the_fonts_ship_the
 
 
 def test_the_bundled_fonts_match_their_manifest():
-    done = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "artifact_fonts.py"), "--check"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
+    spec = importlib.util.spec_from_file_location("artifact_fonts", ROOT / "scripts" / "artifact_fonts.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.check() == []
 
 
 def test_a_named_family_is_stored_by_key_and_embedded_alone():
