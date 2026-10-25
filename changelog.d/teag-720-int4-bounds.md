@@ -9,4 +9,4 @@
   `POST /api/admin/register-table/precheck` and
   `PUT /api/admin/registry/{table_id}` refuse a `rate_limit_pm`,
   `incremental_window_days`, `max_history_days` or `initial_load_chunk_days`
-  above 2147483647 with 422.
+  below -2147483648 or above 2147483647 with 422.
