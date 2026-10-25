@@ -65,7 +65,7 @@ export TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED="${AGNES_CHAT_ENABLED:-true}"
 if [[ "$AUTH" == dev ]]; then
   export LOCAL_DEV_MODE=1
 else
-  unset LOCAL_DEV_MODE UVICORN_ENV_FILE SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD
+  unset LOCAL_DEV_MODE UVICORN_ENV_FILE SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD SMTP_HOST
   [[ -s "$STATE/jwt.secret" ]] || ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(48))' >"$STATE/jwt.secret" )
   JWT_SECRET_KEY="$(cat "$STATE/jwt.secret")"
   export JWT_SECRET_KEY

@@ -10,7 +10,6 @@ BASE="http://127.0.0.1:$PORT"
 ADMIN_EMAIL="admin@verify.localhost"
 TOKEN_FILE="$STATE/cli.token"
 PASSWORD_FILE="$STATE/admin.password"
-DONE_FILE="$STATE/admin.bootstrapped"
 PID_FILE="$RUN_DIR/bootstrap.pid"
 release_pid() { [[ "$(cat "$PID_FILE" 2>/dev/null)" != "$$" ]] || rm -f "$PID_FILE"; }
 trap release_pid EXIT
@@ -30,19 +29,17 @@ WORK="$(mktemp -d "$STATE/bootstrap.XXXXXX")"
 trap 'rm -rf "$WORK"; release_pid' EXIT
 [[ -s "$PASSWORD_FILE" ]] || python3 -c 'import secrets; print(secrets.token_urlsafe(24))' >"$PASSWORD_FILE"
 
-if [[ -f "$DONE_FILE" ]]; then
-  ROUTE=/auth/password/login
-else
-  ROUTE=/auth/bootstrap
-fi
-ADMIN_EMAIL="$ADMIN_EMAIL" python3 -c 'import json,os,sys; print(json.dumps({"email": os.environ["ADMIN_EMAIL"], "name": "Verify Admin", "password": open(sys.argv[1]).read().strip()}))' "$PASSWORD_FILE" \
-  | curl -s --max-time 30 -o "$WORK/session.json" -w '%{http_code}' -X POST "$BASE$ROUTE" -H 'Content-Type: application/json' -d @- >"$WORK/status"
+ADMIN_EMAIL="$ADMIN_EMAIL" python3 -c 'import json,os,sys; print(json.dumps({"email": os.environ["ADMIN_EMAIL"], "name": "Verify Admin", "password": open(sys.argv[1]).read().strip()}))' "$PASSWORD_FILE" >"$WORK/request.json"
+for ROUTE in /auth/password/login /auth/bootstrap; do
+  curl -s --max-time 30 -o "$WORK/session.json" -w '%{http_code}' -X POST "$BASE$ROUTE" -H 'Content-Type: application/json' \
+    -d @"$WORK/request.json" >"$WORK/status"
+  [[ "$(cat "$WORK/status")" != 200 ]] || break
+done
 if [[ "$(cat "$WORK/status")" != 200 ]]; then
   echo "bootstrap: POST $ROUTE answered $(cat "$WORK/status"): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("detail"))' "$WORK/session.json" 2>/dev/null)" >&2
   echo "bootstrap: a run dir reused from an earlier launch already has an admin; run cleanup.sh and launch again" >&2
   exit 1
 fi
-touch "$DONE_FILE"
 python3 -c 'import json,sys; print("Authorization: Bearer " + json.load(open(sys.argv[1]))["access_token"])' "$WORK/session.json" >"$WORK/auth.header"
 
 curl -sf --max-time 30 -X POST "$BASE/auth/tokens" -H @"$WORK/auth.header" -H 'Content-Type: application/json' \

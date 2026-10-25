@@ -46,7 +46,7 @@ if [[ ! -s "$PASSWORD_FILE" ]]; then
   if [[ ! -s "$SETUP_FILE" ]]; then
     STATUS="$(EMAIL="$EMAIL" python3 -c 'import json,os; e=os.environ["EMAIL"]; print(json.dumps({"email": e, "name": e.split("@")[0], "send_invite": True}))' \
       | call POST /api/users "$WORK/admin.header" "$WORK/user.json")"
-    [[ "$STATUS" == 201 ]] || { echo "persona: POST /api/users answered $STATUS: $(detail "$WORK/user.json")" >&2; exit 1; }
+    [[ "$STATUS" == 201 ]] || { echo "persona: POST /api/users answered $STATUS: $(detail "$WORK/user.json"); a user this helper did not finish has no invite left, so pick another email" >&2; exit 1; }
     python3 -c 'import json,secrets,sys; from urllib.parse import parse_qs,urlparse; q=parse_qs(urlparse(json.load(open(sys.argv[1]))["invite_url"]).query); print(json.dumps({"email": q["email"][0], "token": q["token"][0], "password": secrets.token_urlsafe(18)}))' \
       "$WORK/user.json" >"$WORK/setup.json"
     mv "$WORK/setup.json" "$SETUP_FILE"

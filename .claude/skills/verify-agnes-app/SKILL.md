@@ -67,7 +67,7 @@ The launcher then:
 
 - leaves `LOCAL_DEV_MODE` unset (with `UVICORN_ENV_FILE`, `SEED_ADMIN_EMAIL`
   and `SEED_ADMIN_PASSWORD`, which would bring it back or create an admin
-  first) and exports a `JWT_SECRET_KEY` generated once
+  first, and `SMTP_HOST`, so a persona invite is never emailed) and exports a `JWT_SECRET_KEY` generated once
   per run into `state/jwt.secret`. `TESTING=1` stays as in dev mode: it skips
   the LLM, chat and sandbox startup checks and forces the scripted builder stub
   (`app/api/builder_core.py`); its fallback JWT key is never used because the
@@ -82,9 +82,9 @@ The launcher then:
 A run dir keeps the auth mode it was created in (`state/auth.mode`; a run dir
 from before this marker counts as dev); launching it in the other mode refuses
 with a pointer to Cleanup. Relaunching a real run that already holds
-`state/cli.token` keeps its admin and skips the bootstrap; one whose bootstrap
-succeeded but whose PAT was not written signs the admin in with its password
-and mints the PAT. A request
+`state/cli.token` keeps its admin and skips the bootstrap; without it, the
+helper first signs the admin in with `state/admin.password` and only then
+tries the bootstrap, so a bootstrap whose PAT was never written recovers. A request
 without a token is a 401 in this mode, so plain `curl` no longer works; send
 `-H @<header file>` built from a token file rather than putting a token on the
 command line.
