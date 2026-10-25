@@ -1473,22 +1473,30 @@ execution profile sets `run_budget_usd` reaches the engine as the
 with the same `turn-budget` pause, usually before the broker's own
 `run_budget_exhausted` refusal can fire. When the paused turn's session
 belongs to such an agent, the provider ends it as a run-budget refusal rather
-than a pause. It posts a stop to the engine, so the paused turn is not resumed
-by the next message, then sends an `error` frame
-`{kind: "run_budget_exhausted", message}` with the run-budget message and no
-`resumable`, then an `assistant_message` without `interrupted_reason` when the
-turn wrote text or called a tool, then `run_end` with
-`local_cause: "run_budget_exhausted"` and `done`. The manager stores that
-answer with the `{interrupted: true, reason: "turn_failed", error_kind,
-error_message}` marker even when it has text (for any budget refusal kind), so
-a reload shows the run-budget notice under the partial answer. A turn without
-text is answered `502 {code: "run_budget_exhausted"}` by the synchronous
-`POST /api/v1/agents/{slug}/responses` and its run is recorded `failed` with
-`error_code: run_budget_exhausted`, the same as the broker's refusal; a turn
-that wrote text first is answered `200` with that text, as for every turn
-failure after text. The pause keeps the `turn_paused` ending when the profile
+than a pause. It posts a best-effort stop to the engine (whether that clears
+the engine's paused state is the engine's behaviour; once the recorded spend
+reaches the budget, the pre-turn budget check refuses the next message
+anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
+with the run-budget message and no `resumable`, then an `assistant_message`
+without `interrupted_reason` when the turn wrote text or called a tool, then
+`run_end` with `local_cause: "run_budget_exhausted"` and `done`. The manager
+stores that answer with the `{interrupted: true, reason: "turn_failed",
+error_kind, error_message}` marker even when it has text (for either budget
+refusal kind), so a reload shows the run-budget notice under the partial
+answer; like any failed turn's row, it is finalized as interrupted and sends
+no away-reply notification. What a caller of
+`POST /api/v1/agents/{slug}/responses` gets depends on how the turn is
+collected. A turn bound to an agent job (`background: true`, schedules) fails
+with `run_budget_exhausted` and no answer, text or not. A turn the synchronous
+call collects itself, on this replica or by reading the stored row from
+another one, answers `502 {code: "run_budget_exhausted"}` and records the run
+`failed` when it wrote no text, and answers `200` with the text (run
+`succeeded`) when it wrote some first, as for every failed turn that wrote
+text on that path. The pause keeps the `turn_paused` ending when the profile
 lookup fails, when the turn already failed on an engine `error` event, and when
-a Stop or another local cause ended it first.
+a Stop or another local cause (a question or approval timeout) ended it first;
+a turn that already failed on a broker budget refusal keeps that refusal and
+sends no `turn_paused` frames.
 
 Dropped on purpose:
 

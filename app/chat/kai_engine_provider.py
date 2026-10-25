@@ -1982,7 +1982,9 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        paused = state.paused_for_spend and not state.run_budget_spent
+        paused = (
+            state.paused_for_spend and not state.run_budget_spent and state.local_cause not in _BUDGET_REFUSAL_MESSAGES
+        )
         if paused:
             self.stdout.feed_frame(
                 {
