@@ -118,9 +118,7 @@ Policy blocks every external host:
 - Images and any font that is not bundled go in as `data:` URIs; `img-src`
   accepts only `data:` and `blob:`.
 - Fonts: prefer the bundled families —
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo,
-  Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono,
-  Manrope, Nunito and Source Serif 4. External font stylesheets (Google
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
   workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.

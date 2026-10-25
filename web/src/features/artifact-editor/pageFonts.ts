@@ -6,10 +6,11 @@ export const DESIGN_BODY_VAR = '--agnes-design-body-font'
 const requested = new Set<string>()
 
 function load(family: Family): void {
-  if (requested.has(family.name)) return
-  requested.add(family.name)
   for (const face of family.faces) {
-    const font = new FontFace(family.name, `url(${faceUrl(family, face)}) format('woff2')`, {
+    const url = faceUrl(family, face)
+    if (requested.has(url)) continue
+    requested.add(url)
+    const font = new FontFace(family.name, `url(${url}) format('woff2')`, {
       style: face.style,
       weight: face.weight,
       unicodeRange: face.unicode_range,
@@ -18,7 +19,7 @@ function load(family: Family): void {
     font
       .load()
       .then((loaded) => document.fonts.add(loaded))
-      .catch(() => requested.delete(family.name))
+      .catch(() => requested.delete(url))
   }
 }
 

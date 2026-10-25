@@ -3198,8 +3198,8 @@ thing by it:
 ---
 agnes:
   font:
-    heading: serif   # default | serif | sans
-    body: sans       # default | serif | sans
+    heading: serif   # default | serif | sans | a bundled family key
+    body: lato       # default | serif | sans | a bundled family key
   width: wide        # normal | wide | full
 ---
 ```
@@ -3207,10 +3207,15 @@ agnes:
 Any other value, a value of another type, a header over 4096 characters or one
 that uses YAML anchors or aliases reads as the default, and keys the builder
 does not know are kept untouched. **Default means Inter**, the bundled
-`app/web/static/artifacts/fonts/inter` family; `serif` is the bundled Source
-Serif 4 and `sans` is Inter. The widths are `52rem`, `72rem` and no limit.
+`app/web/static/artifacts/fonts/inter` family, or the design system's font when
+it is a bundled family; `serif` is the bundled Source Serif 4 and `sans` is
+Inter. Any other value is the key of a bundled family (the lowercase,
+hyphenated name: `roboto`, `playfair-display`, `source-sans-3`); the editor's
+picker lists them as Sans and Serif. The widths are `52rem`, `72rem` and no limit.
 `src/artifacts/typography.json` is the one definition of the type scale,
-widths and font files; the web editor carries a byte copy
+widths and font files, and is generated together with `fonts.css` from
+`app/web/static/artifacts/fonts/manifest.json` by `scripts/artifact_fonts.py`
+(see [Fonts](#fonts)); the web editor carries a byte copy
 (`web/src/features/artifact-editor/typography.json`, a test keeps them equal)
 so the editing canvas, the preview and the published page share it.
 
@@ -3453,12 +3458,15 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`; set it to `[]` on an install with no Google
-egress), except for one built-in exception: a
+`fonts.googleapis.com`), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
-provider. Limits: `artifacts.design_systems.*` in
+provider. An allowed external href is stored but never emitted: the starter,
+the style guide, the Systems tab preview and a published page all leave it
+(and its `preconnect`) out, so what you preview is what readers get, and
+validation returns a warning that names each family in it and whether Agnes
+bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
@@ -3496,9 +3504,11 @@ the document was authored against. It follows one contract on every surface
 
 ### Fonts
 
-The reader host serves nine bundled, self-hosted font families under
-`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, IBM Plex Mono, IBM
-Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4 — each
+The reader host serves 21 bundled, self-hosted font families under
+`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM
+Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather,
+Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
+Source Sans 3, Source Serif 4, Work Sans — each
 under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
 files) — no request to a third-party font provider on open, and no
 `font_hosts` entry required. An artifact or a design system's starter/style
@@ -3508,7 +3518,14 @@ guide loads them with a plain stylesheet link:
 <link rel="stylesheet" href="/_static/fonts/fonts.css">
 ```
 
-The ten starter design systems (see below) all reference it. An `href` under
+`app/web/static/artifacts/fonts/manifest.json` lists every family, file, hash,
+licence and source; `python3 scripts/artifact_fonts.py fetch --family <key>`
+(a developer step, never run at build or runtime) downloads a Google Fonts family
+from `fonts.googleapis.com`, `fonts.gstatic.com` and the google/fonts licence
+file, `generate` rewrites `fonts.css` and both `typography.json` copies from the
+manifest, and `--check` (run by a test) verifies hashes, inventory, licences and
+that the generated files are current. Besides `fonts.css` it generates `fonts-base.css`, the stylesheet of the nine original families (marked `"base"` in the manifest); `GET /_static/fonts/fonts.css` serves the full one only while the `artifact_web_editor` switch is on and `fonts-base.css` otherwise, under the same URL; the stylesheet is cached for five minutes (the woff2 files for a day) so a switch flip shows within minutes. Headings use weight 600; Lato has no
+600, so its headings render at 700. The ten starter design systems (see below) all reference it. An `href` under
 `/_static/fonts/` is served only when its name matches the vendored
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.

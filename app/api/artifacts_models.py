@@ -948,7 +948,7 @@ class DesignSystemOut(_Out):
     font_links: list[str] | None = Field(
         default=None,
         description="Stylesheets that load the head version's fonts, as URLs the app can link: "
-        "Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+        "only Agnes's bundled font stylesheet; external font links are never emitted.",
     )
 
 

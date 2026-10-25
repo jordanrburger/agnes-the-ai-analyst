@@ -178,8 +178,12 @@ goes away when you publish or discard the working copy.
   toggle switches it back. Very long documents are refused, and the request counts against
   the same daily limit.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
-  headings and of the body text (**Default**, **Serif** or **Sans**) and the width
-  of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice
+  headings and of the body text and the width of the page (**Normal**, **Wide**
+  or **Full**). Each font menu offers **Default** (it names the font it resolves to:
+  the design system's font, otherwise Inter) and 21 bundled families grouped as Sans
+  and Serif, such as Roboto, Lato, Open Sans, Playfair Display and Lora; type in the
+  menu to find one. Headings are set in a semibold weight, which Lato does not have,
+  so its headings appear bold. The choice
   is kept in the header of the document, so it travels with the text; change it
   back the same way, it is not part of Undo. A published version keeps the fonts
   it was published with, so it looks the same on every device and never changes
@@ -188,8 +192,9 @@ goes away when you publish or discard the working copy.
   changed.
 - **Design system.** Under **Page**, **Design system** gives the document the
   colours of one of your organization's design systems, and its fonts when they
-  are among the fonts Agnes bundles (otherwise the text stays in Inter; a
-  **Serif** or **Sans** choice above always wins). The picker pins the version it
+  are among the fonts Agnes bundles (otherwise Markdown pages use Inter, and a font
+  stylesheet linked from another website is not loaded; a font you pick under
+  **Page** always wins). The picker pins the version it
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.

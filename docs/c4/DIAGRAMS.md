@@ -39,7 +39,6 @@ flowchart TB
   e_gitHosts["Git hosts<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
   e_acmeCa["Public ACME CA<br/>[Software System]"]
-  e_googleFonts["Google Fonts<br/>[Software System]"]
   e_cdnjs["cdnjs<br/>[Software System]"]
   e_gravatar["Gravatar<br/>[Software System]"]
   e_huggingFaceHub["Hugging Face Hub<br/>[Software System]"]
@@ -112,14 +111,13 @@ flowchart TB
   e_sharepoint -->|"Graph change notifications for subscribed drives"| e_agnes
   e_agnes -->|"Fetches the pinned keboola-mcp-server for Keboola MCP tools"| e_packageIndex
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
-  e_agnes -->|"Readers' browsers load design-system web fonts"| e_googleFonts
   e_agnes -->|"Browsers load the CodeMirror editor"| e_cdnjs
   e_agnes -->|"Admins' browsers load people's avatar images"| e_gravatar
   e_workstation -->|"Installs and upgrades the CLI's dependencies"| e_packageIndex
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_googleFonts,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1580,7 +1578,6 @@ Components of `api` in the group Artifacts.
 flowchart LR
   e_gcp["Google Cloud<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
-  e_googleFonts["Google Fonts<br/>[Software System]"]
   e_smtpRelay["SMTP relay<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
@@ -1646,7 +1643,6 @@ flowchart LR
   e_apiArtifactsReader -->|"Streams head documents [S3]"| e_objectStore
   e_apiArtifactsReader -->|"Reader-session end markers, view-as epochs and the spending of embed and…"| e_coordination
   e_apiArtifactsReader -->|"Artifacts, comments, shares and reader sessions [SQL]"| e_appState
-  e_apiArtifactsReader -->|"A reader's browser loads a design system's font stylesheet from an allowlisted…"| e_googleFonts
   e_apiArtifactsReader -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsService -->|"Writes and streams version blobs; presigns raw downloads [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifactsService -->|"Resolves and pins a version's content system [in-process]"| e_apiContentSystems
@@ -1708,7 +1704,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaArtifacts,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
-  class e_gcp,e_objectStore,e_googleFonts,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
+  class e_gcp,e_objectStore,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra
 ```
 

@@ -54,7 +54,6 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `e2b` E2B — kai-agent sandboxes
   - → `packageIndex` Python package index — Fetches the pinned keboola-mcp-server for Keboola MCP tools
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
-  - → `googleFonts` Google Fonts — Readers' browsers load design-system web fonts
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
   - → `gravatar` Gravatar — Admins' browsers load people's avatar images
 - Used by:
@@ -1176,7 +1175,6 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `objectStore` Object store — Streams head documents [S3]
   - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed and preview codes [Redis]
   - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
-  - → `googleFonts` Google Fonts — A reader's browser loads a design system's font stylesheet from an allowlisted host [HTTPS]
   - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
@@ -3590,7 +3588,6 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
-- **Google Fonts** — `googleFonts`: fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact. Linked to: `agnes`, `apiArtifactsReader`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.

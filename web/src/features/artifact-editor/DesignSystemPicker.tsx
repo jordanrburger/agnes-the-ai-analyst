@@ -31,7 +31,10 @@ function Swatches({ colours }: { colours: string[] }) {
   )
 }
 
-export function useDesignFonts(ref: string | null): void {
+export function useDesignFonts(ref: string | null): {
+  heading: string | null
+  body: string | null
+} {
   const resolved = useResolvedDesignSystem(ref)
   const fonts = ref !== null ? resolved.data?.page_fonts : undefined
   const heading = fonts?.heading ?? null
@@ -58,6 +61,8 @@ export function useDesignFonts(ref: string | null): void {
       root.style.removeProperty(DESIGN_BODY_VAR)
     }
   }, [heading, body])
+
+  return { heading, body }
 }
 
 export function DesignSystemRow({

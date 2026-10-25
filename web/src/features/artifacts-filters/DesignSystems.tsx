@@ -52,7 +52,7 @@ export function useDesignSystemFonts(links: readonly string[] = []) {
       ),
     )
     for (const href of JSON.parse(hrefs) as string[]) {
-      if (loaded.has(href) || !/^(https:\/\/|\/static\/)[^\s]*$/.test(href)) continue
+      if (loaded.has(href) || !/^\/static\/[^\s]*$/.test(href)) continue
       const link = document.createElement('link')
       link.rel = 'stylesheet'
       link.href = href

@@ -1120,9 +1120,10 @@ only: `AGNES_ARTIFACTS_OBJECT_STORE_BACKEND` and `_ROOT` are not read (a warning
 is logged when one is set), so setting `..._BACKEND=local` in `.env` does not
 select the local store.
 
-Without Google, also set `artifacts.design_systems.font_hosts: []`. Its default
-allows `fonts.googleapis.com` for a design system's font stylesheets; the
-bundled, self-hosted fonts (`/_static/fonts/fonts.css`) need no entry.
+The bundled, self-hosted fonts (`/_static/fonts/fonts.css`) need no entry. A
+design system's Google Fonts stylesheet is accepted when saved but never loaded
+by a page or a preview, so no browser contacts Google for artifact fonts;
+`artifacts.design_systems.font_hosts: []` makes saving one fail instead.
 
 A store reached over `https://` whose certificate your corporate CA signed needs
 that CA bundle given to the AWS SDK, which ignores the `SSL_CERT_FILE` the
@@ -1549,7 +1550,7 @@ cannot work for them. Templates are in
 | Slack API (`slack.com`) | Only with `autonomous_agent` on and Slack configured: a title and a link to the agent's message in Agnes, sent as a DM to a person who linked Slack. Never the message content | Leave Slack unconfigured or `autonomous_agent` off; the message stays in Agnes and the conversation notes that Slack was skipped. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the default embedding model's weights (bge-small, used for Collections search and session-analysis topics) are in the image, so it loads with no network. Only when `AGNES_EMBED_MODEL` names another model, or on the `-rich` image when Docling fetches its layout models on first use | Keep the default model. For another model or Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
-| Google Fonts API (`fonts.googleapis.com`) | browser, only when a design system's font stylesheet uses the default allowlist | Set `artifacts.design_systems.font_hosts: []`; the bundled self-hosted fonts need no host. |
+| Google Fonts API (`fonts.googleapis.com`) | no browser: a design system's Google Fonts stylesheet is accepted when saved but never loaded by a page or a preview | None; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
 | Curator asset URLs | marketplace sync, only if authors use remote URLs — fetched initially, then conditionally revalidated on later syncs, not once and never again | Ship assets in-repo under `.agnes/`. |
