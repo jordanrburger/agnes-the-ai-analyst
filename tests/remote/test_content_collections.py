@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import time
 
 import pytest
 
+from src.corpus_allowlist import LIBRARY_REFUSAL_REASONS
 from src.sql_ident import quote_ident
 from tests.remote import _content_collections as cc
 from tests.remote import _corpus
@@ -12,6 +14,8 @@ from tests.remote import _corpus_agnes_data as data
 from tests.remote._admin import delete_action
 from tests.remote._client import brief, json_or_none
 from tests.remote._config import get_config
+from tests.remote._content_chat import CHAT_ONLY_CASES, new_chat
+from tests.remote._content_chat import upload as chat_upload
 from tests.remote._mcp import open_session
 from tests.remote._seed import GROUP_A
 from tests.remote.test_cli import AgnesCli
@@ -36,6 +40,8 @@ VISIBILITY_FORMATS = ("md", "docx", "pdf")
 PERSONA_ROLES = ("owner", "grantee", "admin", "ungranted")
 RTF_MARKERS = ("\\par", "{\\rtf", "\\fs", "\\b0")
 REPLACE_PATH = "notes/replace-me.md"
+ATTACHMENT_WHERE = "attachment"
+LIBRARY_COPY_KINDS = ("image", "document")
 BULK_SEED = 4101
 BULK_ZIP_SEED = 4202
 BULK_DELETE_SEED = 4303
@@ -72,13 +78,17 @@ def test_corpus_file_is_processed(corpus, entry):
     )
 
 
+def _attachment_skip_disclosed(corpus: cc.UploadedCorpus, entry: dict, planted: dict) -> bool:
+    return planted.get("where") == ATTACHMENT_WHERE and cc.attachments_skip_disclosed(corpus.row(entry), entry)
+
+
 @pytest.mark.parametrize("pair", TEXT_PAIRS, ids=cc.pair_id)
 def test_planted_token_is_searchable(corpus, admin, pair):
     entry, planted = pair
     _settled_row(corpus, entry)
     found, response = cc.token_searchable(admin, planted["token"], corpus.collection_id)
     assert response.status_code == 200, f"collection search must answer; {brief(response)}"
-    assert found, (
+    assert found or _attachment_skip_disclosed(corpus, entry, planted), (
         f"{cc.entry_id(entry)}: planted token {planted['token']} (where={planted.get('where')}) "
         f"must be found by /api/collections/search; {cc.status_line(corpus.row(entry))}"
     )
@@ -89,7 +99,7 @@ def test_planted_token_is_in_preview(corpus, admin, pair):
     entry, planted = pair
     _settled_row(corpus, entry)
     text, first = corpus.preview(admin, entry)
-    assert planted["token"] in text, (
+    assert planted["token"] in text or _attachment_skip_disclosed(corpus, entry, planted), (
         f"{cc.entry_id(entry)}: planted token {planted['token']} (where={planted.get('where')}) must be in the "
         f"preview text; kind={first.get('kind')!r} source={first.get('source')!r} chars={len(text)}"
     )
@@ -129,12 +139,12 @@ def test_back_to_back_tabular_uploads_all_become_tables(admin, seeder, remote_co
 @pytest.mark.parametrize("pair", TABULAR_PAIRS, ids=cc.pair_id)
 def test_tabular_planted_token_is_searchable(corpus, admin, pair):
     entry, planted = pair
-    _settled_row(corpus, entry)
+    row = _settled_row(corpus, entry)
     found, response = cc.token_searchable(admin, planted["token"], corpus.collection_id)
     assert response.status_code == 200, f"collection search must answer; {brief(response)}"
-    assert found, (
+    assert found or cc.TABULAR_NOT_SEARCHED_NOTE in cc.disclosure(row), (
         f"{cc.entry_id(entry)}: planted token {planted['token']} (where={planted.get('where')}) in a tabular "
-        "upload must be searchable, or the upload must say its text is not indexed (N01)"
+        f"upload must be searchable, or the upload must say its text is not indexed (N01); {cc.status_line(row)}"
     )
 
 
@@ -209,15 +219,34 @@ def test_rtf_markup_is_not_indexed(corpus, admin, entry):
 
 
 @pytest.mark.parametrize("entry", CHAT_ONLY, ids=cc.entry_id)
-def test_chat_accepted_format_is_accepted_by_collections(admin, seeder, remote_config, entry):
+def test_chat_only_format_is_refused_by_collections(admin, seeder, remote_config, entry):
     collection_id = cc.create_collection(admin, seeder, remote_config, f"chatfmt-{entry['format']}", cleanup=admin)
     response = cc.upload_paths(admin, collection_id, [_corpus.corpus_path(entry["path"])])
     rows = cc.upload_rows(response)
-    status = rows[0].get("processing_status") if rows else None
-    assert response.status_code == 201 and status != "rejected", (
-        f"{cc.entry_id(entry)}: chat accepts .{entry['format']}, so collections must accept it too (N02); "
-        f"{brief(response)} status={status!r}"
+    row = rows[0] if rows else {}
+    assert response.status_code == 422 and row.get("processing_status") == "rejected", (
+        f"{cc.entry_id(entry)}: collections refuse .{entry['format']} on purpose (N02); {brief(response)} "
+        f"{cc.status_line(row)}"
     )
+    assert cc.detail(row).get("reason") == cc.UNSUPPORTED_TYPE, (
+        f"{cc.entry_id(entry)}: the refused row must name the reason {cc.UNSUPPORTED_TYPE!r}; {cc.status_line(row)}"
+    )
+    reason = LIBRARY_REFUSAL_REASONS[entry["format"]]
+    chat_id = new_chat(seeder, admin)
+    for case in (c for c in CHAT_ONLY_CASES if c.fmt == entry["format"]):
+        name = case.upload_name(remote_config.prefix)
+        chat = chat_upload(admin, chat_id, name, case.data, case.kind, content_type=_chat_content_type(name))
+        assert chat.status_code == 200, f"{case.id}: chat must still accept .{case.fmt}; {brief(chat)}"
+        body = json_or_none(chat) or {}
+        if case.kind in LIBRARY_COPY_KINDS:
+            assert reason in str(body.get("delivery_warning") or ""), (
+                f"{case.id}: the chat upload must tell the user the Library refused it: {reason!r}; "
+                f"delivery_warning={body.get('delivery_warning')!r}"
+            )
+
+
+def _chat_content_type(name: str) -> str:
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
 def _one_file(client, collection_id: str, name: str, data: bytes, path: str | None = None) -> dict:
