@@ -89,9 +89,20 @@ export function isBoundary(doc: PmNode, position: number): boolean {
   return position === doc.content.size || topLevelStarts(doc).includes(position)
 }
 
+const WEB_ADDRESS = /\b(?:(?:https?|ftp):\/\/|www\.|mailto:)\S*/gi
+
 function proseLines(node: PmNode): string[] {
   if (SKIPPED.has(node.type.name)) return []
-  if (node.isTextblock) return [node.textBetween(0, node.content.size, '\n', ' ')]
+  if (node.isTextblock) {
+    let text = ''
+    node.forEach((child) => {
+      if (child.type.name === 'hardBreak') text += '\n'
+      else if (!child.isText) text += ' '
+      else if (child.marks.some((mark) => mark.type.name === 'code')) text += ' '
+      else text += child.text ?? ''
+    })
+    return [text.replace(WEB_ADDRESS, '')]
+  }
   const lines: string[] = []
   node.forEach((child) => lines.push(...proseLines(child)))
   return lines
