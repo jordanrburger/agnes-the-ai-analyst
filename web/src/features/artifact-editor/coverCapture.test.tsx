@@ -81,10 +81,13 @@ describe('captureCover', () => {
 })
 
 describe('captureCover crop', () => {
-  function recording() {
-    const seen: { options?: Parameters<CoverRender>[1] } = {}
-    const render: CoverRender = (node, options) => {
-      seen.options = options
+  function recording(root: HTMLElement) {
+    const seen: { height?: number; verdicts: Record<string, boolean> } = { verdicts: {} }
+    const render: CoverRender = (_node, options) => {
+      seen.height = options.height
+      root.querySelectorAll('[id]').forEach((el) => {
+        seen.verdicts[el.id] = options.filter?.(el) ?? true
+      })
       return Promise.resolve(document.createElement('canvas'))
     }
     return { seen, render }
@@ -92,33 +95,29 @@ describe('captureCover crop', () => {
 
   it('stops at the first page break in slides mode', async () => {
     const root = page('<p id="a">One</p><hr id="h"><p id="b">Two</p>', { a: 10, h: 120, b: 160 })
-    const { seen, render } = recording()
+    const { seen, render } = recording(root)
     await captureCover({ root, mode: 'slides', isClean: clean, render })
-    expect(seen.options?.height).toBe(120)
-    const filter = seen.options?.filter
-    expect(filter?.(root.querySelector('#a') as Element)).toBe(true)
-    expect(filter?.(root.querySelector('#h') as Element)).toBe(false)
-    expect(filter?.(root.querySelector('#b') as Element)).toBe(false)
+    expect(seen.height).toBe(120)
+    expect(seen.verdicts).toEqual({ a: true, h: false, b: false })
   })
 
   it('captures a document that is only an image', async () => {
     const root = page('<img id="a" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">')
-    const { render } = recording()
-    const spy = vi.fn(render)
-    await captureCover({ root, mode: 'document', isClean: clean, render: spy })
-    expect(spy).toHaveBeenCalledTimes(1)
+    const render = vi.fn<CoverRender>(() => Promise.resolve(document.createElement('canvas')))
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    expect(render).toHaveBeenCalledTimes(1)
   })
 
   it('prunes what is below the crop before counting nodes', async () => {
     const below = Array.from({ length: 5000 }, (_, i) => `<p id="b${i}">x</p>`).join('')
-    const tops: Record<string, number> = { a: 10 }
+    const tops: Record<string, number> = { a: 10, z: 20 }
     for (let i = 0; i < 5000; i += 1) tops[`b${i}`] = 5000
-    const root = page(`<p id="a">Top</p>${below}`, tops)
-    const { seen, render } = recording()
+    const root = page(`<p id="a">Top</p>${below}<p id="z">Also top</p>`, tops)
+    const { seen, render } = recording(root)
     await captureCover({ root, mode: 'document', isClean: clean, render })
-    const filter = seen.options?.filter
-    root.querySelectorAll('[id^="b"]').forEach((el) => filter?.(el))
-    expect(filter?.(root.querySelector('#a') as Element)).toBe(true)
+    expect(seen.verdicts.a).toBe(true)
+    expect(seen.verdicts.z).toBe(true)
+    expect(seen.verdicts.b4999).toBe(false)
   })
 })
 
