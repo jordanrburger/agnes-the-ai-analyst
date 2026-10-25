@@ -147,6 +147,42 @@ describe('captureCover fonts', () => {
   })
 })
 
+describe('captureCover italic fonts', () => {
+  async function embedded(html: string): Promise<{ fetched: string[]; cssText: string }> {
+    const fetched: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        fetched.push(url)
+        return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })
+      }),
+    )
+    const root = page(html)
+    root.style.fontFamily = '"Source Serif 4", serif'
+    let cssText = ''
+    const render: CoverRender = (_node, options) => {
+      cssText = options.font ? (options.font.cssText ?? '') : ''
+      return Promise.resolve(document.createElement('canvas'))
+    }
+    await captureCover({ root, mode: 'document', isClean: clean, render })
+    return { fetched, cssText }
+  }
+
+  it('embeds the italic faces when the crop has emphasised text', async () => {
+    const { fetched, cssText } = await embedded('<p id="a">Plain <em id="e">slanted</em></p>')
+    expect(fetched.some((url) => url.includes('italic') && url.endsWith('-latin.woff2'))).toBe(true)
+    expect(fetched.some((url) => url.includes('italic') && url.endsWith('-latin-ext.woff2'))).toBe(
+      true,
+    )
+    expect(cssText).toContain('font-style:italic')
+  })
+
+  it('leaves the italic faces out when nothing is emphasised', async () => {
+    const { fetched } = await embedded('<p id="a">Plain only</p>')
+    expect(fetched.some((url) => url.includes('italic'))).toBe(false)
+  })
+})
+
 describe('publishWithCover', () => {
   const body = { revision: 3 }
 

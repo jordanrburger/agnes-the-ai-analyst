@@ -69,38 +69,71 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary)
 }
 
-async function fontCss(root: HTMLElement, state: Run): Promise<string> {
+interface Embedded {
+  rules: string[]
+  bytes: number
+}
+
+async function embedFaces(family: Family, faces: Family['faces']): Promise<Embedded | null> {
+  const rules: string[] = []
+  let bytes = 0
+  try {
+    for (const face of faces) {
+      const url = faceUrl(family, face)
+      if (!bundled(url)) return null
+      const response = await fetch(url, { credentials: 'same-origin' })
+      if (!response.ok) return null
+      const buffer = await response.arrayBuffer()
+      bytes += buffer.byteLength
+      rules.push(
+        `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
+          `unicode-range:${face.unicode_range};src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
+      )
+    }
+  } catch {
+    return null
+  }
+  return rules.length > 0 ? { rules, bytes } : null
+}
+
+function hasItalic(root: HTMLElement, rootTop: number, cropHeight: number): boolean {
+  let checked = 0
+  for (const el of root.querySelectorAll('*')) {
+    if (++checked > COVER_MAX_NODES) return false
+    if (top(el, rootTop) >= cropHeight) continue
+    if (el.matches('em, i, cite, dfn')) return true
+    const fontStyle = getComputedStyle(el).fontStyle
+    if (fontStyle === 'italic' || fontStyle.startsWith('oblique')) return true
+  }
+  return false
+}
+
+async function fontCss(root: HTMLElement, state: Run, cropHeight: number): Promise<string> {
   const style = getComputedStyle(root)
   const used = `${style.fontFamily} ${style.getPropertyValue('--agnes-heading-font')}`
   const families = Object.values(spec.families as Record<string, Family>)
+  const italic = hasItalic(root, root.getBoundingClientRect().top, cropHeight)
+  const subsets = (face: Family['faces'][number]) =>
+    face.subset === 'latin' || face.subset === 'latin-ext'
   const rules: string[] = []
   let total = 0
   for (const family of families.filter((candidate) => used.includes(candidate.name))) {
     if (state.expired) break
-    const faces = family.faces.filter(
-      (f) => f.style === 'normal' && (f.subset === 'latin' || f.subset === 'latin-ext'),
+    const upright = await embedFaces(
+      family,
+      family.faces.filter((f) => f.style === 'normal' && subsets(f)),
     )
-    const familyRules: string[] = []
-    let familyBytes = 0
-    try {
-      for (const face of faces) {
-        const url = faceUrl(family, face)
-        if (!bundled(url)) throw new Error('not bundled')
-        const response = await fetch(url, { credentials: 'same-origin' })
-        if (!response.ok) throw new Error('not found')
-        const buffer = await response.arrayBuffer()
-        familyBytes += buffer.byteLength
-        familyRules.push(
-          `@font-face{font-family:"${family.name}";font-style:${face.style};font-weight:${face.weight};` +
-            `unicode-range:${face.unicode_range};src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
-        )
-      }
-    } catch {
-      continue
-    }
-    if (familyRules.length === 0 || total + familyBytes > COVER_MAX_FONT_BYTES) continue
-    total += familyBytes
-    rules.push(...familyRules)
+    if (!upright || total + upright.bytes > COVER_MAX_FONT_BYTES) continue
+    total += upright.bytes
+    rules.push(...upright.rules)
+    if (!italic || state.expired) continue
+    const slanted = await embedFaces(
+      family,
+      family.faces.filter((f) => f.style === 'italic' && subsets(f)),
+    )
+    if (!slanted || total + slanted.bytes > COVER_MAX_FONT_BYTES) continue
+    total += slanted.bytes
+    rules.push(...slanted.rules)
   }
   return rules.join('\n')
 }
@@ -147,7 +180,7 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
     height: cropHeight,
     scale,
     backgroundColor: backgroundOf(root),
-    font: { cssText: await fontCss(root, state) },
+    font: { cssText: await fontCss(root, state, cropHeight) },
     fetchFn: fetchAllowed,
     fetch: { placeholderImage: BLANK_IMAGE },
     timeout: COVER_TIMEOUT_MS,
