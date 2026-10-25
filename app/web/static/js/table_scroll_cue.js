@@ -40,6 +40,9 @@
         "[contenteditable='true'], [tabindex]";
 
     function inTabOrder(el) {
+        if (el.getClientRects().length === 0) {
+            return false;
+        }
         var value = el.getAttribute("tabindex");
         if (value === null) {
             return true;

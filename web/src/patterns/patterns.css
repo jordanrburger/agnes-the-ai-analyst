@@ -8969,6 +8969,15 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   overflow: auto;
 }
 
+[data-prose] table[tabindex]:focus-visible {
+  outline: none;
+}
+
+[data-prose] :has(> table[tabindex]:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 .result-table .result-table__table th {
   position: sticky;
   top: 0;

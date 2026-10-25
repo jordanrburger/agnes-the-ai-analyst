@@ -331,15 +331,6 @@
   outline-offset: var(--ds-focus-outline-offset);
 }
 
-.prose-view__body table:focus-visible {
-  outline: none;
-}
-
-.prose-view__body :has(> table:focus-visible) {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
-}
-
 .prose-view__diagram-canvas {
   width: max-content;
   min-width: 100%;
