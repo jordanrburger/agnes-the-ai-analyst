@@ -111,19 +111,9 @@ def pull(
         resolved = resolve_data_workspace()
         if resolved is None:
             typer.echo(
-                render_error(
-                    0,
-                    {
-                        "detail": {
-                            "kind": "partial_state",
-                            "hint": (
-                                "No workspace found — run `agnes init` first, or pass "
-                                "--workspace <dir> / set AGNES_LOCAL_DIR. Refusing to "
-                                "download data into an arbitrary directory."
-                            ),
-                        }
-                    },
-                ),
+                "Error: not in an Agnes workspace. Run `agnes init` first, or pass "
+                "--workspace <dir> / set AGNES_LOCAL_DIR. Refusing to download data "
+                "into an arbitrary directory.",
                 err=True,
             )
             raise typer.Exit(1)
