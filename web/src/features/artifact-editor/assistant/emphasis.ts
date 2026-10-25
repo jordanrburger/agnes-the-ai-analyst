@@ -9,13 +9,15 @@ export interface EmphasisSegment {
 const STRONG: ReadonlySet<string> = new Set(['bold', 'strong'])
 const EM: ReadonlySet<string> = new Set(['italic', 'em'])
 
+const MARKUP = /<\/?[a-z!][^>]*>/i
+
 function plain(text: string): EmphasisSegment[] {
   return text ? [{ text, strong: false, em: false }] : []
 }
 
 export function parseEmphasis(editor: Editor, text: string): EmphasisSegment[] {
   const manager = editor.isDestroyed ? null : editor.markdown
-  if (!manager) return plain(text)
+  if (!manager || MARKUP.test(text)) return plain(text)
   let doc: JSONContent
   try {
     doc = manager.parse(text)
