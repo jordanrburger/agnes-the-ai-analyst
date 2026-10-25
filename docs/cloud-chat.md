@@ -1444,7 +1444,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets `run_budget_usd`, an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1466,6 +1466,21 @@ renders the notice under the answer. A turn bound to an agent job writes that
 row through the job protocol like any answer, with an `error` outcome of kind
 `turn_paused` whose message is `interrupted_message`. Any other
 `message-metadata` is ignored.
+
+**A turn the engine paused at the agent's run budget.** An agent whose
+execution profile sets `run_budget_usd` reaches the engine as the
+`sandbox_profile` claim's `turn_budget_usd`, so the engine enforces that cap
+with the same `turn-budget` pause, usually before the broker's own
+`run_budget_exhausted` refusal can fire. When the paused turn's session
+belongs to such an agent, the provider ends it as a run-budget refusal rather
+than a pause: an `error` frame `{kind: "run_budget_exhausted", message}` with
+the run-budget message and no `resumable`, the turn's `run_end` facts carrying
+`local_cause: "run_budget_exhausted"`, and an `assistant_message` without
+`interrupted_reason` when the turn said anything. The synchronous
+`POST /api/v1/agents/{slug}/responses` then answers
+`502 {code: "run_budget_exhausted"}` and the run is recorded `failed` with
+`error_code: run_budget_exhausted`, the same as the broker's refusal. A failed
+profile lookup keeps the `turn_paused` ending.
 
 Dropped on purpose:
 
