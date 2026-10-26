@@ -11,7 +11,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml import ElementTree as SafeET  # type: ignore[import-untyped]
 from defusedxml.common import DefusedXmlException  # type: ignore[import-untyped]
 
-from src.workflows.dsl import MAX_FORK_BRANCHES, MAX_LOOP_ITERATIONS, MAX_SWITCH_CASES
+from src.workflows.dsl import MAX_DOCUMENT_DEPTH, MAX_FORK_BRANCHES, MAX_LOOP_ITERATIONS, MAX_SWITCH_CASES
 from src.workflows.validator import iter_steps
 
 BPMN_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -164,6 +164,21 @@ def _bounded_int(text: str | None) -> int | None:
 
 _HINT_ATTRIBUTES = frozenset({"assignee", "candidateUsers", "candidateGroups", "candidateStarterUsers", "owner"})
 _ROLE_ELEMENTS = frozenset({"potentialOwner", "performer", "humanPerformer", "resourceRole"})
+
+
+def _depth(value: Any) -> int:
+    deepest = 0
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        deepest = max(deepest, level)
+        if deepest > MAX_DOCUMENT_DEPTH:
+            return deepest
+        if isinstance(item, dict):
+            stack.extend((v, level + 1) for v in item.values())
+        elif isinstance(item, list):
+            stack.extend((v, level + 1) for v in item)
+    return deepest
 
 
 def _hints(node: Element) -> list[str]:
@@ -1098,6 +1113,8 @@ def _convert(
     }
     if description:
         draft["description"] = description
+    if _depth(draft) > MAX_DOCUMENT_DEPTH:
+        raise BpmnImportError("the process is too deeply branched to convert")
 
     _sweep(converter, process, root)
     for lane_ident, lane_name, _ in lane_ids:
