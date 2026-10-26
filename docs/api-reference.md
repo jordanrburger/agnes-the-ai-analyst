@@ -9627,9 +9627,10 @@ with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
 already needs and that bind. A statement on the internal tables
 (`agnes_sessions`, `agnes_audit`, ...) is bound the same way, over the same
 tables a real run reads. Where a real run first copies the readable rows into
-a per-request database (on Postgres, and for a non-admin on DuckDB), the dry
-run builds that copy too, up to the 1,000,000-row cap, and is refused over the
-cap as a real run is. The `200` body is
+a per-request database (always on Postgres; on DuckDB whenever the caller's
+rows or columns are restricted), the dry run builds that copy too, up to the
+1,000,000-row cap, and is refused over the cap as a real run is. The `200`
+body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
 (`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
 `estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
