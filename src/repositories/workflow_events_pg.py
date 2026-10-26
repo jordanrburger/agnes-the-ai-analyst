@@ -88,10 +88,12 @@ class WorkflowEventsPgRepository:
         if kind not in CURSOR_KINDS:
             raise WorkflowError(f"unknown cursor kind {kind!r}")
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('workflow_cursor:' || :a || ':' || :s || ':' || :c))"),
+                {"a": artifact_id, "s": source, "c": scope},
+            )
             existing = conn.execute(
-                sa.text(
-                    "SELECT kind FROM workflow_cursors WHERE artifact_id = :a AND source = :s AND scope = :c FOR UPDATE"
-                ),
+                sa.text("SELECT kind FROM workflow_cursors WHERE artifact_id = :a AND source = :s AND scope = :c"),
                 {"a": artifact_id, "s": source, "c": scope},
             ).scalar()
             if existing is not None and existing != kind:

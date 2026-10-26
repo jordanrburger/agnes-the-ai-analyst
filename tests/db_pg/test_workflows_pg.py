@@ -516,8 +516,21 @@ def test_a_seeded_run_must_be_a_test_run_of_the_same_workflow_started_by_someone
     with pytest.raises(E.SeedNotAllowed):
         _running_run(other_activation, trigger_key="b", mode="test", **kwargs)
     with pytest.raises(E.SeedNotAllowed):
-        _running_run(activation, trigger_key="c", mode="test", initiator_user_id=THIRD, **kwargs)
-    assert runs.seed_outputs(_running_run(activation, trigger_key="d", mode="test", **kwargs)["id"]) == {}
+        _running_run(activation, trigger_key="c", mode="test", seed_reader_user_id=THIRD, **kwargs)
+    with pytest.raises(E.SeedNotAllowed):
+        _running_run(activation, trigger_key="e", mode="test", initiator_user_id=OWNER, **kwargs)
+    ok = _running_run(activation, trigger_key="d", mode="test", seed_reader_user_id=OWNER, **kwargs)
+    assert runs.seed_outputs(ok["id"]) == {}
+
+    stranger = {"id": THIRD}
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.start_seeded_test_run(
+            user=stranger, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="f"
+        )
+    started, _ = workflows.start_seeded_test_run(
+        user={"id": OWNER}, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="g"
+    )
+    assert (started["mode"], started["seeded_from_run_id"]) == ("test", source["id"])
 
 
 def test_cancelling_a_run_marks_an_in_flight_call_unknown_and_a_late_result_cannot_undo_it(svc):
@@ -832,3 +845,69 @@ def test_validation_does_not_reveal_a_workflow_the_caller_cannot_open(svc):
     assert "nested_not_found" in [i.code for i in stranger.errors]
     owner = workflows.validate(raw, owner_user_id=OWNER, actor={"id": OWNER})
     assert owner.valid, [i.public() for i in owner.errors]
+
+
+def test_cancel_and_claim_racing_on_one_run_never_deadlock(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_runs_repo
+
+    dispatch, runs = workflow_dispatch_repo(), workflow_runs_repo()
+    activation = _activate(_save(svc))
+    errors: list[BaseException] = []
+
+    def claim(invocation_id: str) -> None:
+        try:
+            dispatch.claim_attempt(invocation_id, worker="w")
+        except E.WorkflowError:
+            pass
+        except sa.exc.DBAPIError as exc:
+            errors.append(exc)
+
+    def cancel(run_id: str) -> None:
+        try:
+            runs.request_cancel(run_id)
+        except sa.exc.DBAPIError as exc:
+            errors.append(exc)
+
+    for index in range(12):
+        run = _running_run(activation, trigger_key=f"slot-{index}")
+        invocations = [_plan(run, f"k{n}")[0]["id"] for n in range(3)]
+        threads = [threading.Thread(target=claim, args=(i,)) for i in invocations]
+        threads.append(threading.Thread(target=cancel, args=(run["id"],)))
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+    assert errors == []
+
+
+def test_a_failed_trash_leaves_the_workflow_unpaused(svc, monkeypatch):
+    from src.repositories import workflows_repo
+
+    saved = _save(svc)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("settings write failed")
+
+    monkeypatch.setattr(svc.repo, "bump_share_generation", boom)
+    with pytest.raises(RuntimeError):
+        svc.trash(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
+    assert workflows_repo().get(saved["artifact_id"])["paused_at"] is None
+    assert svc._require(saved["artifact_id"])["status"] != "trashed"
+
+
+def test_two_first_advances_of_one_cursor_with_different_kinds_cannot_both_win(svc):
+    from src.repositories import workflow_events_repo
+
+    events = workflow_events_repo()
+    scope = {"artifact_id": _save(svc)["artifact_id"], "source": "linear", "scope": "race"}
+    outcomes: list[str] = []
+
+    def advance(kind: str, value: str) -> None:
+        try:
+            events.advance_cursor(**scope, value=value, run_id=None, kind=kind)
+            outcomes.append(kind)
+        except E.WorkflowError:
+            outcomes.append("refused")
+
+    threads = [threading.Thread(target=advance, args=args) for args in (("text", "9"), ("number", "10"))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(outcomes) in (["number", "refused"], ["refused", "text"])

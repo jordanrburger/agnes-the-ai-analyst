@@ -215,7 +215,14 @@ def _yaml_codes(text: str) -> list[str]:
 
 @pytest.mark.parametrize(
     ("schedule", "valid"),
-    [("cron * * * * *", False), ("cron 0,10 * * * *", False), ("cron */15 * * * *", True), ("cron 0 9 * * 1", True)],
+    [
+        ("cron * * * * *", False),
+        ("cron 0,10 * * * *", False),
+        ("cron */15 * * * *", True),
+        ("cron 0 9 * * 1", True),
+        ("cron 0,59 0,23 * * 1", True),
+        ("cron 0,10 * * * *", False),
+    ],
 )
 def test_a_cron_schedule_respects_the_fifteen_minute_floor(schedule, valid):
     raw = _base()
@@ -306,8 +313,12 @@ def test_lifecycle_hooks_leave_an_ordinary_artifact_alone_without_postgres(monke
     from src.workflows import lifecycle
 
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    lifecycle.refuse_delete_of_pinned_version("a", 1)
-    lifecycle.refuse_purge_of_activated_workflow("a")
-    lifecycle.refuse_generic_publish("a")
-    lifecycle.pause_on_trash("a")
-    lifecycle.handover_in(None, "a", "u")
+    results = [
+        lifecycle.refuse_delete_of_pinned_version("a", 1),
+        lifecycle.refuse_purge_of_activated_workflow("a"),
+        lifecycle.refuse_generic_publish("a"),
+        lifecycle.pause_on_trash("a"),
+        lifecycle.pause_on_trash_in(None, "a"),
+        lifecycle.handover_in(None, "a", "u"),
+    ]
+    assert results == [None] * 6

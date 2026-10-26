@@ -939,10 +939,23 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
 
 
 def _min_cron_gap(fields: list[set[int]]) -> int:
+    from datetime import date, timedelta
+
+    from src.scheduler import _cron_date_matches
+
     times = sorted(h * 60 + m for h in fields[1] for m in fields[0])
-    gaps = [b - a for a, b in pairwise(times)]
-    gaps.append(times[0] + 1440 - times[-1])
-    return min(gaps)
+    best = min((b - a for a, b in pairwise(times)), default=1 << 30)
+    if best < MIN_SCHEDULE_MINUTES:
+        return best
+    previous: date | None = None
+    day = date(2024, 1, 1)
+    for _ in range(1461):
+        if _cron_date_matches(day, fields):
+            if previous is not None:
+                best = min(best, (day - previous).days * 1440 + times[0] - times[-1])
+            previous = day
+        day += timedelta(days=1)
+    return best
 
 
 def _literal_matches(schema: str, value: Any) -> bool:

@@ -1960,7 +1960,15 @@ class ArtifactsService:
         except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
             return False
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
+    def _write_settings(
+        self,
+        artifact_id: str,
+        patch: dict[str, Any],
+        *,
+        bump: bool,
+        actor: Any = None,
+        in_txn: Callable[[Connection], None] | None = None,
+    ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
         reach dies with the write rather than when it expires.
@@ -2008,6 +2016,8 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if in_txn is not None:
+                    in_txn(conn)
                 if revision_bump:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
@@ -2445,13 +2455,17 @@ class ArtifactsService:
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)
-        from src.workflows.lifecycle import pause_on_trash
+        from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
 
-        pause_on_trash(artifact_id)
         if artifact["status"] == "trashed":
+            pause_on_trash(artifact_id)
             return self._decorated(artifact)
         trashed = self._write_settings(
-            artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
+            artifact_id,
+            {"status": "trashed", "trashed_at": datetime.now(UTC)},
+            bump=True,
+            actor=actor,
+            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
         )
         return self._decorated(trashed)
 

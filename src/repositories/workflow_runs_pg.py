@@ -62,13 +62,14 @@ class WorkflowRunsPgRepository:
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
         seeded_from_run_id: str | None = None,
+        seed_reader_user_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
                 activation = self._runnable_activation(conn, activation_id)
                 if seeded_from_run_id is not None:
-                    self._check_seed(conn, seeded_from_run_id, activation, mode, initiator_user_id)
+                    self._check_seed(conn, seeded_from_run_id, activation, mode, seed_reader_user_id)
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
@@ -250,6 +251,13 @@ class WorkflowRunsPgRepository:
 
     def request_cancel(self, run_id: str) -> int:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_invocations WHERE root_run_id = "
+                    "(SELECT root_run_id FROM workflow_runs WHERE id = :id) ORDER BY id FOR UPDATE"
+                ),
+                {"id": run_id},
+            ).all()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET cancel_requested_at = COALESCE(cancel_requested_at, CURRENT_TIMESTAMP) "

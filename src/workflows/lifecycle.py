@@ -51,6 +51,12 @@ def pause_on_trash(artifact_id: str) -> None:
         repo.pause(artifact_id, "trashed")
 
 
+def pause_on_trash_in(conn: Connection, artifact_id: str) -> None:
+    repo = _repo()
+    if repo is not None:
+        repo.pause_in(conn, artifact_id, "trashed")
+
+
 def handover_in(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
     repo = _repo()
     if repo is not None:
