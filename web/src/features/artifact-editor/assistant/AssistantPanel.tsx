@@ -1,6 +1,8 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
+import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { parseEmphasis } from './emphasis'
 import {
   Composer,
   InfoTip,
@@ -79,7 +81,17 @@ function SentComment({ comment }: { comment: { body: string; truncated: boolean 
   )
 }
 
-function ProposalText({ children, live }: { children: string; live: boolean }) {
+function ProposalText({
+  children,
+  live,
+  emphasis = false,
+  editor,
+}: {
+  children: string
+  live: boolean
+  emphasis?: boolean
+  editor?: Editor
+}) {
   return (
     <div
       data-testid={live ? 'assistant-proposal' : 'assistant-past-proposal'}
@@ -93,8 +105,21 @@ function ProposalText({ children, live }: { children: string; live: boolean }) {
         overflowWrap: 'anywhere',
       }}
     >
-      {children}
+      {emphasis && editor ? <Emphasised editor={editor} text={children} /> : children}
     </div>
+  )
+}
+
+function Emphasised({ editor, text }: { editor: Editor; text: string }) {
+  return (
+    <>
+      {parseEmphasis(editor, text).map((segment, index) => {
+        let node: ReactNode = segment.text
+        if (segment.em) node = <em>{node}</em>
+        if (segment.strong) node = <strong>{node}</strong>
+        return <Fragment key={index}>{node}</Fragment>
+      })}
+    </>
   )
 }
 
@@ -173,7 +198,7 @@ function FailureNote({ failure }: { failure: AssistantFailure }) {
   )
 }
 
-function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
+function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; editor: Editor }) {
   return (
     <div
       data-testid="assistant-turn"
@@ -188,7 +213,11 @@ function Turn({ entry, live }: { entry: TranscriptEntry; live: boolean }) {
       {entry.diagram ? (
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
-        entry.proposal !== null && <ProposalText live={live}>{entry.proposal}</ProposalText>
+        entry.proposal !== null && (
+          <ProposalText live={live} emphasis={entry.summary === true} editor={editor}>
+            {entry.proposal}
+          </ProposalText>
+        )
       )}
       {entry.failure && <FailureNote failure={entry.failure} />}
     </div>
@@ -305,9 +334,10 @@ export function AssistantPanel({
   const sendMessage = (text: string) => {
     if (!canAsk || !text.trim()) return
     stuck.current = true
+    setMessage('')
     store.sendRouted(context, {
       message: text,
-      onAccepted: () => setMessage((current) => (current.trim() === text ? '' : current)),
+      onRefused: () => setMessage((current) => (current.trim() === '' ? text : current)),
     })
   }
 
@@ -389,7 +419,12 @@ export function AssistantPanel({
         )}
 
         {state.transcript.map((entry, index) => (
-          <Turn key={index} entry={entry} live={index === state.liveEntry} />
+          <Turn
+            key={index}
+            entry={entry}
+            live={index === state.liveEntry}
+            editor={context.editor}
+          />
         ))}
 
         {pending && (

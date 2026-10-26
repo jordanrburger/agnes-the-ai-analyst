@@ -232,6 +232,64 @@ describe('the composer always sends when message routing is on', () => {
     expect(screen.getByRole('textbox')).toHaveValue('add a short intro')
   })
 
+  it('clears the composer the moment the message is sent', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(() => new Promise(() => undefined))
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    expect(assistMessage).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+  })
+
+  it('does not put the refused text back over something typed meanwhile', async () => {
+    const editor = open()
+    let refuse: (error: unknown) => void = () => undefined
+    const assistMessage = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject
+        }),
+    )
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    await userEvent.type(screen.getByRole('textbox'), 'something else')
+    await act(async () => {
+      refuse(new ApiError('nope', 500, [], { error: 'boom' }))
+    })
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('something else'))
+  })
+
+  it('puts the message back when the wait is cancelled', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(() => new Promise(() => undefined))
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel waiting' }))
+    expect(screen.getByRole('textbox')).toHaveValue('add a short intro')
+  })
+
+  it('does not put a cancelled message over new text', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(() => new Promise(() => undefined))
+    mount(editor, { assistMessage })
+    await send('add a short intro')
+    await userEvent.type(screen.getByRole('textbox'), 'other')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel waiting' }))
+    expect(screen.getByRole('textbox')).toHaveValue('other')
+  })
+
+  it('sends the text near the anchor with the message', async () => {
+    const editor = open('# Plan\n\nIntro words.\n\nWorkflow: collect, check, ship.\n')
+    const assistMessage = vi.fn(async () => turn('reply'))
+    mount(editor, { assistMessage })
+    cursorIn(editor, 'Workflow')
+    await send('draw the process above')
+    const body = (assistMessage.mock.calls[0] as unknown[])[1] as { nearby_context?: string }
+    expect(body.nearby_context).toContain('Workflow: collect, check, ship.')
+    expect(body.nearby_context).toContain('Intro words.')
+  })
+
   it('shows a reply as an Agnes bubble', async () => {
     const editor = open()
     const assistMessage = vi.fn(async () => turn('reply'))

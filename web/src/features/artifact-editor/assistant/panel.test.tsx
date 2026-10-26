@@ -104,8 +104,9 @@ describe('the assistant panel as a chat', () => {
     expect(assist).toHaveBeenCalledTimes(1)
     expect(assist.mock.calls[0]?.[1]).toMatchObject({ message: 'friendlier\nplease' })
     expect(screen.getByRole('textbox', BOX)).toBeEnabled()
+    expect(screen.getByRole('textbox', BOX)).toHaveValue('')
     await userEvent.type(screen.getByRole('textbox', BOX), 'next')
-    expect(screen.getByRole('textbox', BOX)).toHaveValue('friendlier\nplease' + 'next')
+    expect(screen.getByRole('textbox', BOX)).toHaveValue('next')
     expect(screen.getByRole('button', { name: 'Working' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel waiting' })).toBeInTheDocument()
   })
@@ -217,5 +218,36 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox')
     expect(screen.getByText(/on the proposed summary/i)).toBeInTheDocument()
     expect(screen.queryByText(/quick brown fox/)).not.toBeInTheDocument()
+  })
+
+  it('shows the summary card with its bold and italic as elements', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's1',
+      reply: 'Here is a summary.',
+      summary: 'About **the steam engine** and *its* fuel.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    const bold = await screen.findByText('the steam engine')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.getByText('its').tagName).toBe('EM')
+    expect(screen.queryByText(/\*/)).not.toBeInTheDocument()
+  })
+
+  it('keeps markup in a summary as literal text', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's2',
+      reply: 'Here is a summary.',
+      summary: 'About <b>x</b> only.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    expect(await screen.findByText('About <b>x</b> only.')).toBeInTheDocument()
   })
 })

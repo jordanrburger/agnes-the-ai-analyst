@@ -1301,7 +1301,7 @@ class Sequence(FakeExtractor):
 
 
 DOCUMENT = f"Plan\n\n{SELECTION}"
-PM_ASK = "udělej mi schéma koloběhu vody v přírodě"
+PM_ASK = "ukaž mi koloběh vody v přírodě jako obrázek"
 
 
 def _route(
@@ -1363,6 +1363,90 @@ def test_a_drawing_request_without_a_selection_routes_to_one_diagram_and_counts_
     assert _row(body["routing_turn_id"])["action"] == "message" and _row(body["turn_id"])["action"] == "diagram"
     assert _outcome(env, body["turn_id"], "accepted").status_code == 204
     assert _outcome(env, body["routing_turn_id"], "accepted").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "namaluj mi schéma parního stroje",
+        "nakresli diagram koloběhu vody",
+        "udělej mi schema koloběhu vody",
+        "vytvoř diagram toku dat",
+        "draw a diagram of a steam engine",
+        "make a flowchart of the process",
+    ],
+)
+def test_an_obvious_drawing_request_skips_the_router_and_draws_in_one_call(env, message):
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, message)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["kind"] == "diagram" and body["figure_html"] and body["routing_turn_id"] is None
+    assert extractor.calls == 1 and message in extractor.prompts[0]
+    assert _row(body["turn_id"])["action"] == "diagram" and _row(body["turn_id"])["proposal_at"] is not None
+
+
+def test_a_fast_drawing_is_drawn_from_the_selection_and_telemetry_says_fast(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "nakresli to", selection="Koloběh vody", anchor="after_selection")
+    assert answer.status_code == 200 and extractor.calls == 1 and "<selection>" in extractor.prompts[0]
+    proposals = [event for event in events if event["agnes.assist.stage"] == "proposal"]
+    assert [event["agnes.assist.routed"] for event in proposals] == ["fast"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "oprav schéma věty",
+        "popiš schéma",
+        "what does the diagram show?",
+        "draw attention to the second paragraph",
+        "how do I draw a diagram",
+        "do not draw a diagram",
+        "don't draw a diagram of it",
+        "explain the diagram of the steam engine",
+        "nekresli diagram",
+        "nemaluj schéma",
+        "jak nakreslit schéma parního stroje",
+        "umíš nakreslit diagram?",
+        "vysvětli diagram toku dat",
+        "can you draw a diagram of this",
+        "Write a paragraph on how to draw a diagram of the engine",
+        "napiš odstavec o tom, jak nakreslit schéma",
+        "draw a diagram and add a caption below it",
+        "přidej odstavec a nakresli schéma",
+    ],
+)
+def test_an_ambiguous_message_still_goes_through_the_router(env, message):
+    extractor = FakeExtractor(_router("reply", reply="It shows a flow."))
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, message)
+    assert answer.status_code == 200 and answer.json()["kind"] == "reply" and extractor.calls == 1
+    assert "<request>" in extractor.prompts[0]
+
+
+def test_a_fast_drawing_prompt_carries_the_nearby_text_sent_with_the_message_bounded(env):
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    nearby = "Krok A. Krok B. " + "y" * 2000
+    answer = _route(env, "nakresli diagram procesu výše", document="Úvod " + "x" * 2500, nearby_context=nearby[-2000:])
+    assert answer.status_code == 200 and extractor.calls == 1
+    assert "y" * 1990 in extractor.prompts[0] and "x" * 100 not in extractor.prompts[0]
+    assert _route(env, "nakresli diagram", nearby_context="z" * 2001).status_code == 422
+
+
+def test_an_open_proposal_history_sends_a_drawing_verb_to_the_router(env):
+    extractor = FakeExtractor(_router("rewrite", markdown="A fox."))
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "nakresli to", selection=SELECTION, anchor="after_selection", history=HISTORY)
+    assert answer.status_code == 200 and answer.json()["kind"] == "rewrite" and extractor.calls == 1
+    assert "<history>" in extractor.prompts[0]
 
 
 def test_a_selected_heading_with_a_drawing_request_is_drawn_from_the_selection_not_rewritten(env):

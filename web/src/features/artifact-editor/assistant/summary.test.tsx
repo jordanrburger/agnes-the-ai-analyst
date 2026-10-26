@@ -65,6 +65,29 @@ afterEach(() => {
   while (made.length) made.pop()?.destroy()
 })
 
+describe('the summary preview shows its emphasis', () => {
+  it('renders bold and italic as elements in the document preview, with no asterisks', async () => {
+    const editor = open('Why we do this.\n')
+    const { ctx, store } = harness(editor, [turn('Costs of the **steam engine** and *its* fuel.')])
+    await store.sendSummary(ctx)
+    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
+    expect(box.querySelector('strong')?.textContent).toBe('steam engine')
+    expect(box.querySelector('em')?.textContent).toBe('its')
+    expect(box.textContent).not.toContain('*')
+  })
+
+  it('shows markup from the model as literal text', async () => {
+    const editor = open('Why we do this.\n')
+    const { ctx, store } = harness(editor, [turn('A <b>x</b> summary.')])
+    await store.sendSummary(ctx)
+    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
+    expect(box.querySelector('b')).toBeNull()
+    expect(box.textContent).toContain('<b>x</b>')
+  })
+})
+
 describe('where the summary goes', () => {
   it('goes first when the body has no title, the header lives outside the document', () => {
     const editor = open('Why we do this.\n\n## Risks\n\nSupply and hiring.\n')

@@ -3,6 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
+import { emphasisNodes } from './emphasis'
 
 let documentCharLimit = 16000
 
@@ -149,7 +150,7 @@ interface PreviewState {
 
 export const summaryKey = new PluginKey<PreviewState | null>('artifactAssistantSummary')
 
-function previewWidget(text: string): HTMLElement {
+function previewWidget(editor: Editor, text: string): HTMLElement {
   const box = document.createElement('div')
   box.setAttribute('contenteditable', 'false')
   box.setAttribute('role', 'note')
@@ -163,7 +164,7 @@ function previewWidget(text: string): HTMLElement {
     'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
   label.textContent = 'Proposed summary: '
   const body = document.createElement('span')
-  body.textContent = text
+  body.append(...emphasisNodes(editor, text))
   box.append(label, body)
   return box
 }
@@ -171,6 +172,7 @@ function previewWidget(text: string): HTMLElement {
 export const SummaryPreview = Extension.create({
   name: 'artifactAssistantSummary',
   addProseMirrorPlugins() {
+    const editor = this.editor
     return [
       new Plugin<PreviewState | null>({
         key: summaryKey,
@@ -188,7 +190,7 @@ export const SummaryPreview = Extension.create({
             const value = summaryKey.getState(state)
             if (!value) return null
             return DecorationSet.create(state.doc, [
-              Decoration.widget(value.position, () => previewWidget(value.text), {
+              Decoration.widget(value.position, () => previewWidget(editor, value.text), {
                 side: -1,
                 key: `summary-${value.position}-${value.text}`,
               }),

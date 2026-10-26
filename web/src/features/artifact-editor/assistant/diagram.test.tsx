@@ -231,7 +231,7 @@ describe('the anchor paragraph and the nearby text', () => {
 
   it('sends only prose as nearby text, also from lists and quotes', async () => {
     const editor = open(
-      '- item one\n\n  ```\n  secret code\n  ```\n\n> quoted words\n>\n> ```\n> hidden code\n> ```\n\nTail.\n',
+      '- item one\n\n  ```\n  secret code\n  ```\n\n> quoted words\n>\n> ```\n> hidden code\n> ```\n\nMiddle with `inline secret` and https://private.example/t?k=1 here.\n\nTail.\n',
     )
     const { ctx, store, assistDiagram } = harness(editor)
     place(editor, textAt(editor, 'Tail.') + 1)
@@ -245,6 +245,9 @@ describe('the anchor paragraph and the nearby text', () => {
     expect(body.context_markdown).toContain('quoted words')
     expect(body.context_markdown).not.toContain('secret code')
     expect(body.context_markdown).not.toContain('hidden code')
+    expect(body.context_markdown).toContain('Middle with')
+    expect(body.context_markdown).not.toContain('inline secret')
+    expect(body.context_markdown).not.toContain('private.example')
   })
 })
 

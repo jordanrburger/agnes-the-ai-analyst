@@ -230,6 +230,14 @@ class MessageRequest(BaseModel):
         description="Where new content would go: after the selection, after the paragraph with the cursor, or at the end."
     )
     base_revision: int = Field(ge=1, description="The working copy revision the editor holds.")
+    nearby_context: str = Field(
+        default="",
+        max_length=2000,
+        description=(
+            "Up to 2000 characters of text right before the place where new content would go; used when a plain "
+            "drawing request is sent straight to the diagram. Untrusted input."
+        ),
+    )
     history: list[AssistHistoryTurn] = Field(
         default_factory=list,
         description=(
@@ -505,11 +513,24 @@ def assist_message(
             anchor_kind=body.anchor_kind,
             history=[turn.model_dump() for turn in body.history],
             summary_history=[turn.model_dump() for turn in body.summary_history],
+            nearby_context=body.nearby_context,
         )
     except ArtifactError as exc:
         turn_id = exc.extra.get("turn_id")
         routing_turn = exc.extra.get("routing_turn_id")
-        if routing_turn:
+        if getattr(exc, "fast", False):
+            if turn_id:
+                _audit(
+                    user_id,
+                    working_copy_id,
+                    "diagram",
+                    False,
+                    str(turn_id),
+                    exc.code,
+                    getattr(exc, "model", None),
+                    "fast",
+                )
+        elif routing_turn:
             _audit(user_id, working_copy_id, "message", False, str(routing_turn), "routed", None, "diagram")
             if turn_id:
                 _audit(
@@ -526,7 +547,18 @@ def assist_message(
             _audit(user_id, working_copy_id, "message", False, str(turn_id), exc.code, getattr(exc, "model", None))
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
     kind = result["kind"]
-    if kind == "diagram":
+    if kind == "diagram" and result["routing_turn_id"] is None:
+        _audit(
+            user_id,
+            working_copy_id,
+            "diagram",
+            False,
+            result["turn_id"],
+            "proposal" if result["figure_html"] else "reply",
+            result["model"],
+            "fast",
+        )
+    elif kind == "diagram":
         _audit(user_id, working_copy_id, "message", False, result["routing_turn_id"], "routed", None, "diagram")
         _audit(
             user_id,
