@@ -2586,6 +2586,30 @@ SWITCHES: tuple[Switch, ...] = (
             "membership and the credential surface alone. Read on every request."
         ),
     ),
+    Switch(
+        name="access_policy_remote_surfaces",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "access_policy_remote_surfaces"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access policies on the quick-preview surfaces of a live (`query_mode='remote'`) table: the catalog's "
+            "Preview data (`GET /api/v2/sample/{table}`) and `agnes snapshot create <table> --select/--where` "
+            "(`POST /api/v2/scan`) read a policied BigQuery or Databricks table through the same policied "
+            "execution `POST /api/query` and `--from-query` use (the policy transpiled and bound as query "
+            "parameters, cost labels, quota, `row_scope`); a policied Snowflake or Keboola table previews "
+            "through its server view with the policy applied; and `POST /api/v2/scan/estimate` prices a "
+            "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
+            "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
+            "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
