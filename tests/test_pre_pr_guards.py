@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from scripts.dev.pre_pr_guards import cache_key, decide, docs_only, match
+from scripts.dev.pre_pr_guards import cache_key, decide, docs_only, failed_ids, match, new_failures
 
 
 @pytest.mark.parametrize(
@@ -84,3 +84,14 @@ def test_a_markdown_file_read_at_runtime_is_not_documentation_only(monkeypatch, 
     assert not docs_only(tmp_path)
     monkeypatch.setattr("scripts.ci.ci_scope.runtime_consumer", lambda repo, paths: None)
     assert docs_only(tmp_path)
+
+
+def test_only_failures_absent_from_the_base_block():
+    failed = ["tests/a.py::test_one", "tests/b.py::test_two"]
+    assert new_failures(failed, ["tests/a.py::test_one"]) == (["tests/b.py::test_two"], ["tests/a.py::test_one"])
+    assert new_failures(failed, failed) == ([], failed)
+
+
+def test_failed_ids_reads_the_pytest_short_summary():
+    output = "FAILED tests/a.py::test_one[x y] - assert 1 == 2\nERROR tests/b.py::test_two\n3 failed"
+    assert failed_ids(output) == ["tests/a.py::test_one[x y]", "tests/b.py::test_two"]

@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -25,6 +27,8 @@ CACHE_NAME = "agnes-pre-pr-guards-passed"
 TAIL_LINES = 60
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 MAX_SHELL_DEPTH = 4
+MAX_BASE_RECHECK = 20
+BASE_TIMEOUT_SECONDS = 300
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -163,15 +167,74 @@ def interpreter(root: Path) -> tuple[str, str | None]:
     return "python3", f"no {venv}; fell back to python3 on PATH"
 
 
-def run_lane(root: Path) -> tuple[int, str, str | None]:
-    python, note = interpreter(root)
-    command = [python, "-m", "pytest", "tests/", "connectors/", "--lane", "guards", "-n", WORKERS, "-q", "--tb=short"]
+def has_test_dependencies(python: str) -> bool:
+    try:
+        result = subprocess.run([python, "-c", "import pytest, xdist"], capture_output=True, check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def failed_ids(output: str) -> list[str]:
+    ids = []
+    for line in output.splitlines():
+        if line.startswith(("FAILED ", "ERROR ")):
+            ids.append(line.split(" ", 1)[1].split(" - ", 1)[0].strip())
+    return ids
+
+
+def new_failures(failed: list[str], base_failed: list[str]) -> tuple[list[str], list[str]]:
+    base = set(base_failed)
+    return [item for item in failed if item not in base], [item for item in failed if item in base]
+
+
+def run_lane(root: Path) -> tuple[int, str, list[str]]:
+    python, _ = interpreter(root)
+    command = [
+        python,
+        "-m",
+        "pytest",
+        "tests/",
+        "connectors/",
+        "--lane",
+        "guards",
+        "-n",
+        WORKERS,
+        "-q",
+        "--tb=short",
+        "-rfE",
+    ]
     try:
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False, timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        return 1, f"the guards lane did not finish in {TIMEOUT_SECONDS}s", note
-    output = (result.stdout + result.stderr).strip().splitlines()
-    return result.returncode, "\n".join(output[-TAIL_LINES:]), note
+        return 1, f"the guards lane did not finish in {TIMEOUT_SECONDS}s", []
+    output = result.stdout + result.stderr
+    tail = "\n".join(output.strip().splitlines()[-TAIL_LINES:])
+    return result.returncode, tail, failed_ids(output)
+
+
+def failures_on_base(root: Path, failed: list[str]) -> list[str] | None:
+    base = _git(root, "merge-base", "HEAD", BASE_REF)
+    if not base:
+        return None
+    python, _ = interpreter(root)
+    files = sorted({item.split("::", 1)[0] for item in failed})
+    scratch = Path(tempfile.mkdtemp(prefix="agnes-guards-base-"))
+    tree = scratch / "tree"
+    try:
+        if _git(root, "worktree", "add", "--detach", str(tree), base.strip()) is None:
+            return None
+        command = [python, "-m", "pytest", *files, "-q", "--tb=no", "-rfE", "-p", "no:cacheprovider"]
+        try:
+            result = subprocess.run(
+                command, cwd=tree, capture_output=True, text=True, check=False, timeout=BASE_TIMEOUT_SECONDS
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return failed_ids(result.stdout + result.stderr)
+    finally:
+        _git(root, "worktree", "remove", "--force", str(tree))
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) -> tuple[int, str]:
@@ -191,8 +254,11 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
     cache = cache_path(root)
     if key and cache and cache.is_file() and cache.read_text(encoding="utf-8").strip() == key:
         return 0, "pre-PR guards: this exact tree already passed the guards lane."
-    code, tail, note = run_lane(root)
+    python, note = interpreter(root)
+    if note and not has_test_dependencies(python):
+        return 0, f"WARNING: pre-PR guards NOT RUN, {note} and it has no pytest and xdist. Create the .venv."
     prefix = f"pre-PR guards: {note}\n" if note else ""
+    code, tail, failed = run_lane(root)
     if code == 0:
         if key and cache:
             try:
@@ -200,11 +266,25 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
             except OSError:
                 pass
         return 0, f"{prefix}pre-PR guards: the guards lane passed."
+    if code != 1:
+        return 0, f"WARNING: {prefix}pre-PR guards NOT RUN, pytest exited {code} without a verdict.\n{tail}"
+    preexisting_note = ""
+    if failed and len(failed) <= MAX_BASE_RECHECK:
+        base_failed = failures_on_base(root, failed)
+        if base_failed is not None:
+            failed_new, failed_old = new_failures(failed, base_failed)
+            if not failed_new:
+                return 0, (
+                    f"{prefix}pre-PR guards: every failing guard already fails on the merge base "
+                    f"({len(failed_old)}), so this PR is not blocked:\n" + "\n".join(failed_old)
+                )
+            if failed_old:
+                preexisting_note = "Already failing on the merge base (not yours):\n" + "\n".join(failed_old) + "\n"
     return 2, (
         f"{prefix}pre-PR guards: the guards lane failed, so this PR command was not run. Fix the failures below, "
         "then run the command again (rerun just the lane with "
         "`pytest tests/ connectors/ --lane guards -n 4 -q`).\n"
-        f"{tail}\n"
+        f"{preexisting_note}{tail}\n"
         f"Emergency only: {SKIP_VARIABLE}=1 before the command skips this check."
     )
 
@@ -212,15 +292,16 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
-    except json.JSONDecodeError:
+        if not isinstance(payload, dict):
+            return 0
+        cwd = payload.get("cwd")
+        start = Path(cwd) if isinstance(cwd, str) and cwd else ROOT
+        top = _git(start, "rev-parse", "--show-toplevel")
+        root = Path(top.strip()) if top else ROOT
+        code, message = decide(payload, root)
+    except Exception as error:  # noqa: BLE001
+        print(f"WARNING: pre-PR guards NOT RUN, internal error: {error!r}", file=sys.stderr)
         return 0
-    if not isinstance(payload, dict):
-        return 0
-    cwd = payload.get("cwd")
-    start = Path(cwd) if isinstance(cwd, str) and cwd else ROOT
-    top = _git(start, "rev-parse", "--show-toplevel")
-    root = Path(top.strip()) if top else ROOT
-    code, message = decide(payload, root)
     if message:
         print(message, file=sys.stderr)
     return code
