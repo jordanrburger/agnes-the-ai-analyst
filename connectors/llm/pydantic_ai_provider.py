@@ -20,7 +20,11 @@ from .runtime import ModelSpec, as_llm_error, ledger_usage, opened_model, run_co
 
 logger = logging.getLogger(__name__)
 
-_OUTPUT_MODES = {"strict": ("native",), "json": ("native",), "auto": ("native", "prompted")}
+_OUTPUT_MODES = {
+    "strict": ("native",),
+    "json": ("native", "json_object"),
+    "auto": ("native", "json_object", "prompted"),
+}
 
 
 def _schema_identifier(schema_name: str) -> str:
@@ -34,6 +38,15 @@ class _Outcome:
     usage: Any
     response: Any
     error: LLMError | None
+
+
+def _left(deadline_at: float | None) -> float | None:
+    if deadline_at is None:
+        return None
+    remaining = deadline_at - time.monotonic()
+    if remaining <= 0:
+        raise LLMTimeoutError("timeout_s budget exhausted before the request could start")
+    return remaining
 
 
 def _last_response(messages: list[Any]) -> Any:
@@ -106,11 +119,11 @@ class PydanticAIExtractor(AnthropicExtractor):
                 raise LLMTimeoutError(
                     f"timeout_s budget exhausted before the request could start for model {self._model}"
                 )
-        with trace_generation(provider=self._TRACE_PROVIDER, model=self._model) as trace:
+        with trace_generation(provider=self._TRACE_PROVIDER, model=self._model, external_rates=True) as trace:
             trace.set_input(prompt)
             try:
                 outcome = run_coroutine(
-                    lambda: self._run(prompt, max_tokens, json_schema, schema_name, system, mode, remaining)
+                    lambda: self._run(prompt, max_tokens, json_schema, schema_name, system, mode, deadline_at)
                 )
             except LLMError:
                 raise
@@ -143,18 +156,21 @@ class PydanticAIExtractor(AnthropicExtractor):
         schema_name: str,
         system: str | None,
         mode: str,
-        remaining: float | None,
+        deadline_at: float | None,
     ) -> _Outcome:
         from pydantic_ai import Agent, NativeOutput, PromptedOutput, RunUsage, StructuredDict, capture_run_messages
         from pydantic_ai.exceptions import UnexpectedModelBehavior
 
         output_shape = StructuredDict(_strict_json_schema(json_schema), name=_schema_identifier(schema_name))
         output_type = NativeOutput(output_shape) if mode == "native" else PromptedOutput(output_shape)
-        async with opened_model(self._spec, timeout=remaining) as model:
+        json_object = None if mode == "native" else mode == "json_object"
+        async with opened_model(self._spec, timeout=_left(deadline_at), json_object_output=json_object) as model:
             agent: Agent[None, Any] = Agent(model, output_type=output_type, instructions=system or None, retries=0)
             with capture_run_messages() as messages:
                 try:
-                    result = await agent.run(prompt, model_settings={"max_tokens": max_tokens}, timeout=remaining)
+                    result = await agent.run(
+                        prompt, model_settings={"max_tokens": max_tokens}, timeout=_left(deadline_at)
+                    )
                 except UnexpectedModelBehavior as exc:
                     last = _last_response(messages)
                     usage = getattr(last, "usage", None) or RunUsage()

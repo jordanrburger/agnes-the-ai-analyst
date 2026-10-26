@@ -419,7 +419,34 @@ truncation and deadline semantics and its error types do not change:
 
 `google` and `openai` exist only while the switch is on: with it off the
 factory refuses them with a message naming the switch, and `/admin/server-config`
-does not offer them.
+does not offer them. Both need an explicit model:
+
+```yaml
+ai:
+  provider: google
+  model: gemini-2.5-flash
+```
+
+```yaml
+ai:
+  provider: openai
+  model: gpt-5-mini
+```
+
+Gemini on Vertex keeps the `vertex` block and names a Gemini model:
+
+```yaml
+ai:
+  provider: vertex
+  model: gemini-2.5-flash
+  vertex:
+    project_id: my-gcp-project
+    region: global
+```
+
+For `openai_compat`, `ai.structured_output` keeps its three layers: `strict` is
+JSON Schema only, `json` falls back to `response_format: json_object`, and
+`auto` falls back further to JSON requested in the prompt.
 
 **Personal artifact agent.** A Claude `personal_agent.model` keeps the
 credentials it uses today, from `chat.llm` (API key, workload identity or
@@ -433,9 +460,12 @@ Pydantic AI run passes through one guard that applies them.
 **Usage and cost.** Calls land in the `llm_calls` ledger with the same four
 token kinds as before (`input_tokens` is the uncached remainder). A model that
 is not in the Claude price table (`src/llm_pricing.py`) is priced from the
-`genai-prices` snapshot bundled with the release while the switch is on; a
-model neither knows is priced at the default tier, as before. Usage pages that
-show an unpriced model as unknown (a Codex session) keep doing so.
+`genai-prices` snapshot bundled with the release, at write time, in the
+records the runtime writes (the ledger row and the personal agent's budget);
+a model neither knows is priced at the default tier, as before. Pricing never
+reads the switch, so turning it off changes no stored figure, and every
+surface that reprices stored usage (a Codex session among them) prices as it
+did before.
 
 **Not covered.** Chat, Slack, the agent API and every other sandboxed agent run
 keep their engine ([`cloud-chat.md`](cloud-chat.md)). Server calls that still

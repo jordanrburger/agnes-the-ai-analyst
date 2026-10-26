@@ -5,8 +5,9 @@
   and the personal artifact agent's wakes run on Pydantic AI inside the
   Agnes process. `ai.provider` gains `google` (Gemini API) and `openai` (OpenAI API), both with the AI key;
   `vertex` also serves Gemini models; `personal_agent.model` may name a model that is not Claude, served by the
-  `ai:` provider. A model outside the Claude price table is priced from `genai-prices` instead of at the most
-  expensive Claude tier. Chat and sandboxed agent runs are unchanged. See `docs/llm-routing.md`.
+  `ai:` provider. The runtime's own records price a model outside the Claude price table from `genai-prices`
+  instead of at the most expensive Claude tier. Chat and sandboxed agent runs are unchanged. See
+  `docs/llm-routing.md`.
 
 ### Internal
 - Dependencies: `pydantic-ai-slim[anthropic,google,openai]` 2.61 is added, `anthropic` moves from 0.92 to 2.3

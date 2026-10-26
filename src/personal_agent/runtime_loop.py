@@ -138,7 +138,10 @@ class WakeGuard(AbstractCapability[None]):
                     subject_id=self.ctx.batch_id,
                 ),
                 trace_generation(
-                    provider=self.spec.trace_provider, model=self.spec.wire_model, purpose="personal_agent_wake"
+                    provider=self.spec.trace_provider,
+                    model=self.spec.wire_model,
+                    purpose="personal_agent_wake",
+                    external_rates=True,
                 ) as cap,
             ):
                 response = await handler(request_context)

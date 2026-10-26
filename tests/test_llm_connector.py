@@ -1518,6 +1518,36 @@ def _wire_anthropic(monkeypatch, steps):
     return requests
 
 
+def _wire_openai(monkeypatch, steps):
+    import httpx2
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        status, payload = steps.pop(0)
+        return httpx2.Response(status, json=payload)
+
+    class WiredOpenAI(openai.AsyncOpenAI):
+        def __init__(self, **kwargs):
+            kwargs["http_client"] = openai.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(answer))
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", WiredOpenAI)
+    return requests
+
+
+def _chat_completion(text):
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gateway-model",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+
+
 def _message(text, *, stop_reason="end_turn", cache_read=0, cache_write=0):
     return {
         "id": "msg_1",
@@ -1648,6 +1678,32 @@ class TestInProcessRuntime:
         with pytest.raises(error):
             extractor.extract_json("question", 64, self.SCHEMA, "probe")
         assert len(requests) == 1
+
+    @pytest.mark.parametrize(
+        ("mode", "statuses", "formats"),
+        [
+            pytest.param("json", [400, 200], ["json_schema", "json_object"], id="json-falls-back-to-json-object"),
+            pytest.param("auto", [400, 400, 200], ["json_schema", "json_object", None], id="auto-falls-back-to-prompt"),
+        ],
+    )
+    def test_gateway_without_json_schema_falls_back_layer_by_layer(self, monkeypatch, mode, statuses, formats):
+        _runtime_on(monkeypatch)
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gateway.example.com")
+        refusal = {"error": {"message": "response_format is not supported", "type": "invalid_request_error"}}
+        steps = [(status, _chat_completion('{"answer": 7}') if status == 200 else refusal) for status in statuses]
+        requests = _wire_openai(monkeypatch, steps)
+        config = {
+            "provider": "openai_compat",
+            "api_key": "sk-gateway",
+            "base_url": "https://gateway.example.com/v1",
+            "model": "gateway-model",
+            "structured_output": mode,
+        }
+
+        result = create_extractor(config).extract_json("question", 64, self.SCHEMA, "probe")
+
+        assert result == {"answer": 7}
+        assert [(r.get("response_format") or {}).get("type") for r in requests] == formats
 
     @patch("connectors.llm.anthropic_provider.time.sleep")
     def test_truncated_answer_is_retried_with_a_doubled_budget(self, _sleep, monkeypatch):

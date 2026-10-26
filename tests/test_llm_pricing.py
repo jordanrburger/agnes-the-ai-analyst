@@ -50,25 +50,23 @@ class TestResolvePrice:
 
 
     @pytest.mark.parametrize(
-        ("runtime", "model", "priced_as", "input_rate"),
+        ("external_rates", "model", "priced_as", "input_rate"),
         [
-            pytest.param(True, "gemini-2.5-flash", "gemini-2.5-flash", 0.3, id="runtime-prices-gemini"),
-            pytest.param(True, "mystery-model", None, DEFAULT_PRICE.input_per_mtok, id="runtime-unknown-stays-default"),
-            pytest.param(False, "gemini-2.5-flash", None, DEFAULT_PRICE.input_per_mtok, id="switch-off-stays-default"),
+            pytest.param(True, "gemini-2.5-flash", "gemini-2.5-flash", 0.3, id="runtime-record-prices-gemini"),
+            pytest.param(True, "mystery-model", None, DEFAULT_PRICE.input_per_mtok, id="unknown-stays-default"),
+            pytest.param(False, "gemini-2.5-flash", None, DEFAULT_PRICE.input_per_mtok, id="repricing-keeps-default"),
         ],
     )
-    def test_a_model_that_is_not_claude_is_priced_from_genai_prices_only_with_the_runtime(
-        self, monkeypatch, runtime, model, priced_as, input_rate
+    def test_a_model_that_is_not_claude_is_priced_from_genai_prices_only_when_asked(
+        self, external_rates, model, priced_as, input_rate
     ):
-        from app import switches
         from src.llm_pricing import resolve_price_key
 
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: runtime if name == "inprocess_llm_runtime" else real(name)
+        price = resolve_price(model, external_rates=external_rates)
+        assert (resolve_price_key(model, external_rates=external_rates), price.input_per_mtok) == (
+            priced_as,
+            input_rate,
         )
-
-        assert (resolve_price_key(model), resolve_price(model).input_per_mtok) == (priced_as, input_rate)
 
 
 class TestCostUsd:

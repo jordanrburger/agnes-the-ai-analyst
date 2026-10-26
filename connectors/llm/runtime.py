@@ -73,10 +73,12 @@ class ModelSpec:
         return self.model
 
 
-def build_model(spec: ModelSpec, *, timeout: float | None = None) -> Any:
+def build_model(spec: ModelSpec, *, timeout: float | None = None, json_object_output: bool | None = None) -> Any:
     import pydantic_ai
 
     pydantic_ai.BANNER_ENABLED = False
+    if spec.provider == "openai_compat":
+        return _build_openai_compat(spec, timeout, json_object_output)
     builder = _BUILDERS.get(spec.provider)
     if builder is None:
         raise ValueError(f"Unknown LLM provider {spec.provider!r}. Supported: {', '.join(PROVIDERS)}")
@@ -97,8 +99,10 @@ async def close_model(model: Any) -> None:
 
 
 @asynccontextmanager
-async def opened_model(spec: ModelSpec, *, timeout: float | None = None) -> AsyncIterator[Any]:
-    model = build_model(spec, timeout=timeout)
+async def opened_model(
+    spec: ModelSpec, *, timeout: float | None = None, json_object_output: bool | None = None
+) -> AsyncIterator[Any]:
+    model = build_model(spec, timeout=timeout, json_object_output=json_object_output)
     try:
         yield model
     finally:
@@ -194,9 +198,10 @@ def _build_openai(spec: ModelSpec, timeout: float | None) -> Any:
     return OpenAIResponsesModel(spec.model, provider=OpenAIProvider(openai_client=client))
 
 
-def _build_openai_compat(spec: ModelSpec, timeout: float | None) -> Any:
+def _build_openai_compat(spec: ModelSpec, timeout: float | None, json_object_output: bool | None = None) -> Any:
     import openai
     from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.profiles import ModelProfile
     from pydantic_ai.providers.openai import OpenAIProvider
 
     if not spec.base_url:
@@ -207,7 +212,8 @@ def _build_openai_compat(spec: ModelSpec, timeout: float | None) -> Any:
         http_client=openai.DefaultAsyncHttpxClient(verify=spec.verify_ssl),
         **_client_options(timeout),
     )
-    return OpenAIChatModel(spec.model, provider=OpenAIProvider(openai_client=client))
+    profile = None if json_object_output is None else ModelProfile(supports_json_object_output=json_object_output)
+    return OpenAIChatModel(spec.model, provider=OpenAIProvider(openai_client=client), profile=profile)
 
 
 _BUILDERS: dict[str, Callable[[ModelSpec, float | None], Any]] = {
