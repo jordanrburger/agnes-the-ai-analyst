@@ -1,0 +1,132 @@
+import { Button, Checkbox, FormGroup, Label, Link, RadioGroup } from '@keboola/design'
+import { useState } from 'react'
+import { DialogShell } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { uploadsApi, type StoreKind } from './uploadsApi'
+import type { ApiClient } from '../../api/client'
+import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeSavedCopy } from './uploadCopy'
+import { UploadDropZone } from './UploadDropZone'
+
+const KINDS: readonly { kind: StoreKind; label: string; hint: string }[] = [
+  { kind: 'skill', label: 'Skill', hint: 'Folder with SKILL.md' },
+  { kind: 'agent', label: 'Agent', hint: '.md + frontmatter' },
+  { kind: 'plugin', label: 'Plugin', hint: '.claude-plugin/' },
+]
+
+export const StoreUploadDialog = ({
+  api,
+  brand,
+  onClose,
+}: {
+  api: ApiClient
+  brand: string
+  onClose: () => void
+}) => {
+  const [kind, setKind] = useState<StoreKind>('skill')
+  const [file, setFile] = useState<File | null>(null)
+  const [stack, setStack] = useState(true)
+  const [share, setShare] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async () => {
+    if (!file) return
+    setError('')
+    setBusy(true)
+    try {
+      const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
+      toast.success(storeSavedCopy(saved), { timeout: 6000 })
+      onClose()
+      setTimeout(
+        () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
+        600,
+      )
+    } catch (failure: unknown) {
+      setError(storeError(brand, failure, share))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogShell
+      open
+      title="Upload a Skill, Agent, or Plugin"
+      onDismiss={onClose}
+      error={error}
+      body={
+        <p>
+          Drop a ZIP (or .skill file) and it lands in your Library, private to you. It goes through
+          the same automated validation as <Link href="/store/new">the full upload page</Link>.
+        </p>
+      }
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={!file || busy} onClick={() => void submit()}>
+            {busy
+              ? share
+                ? 'Submitting…'
+                : 'Saving…'
+              : share
+                ? 'Submit to Store'
+                : 'Save to Library'}
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label>Type</Label>
+        <RadioGroup<StoreKind>
+          variant="radio-block"
+          orientation="vertical"
+          aria-label="Type"
+          value={kind}
+          onValueChange={setKind}
+        >
+          {KINDS.map((option) => (
+            <RadioGroup.Item key={option.kind} value={option.kind} description={option.hint}>
+              {option.label}
+            </RadioGroup.Item>
+          ))}
+        </RadioGroup>
+      </FormGroup>
+      <UploadDropZone
+        id="chat-store-file"
+        accept={STORE_ACCEPT}
+        maxSize={STORE_MAX_BYTES}
+        file={file}
+        hint="ZIP or .skill · Max 50 MB"
+        disabled={busy}
+        onFile={(chosen) => {
+          setError('')
+          setFile(chosen)
+        }}
+        onRejected={setError}
+      />
+      <Checkbox checked disabled description="Always. Private to you until you share it below.">
+        Save to my Library
+      </Checkbox>
+      <Checkbox
+        checked={stack}
+        onCheckedChange={(on) => setStack(on === true)}
+        description="Lets the default agent use it in your next session."
+      >
+        Add to my agents
+      </Checkbox>
+      <Checkbox
+        checked={share}
+        onCheckedChange={(on) => setShare(on === true)}
+        description="Submits it to the Store. Visible instance-wide once the automated review passes."
+      >
+        Share with everyone in the organization
+      </Checkbox>
+      <p>
+        Name, description, and other metadata are read from the bundle's frontmatter. You can edit
+        them from the item's page in your Library afterwards.
+      </p>
+    </DialogShell>
+  )
+}

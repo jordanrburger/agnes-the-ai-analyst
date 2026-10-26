@@ -95,7 +95,7 @@ const QUESTIONS: [RegExp, string[]][] = [
 
 export function answers(query: string): string[] {
   const q = query.trim()
-  if (q.split(/\s+/).length < 2 && !/\?$/.test(q)) return []
+  if (q.split(/\s+/).length < 2 && !q.endsWith('?')) return []
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 

@@ -1,0 +1,14 @@
+import { ApiError } from '../../api/errors'
+
+const REFUSALS: Record<string, string> = {
+  link_needs_super_admin:
+    'Email is not set up on this server, so only a super admin can create this link. Normally it is emailed to the person.',
+  super_admin_required:
+    'Only a super admin can do this. The account is protected, or the action is reserved for super admins.',
+}
+
+export function refusalText(error: Error): string {
+  const code =
+    error instanceof ApiError && typeof error.detail === 'string' ? error.detail : error.message
+  return REFUSALS[code] ?? error.message
+}

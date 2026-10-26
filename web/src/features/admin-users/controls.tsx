@@ -17,12 +17,14 @@ export function GroupFilter({
     ...groups.map((g) => ({ value: g.id, label: g.name })),
   ]
   return (
-    <Select
-      aria-label={`Filter by group ${items.find((item) => item.value === value)?.label ?? ''}`}
-      items={items}
-      value={value}
-      onValueChange={onChange}
-    />
+    <div className="tw:w-56 tw:max-w-full tw:shrink-0">
+      <Select
+        aria-label={`Filter by group ${items.find((item) => item.value === value)?.label ?? ''}`}
+        items={items}
+        value={value}
+        onValueChange={onChange}
+      />
+    </div>
   )
 }
 

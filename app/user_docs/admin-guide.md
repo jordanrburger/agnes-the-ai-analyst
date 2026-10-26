@@ -110,6 +110,11 @@ Build packages around a job or a team, for example "Sales pipeline" or
 description matter, because analysts see them in their
 [Library](/library).
 
+A table that a data app collects (named `app_<app>_<table>`) can be added to a
+package like any other table, and shows as **Server only**: members query it on
+the server and `agnes pull` does not copy it. The app writes the table, so check
+the package again after the app's owner changes the app's tables.
+
 ### Recipes
 
 A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
@@ -321,6 +326,41 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
   rescan it or download its bundle.
+
+### Let people build apps
+
+Opening an app someone shared with them needs no special permission, but
+creating, pushing and deploying one does. It is a capability that nobody has
+until you grant it, and admins always have it. When data apps are on and no
+group holds it, the [admin overview](/admin) lists a last step, **Let a team
+build apps**; **Choose a group** opens [Access](/admin/access) with one chip per
+group, and a click turns it on or off. You can also open a group in Access and
+use its **Can build apps** switch. Under **Grant access** the same permission is
+the item **Build apps**, listed first under **Capabilities**. Viewing a
+single app is a different grant, set by the app's owner in the share dialog or
+by you on the same page.
+
+This is separate from artifact live data. An artifact that runs its queries as
+each reader needs its publisher to be in the system group **Artifact live-data
+authors**, which is also managed in Access. Apps are turned on for the whole
+instance in the instance's configuration, not in the settings page.
+
+### See and tidy every app
+
+[Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
+owns it, with its state, when it was last used, how often it was opened (when its
+owner switched on usage tracking) and whose data it reads. A row's menu has
+**Transfer ownership…**, which moves the app and its drafts to another person,
+and **Delete…**. Transferring revokes the app's credentials, so it must be
+redeployed, and an app that reads data as its owner needs your confirmation
+because afterwards it reads what the new owner can reach. Both the previous and
+the new owner get a notice in their Agnes inbox. When an app has collected
+tables, deleting it asks whether to delete them too; left unchecked, the tables
+stay in the catalog. **Remove unused apps** previews the apps nobody has used
+for a number of days (90 by default) and deletes them only after you confirm,
+with the same choice for their tables. The same is available as
+`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
 
@@ -766,7 +806,11 @@ that failed is tried again after 10 minutes, so content hidden during a
 Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
 reconciled: missed content changes and failed files are read again, and
-files without a binding are looked up. This runs in either read model. Document content keeps arriving
+files without a binding are looked up. While a walk saves a large library, the
+update with which a change notification or scheduled read asks for a new read
+of that library waits at most `sharepoint.access.drive_lock_wait_ms` for it and
+is then skipped; the walk's own save
+or a following scheduled read catches up later. This runs in either read model. Document content keeps arriving
 exactly as before (the connection's change notifications start an
 extraction) while the read model is `collection`.
 
@@ -900,6 +944,7 @@ change is intended, run `agnes admin relink-identity <email>`: it removes the
 link and the person's membership snapshot, and their next sign-in links the
 new identity. If you move the instance's SSO sign-in to another Entra
 tenant, every person who signed in before is refused until you relink them.
+With super admin mode on, only a super admin can relink an identity.
 
 ## Coding-agent session telemetry
 
@@ -972,6 +1017,25 @@ or unassigned.
   a Codex session that is the whole session; for a Claude Code session only
   telemetry the transcript never covered remains.
 
+### People whose telemetry went quiet
+
+A person can run `agnes telemetry enable`, see it succeed, and still send
+nothing, for example when the helper that adds their token to Claude Code's
+requests cannot start on their machine. With the `quiet_telemetry` switch on
+in [Instance settings](/admin/server-config), the
+[Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
+everyone who holds a telemetry token minted before the quiet window, had a
+Claude Code or Codex session uploaded within it and from whom no telemetry
+arrived in it, with when their telemetry last arrived (None retained when none of
+their retained sessions carries telemetry)
+and when their last session was uploaded. Using the CLI alone does not count. The
+window is 24 hours; change it with `session_telemetry.quiet_after_hours`.
+The person sees the same in `agnes telemetry status`, with what to check.
+
+Being listed shows that a session was uploaded while no telemetry arrived, not
+why: telemetry switched off, a broken helper or a blocked network all look the
+same. Use the list to ask, not to conclude.
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -984,14 +1048,19 @@ or unassigned.
   the groups that must send session telemetry, when each one's last
   telemetry session arrived and whether they hold a telemetry token; a
   member with no session in the window (7 days by default) is marked stale.
+- `agnes admin telemetry quiet`: the people whose telemetry went quiet, as
+  in the section above (needs the `quiet_telemetry` switch).
 
-The same actions are in the admin API under `/api/admin/telemetry/ingest`
-and `/api/admin/telemetry/identities`.
+The same actions are in the admin API under `/api/admin/telemetry/ingest`,
+`/api/admin/telemetry/identities` and `/api/admin/telemetry/quiet`.
 
 ## After setup: keep an eye on things
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  With super admin mode on, reading the audit log of everyone needs Audit log
+  access, which only a super admin grants (see [Admin guide: people, groups and
+  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
@@ -1013,7 +1082,9 @@ and `/api/admin/telemetry/identities`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type
-  part of a name to narrow the list.
+  part of a name to narrow the list. With super admin mode on, this page and
+  Session analysis need Transcript access, like every other way of reading
+  other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
@@ -1024,7 +1095,7 @@ and `/api/admin/telemetry/identities`.
   with the proposed statement, where the evidence came from, who the
   knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
-  came from (a chat links to its session transcript for admins, which is audited), who decided it, and the checks with what each expects; its
+  came from (a chat links to its session transcript for people with Transcript access, which is audited), who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
@@ -1043,16 +1114,18 @@ and `/api/admin/telemetry/identities`.
   opening a new row, unless someone asks it again after the answer. A wording
   that does not belong there can be split out from the row's panel; to put
   questions together that were not grouped, select them and choose **Merge
-  into one question**. When {{ brand }} has no Conversation Topics to group by,
-  a row marked **similar** has look-alike questions; its panel lists them
-  under Similar questions with **Merge** and **Merge all**, and nothing is
+  into one question**. A row marked **similar** has look-alike questions that
+  were not grouped, also ones from another Conversation Topic; its panel lists
+  them under Similar questions with **Merge** and **Merge all**, and nothing is
   merged until you choose to. An open knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
   prints one question with its 200 most recent conversations and says when
   there are more, and `agnes admin memory questions merge`, `split` and
   `domain` do the same grouping from the CLI. The same review is in the CLI as `agnes admin
-  memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
+  memory proposals`. The list of the signals themselves
+  (`agnes admin memory signals list`) quotes people's words, so with super admin
+  mode on it needs Transcript access. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
   stored as signals or as open knowledge questions, the ones dropped with the
@@ -1085,6 +1158,22 @@ and `/api/admin/telemetry/identities`.
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
+- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
+  under session analysis in [Instance settings](/admin/server-config),
+  {{ brand }} checks each Conversation Topic and Category once a day and
+  lists the ones that need attention on the **Topic Findings** tab of
+  Improvement: work there succeeds much less often than elsewhere, people
+  keep running into knowledge nobody wrote down, or people keep teaching or
+  correcting the assistant. A finding closes itself once the problem has
+  stayed away for the whole check window (30 days by default), and
+  **Dismiss** takes one off the list. A finding never changes anything on
+  its own. While it is on, **Open questions** shows each question's
+  Conversation Topic and lists questions from a flagged Topic first, and a
+  memory proposal shows its Topic and, when people there keep teaching the
+  assistant, says so for the reviewer. `agnes admin session-analysis
+  findings list` lists them with sample conversations; its `--node` takes a
+  shortened node id only while **Show the Conversation Taxonomy on the page**
+  is turned on, and a full node id either way.
 
 ### Hide weak search results
 
@@ -1146,7 +1235,7 @@ written by the model, so an admin can correct them from the CLI:
 
 Every change is recorded with the admin who made it, both in the
 taxonomy's own history (`events`) and in the [Audit log](/admin/activity).
-The taxonomy needs an instance that keeps its state in Postgres; elsewhere these commands answer that the feature is unavailable. Node ids can be shortened to their first characters. Admin agents read the
+The taxonomy needs an instance that keeps its state in Postgres and **Show the Conversation Taxonomy on the page** turned on; otherwise these commands answer that the feature is unavailable (`refit` works either way). Node ids can be shortened to their first characters. Admin agents read the
 same tree and history through the `admin_session_taxonomy` tool, without
 the member conversations.
 

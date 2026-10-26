@@ -57,6 +57,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
     data_packages_repo,
+    resource_grants_repo,
     semantic_model_repo,
     semantic_source_repo,
     use_pg,
@@ -1185,6 +1186,7 @@ async def delete_semantic_model(model_id: str, user: dict = Depends(require_admi
     if row.get("document_json"):
         prune_model(row["document_json"], source=row["source"], source_ref=row["source_ref"])
     semantic_model_repo().delete(row["id"])
+    resource_grants_repo().delete_by_resource(ResourceType.SEMANTIC_MODEL.value, row["id"])
 
 
 # ---------------------------------------------------------------------------

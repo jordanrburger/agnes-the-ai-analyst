@@ -1,0 +1,110 @@
+# Container images
+
+Every container image Agnes runs, builds on or tests with is pulled from a
+private registry Keboola controls. The rule itself is in
+[`CONTRIBUTING.md` → *Container images come from our private registries*](../CONTRIBUTING.md#container-images-come-from-our-private-registries);
+this page lists the registries, the mechanisms that keep them filled, the
+procedure for the rare manual copy, and the references that still break the
+rule.
+
+## The registries
+
+| Registry | Holds | Filled by |
+|---|---|---|
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
+| Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
+
+Both are readable by `keboola.com` and every service account in the Keboola
+organization; `agnes-releases` also by every project under the fleet folder and
+the external readers the fleet's `infra/fleet-control` names. An identity
+outside these, such as a customer's own project, needs a grant managed in
+keboola/agnes-fleet. A developer machine reads them after
+`gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
+its service account through the same credential helper, which the
+customer-instance startup script configures for the hosts of `image_repo`,
+`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`
+and `kai_sandbox_image` when they are `*-docker.pkg.dev`. It does not for
+`data_apps_runtime_image` or `dispatcher_image`: moving one of those to a
+private registry on another host also needs that host's credential helper
+configured.
+
+## Keeping a version available automatically
+
+A version bump in code must not depend on someone remembering a copy. Before a
+reference merges, one of these makes the version it names available in the
+registry it is pulled from, in this order of preference:
+
+1. **A fleet release or platform manifest (preferred).** keboola/agnes-fleet
+   names every image an instance runs in `releases/<release id>.yaml` and
+   `platforms/<platform id>.yaml`, each by its source and digest. The pull
+   request that adds the manifest requires each image to be already published
+   in `agnes-releases` as `<name>:<manifest id>` with its digest, or readable at
+   its source; its merge copies what is not yet published before any instance
+   is applied. A new image is added to that machinery
+   (`releases/README.md`, `platforms/README.md` in keboola/agnes-fleet), and a
+   bump is a new manifest naming the new digest.
+2. **The Agnes app image.** The `release.yml` builds and the channel and
+   version tags land in `agnes-upstream` while the mirror is configured;
+   reference one of the tags it carries (see the table above), published
+   after its workflow started mirroring it.
+3. **Any other image** (a CI-only image, a build stage outside the fleet's
+   manifests): a workflow that copies the version the code names into a
+   private repository when the reference changes, and a check that fails the
+   pull request when the referenced tag or digest is missing there. Adding
+   that workflow is part of the pull request that introduces the image.
+
+The pull request description names which mechanism covers each image it adds
+or bumps.
+
+## Manual copy: the approved exception
+
+When no automatic mechanism is possible yet, a manual copy is allowed only
+after the person you work for approves it explicitly. The pull request
+description records the approval, and the copy follows this procedure:
+
+1. Resolve the source by digest, never by a moving tag:
+   `crane digest <source>:<tag>`.
+2. Copy by digest into the private repository under an explicit tag:
+   `crane copy <source>@<digest> <registry>/<name>:<tag>`.
+3. Verify the copy resolves to the same digest:
+   `crane digest <registry>/<name>:<tag>`.
+4. Reference the copy by tag and digest in code.
+5. Add a row to the register below. Every later bump of that reference repeats
+   steps 1-4 before its pull request merges and updates the row; the pull
+   request states the copied digest.
+
+### Register of manual copies
+
+| Image | Source | Private copy | Approved by, date | Replaced by automation when |
+|---|---|---|---|---|
+| — | | | | |
+
+## References that still break the rule
+
+Existing code is not precedent: these are migrations, not patterns to copy.
+
+| Area | Reference | Where | Pulls from |
+|---|---|---|---|
+| Instance defaults | `image_repo` default `ghcr.io/keboola/agnes-the-ai-analyst` | `infra/modules/customer-instance/variables.tf` | GHCR |
+| Instance defaults | `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml`, `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
+| Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
+| Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
+| Instance defaults | Data-app runtime `data-app-python-js:1.6.2_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
+| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
+| CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
+| CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |
+| CI | Native-runtime release source image and generated `FROM` | `scripts/ci/build_native_runtime_release.py`, `.github/workflows/native-runtime-release.yml` | GHCR |
+| Tests | `postgres:16-alpine`, `chrislusf/seaweedfs:latest`, `python:3.12-alpine` | `tests/e2e/docker-compose.e2e.pg.yml`, `tests/e2e/artifacts/docker-compose.yml` | Docker Hub |
+| Tests | Data-app runtime and `python:3.13-slim` in Docker tests | `tests/test_data_apps_e2e_docker.py`, `tests/test_chat_docker_provider_daemon.py` | `keboolapublic.azurecr.io`, Docker Hub |
+| Tests | `postgres:16-alpine` testcontainer for the Postgres test backend, plus the `testcontainers/ryuk` cleanup container it starts (override: `RYUK_CONTAINER_IMAGE`) | `tests/db_pg/conftest.py` | Docker Hub |
+| Tests | `postgres:16-alpine` for the UI end-to-end run | `tests/e2e/ui/test_agents_builder_autonomy_ui.py` | Docker Hub |
+| Dev tooling | `postgres:16`, `python:3.12-slim` and `node:24-trixie` benchmark containers (and `postgres:16` in `scripts/bench_memory/cbb/README.md`); `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
+| Dev tooling | `structurizr/structurizr:latest`, `plantuml/plantuml:latest` for the C4 render | `scripts/dev/render_c4.sh` | Docker Hub |
+| Overlay | `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
+
+On-prem installs point the image overrides (`AGNES_IMAGE_REPO`,
+`AGNES_CADDY_IMAGE`, `AGNES_POSTGRES_IMAGE`) at whatever registry the customer
+uses ([`on-prem-deployment.md`](on-prem-deployment.md)); this page governs the
+defaults Agnes ships and the images Keboola runs.

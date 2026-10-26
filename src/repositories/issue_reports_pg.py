@@ -155,6 +155,16 @@ def _with_status(where: str, params: dict[str, Any], status: str | None) -> tupl
     return f"{where} AND r.status = :status", {**params, "status": status}
 
 
+def _without_surface(
+    where: str, params: dict[str, Any], surface: str | None, pages: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    if pages is not None:
+        where = f"{where} AND NOT COALESCE({pages}, FALSE)"
+    if surface is None:
+        return where, params
+    return f"{where} AND r.source_surface <> :excluded_surface", {**params, "excluded_surface": surface}
+
+
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
     ctx = d.get("context_json")
@@ -277,14 +287,25 @@ class IssueReportsPgRepository:
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)
 
-    def list_all(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-        return self._list("TRUE", {}, status=status, limit=limit)
+    def list_all(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
-    def count_all(self, *, status: str | None = None) -> int:
-        return self._count("TRUE", {}, status)
+    def count_all(
+        self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
+    ) -> int:
+        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        return self._count(where, params, status)
 
     def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
         """Whether any report is still waiting to reach an external tracker.

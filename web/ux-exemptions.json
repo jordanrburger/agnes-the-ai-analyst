@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/library-classic/DraftsGroup.tsx": {
+      "kind": "bounded",
+      "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
     "features/library/DraftsGroup.tsx": {
       "kind": "bounded",
       "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."

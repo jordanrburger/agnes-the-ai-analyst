@@ -31,6 +31,7 @@ const menu = () => document.getElementById('rail-collapse-toggle')
 
 afterEach(() => {
   document.body.innerHTML = ''
+  document.documentElement.removeAttribute('data-agents-inbox-next')
 })
 
 describe('rail badges', () => {
@@ -77,6 +78,16 @@ describe('rail badges', () => {
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn')
   })
 
+  it('the Agents and Inbox switch adds the agents and admin checks waiting, with or without the new look', () => {
+    rail()
+    syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2, admin_signals: 3 })
+    expect(badge('nav-notifications')?.textContent).toBe('5')
+    document.documentElement.setAttribute('data-agents-inbox-next', '')
+    syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2, admin_signals: 3 })
+    expect(badge('nav-notifications')?.textContent).toBe('10')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 10 need you')
+  })
+
   it('unread updates show a dot, not a number', () => {
     rail()
     syncRailBadge(counts(0, 0, 3))
@@ -88,7 +99,7 @@ describe('rail badges', () => {
     expect(bell()?.getAttribute('aria-label')).toBe('Inbox')
   })
 
-  it('the phone menu button shows a dot only while something is new', () => {
+  it('the menu button shows a dot only while something is new', () => {
     rail()
     syncRailBadge(counts(4, 0, 0))
     expect(menu()?.classList.contains('has-unread')).toBe(false)

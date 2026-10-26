@@ -698,16 +698,19 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
+    from src.semantic.importer import prune_orphan_model_grants
     from src.semantic.projection import _model_key
 
     repo = semantic_model_repo()
     existing_by_slug = {m["slug"]: m for m in repo.list_all(source=source, source_ref=source_ref)}
     keep_slugs: list[str] = []
     parsed_documents: list[tuple[str, dict]] = []
+    any_invalid = False
 
     for text in documents:
         result = validate_document(text)
         if not result.ok:
+            any_invalid = True
             # No slug to key storage on or protect from prune — logged and
             # dropped, consistent with import_documents' own handling of an
             # invalid document.
@@ -720,6 +723,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
         models = (result.parsed or {}).get("semantic_model") or []
         slug = models[0].get("name") if models else None
         if not slug:
+            any_invalid = True
             continue
         if slug in keep_slugs:
             # A model NAME is not unique upstream, and the slug is this
@@ -764,6 +768,8 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
         )
 
     repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+    if documents and not any_invalid:
+        prune_orphan_model_grants(source, source_ref)
     return parsed_documents
 
 

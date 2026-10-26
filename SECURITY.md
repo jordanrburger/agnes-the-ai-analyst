@@ -63,7 +63,7 @@ organization*, not *mutually hostile parties*.
 |---|---|---|
 | **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. The operator is whoever runs the host: the organization itself on its own infrastructure, or the company that hosts the instance for it. |
 | **Org admin** | Reading and administering organization data | God-mode by design (see below). Actions are audited, not consent-gated. |
-| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A service account in the seeded `Maintainer` group, held by the operator and never an admin. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
+| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A person in the seeded `Maintainer` group, which grants no admin authority. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
 | **Authenticated user** | Their own grants | Bounded by RBAC; cannot self-elevate through the API. |
 | **The agent / its sandbox** | **Nothing** | The agent never makes authorization decisions. The server re-derives authority on every request. |
 | **Content the agent reads** | **Nothing** | Query results, connector data, skills, files, messages — all untrusted input. |
@@ -305,27 +305,60 @@ turning it on applies after a restart and turning it off applies at once.
   with one active person, a day's totals are that person's numbers.** The
   tables are never in the `agnes-usage` package, never sent to a laptop by
   `agnes pull`, and chat and agent sessions are refused them.
-- **Who reads it.** Normally a service account that the operator holds, a
-  member of the seeded `Maintainer` group, authenticating with a bearer token over the same
-  `POST /api/query` every table uses. The group starts with no members; an
-  admin adds the account (or a person, who then uses `agnes query` like for any
-  other table). The instance never sends these numbers anywhere; they
-  are pulled, and each pull is recorded in the audit log as a query by that
-  account.
-- **What it cannot do.** A service account can never join the `Admin` group,
-  so the pull carries no admin authority.
-- **What it narrows.** The operator's service account can be marked as a
-  protected identity, so an organization admin cannot deactivate it, delete it
-  or remove it from its groups. That is a deliberate exception to "Admin is
-  god-mode" for this one identity, and it protects the account's existence
-  only. An admin can still revoke its tokens, mint one of their own for it,
-  change the grants of its groups, revoke the seeded grant, remove tables from
-  the package or turn the switch off.
-- **The organization's control.** Those admin actions are the consent control:
-  while the switch is off nothing can query the tables, admins included, and
-  that applies at once.
+- **Who reads it.** A person an admin adds to the seeded `Maintainer` group
+  can read the tables with `agnes query`. The group starts with no members
+  and grants no admin authority. Each read is recorded in the audit log.
+  The separate [Ops export](#ops-export) can push the same numbers once a
+  day; turning off `maintainer_ops` does not stop that export.
+- **The organization's control.** An admin can remove the reader from the
+  group, revoke tokens or grants, or turn the switch off. While the switch is
+  off nothing can query the tables, admins included, and that applies at once.
 - **Who must agree.** Turn the switch on only when the organization that owns
   the instance has agreed.
+
+### Ops export
+
+The same operating numbers can leave the instance by push instead of pull. A
+worker job reads the `ops_*` views with the application's own database rights
+(no account, token or group is involved) and, once a day, writes them to one
+Keboola Storage bucket through the Storage API and its import service, over
+HTTPS only, to a host on a `keboola.com` or `keboola.cloud` stack. It sits
+behind its own switch (`ops_export`, an `instance.yaml` key an admin edits in
+`/admin/server-config`), off by default and independent of `maintainer_ops`:
+turning `maintainer_ops` off does not stop it.
+
+- **What is sent.** The same 30 aggregates with the same limits as the pull, the
+  instance's version, build and health, and, unless `ops_export.include_recent`
+  is turned off (it is on by default), the lists of recent calls, sessions and
+  memory items with opaque ids. Every row carries the instance's name, which
+  provisioning writes. No prompt, message, title, query, file name, account id
+  or e-mail address is in any table, and the credential is never logged.
+- **Where it goes, and the credential.** The destination is the Storage address
+  in the `ops_export` settings and the bucket named there. The Storage token is
+  a vault row (`ops_export/token`), set through a write-only admin endpoint,
+  and is limited by its issuer to writing one bucket. A holder of that token can
+  write, replace and delete rows in every table of that bucket and read them,
+  whichever instance name they carry: treat the token as a credential for the
+  whole bucket, and never give a token for a bucket shared with other
+  organizations to an instance operated by someone else.
+- **Destination is fixed.** `ops_export.endpoint`, `bucket` and `instance_slug` are written only by the operator's provisioning call (or, once, by `agnes admin ops-export setup` on an instance nobody can provision); afterwards a server-config save that changes them answers `409`, and the job refuses to run when the overlay's slug differs from the one recorded at provisioning. The delete window of a daily table is `instance = <slug>`, so this keeps an admin of one instance from deleting or overwriting another instance's rows. The residual risk is the token itself: it can write any instance name in its bucket by design, so only the instance-side path is closed.
+- **Provisioning.** The operator's provisioning call presents the instance's
+  `AGNES_BOOTSTRAP_TOKEN` (the same operator secret as the bootstrap escape
+  hatch, compared in constant time) to `POST /auth/ops-export/provision`. It
+  creates no account or session. It writes the settings and the token and sets
+  `ops_export.enabled` to `true` only when the instance has never stated a
+  value.
+- **The organization's control.** Switching `ops_export.enabled` off in
+  `/admin/server-config`, or clearing the token (`DELETE
+  /api/admin/ops-export/token`, which also writes `enabled: false`), stops the
+  export at once. Both are durable: a provisioning call never overwrites an
+  explicit `false` and answers `409 opted_out`, so an organization that has
+  refused stays refused through every later release and re-provisioning. Each
+  run, setup and token change is recorded in the audit log.
+- **Who must agree.** The same caveat as maintainer access, stronger because
+  the numbers leave the instance: on an instance with one active person a
+  day's totals are that person's numbers. Leave the switch off, or keep the
+  token cleared, unless the organization that owns the instance has agreed.
 
 ### The operator's host access is not recorded in the app
 
@@ -333,9 +366,8 @@ The in-app audit log records requests that passed through the application. An
 operator with a shell on the host — `docker exec`, `psql`, a hand edit of
 `instance.yaml` or the state overlay, a restart with different settings — does
 not pass through it, so those actions are not in `audit_log`; the few host
-scripts that write their own audit rows, such as the one that protects an
-identity, are the exception. The log covers admins, users, agents and service
-accounts, not the host. Treat host access as
+scripts that write their own audit rows are the exception. The log covers
+admins, users, agents and service accounts, not the host. Treat host access as
 the root credential it is, and keep a record of who holds it outside Agnes.
 
 ### Sessions are long-lived and not individually revocable

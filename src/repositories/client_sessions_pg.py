@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.usage_turns_pg import delete_turns_in
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
 
@@ -59,15 +60,15 @@ _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
 _PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
-_CONTENT_ATTRS = ("command",)
+_CONTENT_ATTRS = ("command", "cwd")
 VERIFIED_SOURCES = frozenset({"token", "upload"})
+SESSION_ID_ONLY_SOURCE = "token"
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
-_USAGE_ROW_TABLES = ("usage_turns", "usage_events", "usage_session_summary")
+_USAGE_ROW_TABLES = ("usage_events", "usage_session_summary")
 _ADOPTION_CLEARED_TABLES = (*_USAGE_ROW_TABLES, "session_processor_state")
 _PROJECTION_KEY_PREFIX = "telemetry/"
 _PROJECTED_TABLES = (
-    "usage_turns",
     "usage_events",
     "usage_session_summary",
     "session_annotations",
@@ -168,6 +169,7 @@ def _delete_projection(
     if not keys:
         return
     kept = set(keep_annotations_of)
+    delete_turns_in(conn, keys)
     for table in _PROJECTED_TABLES:
         if table == "session_annotations":
             annotated = [key for key in keys if key not in kept]
@@ -202,18 +204,44 @@ def _email_identities(conn: Connection, email: str) -> list[str]:
     )
 
 
-def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
+def _identity_is_theirs(conn: Connection, identity_id: str | None, user_id: str | None) -> bool:
+    if not identity_id or not user_id:
+        return False
+    return (
+        conn.execute(
+            sa.text(
+                "select 1 from client_identities i where i.id = :i and (i.user_id = :u or "
+                "(i.kind = 'email' and i.value = (select lower(email) from users where id = :u)))"
+            ),
+            {"i": identity_id, "u": user_id},
+        ).first()
+        is not None
+    )
+
+
+def _resolve_owner(
+    client: str,
+    client_session_id: str,
+    current: Owner,
+    new: Owner | None,
+    *,
+    created: bool = False,
+    identity_is_theirs: bool = False,
+) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
-    if current.user_id is None and current.source is None:
+    unowned = current.user_id is None and current.source is None and current.identity_id is None
+    if new.source == SESSION_ID_ONLY_SOURCE and new.user_id != current.user_id and not created:
+        if not (current.user_id is None and identity_is_theirs):
+            raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
+    if unowned:
         return new
-    current_verified = current.source in VERIFIED_SOURCES
     new_verified = new.source in VERIFIED_SOURCES
-    if not current_verified and new_verified:
-        return new
-    if current_verified and new_verified and new.user_id != current.user_id:
+    if not new_verified:
+        return new if current.user_id is None and current.source is None else current
+    if current.source in VERIFIED_SOURCES and new.user_id != current.user_id:
         raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
-    return current
+    return new if current.source not in VERIFIED_SOURCES else current
 
 
 def _purge_lock_seconds() -> int:
@@ -292,6 +320,20 @@ _EXISTING_EVENT_KEYS = sa.text(
     "select event_key from client_session_events "
     "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
 )
+_RECEPTION_SELECT = (
+    "with tokens as (select t.user_id, min(t.created_at) as token_minted_at from personal_access_tokens t "
+    "where t.scopes = :scope and t.revoked_at is null and t.agent_id is null "
+    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
+    "select u.id as user_id, u.email, u.name, k.token_minted_at, "
+    "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
+    "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
+    "and a.timestamp >= :since) as last_upload_at "
+    "from users u left join tokens k on k.user_id = u.id "
+)
+_RECEPTION_OF_HOLDERS = sa.text(
+    _RECEPTION_SELECT + "where k.user_id is not null and u.active and u.kind = 'human' order by u.email"
+)
+_RECEPTION_OF_USERS = sa.text(_RECEPTION_SELECT + "where u.id = any(cast(:ids as text[])) order by u.email")
 _LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
 _REPLACE_EVENT = _with_attrs(
     sa.text(
@@ -545,7 +587,15 @@ class ClientSessionsPgRepository:
         )
         sid, part = session["id"], session["part"]
         current = Owner(session["owner_user_id"], session["owner_source"], session["identity_id"])
-        resolved = _resolve_owner(client, client_session_id, current, owner)
+        resolved = _resolve_owner(
+            client,
+            client_session_id,
+            current,
+            owner,
+            created=created_row is not None,
+            identity_is_theirs=current.user_id is None
+            and _identity_is_theirs(conn, current.identity_id, owner.user_id if owner else None),
+        )
         private = resolved.user_id is not None and resolved.user_id in markers
         if private:
             events = [_private_event(event) for event in events]
@@ -772,6 +822,7 @@ class ClientSessionsPgRepository:
         if held is not None:
             for table in _ADOPTION_CLEARED_TABLES:
                 conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held})
+            delete_turns_in(conn, [held])
             conn.execute(
                 sa.text(
                     "update session_annotations set session_file = :new where session_file = :old "
@@ -863,7 +914,6 @@ class ClientSessionsPgRepository:
                     sa.text("select count(*) from client_session_events where part = :p and session_id = :sid"),
                     {"p": row.part, "sid": row.id},
                 ).scalar_one()
-                _delete_projection(conn, [row.legacy_key])
                 if not remaining:
                     conn.execute(sa.text("delete from client_sessions where id = :id"), {"id": row.id})
                     continue
@@ -879,6 +929,7 @@ class ClientSessionsPgRepository:
                     {"n": remaining, "p": row.part, "sid": row.id},
                 )
                 survivors.append(row.id)
+            _delete_projection(conn, [row.legacy_key for row in sessions])
         return len(sessions), survivors
 
     def mark_private(self, client_session_id: str, user_id: str, *, at: datetime | None = None) -> PrivateMark | None:
@@ -931,6 +982,11 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
+                if row.legacy_key:
+                    conn.execute(
+                        sa.text("update usage_events set cwd = null where session_file = :k and cwd is not null"),
+                        {"k": row.legacy_key},
+                    )
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
@@ -1090,6 +1146,29 @@ class ClientSessionsPgRepository:
                 {"ids": ids},
             ).all()
         return {row[0]: row[1] for row in rows}
+
+    def telemetry_reception(
+        self,
+        *,
+        since: datetime,
+        now: datetime,
+        telemetry_scope: str,
+        user_ids: Sequence[str] | None = None,
+    ) -> list[dict]:
+        params: dict[str, Any] = {
+            "since": since,
+            "now": now,
+            "scope": telemetry_scope,
+        }
+        statement = _RECEPTION_OF_HOLDERS
+        if user_ids is not None:
+            params["ids"] = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+            if not params["ids"]:
+                return []
+            statement = _RECEPTION_OF_USERS
+        with self._engine.connect() as conn:
+            rows = conn.execute(statement, params).mappings().all()
+        return [dict(row) for row in rows]
 
     def search_content(self, legacy_keys: Sequence[str], term: str) -> dict[str, tuple[str, str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key]

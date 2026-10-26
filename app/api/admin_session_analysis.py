@@ -41,6 +41,8 @@ from pydantic import BaseModel
 
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -594,7 +596,7 @@ def _taxonomy(repo: Any) -> dict:
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Aggregates for the admin page.
 
@@ -670,8 +672,8 @@ def facets(
         description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
     ),
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One page of analysed conversations, newest first.
 
@@ -710,7 +712,7 @@ def facets(
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
 ) -> dict:
     """Stage-1 quality checks: can these numbers be trusted?
 
@@ -738,14 +740,14 @@ def tools(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
     limit: int = Query(default=12, ge=1, le=50),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
 @router.get("/status", response_model=SessionAnalysisStatus)
-def status(_user: dict = Depends(require_admin)) -> dict:
+def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
 
     Deliberately separate from ``/summary``: that answers "what are the
@@ -796,6 +798,7 @@ def run_now(
         description="Which corpus to process now.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Process a batch now, without waiting for (or restarting) the scheduler.
 
@@ -908,6 +911,7 @@ def backfill_estimate(
         "Omit to get the per-conversation rate without a fabricated total.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Report what a backfill would cost per conversation. Spends nothing.
 
@@ -937,7 +941,7 @@ def backfill_estimate(
 
 
 @router.get("/prompt-disclosure", response_model=PromptDisclosure)
-def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     """What actually produced these numbers: the live system prompt and the
     four closed vocabularies the model chooses from (design TEAG-37).
 
@@ -1122,7 +1126,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1180,6 +1184,7 @@ def reextract(
     source: str,
     thread_id: str,
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
 
@@ -1336,7 +1341,7 @@ def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
 
 
 @router.get("/topics", response_model=TopicsOverview)
-def get_topics(_user: dict = Depends(require_admin)) -> dict:
+def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
 
     Answers with ``available: false`` and zeroed fields rather than an error
@@ -1406,7 +1411,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
 def get_topic_conversations(
     topic_id: int,
     limit: int = Query(default=50, ge=1, le=200),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Members of one topic, most representative (nearest centroid) first."""
     _cfg, reason = _clustering_availability()
@@ -1436,6 +1441,7 @@ def get_topic_conversations(
 def refit_topics(
     cold: bool = Query(default=False),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
 

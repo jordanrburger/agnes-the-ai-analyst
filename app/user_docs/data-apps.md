@@ -21,14 +21,21 @@ into it. For a document people read and comment on, an
 
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
-A good description is how people and agents find an app: search on the Apps page, or
-ask your agent, which searches names and descriptions. An app's card shows a picture drawn from its name; its owner can replace it with a
-cover image under **Cover image** on the app's page. Click a card to see a summary
-of the app in a side panel, and its owner can open **Settings** from there for logs,
-deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
-[Library](/library) lists them next to your other resources. Opening an app's row
-shows its detail page, where you open the app and, as its
-owner, deploy, stop it, read its logs and change who can see it.
+The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
+
+A good description is how people and agents find an app: search in
+[Artifacts](/apps), or ask your agent, which searches names and
+descriptions. Apps live in [Artifacts](/apps) next to your pages:
+choose **Filter → Kind → App** to see only apps, the ones you own and the ones
+shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
+from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+can replace it with a cover image under **Cover image** on the app's page.
+Clicking a running app opens it in a new tab. An app that isn't published yet,
+has failed or is stopped opens its detail page instead, and the row's **⋯**
+menu always reaches it (**Open settings** for owners, **Open details** for
+everyone else). On the detail page you open the app and, as its owner, deploy,
+stop it, read its logs and change who can see it. If Artifacts is turned off
+on your instance, apps have their own [Apps](/apps) page instead.
 
 ## Who can build one
 
@@ -36,7 +43,8 @@ Anyone can **use** an app that has been shared with them. **Building**
 (creating, deploying and changing hosted apps) is a separate permission that
 your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
-authoring access.
+authoring access. Admins give it to a group in [Access](/admin/access) under
+**Grant access**, item **Build apps**.
 
 ## Building an app with {{ brand }}
 
@@ -66,7 +74,7 @@ further changes; the draft-then-publish loop is the same every time.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-[Apps](/apps)), or ask {{ brand }} in chat.
+[Artifacts](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 
@@ -120,6 +128,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Change who can open it | yes | yes | yes | no |
 | Add or remove collaborators | yes | yes | yes | no |
 | Change the data identity (whose data the app reads) | yes | yes | no | no |
+| Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
@@ -163,6 +172,11 @@ store your admin has not set up, says so instead of showing an error. Someone th
 app is only shared with sees the app's details but none of these tabs, and a
 linked app (below) has no tabs because nothing runs here.
 
+An admin's list shows every app on the instance, with owner and state; the ones
+the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list --view mine` and `--view shared` narrow it to the apps the admin
+owns, collaborates on or was given access to.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -177,9 +191,27 @@ A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.
 
-Deleting an app also deletes the tables it collected, so you can later create an app with the same
-name and start fresh. If a table cannot be removed because it is in a data package, it stays until
+An admin can add a collected table to a data package, so it can be shared with
+groups like any other table. It is a server-only table: people who receive the
+package query it on the server, and `agnes pull` does not copy it to laptops.
+The app writes the table, so its columns can change under the package.
+
+Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
+is shared with, and the tables it collected, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
+
+## Query speed
+
+When an app runs the same query again for the same reader while the data it reads is
+unchanged, {{ brand }} reuses the earlier result, and identical queries that arrive at
+the same time share one run. A reused result is never shown to a different reader, and
+it is dropped as soon as a table the query reads changes. Queries over tables that
+live at the source (live queries) are not reused, only shared while running. An admin sets
+how long a result is kept in [Server config](/admin/server-config) under Data apps
+(`query_cache_seconds`, default 60 seconds, 0 turns it off). A change to a reader's access
+can take that long to apply to a result that was already reused. Queries from the CLI and
+from chat are not affected.
 
 ## Storing files: images and documents
 
@@ -278,7 +310,7 @@ are not opens, and the app itself is not told anything.
 The Usage section shows the number of opens, how many different people opened
 the app, when it was last opened, a day-by-day count and who opened it. Only
 the owner, collaborators and admins see these numbers, and the same two numbers appear on the
-app in the Apps list. {{ brand }} keeps one counter per app, day and person, not
+app in the Artifacts list (turn on the **Opens** column under **Display**). {{ brand }} keeps one counter per app, day and person, not
 a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
@@ -289,6 +321,24 @@ agnes app usage <slug> --days 14           # opens, unique viewers, per day and 
 ```
 
 The chat assistant can switch tracking on or off and read the numbers for you.
+
+## Seeing what an app's queries cost
+
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+
+Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+
+The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
+
+```bash
+agnes app query-cost <slug> --period last_7_days   # also: today, yesterday, last_30_days, last_90_days
+```
+
+The chat assistant can read the same numbers for you.
+
+On BigQuery, each of the app's jobs also carries a `data_app` label with the app's name, so the cost can be read in your Google Cloud billing export as well.
 
 ## Sleeping and waking
 

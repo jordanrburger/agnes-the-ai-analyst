@@ -166,7 +166,9 @@ def telegram_chat_id(user_id: str) -> int | None:
         link = notifications_telegram_repo().get_link(user_id)
     except Exception:  # noqa: BLE001
         return None
-    return int(link["chat_id"]) if link and link.get("chat_id") is not None else None
+    if not link or link.get("chat_id") is None or int(link["chat_id"]) <= 0:
+        return None
+    return int(link["chat_id"])
 
 
 def slack_user_id(user_id: str) -> str | None:

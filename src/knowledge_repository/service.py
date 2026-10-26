@@ -31,6 +31,12 @@ def _repo() -> Any:
     return knowledge_repositories_repo()
 
 
+def _index_repo() -> Any:
+    from src.repositories import knowledge_repository_index_repo
+
+    return knowledge_repository_index_repo()
+
+
 def own(user_id: str) -> dict[str, Any] | None:
     return _repo().get(reader=RepositoryReader.owner(user_id))
 
@@ -64,6 +70,7 @@ def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
         staged = storage.stage_erase(user_id)
         try:
             row_deleted = _repo().delete(user_id)
+            _index_repo().clear(user_id)
         except RequiresPostgresBackend:
             row_deleted = False
         except Exception:
@@ -87,6 +94,7 @@ def record_push(user_id: str, expected_head: str | None) -> dict[str, Any]:
     landed = head is not None and head == expected_head
     if landed:
         _repo().record_push(user_id, head_sha=head, size_bytes=size)
+        head_moved(user_id)
     return {"head_sha": head, "size_bytes": size, "landed": landed}
 
 
@@ -118,4 +126,12 @@ def set_local_only_paths(user_id: str, requested: list[object]) -> LocalOnlyChan
         raise RepositoryRefusal("repository_busy", 409, "Your repository changed meanwhile; try again") from exc
     finally:
         lock.release()
+    if removed:
+        head_moved(user_id)
     return LocalOnlyChange(local_only_paths=entries, removed_from_head=removed)
+
+
+def head_moved(user_id: str) -> None:
+    from src.knowledge_repository import indexer
+
+    indexer.enqueue(user_id)

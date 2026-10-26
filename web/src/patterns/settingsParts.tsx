@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Checkbox,
   ChipEditor,
@@ -11,13 +12,14 @@ import {
   Switch,
   TextInput,
   Textarea,
-  ToggleGroup,
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
+import { StatusMark } from './StatusMark'
 import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
@@ -156,20 +158,6 @@ export function isEditable(item: SettingItem): boolean {
   return !item.lockedReason && item.kind !== 'readonly'
 }
 
-export function Tag({
-  tone,
-  children,
-}: {
-  tone?: 'warn' | 'danger' | 'muted' | 'info' | 'ok'
-  children: ReactNode
-}) {
-  return (
-    <span className="settings__tag" data-tone={tone}>
-      {children}
-    </span>
-  )
-}
-
 export function shownValue(item: SettingItem, value: SettingValue, reset = false): string {
   if (item.kind === 'secret' || item.control === 'secret') {
     if (reset) return 'removed'
@@ -242,7 +230,7 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
   return (
     <div className="settings__control-stack settings__number">
       {forever && (
-        <ToggleGroup
+        <Segmented
           type="single"
           size="small"
           aria-label={item.label}
@@ -255,16 +243,16 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
             onChange({ value: Number(next) })
           }}
         >
-          <ToggleGroup.Item value="0">Forever</ToggleGroup.Item>
+          <Segmented.Item value="0">Forever</Segmented.Item>
           {presets.map((p) => (
-            <ToggleGroup.Item key={p.days} value={String(p.days)}>
+            <Segmented.Item key={p.days} value={String(p.days)}>
               {p.label}
-            </ToggleGroup.Item>
+            </Segmented.Item>
           ))}
-          <ToggleGroup.Item value="custom">
+          <Segmented.Item value="custom">
             {presets.length ? 'Other…' : 'Delete after…'}
-          </ToggleGroup.Item>
-        </ToggleGroup>
+          </Segmented.Item>
+        </Segmented>
       )}
       {showInput && (
         <TextInput
@@ -439,9 +427,13 @@ function SecretControl({ item, id, entry, disabled, onChange }: ControlProps) {
   return (
     <div className="settings__control-stack">
       <div className="settings__secret-state">
-        <Tag tone={entry?.reset ? 'warn' : item.secretSet ? 'ok' : 'danger'}>
-          {entry?.reset ? 'Will be removed' : item.secretSet ? 'Stored' : 'Not set'}
-        </Tag>
+        {entry?.reset ? (
+          <StatusMark tone="needs-you" label="Will be removed" />
+        ) : item.secretSet ? (
+          <StatusMark tone="ready" label="Stored" />
+        ) : (
+          <StatusMark tone="draft" label="Not set" />
+        )}
         {item.secretSet && !entry?.reset && (
           <span className="settings__hint">Never shown again</span>
         )}
@@ -665,7 +657,7 @@ function Control(props: ControlProps) {
   }
   if (control === 'seg') {
     return (
-      <ToggleGroup
+      <Segmented
         type="single"
         size="small"
         aria-label={item.label}
@@ -674,11 +666,11 @@ function Control(props: ControlProps) {
         onValueChange={(next: string) => next && onChange({ value: next })}
       >
         {(item.options ?? []).map((o) => (
-          <ToggleGroup.Item key={o.value} value={o.value}>
+          <Segmented.Item key={o.value} value={o.value}>
             {o.label}
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     )
   }
   if (control === 'swatches') {
@@ -757,7 +749,6 @@ function Control(props: ControlProps) {
     return (
       <Switch
         id={id}
-        size="small"
         checked={value === true}
         disabled={disabled}
         aria-label={item.label}
@@ -803,6 +794,7 @@ export interface RowProps {
   lastChange?: string
   compact?: boolean
   lockSaid?: boolean
+  readOnly?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
 }
@@ -816,12 +808,13 @@ export function SettingRow({
   lastChange,
   compact,
   lockSaid,
+  readOnly,
   onEdit,
   onUndo,
 }: RowProps) {
   const id = useId()
   const helpId = `${id}-help`
-  const editable = isEditable(item)
+  const editable = isEditable(item) && !readOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'
@@ -864,16 +857,22 @@ export function SettingRow({
             {item.label}
           </label>
         )}
-        {unsaved && <Tag tone="warn">Unsaved</Tag>}
-        {pending && !unsaved && <Tag tone="warn">Saved · waiting for a restart</Tag>}
+        {unsaved && <StatusMark tone="needs-you" label="Unsaved" />}
+        {pending && !unsaved && (
+          <StatusMark tone="needs-you" label="Saved · waiting for a restart" />
+        )}
         {!pending && editable && item.effect !== 'live' && (
           <span title="Agnes keeps using the old value until it restarts.">
-            <Tag tone="muted">
+            <Badge variant="pill" color="gray-inverse">
               {item.effect === 'deploy' ? 'Needs a redeploy' : 'Needs a restart'}
-            </Tag>
+            </Badge>
           </span>
         )}
-        {item.lockedReason && <Tag tone="muted">Set by the server</Tag>}
+        {item.lockedReason && (
+          <Badge variant="pill" color="gray-inverse">
+            Set by the server
+          </Badge>
+        )}
       </div>
       <div className="settings__row-control">
         {stated ? (
@@ -959,6 +958,8 @@ export function SettingRow({
   )
 }
 
+const FIXED_OPENING = /^(The (default|analysis|product|built-in|first)\b|Any domain|Nothing\.)/
+
 interface ReviewProps {
   open: boolean
   changes: SettingsChange[]
@@ -992,7 +993,8 @@ export function Review({
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
-      if (meaning) return `empty, so ${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`
+      if (meaning)
+        return `empty, so ${meaning.replace(FIXED_OPENING, (opening) => opening.toLowerCase())}`
     }
     return shownValue(c.item, value, side === 'after' && c.reset)
   }
@@ -1205,6 +1207,7 @@ export { AppLink } from './AppLink'
 import { AppLink } from './AppLink'
 import { PageSkeleton } from './PageSkeleton'
 import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
+import { Segmented } from './Segmented'
 
 export interface AreaNavItem {
   id: string
@@ -1416,7 +1419,7 @@ export interface HistoryEntry {
 }
 
 export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
-  if (!entries.length) return <p className="settings__hint">No changes recorded yet.</p>
+  if (!entries.length) return <StateView state="empty" message="No changes recorded yet." />
   return (
     <ul className="settings__history">
       {entries.map((h) => (

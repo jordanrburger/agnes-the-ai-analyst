@@ -36,6 +36,7 @@ from app.api.admin_sessions_models import (
 )
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from services.session_pipeline.lib import parse_jsonl_text
 from services.session_processors.usage import turn_surface
 from services.session_processors.usage_lib import iter_message_usage
@@ -597,9 +598,10 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
         except Exception:
             read_failed = True
             logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    withheld = _withheld_chat_files(out)
     for d in out:
         key = _facet_key(d)
-        d["outcome"] = verdicts.get(key) if key else None
+        d["outcome"] = verdicts.get(key) if key and str(d.get("session_file") or "") not in withheld else None
     return read_failed
 
 
@@ -655,7 +657,7 @@ def list_sessions(
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ):
     since = _window_since(since_minutes)
     # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
@@ -824,7 +826,7 @@ def search_sessions(
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Find sessions by what they were ABOUT, not just who ran them.
 
@@ -879,12 +881,15 @@ def search_sessions(
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
+    withheld = _withheld_chat_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
             d["match"] = "name"
             d["snippet"] = None
             matched.append(d)
+            continue
+        if str(d.get("session_file") or "") in withheld:
             continue
         summary_hit = _match_in_verdict(d.get("outcome"), folded)
         if summary_hit:
@@ -1028,7 +1033,7 @@ def kpis(
         default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     since = _window_since(since_minutes)
     filters = {
@@ -1158,7 +1163,7 @@ def kpis(
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ):
     """Dropdown options for the listing — windowed on the listing's OWN
     anchor (arrival by default), so a value can never be missing from a
@@ -1274,6 +1279,7 @@ def put_annotation(
     session_file: str,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Set what a human thinks of this session. Partial by design.
 
@@ -1427,6 +1433,7 @@ def delete_annotation(
         "same contract `PUT` offers. Omit to delete unconditionally.",
     ),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> Response:
     """Remove the annotation entirely — not the same as clearing its fields.
 
@@ -1588,7 +1595,7 @@ def _view_for_response(row: dict) -> dict:
 
 
 @router.get("/views", response_model=SessionSavedViewsResponse)
-def list_views(user: dict = Depends(require_admin)):
+def list_views(user: dict = Depends(require_transcript_access)):
     """This caller's saved filter sets, by name.
 
     `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
@@ -1603,6 +1610,7 @@ def list_views(user: dict = Depends(require_admin)):
 def save_view(
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Save the current filter set under a name, replacing one of the same name.
 
@@ -1649,7 +1657,11 @@ def save_view(
 
 
 @router.delete("/views/{view_id}", status_code=204)
-def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+def delete_view(
+    view_id: str,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> Response:
     """Drop one of this caller's saved views."""
     store = session_saved_views_repo()
     removed = store.delete(user.get("id") or "", view_id)
@@ -1690,6 +1702,33 @@ _CHAT_SESSION_FILE_RE = _re.compile(r"^chat-(?P<chat_id>.+)\.jsonl$")
 def _chat_id_from_session_file(session_file: str) -> str | None:
     m = _CHAT_SESSION_FILE_RE.match(session_file)
     return m.group("chat_id") if m else None
+
+
+_TRANSCRIPT_WITHHELD = {
+    "code": "transcript_withheld",
+    "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are not shown "
+    "to admins. It is listed so you know it exists.",
+}
+
+
+def _repository_withheld(session_file: str | None) -> bool:
+    from src.source_access.session_audience import repository_touched
+
+    chat_id = _chat_id_from_session_file((session_file or "").rsplit("/", 1)[-1])
+    return chat_id is not None and repository_touched(chat_id)
+
+
+def _withheld_chat_files(rows: list[dict]) -> set[str]:
+    from src.source_access.session_audience import repository_touched_ids
+
+    by_chat = {}
+    for row in rows:
+        name = str(row.get("session_file") or "")
+        chat_id = _chat_id_from_session_file(name.rsplit("/", 1)[-1])
+        if chat_id is not None:
+            by_chat[chat_id] = name
+    touched = repository_touched_ids(list(by_chat))
+    return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
 def _resolve_dir_candidates(username: str) -> list[str]:
@@ -2099,12 +2138,14 @@ def _count_tools_from_events(events: list[dict]) -> dict:
 def download(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Stream a single JSONL straight from disk. Path-safety guarded the
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
@@ -2554,7 +2595,7 @@ class TranscriptResponse(BaseModel):
 def transcript(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     # F4 freshness follow-up (measured on a production instance, 2026-09-09):
     # a chat session's jsonl is otherwise only (re-)written by the periodic
@@ -2567,6 +2608,8 @@ def transcript(
     # completely unaffected.
     chat_id = _chat_id_from_session_file(session_file)
     chat_freshness = None
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     if chat_id is not None:
         from app.chat.session_export import ensure_chat_transcript_current
 

@@ -1,4 +1,6 @@
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, UserMsgFrame } from '../../api/chatFrames'
+
+export type UserMsgWire = UserMsgFrame & { reply_to_run_id?: string }
 
 const SERVER_FRAME_TYPES = {
   ready: true,
@@ -63,7 +65,7 @@ export const parseServerFrame = (raw: string): ServerFrame | null => {
   }
 }
 
-export const encodeClientFrame = (frame: ClientFrame): string => JSON.stringify(frame)
+export const encodeClientFrame = (frame: ClientFrame | UserMsgWire): string => JSON.stringify(frame)
 
 export const frameSeq = (frame: ServerFrame): number | null =>
   'seq' in frame && typeof frame.seq === 'number' ? frame.seq : null

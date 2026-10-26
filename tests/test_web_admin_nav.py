@@ -333,15 +333,6 @@ class TestAdminNavDoesNotCollapse:
         assert 'class="rail-logo" href="/admin"' not in lib_text
         assert 'aria-label="Home"' in lib_text.split('class="rail-logo"', 1)[1][:200]
 
-    def test_exit_admin_keeps_its_label_on_a_phone(self) -> None:
-        selector = ".rail.rail-admin-mode:not(.is-nav-open) #rail-back .rail-i-label {"
-        at = RAIL_CSS.index(selector)
-        assert RAIL_CSS.rindex("@media", 0, at) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, at)
-        label = RAIL_CSS[at:].split("}", 1)[0]
-        assert "clip-path: none;" in label, "a lone arrow on a phone reads as the browser's back button"
-        sub = RAIL_CSS.index(".rail:not(.is-nav-open) .rail-logo-sub {")
-        assert RAIL_CSS.rindex("@media", 0, sub) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, sub), "the bar keeps one height in both modes"
-
     def test_per_section_disclosure_survives(self, seeded_app) -> None:
         """Only the WHOLE-COLUMN collapse went. A section still opens and
         closes — that is what makes the nesting legible."""
@@ -391,17 +382,6 @@ class TestAdminNavHeadPerChrome:
     # retired "Back to the app" row back — pointing at /dashboard, itself a
     # redirect by then. This test passing was the symptom, which is why its
     # rail twin above is the one that stayed.
-
-    def test_the_heading_treatment_is_scoped_to_the_rail_chrome(self, seeded_app) -> None:
-        """The bigger title and the chip both hang off `--mode`, so the default
-        chrome's uppercase label rule is the one that still applies there."""
-        css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
-        assert ".admin-nav__head--mode .admin-nav__title {" in css
-        assert ".admin-nav__instance {" in css
-        # The base rule keeps the uppercase treatment for topnav.
-        base = css.split(".admin-nav__title {", 1)[1].split("}", 1)[0]
-        assert "text-transform: uppercase" in base
-
 
 class TestAdminNavGating:
     def test_sidebar_absent_for_non_admin(self, seeded_app) -> None:
@@ -686,7 +666,7 @@ CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
 RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
 
 
-def test_an_open_chat_fills_the_screen_on_phones_and_tablets():
+def test_an_open_chat_fills_the_screen_on_tablets():
     narrow = CHAT_CSS.split("@media (max-width: 1024px) {\n  html[data-ui-layout=\"rail\"] body.chat-page-body {", 1)[1]
     container = narrow.split('html[data-ui-layout="rail"] body.chat-page-body .container {', 1)[1].split("}", 1)[0]
     assert "width: 100%;" in container, "the auto-margin container shrank to its content and an open chat rendered 0px wide"
@@ -784,6 +764,7 @@ IMPROVEMENT_TABS = [
     ("Open questions", "/admin/improvement/questions"),
     ("Loop health", "/admin/improvement/health"),
     ("Impact", "/admin/improvement/impact"),
+    ("Topic Findings", "/admin/improvement/findings"),
 ]
 
 
@@ -846,6 +827,7 @@ def test_entry_level_when_still_filters_rows_and_badges_still_land():
         "/admin/improvement/questions",
         "/admin/improvement/health",
         "/admin/improvement/impact",
+        "/admin/improvement/findings",
     ],
 )
 def test_every_improvement_page_lights_the_section_and_one_tab(path):

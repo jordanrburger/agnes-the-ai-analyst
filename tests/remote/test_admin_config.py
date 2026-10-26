@@ -48,6 +48,26 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
+    "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "product_events": "turning it on records every action and sends batches to the external events receiver",
+    "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
+    "push_notifications": "turning it on delivers APNs pushes to real devices",
+    "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
+    "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
+    "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
+    "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
+    "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
+    "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
+    "agent_conversations": "a scheduled agent run while it is on creates its owner's main conversation",
+    "agent_artifact_reach": "widens what every running agent may read and comment on, an authority surface",
+    "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
+    "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
+    "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
+    "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
+    "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
+    "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
+    "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
 }
 
 
@@ -58,6 +78,7 @@ class StatusProbe:
     off: tuple[int, ...]
     on: tuple[int, ...]
     off_code: str | None = None
+    method: str = "GET"
 
 
 @dataclass(frozen=True)
@@ -74,13 +95,23 @@ class ReasonProbe:
     off_reason: str
 
 
-Probe = StatusProbe | MarkerProbe | ReasonProbe
+@dataclass(frozen=True)
+class FieldProbe:
+    persona: str
+    path: str
+    field: str
+    on_lists: tuple[str, ...]
+
+
+Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe
 
 
 @dataclass(frozen=True)
 class SweptFlag:
     path: ConfigPath
     probes: tuple[Probe, ...] = ()
+    inert_while_off: tuple[str, ...] = ()
+    surface_needs_on: tuple[str, ...] = ()
 
 
 SWEEP: dict[str, SweptFlag] = {
@@ -135,7 +166,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "activity_leaderboard": SweptFlag(
         ("instance", "activity_leaderboard"),
-        (MarkerProbe("analyst_a", "/me/activity", 'id="act-lb-h"'),),
+        (
+            StatusProbe("analyst_a", "/me/activity", (200,), (200,)),
+            FieldProbe("analyst_a", "/api/me/stats/summary", "leaderboard", ("rows", "teams")),
+        ),
     ),
     "graph": SweptFlag(
         ("graph", "enabled"),
@@ -162,6 +196,129 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "activity_skills": SweptFlag(("features", "activity_skills")),
+    "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
+    "agent_panel": SweptFlag(
+        ("features", "agent_panel_enabled"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/panel",
+                (404,),
+                (403, 404),
+                off_code="agent_panel_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_run_cancel": SweptFlag(
+        ("features", "agent_run_cancel"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agent-runs/{slug_prefix}none/cancel",
+                (409,),
+                (403, 404),
+                off_code="feature_disabled",
+                method="POST",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
+    "agents_inbox_next": SweptFlag(
+        ("features", "agents_inbox_next_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agnes_features": SweptFlag(
+        ("features", "agnes_features"),
+        (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
+    ),
+    "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
+    "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
+    "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
+    "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
+    "autonomous_agent": SweptFlag(
+        ("features", "autonomous_agent_enabled"),
+        inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
+    ),
+    "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
+    "desktop_app_download": SweptFlag(
+        ("features", "desktop_app_download"),
+        (
+            StatusProbe(
+                "analyst_a", "/api/desktop/macos/latest", (404,), (200,), off_code="desktop_app_download_disabled"
+            ),
+        ),
+    ),
+    "directory": SweptFlag(
+        ("features", "directory"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/directory/unit?name={slug_prefix}none",
+                (409,),
+                (400, 404, 422),
+                off_code="directory_disabled",
+            ),
+        ),
+    ),
+    "home_dashboard": SweptFlag(
+        ("features", "home_dashboard_enabled"),
+        (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
+    ),
+    "knowledge_repository": SweptFlag(
+        ("knowledge_repository", "enabled"),
+        (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
+    ),
+    "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
+    "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
+    "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_proposal_merge": SweptFlag(
+        ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_trust_upstream_approval": SweptFlag(
+        ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "personal_memory_capture": SweptFlag(
+        ("features", "personal_memory_capture"),
+        inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
+    ),
+    "quiet_telemetry": SweptFlag(
+        ("features", "quiet_telemetry"),
+        (
+            StatusProbe("analyst_a", "/api/me/telemetry", (404,), (200,)),
+            StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
+        ),
+    ),
+    "report_actions": SweptFlag(("features", "report_actions_enabled")),
+    "session_analysis_failure_issues": SweptFlag(
+        ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_topic_findings": SweptFlag(
+        ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_hierarchy": SweptFlag(
+        ("session_analysis", "hierarchy", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/facets?q={slug_prefix}none",
+                (404,),
+                (200,),
+                off_code="session_analysis_hierarchy_disabled",
+            ),
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/taxonomy/health",
+                (404,),
+                (200,),
+                off_code="session_analysis_hierarchy_disabled",
+            ),
+        ),
+    ),
+    "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
 }
 
 
@@ -175,8 +332,9 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
     mismatches: list[str] = []
     for probe in probes:
         path = probe.path.format(slug_prefix=slug_prefix)
-        response = clients[probe.persona].get(path)
-        where = f"{probe.persona} GET {probe.path} ({state})"
+        method = probe.method if isinstance(probe, StatusProbe) else "GET"
+        response = clients[probe.persona].request(method, path)
+        where = f"{probe.persona} {method} {probe.path} ({state})"
         if isinstance(probe, StatusProbe):
             allowed = probe.on if on else probe.off
             code = error_code(response)
@@ -189,6 +347,16 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
                 mismatches.append(f"{where}: page must render; {brief(response)}")
             elif (probe.marker in response.text) is not on:
                 mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
+        elif isinstance(probe, FieldProbe):
+            body = json_or_none(response)
+            if response.status_code != 200 or not isinstance(body, dict) or probe.field not in body:
+                mismatches.append(f"{where}: must answer 200 with a {probe.field!r} field; {brief(response)}")
+                continue
+            value = body[probe.field]
+            if not on and value is not None:
+                mismatches.append(f"{where}: {probe.field} must be null, got {type(value).__name__}")
+            elif on and not (isinstance(value, dict) and all(isinstance(value.get(k), list) for k in probe.on_lists)):
+                mismatches.append(f"{where}: {probe.field} must be an object with lists {probe.on_lists}")
         else:
             reason = (json_or_none(response) or {}).get("reason")
             if (reason == probe.off_reason) is on:
@@ -221,6 +389,13 @@ def test_flag_sweep(admin, probe_clients, remote_config, flag):
         pytest.skip(f"{flag} is not an editable live flag here (editable={before.get('editable')})")
     if before.get("effective") is not False:
         pytest.skip(f"{flag} is already on here; its off-state surface cannot be checked")
+    flags = feature_flags(admin)
+    live_parents = [name for name in swept.inert_while_off if (flags.get(name) or {}).get("effective") is not False]
+    if live_parents:
+        pytest.skip(f"{flag} would act on this instance while {live_parents} are on; sweep it where they are off")
+    off_parents = [name for name in swept.surface_needs_on if (flags.get(name) or {}).get("effective") is not True]
+    if off_parents:
+        pytest.skip(f"{flag}'s probed surface needs {off_parents} on, which is off here")
     slug_prefix = remote_config.slug_prefix
     off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
     assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"

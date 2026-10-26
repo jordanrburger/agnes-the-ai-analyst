@@ -39,10 +39,12 @@ function List({ label, values }: { label: string; values: string[] }) {
 export function TransferActions({
   items,
   instanceName,
+  canImport = true,
   onImport,
 }: {
   items: SettingItem[]
   instanceName: string
+  canImport?: boolean
   onImport: (values: Record<string, SettingValue>, confirmations: string[]) => Promise<string>
 }) {
   const [exporting, setExporting] = useState(false)
@@ -101,7 +103,12 @@ export function TransferActions({
       <Button variant="secondary" size="small" onClick={() => setExporting(true)}>
         Export
       </Button>
-      <Button variant="secondary" size="small" onClick={() => setImporting(true)}>
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={!canImport}
+        onClick={() => setImporting(true)}
+      >
         Import
       </Button>
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -84,9 +85,13 @@ def test_install_idempotent(tmp_path):
     on a no-op invocation."""
     install_claude_commands(tmp_path)
     first = _read_managed_command(tmp_path)
+    managed = sorted((tmp_path / ".claude" / "commands").iterdir())
+    for path in managed:
+        os.utime(path, ns=(1_000_000_000, 1_000_000_000))
     install_claude_commands(tmp_path)
     second = _read_managed_command(tmp_path)
     assert first == second
+    assert [p.stat().st_mtime_ns for p in managed] == [1_000_000_000] * len(managed)
     # Exactly the managed files, no strays.
     cmd_dir_files = sorted(p.name for p in (tmp_path / ".claude" / "commands").iterdir())
     assert cmd_dir_files == ["agnes-wallet.md", "update-agnes-plugins.md"]

@@ -492,7 +492,7 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
         raise HTTPException(
             status_code=403,
             detail=(
-                f"'{table.get('name') or ref}' is not in a data package you have access to. "
+                f"'{ref}' is not in a data package you have access to. "
                 "Ask an admin to share it with one of your groups."
             ),
         )

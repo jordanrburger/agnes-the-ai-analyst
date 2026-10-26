@@ -25,7 +25,6 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in its `web/pages/` route record, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Accessibility — legacy | `web/gates/a11y.spec.ts` | For every `spa: true` route, the React page is audited against its Jinja twin and may not raise the count of any WCAG rule. Skipped until the first route flips. |
-| Phone text fields | `web/gates/phone-inputs.spec.ts` | At 375px, every visible text field on a `spa: true` page is at least 16px, so iOS Safari does not zoom on focus. The Jinja pages are held to the same floor by `tests/test_phone_width_layout.py`. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
 ## Which gates CI runs
@@ -37,8 +36,8 @@ diff can affect; the path maps it reads live in
 The jobs run on GitHub-hosted `ubuntu-latest` runners or, when the repository
 variable `AGNES_CI_SELF_HOSTED` is `true`, on the self-hosted ARC scale sets
 on GKE that `ci.yml` uses: `decide` on `agnes-ci-4gb-1cpu`, each gate shard on
-`agnes-ci-4gb-1p5cpu` (1.5 CPU, 4 GiB, shared with `ci.yml`'s test shards;
-a shard peaks at about 3.75 GiB), the `frontend-gates`
+`agnes-ci-4gb-2cpu` (Chromium, the dev-mode server and two Playwright workers
+need the 2 CPUs; a shard peaks at about 3.75 GiB), the `frontend-gates`
 aggregate on `agnes-ci-4gb-1cpu`. The
 check names are the same on either runner.
 

@@ -1,19 +1,9 @@
 import { TooltipProvider } from '@keboola/design'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { AuthorTrust, StatusLabel, TagChip, TrustBadge } from './ResourceMarks'
+import { AuthorTrust, TagChip, TrustBadge } from './ResourceMarks'
 
 describe('ResourceMarks', () => {
-  it('pairs a status dot with its label', () => {
-    render(<StatusLabel status="success" label="Final" />)
-    expect(screen.getByText('Final')).toBeInTheDocument()
-  })
-
-  it('draws a dot alone without a label', () => {
-    const { container } = render(<StatusLabel status="neutral" />)
-    expect(container.textContent).toBe('')
-  })
-
   it('renders a tag chip', () => {
     render(<TagChip active>q4</TagChip>)
     expect(screen.getByText('q4')).toBeInTheDocument()

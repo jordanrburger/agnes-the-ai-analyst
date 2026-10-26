@@ -11,7 +11,11 @@ function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
   const off = member.active === false
   return (
     <li className="rv-mem__p" data-off={off ? '' : undefined}>
-      <Avatar user={{ name: member.name ?? undefined, email: member.email }} size={22} />
+      <Avatar
+        aria-hidden
+        user={{ name: member.name ?? undefined, email: member.email }}
+        size={22}
+      />
       <span className="rv-mem__who">
         {member.name || member.email}
         {member.name && <small>{member.email}</small>}

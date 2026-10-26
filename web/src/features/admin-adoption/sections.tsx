@@ -166,7 +166,7 @@ function Person({ row }: { row: AdoptionUserRow }) {
   const named = row.name && row.name !== email
   const label = (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <Avatar user={{ name: row.name ?? undefined, email }} size={32} />
+      <Avatar aria-hidden user={{ name: row.name ?? undefined, email }} size={32} />
       <span className="tw:flex tw:flex-col">
         <strong>{named ? row.name : email || row.username}</strong>
         {named && email && <small className="tw:text-muted-foreground">{email}</small>}

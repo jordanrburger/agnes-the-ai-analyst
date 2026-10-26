@@ -56,12 +56,21 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
+const TOPIC_COLUMN: Column<ProposalSummary> = {
+  id: 'topic',
+  header: 'Conversation Topic',
+  headTitle: 'The Conversation Topic most of the evidence conversations sit in',
+  compact: 'hide',
+  cell: (row) => row.topic?.topic_name ?? '–',
+}
+
 export function proposalColumns(
   showTarget: boolean,
   domains: Domain[],
   linkFor: (row: ProposalSummary) => string,
+  showTopic = false,
 ): Column<ProposalSummary>[] {
-  return [
+  const columns: Column<ProposalSummary>[] = [
     {
       id: 'title',
       header: 'Proposal',
@@ -70,7 +79,7 @@ export function proposalColumns(
           href={linkFor(row)}
           title={proposalTitle(row)}
           badge={
-            <Badge variant="pill" color="blue">
+            <Badge variant="pill" color="blue-inverse">
               {proposalChange(row, showTarget)}
             </Badge>
           }
@@ -104,4 +113,6 @@ export function proposalColumns(
     },
     { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
+  if (showTopic) columns.splice(2, 0, TOPIC_COLUMN)
+  return columns
 }

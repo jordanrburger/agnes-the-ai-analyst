@@ -16,7 +16,8 @@ import {
 } from './DesignSystems'
 
 export type SystemRow =
-  { kind: 'design'; row: DesignSystemRow } | { kind: 'content'; row: ContentSystemRow }
+  | { kind: 'design'; row: DesignSystemRow }
+  | { kind: 'content'; row: ContentSystemRow }
 
 export type SystemSelection = SystemRow | undefined
 

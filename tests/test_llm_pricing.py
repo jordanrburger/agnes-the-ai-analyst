@@ -146,3 +146,14 @@ class TestResolvePriceKey:
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE
+
+
+def test_the_editor_assistant_reserves_an_unknown_model_at_the_costliest_known_tier():
+    from src.artifacts.editor_assistant_spend import reservation_bound
+    from src.llm_pricing import costliest_model
+
+    unknown = reservation_bound("mystery-model", 4000, 6000, 3)
+    assert unknown == reservation_bound(costliest_model(), 4000, 6000, 3)
+    assert unknown > reservation_bound("claude-opus-5", 4000, 6000, 3)
+    assert reservation_bound("", 4000, 6000, 3) == unknown
+    assert reservation_bound("claude-opus-5", 4000, 6000, 3) < unknown

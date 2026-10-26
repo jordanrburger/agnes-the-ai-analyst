@@ -134,6 +134,9 @@ class Driver:
         self.add_member(curators, REVIEWER)
         for domain_id in domain_ids.values():
             self.grant(curators, "memory_domain_curation", domain_id)
+        for slug, owners in (tier.company.get("decision_rights") or {}).items():
+            for name in owners:
+                self.grant(group_ids[name], "decision_domain", domain_ids[slug])
         packages, tables = self.provision_data(tier, group_ids)
         return {
             "people": sorted(people),

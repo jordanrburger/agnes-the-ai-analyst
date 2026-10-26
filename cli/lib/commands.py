@@ -6,11 +6,6 @@ markdown file per command in `<workspace>/.claude/commands/`. This
 module installs the Agnes-managed slash commands into a workspace.
 
 Design notes:
-- Idempotent: always overwrites *our* files (server-managed canonical
-  content, naturally evolves with the CLI version) but never touches
-  third-party slash commands the user (or another tool) may have
-  authored under `.claude/commands/`. Listing files individually
-  rather than wiping the directory keeps custom commands safe.
 - Templates ship inside the wheel under `cli/templates/commands/`.
   `pyproject.toml` declares `cli` as a hatch wheel package, so
   hatchling includes the markdown bodies during the build the same
@@ -22,6 +17,8 @@ from __future__ import annotations
 import contextlib
 import sys
 from pathlib import Path
+
+from src.text_files import holds_text
 
 # Slash commands managed by `agnes init`. Source (template name on
 # disk under `cli/templates/commands/`) → destination filename in
@@ -101,10 +98,8 @@ def install_user_claude_commands() -> bool:
         for source_name, dest_name in _USER_SCOPE_COMMANDS:
             body = _template_body(source_name)
             target = commands_dir / dest_name
-            with contextlib.suppress(OSError):
-                if target.read_text(encoding="utf-8") == body:
-                    continue
-            atomic_write_text(target, body)
+            if not holds_text(target, body):
+                atomic_write_text(target, body)
     except OSError as exc:
         print(f"Warning: could not install the user-level slash commands in {commands_dir}: {exc}", file=sys.stderr)
         return False
@@ -124,9 +119,6 @@ def _remove_workspace_copies_of_user_commands(workspace_commands_dir: Path) -> N
 def install_claude_commands(workspace: Path) -> None:
     """Install the Agnes-managed slash commands.
 
-    Always writes (overwrites) the managed command files; never touches
-    other files the user may have under `.claude/commands/`. Idempotent.
-
     Override-sentinel handling lives at the call site, not here. The
     init-time caller (`cli/commands/init.py`, gated by `override_active`)
     decides whether to skip this writer for admin-templated workspaces.
@@ -136,7 +128,10 @@ def install_claude_commands(workspace: Path) -> None:
     commands_dir.mkdir(parents=True, exist_ok=True)
 
     for source_name, dest_name in _MANAGED_COMMANDS:
-        (commands_dir / dest_name).write_text(_template_body(source_name), encoding="utf-8")
+        body = _template_body(source_name)
+        dest = commands_dir / dest_name
+        if not holds_text(dest, body):
+            dest.write_text(body, encoding="utf-8")
 
     if install_user_claude_commands():
         _remove_workspace_copies_of_user_commands(commands_dir)

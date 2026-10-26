@@ -1,4 +1,5 @@
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
   QUIESCE_COPY,
@@ -12,7 +13,9 @@ import {
   isReplayDuplicate,
   parseServerFrame,
   withLastSeq,
+  type UserMsgWire,
 } from './frames'
+import type { SelectionWire } from './contextSelection'
 import {
   createStopLine,
   socketStopCopy,
@@ -23,6 +26,12 @@ import {
   STOP_COPY,
   type StopEntry,
 } from './turnStatus'
+
+export interface SendContext {
+  selection?: SelectionWire
+  runId?: string
+  about?: ChatAbout
+}
 
 export const RECONNECT_MAX_ATTEMPTS = 3
 export const HEARTBEAT_INTERVAL_MS = 20_000
@@ -47,7 +56,14 @@ export const CLOSE = {
 } as const
 
 export type StreamPhase =
-  'idle' | 'connecting' | 'open' | 'reconnecting' | 'quiescing' | 'failed' | 'closed' | 'readOnly'
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'reconnecting'
+  | 'quiescing'
+  | 'failed'
+  | 'closed'
+  | 'readOnly'
 
 export interface StreamStatus {
   phase: StreamPhase
@@ -105,7 +121,12 @@ export interface StreamDeps {
 }
 
 export type CloseAction =
-  'rejected' | 'shutting_down' | 'read_only' | 'quiesce_retry' | 'final' | 'reconnect'
+  | 'rejected'
+  | 'shutting_down'
+  | 'read_only'
+  | 'quiesce_retry'
+  | 'final'
+  | 'reconnect'
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || reason === 'session_plugins_changed') return 'read_only'
@@ -468,20 +489,28 @@ export const createChatStream = (deps: StreamDeps) => {
     return false
   }
 
-  const send = async (clientMsgId: string, text: string): Promise<boolean> => {
+  const send = async (
+    clientMsgId: string,
+    text: string,
+    artifacts: readonly { ref: string }[] = [],
+    context: SendContext = {},
+  ): Promise<boolean> => {
     pending.set(clientMsgId, text)
     const current = await ensureReady()
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
     try {
-      current.socket.send(
-        encodeClientFrame({
-          type: 'user_msg',
-          text,
-          client_msg_id: clientMsgId,
-        } satisfies ClientFrame),
-      )
+      const frame: UserMsgWire = {
+        type: 'user_msg',
+        text,
+        client_msg_id: clientMsgId,
+        ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
+        ...(context.selection ? { selection: context.selection } : {}),
+        ...(context.runId ? { reply_to_run_id: context.runId } : {}),
+        ...(context.about ? { about: context.about } : {}),
+      }
+      current.socket.send(encodeClientFrame(frame))
     } catch {
       return failSend(clientMsgId, text, SEND_FAILURE_COPY.droppedBeforeSend)
     }

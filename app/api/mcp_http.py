@@ -48,6 +48,7 @@ import os
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
@@ -197,18 +198,8 @@ class _AuthMiddleware:
         raw_token = auth[7:]
         try:
             from app.auth.pat_resolver import resolve_token_to_user
-            from src.db import get_system_db
-            from src.repositories import use_pg
 
-            # resolve_token_to_user routes through the repository factory and
-            # ignores ``conn``; on Postgres pass None so the system DuckDB is
-            # never opened (forbidden invariant).
-            conn = None if use_pg() else get_system_db()
-            try:
-                user, reason = resolve_token_to_user(conn, raw_token)
-            finally:
-                if conn is not None:
-                    conn.close()
+            user, reason = await run_in_threadpool(resolve_token_to_user, None, raw_token)
         except Exception:
             # NOT a 401: this is Agnes failing, not the caller presenting a bad
             # credential. Answering 401 here told an operator whose system DB
@@ -329,6 +320,15 @@ def _caller_may_search_conversations() -> bool:
     return user_memory.caller_may_search_conversations(f"Bearer {token}")
 
 
+def _caller_may_read_repository() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(token)
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -337,7 +337,12 @@ def _register_dynamic_tools() -> None:
         return
     _caller_id = lambda: _current_user_id.get() or None
     try:
-        install_passthrough(mcp, caller_id_fn=_caller_id, caller_may_search_fn=_caller_may_search_conversations)
+        install_passthrough(
+            mcp,
+            caller_id_fn=_caller_id,
+            caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
+        )
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,

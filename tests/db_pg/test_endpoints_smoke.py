@@ -245,6 +245,16 @@ class TestPreferredLanguageSmoke:
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
 
 
+class TestArtifactCommentEmailsSmoke:
+    def test_closed_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/artifact-comment-emails", headers=h)
+        write = c.put(
+            "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
+        )
+        assert (read.status_code, write.status_code) == (409, 409)
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -556,6 +566,13 @@ class TestMemoryReviewSmoke:
             assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_merge_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -3939,8 +3956,8 @@ class TestWalletPurchases:
             assert r.status_code == 501
             assert r.json()["error"] == "requires_postgres_backend"
             return
-        assert r.status_code == 503
-        assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+        assert r.status_code == 404
+        assert r.json() == {"error": "wallet_disabled", "detail": "the wallet is switched off on this instance"}
         from src.repositories import wallet_repo
 
         at = datetime(2026, 10, 3, tzinfo=UTC)
@@ -5190,6 +5207,22 @@ class TestTelemetryIngestAdminSmoke:
         for r in reads:
             assert r.status_code == 200, r.text
         assert put.status_code == 404 and delete.status_code == 404
+
+    def test_quiet_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
+        admin = c.get("/api/admin/telemetry/quiet", headers=_admin_headers(s))
+        mine = c.get("/api/me/telemetry", headers=_analyst_headers(s))
+        if s["backend"] == "duckdb":
+            for r in (admin, mine):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        assert admin.status_code == 200 and admin.json()["members"] == [], admin.text
+        assert mine.status_code == 200 and mine.json()["quiet"] is False, mine.text
 
 
 class TestUiPreviewsSmoke:

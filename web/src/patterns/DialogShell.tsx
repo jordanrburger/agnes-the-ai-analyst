@@ -15,7 +15,8 @@ export interface DialogShellProps {
   /** Id of the field to focus when the dialog opens (default: the first action button). */
   initialFocusId?: string
   error?: string
-  size?: 'small' | 'large'
+  size?: 'small' | 'large' | 'wide'
+  handOff?: (() => void) | null
 }
 
 export function DialogShell({
@@ -28,6 +29,7 @@ export function DialogShell({
   initialFocusId,
   error,
   size = 'small',
+  handOff,
 }: DialogShellProps) {
   const content = useRef<HTMLDivElement | null>(null)
   const opener = useRef<HTMLElement | null>(null)
@@ -35,8 +37,14 @@ export function DialogShell({
   return (
     <Modal open={open} onOpenChange={(next) => !next && onDismiss()}>
       <Modal.Content
-        size={size}
-        className={size === 'large' ? 'dialog-shell--large' : undefined}
+        size={size === 'wide' ? 'large' : size}
+        className={
+          size === 'wide'
+            ? 'dialog-shell--large dialog-shell--wide'
+            : size === 'large'
+              ? 'dialog-shell--large'
+              : undefined
+        }
         ref={content}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
@@ -47,7 +55,8 @@ export function DialogShell({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          if (opener.current?.isConnected) opener.current.focus()
+          if (handOff) handOff()
+          else if (opener.current?.isConnected) opener.current.focus()
           opener.current = null
         }}
       >

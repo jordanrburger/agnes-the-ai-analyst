@@ -181,9 +181,11 @@ Why it matters: with a broad grant, a caller outside every group the policy enum
 ```bash
 agnes admin data-package create --name "Sales, row-scoped" --slug sales-scoped
 agnes admin data-package add-table sales-scoped orders
-agnes admin grant create sales-cz data_package sales-scoped --requirement required
-agnes admin grant create sales-de data_package sales-scoped --requirement required
+agnes admin grant create sales-cz data_package <pkg-id> --requirement required
+agnes admin grant create sales-de data_package <pkg-id> --requirement required
 ```
+
+`<pkg-id>` is the `id=` that `data-package create` prints (also the ID column of `agnes admin data-package list`): a grant takes the package's id, not its slug.
 
 A caller in `sales-cz`/`sales-de` gets their row-level slice; a caller in neither group gets the table-level 403, never the policy's empty slice. `tests/test_rls_pilot_e2e.py::TestTableLevelGateIsSeparateFromRowLevel` pins this end to end.
 

@@ -1,28 +1,40 @@
-import { Badge } from '@keboola/design'
-import type { ComponentProps } from 'react'
+import { StatusMark } from '../../../patterns/StatusMark'
+import { sentenceWord, type StatusTone } from '../../../patterns/statusWords'
 
-export type BadgeColor = ComponentProps<typeof Badge>['color']
-
-export const STATE_COLOR: Record<string, BadgeColor> = {
-  active: 'green-inverse',
-  frozen: 'blue-inverse',
-  settled: 'green-inverse',
-  signed: 'amber-inverse',
-  reserved: 'amber-inverse',
-  released: 'gray-inverse',
-  refused: 'red',
-  promoted: 'green-inverse',
-  observed: 'gray-inverse',
-  blocked: 'red',
-  provisioning: 'amber-inverse',
-  provisioning_failed: 'red',
-  failed: 'red',
-  expired: 'gray-inverse',
-  revoked: 'red',
+const STATE_TONE: Record<string, StatusTone> = {
+  active: 'ready',
+  settled: 'ready',
+  resolved: 'ready',
+  current: 'ready',
+  frozen: 'paused',
+  reserved: 'draft',
+  signed: 'draft',
+  observed: 'draft',
+  promoted: 'ready',
+  acknowledged: 'draft',
+  provisioning: 'running',
+  open: 'needs-you',
+  delayed: 'stuck',
+  refused: 'failed',
+  blocked: 'failed',
+  provisioning_failed: 'failed',
+  failed: 'failed',
+  halted: 'failed',
+  released: 'stopped',
+  expired: 'stopped',
+  revoked: 'stopped',
+  deleted: 'unavailable',
 }
 
-export function StatusBadge({ value }: { value: string }) {
-  return <Badge color={STATE_COLOR[value] ?? 'gray-inverse'}>{value}</Badge>
+export function walletStatus(
+  value: string,
+  label: string = sentenceWord(value),
+): { tone: StatusTone; label: string } {
+  return { tone: STATE_TONE[value] ?? 'draft', label }
+}
+
+export function WalletStatus({ value, label }: { value: string; label?: string }) {
+  return <StatusMark {...walletStatus(value, label)} />
 }
 
 export const MUTED = 'tw:text-muted-foreground'

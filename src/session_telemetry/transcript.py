@@ -69,8 +69,10 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
     answers: dict[str, dict[str, Any]] = {}
     thinking_index: dict[str, int] = {}
 
-    def add(key: str, kind: str, at: datetime, seq: int, **fields: Any) -> None:
+    def add(key: str, kind: str, at: datetime, seq: int, *, cwd: str | None, **fields: Any) -> None:
         if key not in events:
+            if cwd:
+                fields["attrs"] = {**fields.get("attrs", {}), "cwd": cwd}
             events[key] = make_event(client, sid, key, kind, at, seq=seq, **fields)
 
     for seq, line in records:
@@ -78,6 +80,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
         if kind not in ("user", "assistant"):
             continue
         at = parse_time(line.get("timestamp")) or _EPOCH
+        cwd = as_id(line.get("cwd"))
         message = line.get("message") if isinstance(line.get("message"), dict) else {}
         content = message.get("content")
         uuid = as_id(line.get("uuid"))
@@ -91,6 +94,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                         "tool_result",
                         at,
                         seq,
+                        cwd=cwd,
                         ref=tool_id,
                         content=_result_text(block.get("content")),
                         is_error=bool(block.get("is_error")),
@@ -104,6 +108,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                     "prompt",
                     at,
                     seq,
+                    cwd=cwd,
                     content=text,
                     attrs={"command_name": command.group(1)} if command else {},
                 )
@@ -126,6 +131,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                 "usage",
                 at,
                 seq,
+                cwd=cwd,
                 model=model,
                 input_tokens=counts[0],
                 output_tokens=counts[1],
@@ -139,7 +145,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
         if message_id:
             answer = answers.setdefault(
                 message_id,
-                {"base": base, "seq": seq, "at": at, "model": model, "ref": request_id, "texts": []},
+                {"base": base, "seq": seq, "at": at, "cwd": cwd, "model": model, "ref": request_id, "texts": []},
             )
         for i, block in enumerate(content if isinstance(content, list) else []):
             if not isinstance(block, dict):
@@ -154,6 +160,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                     "response",
                     at,
                     seq,
+                    cwd=cwd,
                     content=as_text(block.get("text")),
                     model=model,
                     ref=request_id,
@@ -162,7 +169,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                 n = thinking_index.get(message_id, 0) if message_id else i
                 if message_id:
                     thinking_index[message_id] = n + 1
-                add(f"m:{base}:t{n}", "thinking", at, seq, content=as_text(block.get("thinking")), model=model)
+                add(f"m:{base}:t{n}", "thinking", at, seq, cwd=cwd, content=as_text(block.get("thinking")), model=model)
             elif block.get("type") == "tool_use" and as_id(block.get("id")):
                 call_id = as_id(block.get("id"))
                 add(
@@ -170,6 +177,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
                     "tool_call",
                     at,
                     seq,
+                    cwd=cwd,
                     tool_name=as_id(block.get("name")),
                     ref=call_id,
                     content=json.dumps(block.get("input")),
@@ -180,6 +188,7 @@ def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tu
             "response",
             answer["at"],
             answer["seq"],
+            cwd=answer["cwd"],
             content="\n".join(answer["texts"]),
             model=answer["model"],
             ref=answer["ref"],

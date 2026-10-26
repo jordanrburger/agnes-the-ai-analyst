@@ -361,7 +361,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     SAME service function in-process for the `files` kind, never
     re-implementing the ``can_access_collection`` RBAC check."""
     _reject_co_session(user)
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.services.artefact_access import (
         build_artefact_access_context,
         collection_visibility,
@@ -373,7 +373,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     col = file_corpora_repo().get(corpus_id)
     if not col:
         raise HTTPException(status_code=404, detail="artefact_not_found")
-    if not can_access_collection(uid, corpus_id):
+    if not can_user_access_collection(user, corpus_id):
         raise HTTPException(status_code=403, detail="no_access")
 
     user_stack_subscriptions_repo().subscribe(uid, ResourceType.COLLECTION.value, corpus_id)

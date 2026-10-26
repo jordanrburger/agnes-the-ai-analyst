@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.artifacts.access import human_id, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from src.artifacts.agent_access import fence_untrusted
 from src.audit_helpers import log_safe
 from src.content_systems import resolve
@@ -133,7 +134,7 @@ def _checklist(items: list[str]) -> str:
 def list_content_systems(
     kind: str | None = Query(None, pattern="^(structure|style)$", description="Only document types or only styles."),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The content systems the caller can use: the built-in starters plus the
