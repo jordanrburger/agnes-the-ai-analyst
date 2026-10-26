@@ -2601,9 +2601,11 @@ SWITCHES: tuple[Switch, ...] = (
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
-            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
-            "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
-            "process and worker runs this release."
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. On, "
+            "an agent's owner may also set its runtime to tools: its agent API, schedule, trigger and delegated "
+            "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
+            "in the workspace and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
+            "Read on every call. Turn on only once every API process and worker runs this release."
         ),
     ),
 )
