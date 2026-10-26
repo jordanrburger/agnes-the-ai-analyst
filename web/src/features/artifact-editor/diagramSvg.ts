@@ -3,6 +3,10 @@ export const MAX_BYTES = 200_000
 export const MAX_ELEMENTS = 5000
 export const MAX_DEPTH = 12
 export const MAX_REFERENCE_DEPTH = 100
+export const MAX_REFERENCE_CHAIN = 8
+export const MAX_REGION_PERCENT = 300
+export const MAX_REGION_FRACTION = 3
+export const MAX_REGION_SPAN = 2
 export const MAX_PATH_BYTES = 8192
 export const MAX_ROOT_SIZE = 4000
 export const MAX_COORDINATE = 100000
@@ -688,6 +692,7 @@ interface Context {
   ids: Map<string, string>
   elements: Map<string, Element>
   edges: Map<Element, [string, string][]>
+  extent: number
 }
 
 function collectIds(flat: Flat[], rules: IdRules): Pick<Context, 'ids' | 'elements'> {
@@ -743,9 +748,33 @@ function attributesOf(element: Element, name: string, ctx: Context): [string, st
   return out
 }
 
-function checkFilter(element: Element): void {
+function checkRegion(node: Element, units: string, ctx: Context): void {
+  for (const key of ['x', 'y', 'width', 'height']) {
+    const value = node.getAttribute(key)
+    if (value === null) continue
+    const text = strip(value)
+    const percent = toPercent(text)
+    let found: number
+    let limit: number
+    if (percent !== null) {
+      found = Math.abs(percent)
+      limit = MAX_REGION_PERCENT
+    } else {
+      const number = toNumber(text)
+      if (number === null) continue
+      found = Math.abs(number)
+      limit = units === 'objectBoundingBox' ? MAX_REGION_FRACTION : MAX_REGION_SPAN * ctx.extent
+    }
+    if (found > limit) reject('a filter in the diagram covers an area that is too large')
+  }
+}
+
+function checkFilter(element: Element, ctx: Context): void {
   const children = Array.from(element.children)
   if (children.length > MAX_FILTER_PRIMITIVES) reject('a filter in the diagram has too many steps')
+  checkRegion(element, strip(element.getAttribute('filterUnits') ?? 'objectBoundingBox'), ctx)
+  const primitiveUnits = strip(element.getAttribute('primitiveUnits') ?? 'userSpaceOnUse')
+  for (const child of children) checkRegion(child, primitiveUnits, ctx)
   const results = new Set<string>()
   const known = (node: Element, key: string) => {
     const value = node.getAttribute(key)
@@ -783,7 +812,7 @@ function emit(element: Element, ctx: Context, root: boolean, parent: string | nu
   if (parent !== null && !(CHILDREN[parent] ?? new Set<string>()).has(name)) {
     reject('the diagram placed an element where it is not allowed')
   }
-  if (name === 'filter') checkFilter(element)
+  if (name === 'filter') checkFilter(element, ctx)
   const attributes = attributesOf(element, name, ctx)
   if (root) {
     const keys = new Set(attributes.map(([key]) => key))
@@ -818,9 +847,9 @@ function emit(element: Element, ctx: Context, root: boolean, parent: string | nu
 }
 
 function checkReferences(root: Element, ctx: Context): void {
-  const memo = new Map<Element, [number, number]>()
+  const memo = new Map<Element, [number, number, number]>()
   const active = new Set<Element>()
-  const visit = (element: Element, depth: number): [number, number] => {
+  const visit = (element: Element, depth: number): [number, number, number] => {
     const cached = memo.get(element)
     if (cached !== undefined) return cached
     if (depth > MAX_REFERENCE_DEPTH) reject("the diagram's references are nested too deeply")
@@ -828,24 +857,28 @@ function checkReferences(root: Element, ctx: Context): void {
     active.add(element)
     let nodes = 1
     let filtered = 0
+    let chain = 0
     for (const child of Array.from(element.children)) {
-      const [childNodes, childFiltered] = visit(child, depth + 1)
+      const [childNodes, childFiltered, childChain] = visit(child, depth + 1)
       nodes += childNodes
       filtered += childFiltered
+      chain = Math.max(chain, childChain)
     }
     for (const [target, kind] of ctx.edges.get(element) ?? []) {
-      const [targetNodes, targetFiltered] = visit(ctx.elements.get(target) as Element, depth + 1)
-      if (kind === 'use') {
-        nodes += targetNodes
-        filtered += targetFiltered
-      } else if (kind === 'filter') {
-        filtered += 1
-      }
+      const [targetNodes, targetFiltered, targetChain] = visit(
+        ctx.elements.get(target) as Element,
+        depth + 1,
+      )
+      nodes += targetNodes
+      filtered += targetFiltered + (kind === 'filter' ? 1 : 0)
+      chain = Math.max(chain, targetChain + 1)
     }
+    if (chain > MAX_REFERENCE_CHAIN) reject("the diagram's references are chained too deeply")
     active.delete(element)
-    const result: [number, number] = [
+    const result: [number, number, number] = [
       Math.min(nodes, MAX_ELEMENTS + 1),
       Math.min(filtered, MAX_FILTERED + 1),
+      chain,
     ]
     memo.set(element, result)
     return result
@@ -867,7 +900,9 @@ export function sanitizeSvg(text: string, idChars = MODEL_ID_CHARS): Sanitized {
       reject('the diagram has too many filters')
     }
     const rules = idRules(idChars)
-    const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map() }
+    const box = numbers(root.getAttribute('viewBox') ?? '')
+    const extent = box !== null && box.length === 4 ? Math.max(box[2] as number, box[3] as number) : 0
+    const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map(), extent }
     const svg = emit(root, ctx, true, null)
     checkReferences(root, ctx)
     if (byteLength(svg) > MAX_BYTES) reject('the diagram is larger than allowed')

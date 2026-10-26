@@ -17,6 +17,10 @@ MAX_BYTES = 200_000
 MAX_ELEMENTS = 5000
 MAX_DEPTH = 12
 MAX_REFERENCE_DEPTH = 100
+MAX_REFERENCE_CHAIN = 8
+MAX_REGION_PERCENT = 300
+MAX_REGION_FRACTION = 3
+MAX_REGION_SPAN = 2
 MAX_PATH_BYTES = 8192
 MAX_ROOT_SIZE = 4000
 MAX_COORDINATE = 100000
@@ -800,6 +804,7 @@ class _Context:
         self.ids = ids
         self.elements = elements
         self.edges: dict[int, list[tuple[str, str]]] = {}
+        self.extent = 0.0
 
 
 def _collect_ids(flat: list[tuple[Element, str, int]]) -> tuple[dict[str, str], dict[str, Element]]:
@@ -853,10 +858,34 @@ def _attributes(element: Element, name: str, ctx: _Context) -> list[tuple[str, s
     return out
 
 
-def _check_filter(element: Element) -> None:
+def _check_region(node: Element, units: str, ctx: _Context) -> None:
+    for key in ("x", "y", "width", "height"):
+        value = node.attrib.get(key)
+        if value is None:
+            continue
+        text = value.strip(_WS)
+        percent = _percent(text)
+        if percent is not None:
+            limit = MAX_REGION_PERCENT
+            found = abs(percent)
+        else:
+            number = _number(text)
+            if number is None:
+                continue
+            found = abs(number)
+            limit = MAX_REGION_FRACTION if units == "objectBoundingBox" else MAX_REGION_SPAN * ctx.extent
+        if found > limit:
+            raise _reject("a filter in the diagram covers an area that is too large")
+
+
+def _check_filter(element: Element, ctx: _Context) -> None:
     children = list(element)
     if len(children) > MAX_FILTER_PRIMITIVES:
         raise _reject("a filter in the diagram has too many steps")
+    _check_region(element, element.attrib.get("filterUnits", "objectBoundingBox").strip(_WS), ctx)
+    primitive_units = element.attrib.get("primitiveUnits", "userSpaceOnUse").strip(_WS)
+    for child in children:
+        _check_region(child, primitive_units, ctx)
     results: set[str] = set()
 
     def known(node: Element, key: str) -> None:
@@ -905,7 +934,7 @@ def _emit(element: Element, ctx: _Context, root: bool, parent: str | None) -> st
     if parent is not None and name not in CHILDREN.get(parent, frozenset()):
         raise _reject("the diagram placed an element where it is not allowed")
     if name == "filter":
-        _check_filter(element)
+        _check_filter(element, ctx)
     attributes = _attributes(element, name, ctx)
     if root:
         keys = {key for key, _ in attributes}
@@ -939,10 +968,10 @@ def _emit(element: Element, ctx: _Context, root: bool, parent: str | None) -> st
 
 
 def _check_references(root: Element, ctx: _Context) -> None:
-    memo: dict[int, tuple[int, int]] = {}
+    memo: dict[int, tuple[int, int, int]] = {}
     active: set[int] = set()
 
-    def visit(element: Element, depth: int) -> tuple[int, int]:
+    def visit(element: Element, depth: int) -> tuple[int, int, int]:
         key = id(element)
         if key in memo:
             return memo[key]
@@ -951,24 +980,25 @@ def _check_references(root: Element, ctx: _Context) -> None:
         if key in active:
             raise _reject("the diagram refers to itself")
         active.add(key)
-        nodes, filtered = 1, 0
+        nodes, filtered, chain = 1, 0, 0
         for child in element:
-            child_nodes, child_filtered = visit(child, depth + 1)
+            child_nodes, child_filtered, child_chain = visit(child, depth + 1)
             nodes += child_nodes
             filtered += child_filtered
+            chain = max(chain, child_chain)
         for target, kind in ctx.edges.get(key, ()):
-            target_nodes, target_filtered = visit(ctx.elements[target], depth + 1)
-            if kind == "use":
-                nodes += target_nodes
-                filtered += target_filtered
-            elif kind == "filter":
-                filtered += 1
+            target_nodes, target_filtered, target_chain = visit(ctx.elements[target], depth + 1)
+            nodes += target_nodes
+            filtered += target_filtered + (1 if kind == "filter" else 0)
+            chain = max(chain, target_chain + 1)
+        if chain > MAX_REFERENCE_CHAIN:
+            raise _reject("the diagram's references are chained too deeply")
         active.discard(key)
-        result = (min(nodes, MAX_ELEMENTS + 1), min(filtered, MAX_FILTERED + 1))
+        result = (min(nodes, MAX_ELEMENTS + 1), min(filtered, MAX_FILTERED + 1), chain)
         memo[key] = result
         return result
 
-    nodes, filtered = visit(root, 1)
+    nodes, filtered, _chain = visit(root, 1)
     if nodes > MAX_ELEMENTS:
         raise _reject("the diagram expands to too many elements")
     if filtered > MAX_FILTERED:
@@ -992,9 +1022,11 @@ def sanitize_svg(text: str, *, prefix: str | None = None) -> str:
         raise _reject("the diagram has too many filters")
     ids, elements = _collect_ids(flat)
     chosen = prefix or new_prefix()
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,15}", chosen):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,8}", chosen):
         raise _reject("the id prefix is invalid")
     ctx = _Context(chosen, ids, elements)
+    box = _numbers(root.attrib.get("viewBox", ""))
+    ctx.extent = max(box[2], box[3]) if box is not None and len(box) == 4 else 0.0
     out = _emit(root, ctx, True, None)
     _check_references(root, ctx)
     if len(out.encode("utf-8")) > MAX_BYTES:

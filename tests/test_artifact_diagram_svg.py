@@ -66,6 +66,12 @@ def test_every_new_reference_kind_is_rewritten_with_the_ids():
     assert ids.isdisjoint(re.findall(r'\bid="([^"]+)"', second))
 
 
+def test_a_prefix_that_would_outgrow_the_browser_id_limit_is_refused():
+    with pytest.raises(diagram_svg.DiagramRejected):
+        diagram_svg.sanitize_svg(SVG, prefix="d" * 10)
+    assert diagram_svg.sanitize_svg(SVG, prefix="d" * 9)
+
+
 def test_two_diagrams_without_a_given_prefix_get_different_ids():
     one = diagram_svg.build_figure("A", SVG)
     two = diagram_svg.build_figure("B", SVG)
