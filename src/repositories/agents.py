@@ -99,6 +99,7 @@ class AgentsRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
+        revision: Any = None,
     ) -> None:
         _refuse_graph_mode(graph_mode)
         now = datetime.now(timezone.utc)
@@ -271,7 +272,7 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, agent_id: str, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Any = None, **fields: Any) -> None:
         if "graph_mode" in fields:
             _refuse_graph_mode(fields.pop("graph_mode"))
         bad = set(fields) - _UPDATABLE

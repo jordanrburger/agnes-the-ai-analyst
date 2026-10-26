@@ -16,6 +16,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
+
 _UPDATABLE = frozenset(
     {
         "name",
@@ -79,6 +81,7 @@ class AgentsPgRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
+        revision: Optional[RevisionMeta] = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -127,6 +130,8 @@ class AgentsPgRepository:
                     "updated_at": now,
                 },
             )
+            recorded = record_revision_on(conn, id, None, system_prompt, revision)
+        audit_revision(recorded)
 
     def get_by_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
@@ -251,7 +256,7 @@ class AgentsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def update(self, agent_id: str, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -262,11 +267,21 @@ class AgentsPgRepository:
         set_clauses.append("updated_at = :updated_at")
         params["updated_at"] = datetime.now(timezone.utc)
         params["agent_id"] = agent_id
+        recorded = None
         with self._engine.begin() as conn:
+            before = None
+            if "system_prompt" in fields:
+                before = conn.execute(
+                    sa.text("SELECT system_prompt FROM agents WHERE id = :agent_id FOR UPDATE"),
+                    {"agent_id": agent_id},
+                ).first()
             conn.execute(
                 sa.text(f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = :agent_id"),
                 params,
             )
+            if before is not None:
+                recorded = record_revision_on(conn, agent_id, before[0], fields["system_prompt"], revision)
+        audit_revision(recorded)
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         with self._engine.begin() as conn:
