@@ -841,15 +841,25 @@ describe('ArtifactsFiltersPage', () => {
       expect(assign).not.toHaveBeenCalled()
     })
 
-    it('says so when the editor cannot be opened', async () => {
-      const { user } = mountEditable(true)
+    it('follows the page edit route when the web editor refuses the artifact', async () => {
+      const { assign, user } = mountEditable(true)
       handlers.set('POST /api/artifacts/working-copies', () =>
         json({ message: 'this artifact is not written in Markdown' }, 422),
       )
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      expect(await screen.findByText(/not written in Markdown/)).toBeInTheDocument()
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
+    })
+
+    it('says so when the editor cannot be reached', async () => {
+      const { assign, user } = mountEditable(true)
+      handlers.set('POST /api/artifacts/working-copies', () => json({ message: 'Server down' }, 500))
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+      expect(await screen.findByText(/Server down/)).toBeInTheDocument()
+      expect(assign).not.toHaveBeenCalled()
     })
   })
 

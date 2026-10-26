@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
 import { ListSearch, Timestamp } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
@@ -26,6 +27,10 @@ export async function openInEditor(client: ApiClient, artifactId: string): Promi
     const copy = await editorApi(client).create({ artifact_id: artifactId })
     window.location.assign(editorPath(copy.id))
   } catch (error) {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      window.location.assign(`/artifacts/${encodeURIComponent(artifactId)}?edit=1`)
+      return
+    }
     toast.error(readableError(error, 'Could not open the editor'))
   }
 }

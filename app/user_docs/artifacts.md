@@ -138,7 +138,7 @@ On the [Artifacts](/artifacts) page, the **...** menu of a draft you can edit ha
 right after **Open in new tab**; it opens the editor the same way. Hold **Shift** while
 you click an artifact to open the editor, or **Alt** (**Option** on a Mac) to open its
 settings. **Ctrl**, **Cmd** and the middle button still open it in a new tab. If the page
-cannot be edited by hand, **Edit** says so and you can edit it with {{ brand }} from its page.
+cannot be edited by hand (an HTML page, for example), **Edit** takes you to the same place as **Edit** on its page, which offers **Edit with {{ brand }}**.
 
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
