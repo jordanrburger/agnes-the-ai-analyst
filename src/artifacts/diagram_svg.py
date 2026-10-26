@@ -516,8 +516,8 @@ def clean_caption(text: object) -> str:
 
 
 def build_figure(caption: object, svg: str, *, prefix: str | None = None) -> str:
-    cleaned = clean_caption(caption)
     try:
+        cleaned = clean_caption(caption)
         body = sanitize_svg(svg, prefix=prefix)
     except DiagramRejected as exc:
         log.warning(

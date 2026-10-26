@@ -213,7 +213,7 @@ goes away when you publish or discard the working copy.
   that paragraph meanwhile. Your message, the selected text and the text of the whole document
   (without code, diagrams, web addresses behind links and images) are sent to the AI model
   your administrator configured, and the request counts against the same daily limit; a
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box. To
   change the whole document, select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
   under the selection and **Copy text** copies it.

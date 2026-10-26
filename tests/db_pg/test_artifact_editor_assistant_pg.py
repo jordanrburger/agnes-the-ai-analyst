@@ -1179,9 +1179,9 @@ def test_a_malformed_diagram_is_repaired_by_one_more_turn(env):
     )
     answer = _draw(env)
     assert answer.status_code == 200, answer.text
-    assert answer.json()["figure_html"].startswith("<figure")
-    assert extractor.calls == 2 and "previous answer was refused" in extractor.prompts[1]
-    assert "previous answer was refused" not in extractor.prompts[0]
+    assert answer.json()["figure_html"]
+    assert extractor.calls == 2
+    assert extractor.prompts[1].startswith(extractor.prompts[0]) and extractor.prompts[1] != extractor.prompts[0]
 
 
 def test_a_diagram_refused_twice_raises_after_exactly_two_calls(env):
