@@ -76,3 +76,30 @@ def test_import_refuses_hostile_and_malformed_files_with_400_and_stops_when_the_
     switch["on"] = False
     off = c.post("/api/workflows/bpmn-drafts", json={"xml": BPMN}, headers=tok)
     assert (off.status_code, off.json()["detail"]["error"]) == (404, "feature_disabled")
+
+
+@pytest.mark.pg_only
+def test_a_deeply_branched_file_answers_200_without_yaml_and_an_empty_process_id_is_refused(
+    state_backend, seeded_app_both, switch
+):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    n = 100
+    body = '<bpmn:startEvent id="S"/><bpmn:sequenceFlow id="fs" sourceRef="S" targetRef="G0"/>'
+    for i in range(n):
+        nxt = f"G{i + 1}" if i + 1 < n else "Z"
+        body += (
+            f'<bpmn:parallelGateway id="G{i}"/><bpmn:task id="T{i}"/><bpmn:endEvent id="E{i}"/>'
+            f'<bpmn:sequenceFlow id="x{i}" sourceRef="G{i}" targetRef="T{i}"/>'
+            f'<bpmn:sequenceFlow id="y{i}" sourceRef="T{i}" targetRef="E{i}"/>'
+            f'<bpmn:sequenceFlow id="z{i}" sourceRef="G{i}" targetRef="{nxt}"/>'
+        )
+    xml = (
+        '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL">'
+        f'<bpmn:process id="p" name="Deep">{body}<bpmn:task id="Z"/></bpmn:process></bpmn:definitions>'
+    )
+    deep = c.post("/api/workflows/bpmn-drafts", json={"xml": xml}, headers=tok)
+    assert deep.status_code == 200, deep.text[:300]
+    assert deep.json()["validation"]["valid"] is False and deep.json()["yaml"] is None
+
+    empty = c.post("/api/workflows/bpmn-drafts", json={"xml": BPMN, "process": ""}, headers=tok)
+    assert (empty.status_code, empty.json()["detail"]["error"]) == (400, "invalid_bpmn")

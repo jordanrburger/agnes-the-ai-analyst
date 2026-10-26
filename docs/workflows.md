@@ -94,7 +94,7 @@ draft. It saves nothing; the person reviews the draft and saves it through the n
 person may use it while the switch is on.
 
 The file is untrusted. `src/workflows/bpmn.py` parses it with `defusedxml` (no DTD, no entities, no external
-references, nothing is fetched), refuses a file over 1 MB, nested over 40 levels or with over 5000 elements, and
+references, nothing is fetched), refuses a file over 1 MB, nested over 40 levels, with over 5000 elements, more than 50 attributes on an element, or names and namespaces over 100 characters (checked before the XML is parsed, so namespace expansion cannot exhaust memory), and
 replaces every `$` in imported text so a diagram label can never become a reference.
 
 | BPMN | Becomes |
@@ -110,7 +110,11 @@ replaces every `$` in imported text so a diagram label can never become a refere
 | Timer, message, signal and link events, boundary events, receive task, call activity | Not carried, each with its reason; the flow continues past catch events |
 | Timer start event | Not carried: the draft is `trigger: manual` |
 | Lanes | One `person_<lane>` and `agent_<lane>` binding proposal per lane that holds a carried step |
-| Annotations, data objects, message flows | Ignored |
+| A condition on a single outgoing flow | A deciding `agent` step and a one-case `switch` (no match ends the workflow), reported |
+| A path that ends the process after steps, while other paths go on | Left out of the switch when no default exists (no match ends the workflow) and reported; the steps on it are not carried |
+| Several flows meeting at a node that is not a parallel join after a fork (or a parallel join after an exclusive choice) | Carried as the draft allows and reported as approximated |
+| Assignees (`potentialOwner`, `performer`, modeller `assignee` attributes), extension elements, documentation that is not copied | Listed in the element's reason and, for assignees, as `hints` on the binding proposal; never applied |
+| Annotations, data objects, pools, message flows and definition-level messages, signals and errors | Ignored, each listed with a reason |
 
 Every binding in the draft holds the placeholder `unassigned`; the report lists each one with the steps that use it
 (`bindings_to_fill`). The draft validates as written, so the owner must replace those placeholders before the

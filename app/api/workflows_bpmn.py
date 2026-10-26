@@ -46,6 +46,7 @@ class BpmnBindingOut(BaseModel):
     placeholder: str
     lane: str | None = None
     used_by: list[str]
+    hints: list[str] = Field(default_factory=list)
 
 
 class BpmnReportOut(BaseModel):
@@ -58,7 +59,9 @@ class BpmnReportOut(BaseModel):
 
 class BpmnImportOut(BaseModel):
     draft: dict[str, Any]
-    yaml: str
+    yaml: str | None = Field(
+        default=None, description="The draft as YAML; absent when the draft is not valid or too deeply nested."
+    )
     report: BpmnReportOut
     validation: ValidationOut
 
@@ -71,9 +74,15 @@ def import_bpmn(body: BpmnImportBody, user: Any = Depends(get_current_user)) -> 
     except bpmn.BpmnImportError as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_bpmn", "message": str(exc)}) from exc
     validation = workflows.validate(imported.draft, owner_user_id=human_id(user), actor=_actor(user))
+    yaml_text = None
+    if validation.valid:
+        try:
+            yaml_text = to_yaml(imported.draft)
+        except RecursionError:
+            yaml_text = None
     return {
         "draft": imported.draft,
-        "yaml": to_yaml(imported.draft),
+        "yaml": yaml_text,
         "report": imported.report,
         "validation": validation.public(),
     }

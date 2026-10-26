@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+import tracemalloc
+
 import pytest
 
 from src.workflows.bpmn import MAX_BPMN_BYTES, BpmnImportError, convert_bpmn
@@ -206,6 +209,155 @@ def test_several_processes_pick_the_requested_one_and_report_the_rest():
 def test_a_process_with_nothing_to_carry_is_refused():
     with pytest.raises(BpmnImportError, match="nothing was converted"):
         convert_bpmn(_process('<bpmn:startEvent id="s"/><bpmn:endEvent id="e"/>' + _flows(("s", "e"))))
+
+
+def test_a_branch_that_ends_the_process_does_not_fall_through_to_later_work():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H"/><bpmn:task id="B" name="B"/>'
+        '<bpmn:task id="C" name="C"/><bpmn:task id="Abort" name="Abort"/><bpmn:exclusiveGateway id="J"/>'
+        '<bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        + _flows(
+            ("S", "G"),
+            ("G", "H"),
+            ("G", "B"),
+            ("H", "C"),
+            ("H", "Abort"),
+            ("C", "J"),
+            ("B", "J"),
+            ("J", "Pay"),
+            ("Pay", "E2"),
+            ("Abort", "E1"),
+        )
+    )
+    assert "abort" not in _names(imported)
+    entry = _entry(imported, "H")
+    assert entry["outcome"] == "approximated" and "ends the process" in entry["reason"]
+    assert _names(imported).count("pay") == 1 and "c" in _names(imported)
+
+
+def test_an_exclusive_merge_after_a_fork_is_reported_and_never_a_silent_all_join():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:parallelGateway id="G"/><bpmn:task id="A" name="A"/><bpmn:task id="B" name="B"/>'
+        '<bpmn:exclusiveGateway id="J"/><bpmn:task id="Charge" name="Charge"/><bpmn:endEvent id="E"/>'
+        + _flows(("S", "G"), ("G", "A"), ("G", "B"), ("A", "J"), ("B", "J"), ("J", "Charge"), ("Charge", "E"))
+    )
+    entry = _entry(imported, "G")
+    assert entry["outcome"] == "approximated" and "not a parallel join" in entry["reason"]
+
+
+def test_a_condition_on_a_single_outgoing_flow_is_carried_as_a_switch():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:task id="R" name="Review"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E"/>'
+        '<bpmn:sequenceFlow id="a" sourceRef="S" targetRef="R"/>'
+        '<bpmn:sequenceFlow id="b" sourceRef="R" targetRef="Pay"><bpmn:conditionExpression>false</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        '<bpmn:sequenceFlow id="c" sourceRef="Pay" targetRef="E"/>'
+    )
+    top = [next(iter(i)) for i in imported.draft["do"]]
+    assert top == ["review", "decide_review", "switch_review"]
+    assert "false" in imported.draft["do"][1]["decide_review"]["task"]
+    assert _entry(imported, "R")["outcome"] == "approximated"
+
+
+def test_a_rejecting_loop_through_a_gateway_reports_the_lost_decision():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:task id="R" name="Review"/><bpmn:exclusiveGateway id="G" name="OK?"/><bpmn:endEvent id="E"/>'
+        '<bpmn:sequenceFlow id="a" sourceRef="S" targetRef="R"/><bpmn:sequenceFlow id="b" sourceRef="R" targetRef="G"/>'
+        '<bpmn:sequenceFlow id="c" name="no" sourceRef="G" targetRef="R"><bpmn:conditionExpression>!ok</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        '<bpmn:sequenceFlow id="d" name="yes" sourceRef="G" targetRef="E"><bpmn:conditionExpression>ok</bpmn:conditionExpression></bpmn:sequenceFlow>'
+    )
+    gateway = _entry(imported, "G")
+    assert gateway["outcome"] == "approximated" and "decision" in gateway["reason"]
+    assert _names(imported) == ["review"]
+
+
+def test_huge_loop_numbers_are_capped_with_a_report_entry_instead_of_crashing():
+    huge = "9" * 5000
+    for characteristics in (
+        f'<bpmn:standardLoopCharacteristics loopMaximum="{huge}"/>',
+        f"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>{huge}</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>",
+        '<bpmn:standardLoopCharacteristics loopMaximum="²"/>',
+    ):
+        imported = _convert(
+            f'<bpmn:startEvent id="s"/><bpmn:serviceTask id="t" name="T">{characteristics}</bpmn:serviceTask><bpmn:endEvent id="e"/>'
+            + _flows(("s", "t"), ("t", "e"))
+        )
+        entry = _entry(imported, "t")
+        assert entry["outcome"] == "approximated" and entry["reason"]
+        loop = imported.draft["do"][0].get("repeat_t")
+        assert loop is None or loop["for"]["max_iterations"] == 20
+
+
+def test_assignee_hints_and_dropped_content_are_carried_into_the_report():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:userTask id="A" name="Approve" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" camunda:assignee="alice">'
+        "<bpmn:potentialOwner><bpmn:resourceAssignmentExpression><bpmn:formalExpression>bob</bpmn:formalExpression>"
+        "</bpmn:resourceAssignmentExpression></bpmn:potentialOwner><bpmn:extensionElements><x/></bpmn:extensionElements></bpmn:userTask>"
+        '<bpmn:exclusiveGateway id="G"><bpmn:documentation>decide well</bpmn:documentation></bpmn:exclusiveGateway>'
+        '<bpmn:task id="T" name="Next"/><bpmn:endEvent id="E"/>'
+        + _flows(("S", "A"), ("A", "G"), ("G", "T"), ("T", "E"))
+    )
+    entry = _entry(imported, "A")
+    assert "alice" in entry["reason"] and "bob" in entry["reason"] and "extension elements" in entry["reason"]
+    hints = imported.report["bindings_to_fill"][0]["hints"]
+    assert any("alice" in h for h in hints) and any("bob" in h for h in hints)
+    gateway = _entry(imported, "G")
+    assert gateway["outcome"] == "approximated" and "decide well" in gateway["reason"]
+
+
+def test_definition_level_elements_pools_and_the_path_after_a_dropped_boundary_event_are_reported():
+    xml = (
+        f'<bpmn:definitions {NS}><bpmn:message id="m1" name="Msg"/><bpmn:collaboration id="c">'
+        '<bpmn:participant id="pa" name="Pool" processRef="p"/><bpmn:messageFlow id="mf" sourceRef="T" targetRef="x"/></bpmn:collaboration>'
+        '<bpmn:process id="p"><bpmn:startEvent id="S"/><bpmn:task id="T" name="T"/><bpmn:endEvent id="E"/>'
+        '<bpmn:subProcess id="ev" triggeredByEvent="true"><bpmn:startEvent id="es"/><bpmn:task id="et"/></bpmn:subProcess>'
+        '<bpmn:subProcess id="orph"><bpmn:task id="ot"/></bpmn:subProcess>'
+        '<bpmn:boundaryEvent id="bd" attachedToRef="T"><bpmn:timerEventDefinition/></bpmn:boundaryEvent>'
+        '<bpmn:task id="esc" name="Escalate"/><bpmn:sequenceFlow id="bf" sourceRef="bd" targetRef="esc"/>'
+        + _flows(("S", "T"), ("T", "E"))
+        + "</bpmn:process></bpmn:definitions>"
+    )
+    imported = convert_bpmn(xml)
+    by_id = {e["id"]: e for e in imported.report["elements"]}
+    for ident in ("m1", "c", "pa", "mf", "ev", "orph", "ot", "esc", "bd"):
+        assert ident in by_id and by_id[ident]["reason"], ident
+    assert "event sub-process" in by_id["ev"]["reason"]
+    assert "Escalate" in by_id["bd"]["reason"]
+    assert any("sequence flows in total" in note for note in imported.report["notes"])
+    assert sum(imported.report["summary"].values()) == len(imported.report["elements"])
+
+
+def test_an_empty_process_id_is_a_given_id_and_refused():
+    xml = _process('<bpmn:startEvent id="s"/><bpmn:task id="t"/>' + _flows(("s", "t")))
+    with pytest.raises(BpmnImportError, match="no process with id"):
+        convert_bpmn(xml, "")
+
+
+def test_namespace_and_attribute_expansion_is_refused_before_it_is_parsed():
+    started = time.perf_counter()
+    was_tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    xml = (
+        f'<bpmn:definitions {NS} xmlns:x="{"u" * 16000}" '
+        + " ".join(f'x:a{i}=""' for i in range(1000))
+        + '><bpmn:process id="p"/></bpmn:definitions>'
+    )
+    assert len(xml) < 30_000
+    with pytest.raises(BpmnImportError):
+        convert_bpmn(xml)
+    peak = tracemalloc.get_traced_memory()[1]
+    if not was_tracing:
+        tracemalloc.stop()
+    assert peak < 5 * 1024 * 1024 and time.perf_counter() - started < 2
+
+
+def test_many_attributes_on_one_element_long_names_and_non_utf8_files_are_refused():
+    many = " ".join(f'a{i}=">"' for i in range(60))
+    with pytest.raises(BpmnImportError, match="too many attributes"):
+        convert_bpmn(f'<bpmn:definitions {NS} {many}><bpmn:process id="p"/></bpmn:definitions>')
+    with pytest.raises(BpmnImportError, match="longer than"):
+        convert_bpmn(f'<bpmn:definitions {NS} {"n" * 150}="1"><bpmn:process id="p"/></bpmn:definitions>')
+    with pytest.raises(BpmnImportError, match="UTF-8"):
+        convert_bpmn(f"<bpmn:definitions {NS}/>".encode("utf-16"))
 
 
 HOSTILE = {

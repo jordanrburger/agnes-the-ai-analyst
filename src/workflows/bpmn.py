@@ -12,11 +12,16 @@ from defusedxml import ElementTree as SafeET  # type: ignore[import-untyped]
 from defusedxml.common import DefusedXmlException  # type: ignore[import-untyped]
 
 from src.workflows.dsl import MAX_FORK_BRANCHES, MAX_LOOP_ITERATIONS, MAX_SWITCH_CASES
+from src.workflows.validator import iter_steps
 
 BPMN_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 MAX_BPMN_BYTES = 1024 * 1024
 MAX_BPMN_ELEMENTS = 5000
 MAX_BPMN_DEPTH = 40
+MAX_ATTRIBUTES_PER_ELEMENT = 50
+MAX_ATTRIBUTES_TOTAL = 20000
+MAX_NAME_CHARS = 100
+MAX_NAMESPACE_CHARS = 100
 
 PLACEHOLDER = {"person": "unassigned", "agent": "unassigned"}
 
@@ -87,6 +92,9 @@ _SILENT = frozenset(
     }
 )
 _TYPE_TOKENS = frozenset({"string", "int", "integer", "number", "bool", "boolean", "any"})
+_TAG_END = re.compile(r"""[^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>""")
+_ATTRIBUTE = re.compile(r"\s+([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+_BIGNUM = 10**6
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -145,10 +153,97 @@ def _slug(text: str | None, separator: str = "_") -> str:
     return re.sub(r"[^a-z0-9]+", separator, folded).strip(separator)
 
 
+def _bounded_int(text: str | None) -> int | None:
+    if text is None:
+        return None
+    digits = text.strip()
+    if not re.fullmatch(r"[0-9]+", digits):
+        return None
+    return int(digits) if len(digits) <= 6 else _BIGNUM
+
+
+_HINT_ATTRIBUTES = frozenset({"assignee", "candidateUsers", "candidateGroups", "candidateStarterUsers", "owner"})
+_ROLE_ELEMENTS = frozenset({"potentialOwner", "performer", "humanPerformer", "resourceRole"})
+
+
+def _hints(node: Element) -> list[str]:
+    found: list[str] = []
+    for key, value in node.attrib.items():
+        local = key.rsplit("}", 1)[-1]
+        if local in _HINT_ATTRIBUTES and value.strip():
+            found.append(_clean(f"{local}: {value}", 100))
+    for child in node:
+        if _local(child) in _ROLE_ELEMENTS:
+            text = " ".join("".join(child.itertext()).split())
+            if text:
+                found.append(_clean(f"{_local(child)}: {text}", 100))
+    seen: list[str] = []
+    for hint in found:
+        if hint not in seen:
+            seen.append(hint)
+    return seen[:10]
+
+
+def _lost_content(node: Element, carried_documentation: bool) -> list[str]:
+    lost = []
+    extension = node.find(_q("extensionElements"))
+    if extension is not None and len(extension):
+        lost.append("extension elements (modeller or engine settings) are not read")
+    if not carried_documentation:
+        doc = _clean(_documentation(node), 160)
+        if doc:
+            lost.append(f"its documentation is not carried over: {doc}")
+    return lost
+
+
 def _documentation(elem: Element) -> str:
     return " ".join(
         "".join(doc.itertext()).strip() for doc in elem.findall(_q("documentation")) if "".join(doc.itertext()).strip()
     )
+
+
+def _prescan(text: str) -> None:
+    total = 0
+    tags = 0
+    position = 0
+    size = len(text)
+    while position < size:
+        start = text.find("<", position)
+        if start < 0:
+            return
+        for opener, closer in (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")):
+            if text.startswith(opener, start):
+                end = text.find(closer, start + len(opener))
+                position = size if end < 0 else end + len(closer)
+                break
+        else:
+            if text.startswith(("</", "<!"), start):
+                end = text.find(">", start)
+                position = size if end < 0 else end + 1
+                continue
+            match = _TAG_END.match(text, start + 1)
+            if match is None:
+                raise BpmnImportError("not valid XML: an element is never closed")
+            position = match.end()
+            tags += 1
+            if tags > MAX_BPMN_ELEMENTS:
+                raise BpmnImportError(f"the BPMN file has more than {MAX_BPMN_ELEMENTS} elements")
+            span = match.group(0)[:-1]
+            name = re.match(r"[^\s/]*", span)
+            if name is not None and len(name.group(0)) > MAX_NAME_CHARS:
+                raise BpmnImportError(f"an element name is longer than {MAX_NAME_CHARS} characters")
+            count = 0
+            for attribute in _ATTRIBUTE.finditer(span):
+                count += 1
+                attr_name = attribute.group(1)
+                value = attribute.group(2) if attribute.group(2) is not None else attribute.group(3)
+                if len(attr_name) > MAX_NAME_CHARS:
+                    raise BpmnImportError(f"an attribute name is longer than {MAX_NAME_CHARS} characters")
+                if (attr_name == "xmlns" or attr_name.startswith("xmlns:")) and len(value) > MAX_NAMESPACE_CHARS:
+                    raise BpmnImportError(f"a namespace is longer than {MAX_NAMESPACE_CHARS} characters")
+            total += count
+            if count > MAX_ATTRIBUTES_PER_ELEMENT or total > MAX_ATTRIBUTES_TOTAL:
+                raise BpmnImportError("the BPMN file has too many attributes")
 
 
 def parse_bpmn_xml(data: str | bytes) -> Element:
@@ -158,6 +253,9 @@ def parse_bpmn_xml(data: str | bytes) -> Element:
         raise BpmnImportError(f"a BPMN file is at most {MAX_BPMN_BYTES // 1024} KB")
     if not data.strip():
         raise BpmnImportError("the BPMN file is empty")
+    if b"\x00" in data:
+        raise BpmnImportError("only UTF-8 BPMN files are read")
+    _prescan(data.decode("utf-8", errors="replace"))
     depth = 0
     count = 0
     root: Element | None = None
@@ -259,6 +357,8 @@ class _Converter:
         self.entries: dict[str, dict[str, Any]] = {}
         self.extra_entries: list[dict[str, Any]] = []
         self.done: set[str] = set()
+        self.cut_back: set[str] = set()
+        self.last_stop: str | None = None
         self.active: set[str] = set()
         self.lane_of: dict[str, str] = {}
         self.lanes: list[tuple[str, str]] = []
@@ -285,7 +385,7 @@ class _Converter:
             base = "s_" + base
         return self.unique(base)
 
-    def binding(self, kind: str, lane: str | None, step: str) -> str:
+    def binding(self, kind: str, lane: str | None, step: str, hints: list[str] | None = None) -> str:
         key = (kind, lane)
         name = self.binding_keys.get(key)
         if name is None:
@@ -299,8 +399,12 @@ class _Converter:
                 "placeholder": PLACEHOLDER[kind],
                 "lane": lane,
                 "used_by": [],
+                "hints": [],
             }
         self.binding_info[name]["used_by"].append(step)
+        for hint in hints or []:
+            if hint not in self.binding_info[name]["hints"]:
+                self.binding_info[name]["hints"].append(hint)
         return name
 
     def record(
@@ -327,6 +431,14 @@ class _Converter:
         self.entries[ident] = entry
         return entry
 
+    def annotate(self, ident: str, reason: str) -> None:
+        entry = self.entries.get(ident)
+        if entry is None:
+            return
+        entry["reason"] = "; ".join(filter(None, [entry["reason"], reason]))
+        if entry["outcome"] == "mapped":
+            entry["outcome"] = "approximated"
+
     def note_extra(self, ident: str, type_: str, name: str, outcome: str, became: str | None, reason: str | None):
         self.extra_entries.append(
             {
@@ -345,6 +457,12 @@ class _Converter:
         kept = []
         for flow in ctx.out.get(node_id, []):
             if flow.target in self.active or flow.target == node_id:
+                self.cut_back.add(node_id)
+                self.annotate(
+                    node_id,
+                    f"the flow {flow.id!r} back to {flow.target!r} is not carried, so any decision that chose "
+                    "between repeating and going on is lost; the steps run once and go on",
+                )
                 self.record(
                     flow.id,
                     "sequenceFlow",
@@ -376,6 +494,25 @@ class _Converter:
                 queue.append(target)
         return order
 
+    def join_note(self, ctx: _Container, exclusive: bool, join: str | None, targets: int) -> str | None:
+        if join is None or targets < 2:
+            return None
+        join_tag = _local(ctx.nodes[join])
+        name = ctx.nodes[join].get("name") or join
+        if not exclusive:
+            if join_tag in ("parallelGateway", "endEvent"):
+                return None
+            return (
+                f"the branches meet at '{name}', which is not a parallel join: BPMN would run what follows once per "
+                "branch, the draft waits for all branches and runs it once"
+            )
+        if join_tag == "parallelGateway":
+            return (
+                f"the paths meet at the parallel join '{name}', which would wait for paths that were not taken; "
+                "the draft continues after whichever path was taken"
+            )
+        return None
+
     def find_join(self, ctx: _Container, starts: list[str], stop: set[str]) -> str | None:
         reach = [self.reachable(ctx, start, stop) for start in starts]
         sets = [set(r) for r in reach]
@@ -392,6 +529,7 @@ class _Converter:
         while True:
             if cur in stop:
                 halt = "stop"
+                self.last_stop = cur
                 break
             if cur in self.done or cur in self.active:
                 self.record(
@@ -417,7 +555,12 @@ class _Converter:
                 halt = "end"
                 break
             if len(flows) == 1:
-                cur = flows[0].target
+                flow = flows[0]
+                if flow.condition and cur not in self.cut_back and tag != "parallelGateway":
+                    inner, halt = self.walk(ctx, flow.target, stop)
+                    steps += self.guard_flow(ctx, node, flow, inner)
+                    break
+                cur = flow.target
                 continue
             items, join = self.split(ctx, node, tag, flows, stop)
             steps += items
@@ -428,6 +571,47 @@ class _Converter:
         self.active -= set(added)
         self.done |= set(added)
         return steps, halt
+
+    def guard_flow(
+        self, ctx: _Container, node: Element, flow: _Flow, inner: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        ident = node.get("id") or ""
+        if not inner:
+            self.note_extra(
+                flow.id,
+                "sequenceFlow",
+                flow.name,
+                "not_carried",
+                None,
+                f"the condition {flow.condition!r} guards nothing the workflow carries, so it is dropped",
+            )
+            self.annotate(ident, f"the condition on the flow {flow.id!r} is dropped because nothing follows it")
+            return []
+        label = _slug(flow.name)[:40] or "pass"
+        if label in _TYPE_TOKENS:
+            label += "_"
+        title = flow.name or node.get("name") or ""
+        decide = self.step_name(f"decide {title}", flow.id, "decide", use_id=False)
+        switch = self.step_name(f"switch {title}", flow.id, "switch", use_id=False)
+        binding = self.binding("agent", self.lane_for(ctx, ident), decide)
+        task = _clean(
+            f"Decide whether the process goes on after '{node.get('name') or ident}'. "
+            f"Choose '{label}' if this holds, otherwise 'stop': {flow.condition}",
+            3900,
+        )
+        self.note_extra(
+            flow.id,
+            "sequenceFlow",
+            flow.name,
+            "approximated",
+            f"a deciding agent step {decide!r} and a switch {switch!r} with one case",
+            "the condition is copied into the agent's task text, not evaluated; when no case matches the workflow ends",
+        )
+        self.annotate(ident, f"the condition on the flow {flow.id!r} is carried as a switch")
+        return [
+            {decide: {"agent": f"$bindings.{binding}", "task": task, "output_schema": {"choice": [label, "stop"]}}},
+            {switch: {"switch": [{"when": f'${decide}.output.choice == "{label}"', "do": inner}]}},
+        ]
 
     def end_event(self, node: Element) -> None:
         ident = node.get("id") or ""
@@ -516,8 +700,9 @@ class _Converter:
         name = node.get("name") or ""
         step = self.step_name(name, ident, "step")
         lane = self.lane_for(ctx, ident)
+        hints = _hints(node)
         if tag in _AUTOMATED_TASKS:
-            binding = self.binding("agent", lane, step)
+            binding = self.binding("agent", lane, step, hints)
             extra = "The BPMN script body is not carried over." if tag == "scriptTask" else ""
             body: dict[str, Any] = {"agent": f"$bindings.{binding}", "task": self.task_text(node, extra) or step}
             reason: str | None
@@ -528,15 +713,19 @@ class _Converter:
                 "sendTask": "sending is outside the draft; choose a call step with a contract or keep the agent",
                 "businessRuleTask": "the rule is not carried over; describe it in the task text",
             }[tag]
+            if hints:
+                reason = f"{reason}; assignee hints, not applied: {', '.join(hints)}"
             self.record(ident, tag, name, "approximated", became, reason, step, [binding])
         else:
-            binding = self.binding("person", lane, step)
+            binding = self.binding("person", lane, step, hints)
             body = {"human": f"$bindings.{binding}"}
             text = self.task_text(node)
             if text:
                 body["task"] = text
             became = f"human step {step!r}"
             reason = "a generic task has no type; it became a human step" if tag == "task" else None
+            if hints:
+                reason = "; ".join(filter(None, [reason, "assignee hints, not applied: " + ", ".join(hints)]))
             self.record(ident, tag, name, "mapped", became, reason, step, [binding])
         return self.apply_loop(node, ident, name, step, body)
 
@@ -549,14 +738,11 @@ class _Converter:
         bound: int | None = None
         what = "a standard loop"
         if standard is not None:
-            maximum = standard.get("loopMaximum")
-            if maximum and maximum.strip().isdigit():
-                bound = int(maximum)
+            bound = _bounded_int(standard.get("loopMaximum"))
         else:
             what = "a multi-instance task"
             cardinality = multi.findtext(_q("loopCardinality")) if multi is not None else None
-            if cardinality and cardinality.strip().isdigit():
-                bound = int(cardinality)
+            bound = _bounded_int(cardinality)
         if bound is None or bound < 1:
             entry["outcome"] = "approximated"
             entry["reason"] = (
@@ -571,7 +757,7 @@ class _Converter:
         entry["became"] = f"{entry['became']}, repeated up to {capped} times by loop step {outer!r}"
         entry["reason"] = (
             (entry["reason"] + "; " if entry["reason"] else "")
-            + f"{what} with maximum {bound}"
+            + f"{what} with maximum {'over 999999' if bound >= _BIGNUM else bound}"
             + (f" (capped at {MAX_LOOP_ITERATIONS})" if bound > MAX_LOOP_ITERATIONS else "")
             + ": the loop condition is not carried over, so the loop runs the maximum; replace 'while: true' with a condition"
         )
@@ -628,13 +814,21 @@ class _Converter:
         branch_stop = stop | ({join} if join else set())
         fork_name = self.step_name(name, ident, "parallel", use_id=False)
         results = []
+        stops: list[str | None] = []
+        note = self.join_note(ctx, False, join, len(targets))
         for target in targets:
             branch_label = self.unique(f"branch_{_slug(ctx.nodes[target].get('name'))}"[:32].rstrip("_"))
-            steps, _halt = self.walk(ctx, target, branch_stop)
+            steps, branch_halt = self.walk(ctx, target, branch_stop)
             results.append((branch_label, steps))
+            if branch_halt == "stop":
+                stops.append(self.last_stop)
+        if join is None and stops:
+            join = stops[0]
         branches = {label: {"do": steps} for label, steps in results if steps}
         became = f"parallel branches {fork_name!r}, joined when all finish"
         reasons = []
+        if note:
+            reasons.append(note)
         if tag != "parallelGateway":
             reasons.append("several flows leave this element without conditions, so they run in parallel")
         if dropped:
@@ -678,6 +872,7 @@ class _Converter:
         default_id = node.get("default")
         labels: list[str] = []
         walked: list[tuple[_Flow, str, list[dict[str, Any]], str]] = []
+        stops: list[str | None] = []
         for flow in flows:
             label = _slug(flow.name) or _slug(ctx.nodes[flow.target].get("name")) or _slug(flow.id) or "path"
             label = label[:40]
@@ -691,12 +886,38 @@ class _Converter:
             labels.append(label)
             steps, halt = self.walk(ctx, flow.target, branch_stop)
             walked.append((flow, label, steps, halt))
+            if halt == "stop":
+                stops.append(self.last_stop)
+        if join is None and stops:
+            join = stops[0]
         cases: list[dict[str, Any]] = []
         default: Any = None
         reasons = []
+        merge_note = self.join_note(ctx, True, join, len(flows))
+        if merge_note:
+            reasons.append(merge_note)
         end_only: list[_Flow] = []
+        continues = join is not None or any(w[3] == "stop" for w in walked)
+        other_default = default_id is not None and any(w[0].id == default_id for w in walked)
         for flow, label, steps, halt in walked:
             is_default = flow.id == default_id
+            if steps and halt == "end" and continues:
+                lost = len(list(iter_steps(steps)))
+                if is_default:
+                    default = "end"
+                    reasons.append(
+                        f"the default path '{label}' ends the process after {lost} step(s); only 'end' can end it, so those steps are not carried"
+                    )
+                elif not other_default and default is None:
+                    reasons.append(
+                        f"the path '{label}' ends the process after {lost} step(s); it is left out of the switch (no case matching ends the workflow) and those steps are not carried"
+                    )
+                else:
+                    cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
+                    reasons.append(
+                        f"the path '{label}' ends the process, but a case cannot end the workflow after steps: the steps that follow the switch would also run on this path"
+                    )
+                continue
             if not steps and halt != "stop":
                 if is_default:
                     default = "end"
@@ -827,7 +1048,7 @@ def _pick_process(root: Element, process_id: str | None) -> tuple[Element, str, 
             ref = participant.get("processRef")
             if ref:
                 participants[ref] = participant.get("name") or ""
-    if process_id:
+    if process_id is not None:
         chosen = [p for p in processes if p.get("id") == process_id]
         if not chosen:
             raise BpmnImportError(f"the file has no process with id {process_id!r}")
@@ -878,42 +1099,7 @@ def _convert(
     if description:
         draft["description"] = description
 
-    for ctx in converter.containers:
-        for ident, node in ctx.nodes.items():
-            if ident in converter.entries or ident in converter.done:
-                continue
-            tag = _local(node)
-            if tag == "boundaryEvent":
-                kinds = ", ".join(_event_definitions(node)) or "plain"
-                converter.record(
-                    ident,
-                    tag,
-                    node.get("name") or "",
-                    "not_carried",
-                    reason=(
-                        f"a {kinds} boundary event on {node.get('attachedToRef')!r} is not supported; "
-                        "the task runs without it and the path leaving it is dropped"
-                    ),
-                )
-            elif tag == "startEvent":
-                converter.record(ident, tag, node.get("name") or "", "mapped", became="the trigger: manual start")
-            else:
-                converter.record(
-                    ident,
-                    tag,
-                    node.get("name") or "",
-                    "not_carried",
-                    reason="not reachable from a start event along a carried path",
-                )
-        for ident, tag, name in ctx.artifacts:
-            converter.record(ident, tag, name, "ignored", reason="documentation or data, not process logic")
-        for ident, tag, name in ctx.unknown:
-            converter.record(ident, tag, name, "ignored", reason="an element type the importer does not read")
-        for flow in ctx.flows.values():
-            if flow.source not in ctx.nodes or flow.target not in ctx.nodes:
-                converter.record(
-                    flow.id, "sequenceFlow", flow.name, "ignored", reason="connects to an element outside this process"
-                )
+    _sweep(converter, process, root)
     for lane_ident, lane_name, _ in lane_ids:
         used = [info["name"] for info in converter.binding_info.values() if info["lane"] == lane_name]
         converter.record(
@@ -933,6 +1119,12 @@ def _convert(
             reason="only one process is converted at a time; import it again with its process id",
         )
 
+    flow_total = sum(1 for elem in process.iter(_q("sequenceFlow")))
+    if flow_total:
+        converter.notes.append(
+            f"{flow_total} sequence flows in total: plain ones only order the steps and are not listed; "
+            "flows that carry a condition, loop back or leave a dropped element are listed above"
+        )
     entries = list(converter.entries.values()) + converter.extra_entries
     entries.sort(key=lambda e: converter.order.get(e["id"], 10**9))
     counts: dict[str, int] = {"mapped": 0, "approximated": 0, "not_carried": 0, "ignored": 0}
@@ -951,3 +1143,111 @@ def _convert(
         ),
     }
     return BpmnImport(draft=draft, report=report)
+
+
+_DEFINITION_LEVEL = {
+    "collaboration": "pools and message flows between them are not carried over; only the chosen process is converted",
+    "message": "a message definition is not carried over",
+    "signal": "a signal definition is not carried over",
+    "error": "an error definition is not carried over",
+    "escalation": "an escalation definition is not carried over",
+    "itemDefinition": "a data type definition is not carried over",
+    "resource": "a resource definition is not carried over",
+    "dataStore": "a data store is not carried over",
+    "category": "categories are not carried over",
+    "interface": "a service interface is not carried over",
+    "partnerEntity": "a partner definition is not carried over",
+    "partnerRole": "a partner definition is not carried over",
+}
+
+
+def _sweep(converter: _Converter, process: Element, root: Element) -> None:
+    reported = set(converter.entries) | {e["id"] for e in converter.extra_entries}
+    nodes: dict[str, Element] = {
+        elem.get("id") or "": elem for elem in process.iter() if _local(elem) in _FLOW_NODES and elem.get("id")
+    }
+    targets_of: dict[str, list[str]] = {}
+    for elem in process.iter(_q("sequenceFlow")):
+        targets_of.setdefault(elem.get("sourceRef") or "", []).append(elem.get("targetRef") or "")
+    index = 0
+    for elem in process.iter():
+        tag = _local(elem)
+        if elem is process or not tag:
+            continue
+        index += 1
+        ident = elem.get("id") or f"_{tag}_{index}"
+        if ident in reported:
+            continue
+        name = elem.get("name") or ""
+        if tag == "boundaryEvent":
+            kinds = ", ".join(_event_definitions(elem)) or "plain"
+            leaving = [_clean(nodes[t].get("name") or t, 60) if t in nodes else t for t in targets_of.get(ident, [])]
+            where = f" and the path leaving it (to {', '.join(repr(x) for x in leaving)}) is dropped" if leaving else ""
+            converter.record(
+                ident,
+                tag,
+                name,
+                "not_carried",
+                reason=(
+                    f"a {kinds} boundary event on {elem.get('attachedToRef')!r} is not supported; "
+                    f"the task runs without it{where}"
+                ),
+            )
+        elif tag in _SUBPROCESSES and elem.get("triggeredByEvent") == "true":
+            converter.record(
+                ident, tag, name, "not_carried", reason="an event sub-process runs on an event, which is not supported"
+            )
+        elif tag == "startEvent" and ident in converter.done:
+            continue
+        elif tag in _FLOW_NODES:
+            converter.record(
+                ident,
+                tag,
+                name,
+                "not_carried",
+                reason="not reachable from a start event along a carried path (this includes the contents of a sub-process that was not reached)",
+            )
+        elif tag in _ARTIFACTS:
+            converter.record(ident, tag, name, "ignored", reason="documentation or data, not process logic")
+        elif tag == "sequenceFlow":
+            source, target = elem.get("sourceRef") or "", elem.get("targetRef") or ""
+            if source not in nodes or target not in nodes:
+                converter.record(
+                    ident, tag, name, "ignored", reason="connects to an element outside the converted process"
+                )
+    for container in converter.containers:
+        for ident, tag, name in container.unknown:
+            if ident not in converter.entries:
+                converter.record(ident, tag, name, "ignored", reason="an element type the importer does not read")
+    for child in root:
+        tag = _local(child)
+        if not tag or tag == "process":
+            continue
+        reason = _DEFINITION_LEVEL.get(tag, "an element type the importer does not read")
+        ident = child.get("id") or f"_{tag}"
+        converter.record(ident, tag, child.get("name") or "", "ignored", reason=reason)
+        if tag == "collaboration":
+            for part in child:
+                part_tag = _local(part)
+                if part_tag in ("participant", "messageFlow"):
+                    converter.record(
+                        part.get("id") or f"_{part_tag}",
+                        part_tag,
+                        part.get("name") or "",
+                        "ignored",
+                        reason=(
+                            "a participant (pool) is not carried over; its name only titles the goal"
+                            if part_tag == "participant"
+                            else "a message flow between pools is not carried over"
+                        ),
+                    )
+    for container in converter.containers:
+        for ident, node in container.nodes.items():
+            entry = converter.entries.get(ident)
+            if entry is None:
+                continue
+            tag = _local(node)
+            carried_doc = tag in _HUMAN_TASKS or tag in _AUTOMATED_TASKS
+            lost = _lost_content(node, carried_doc)
+            if lost:
+                converter.annotate(ident, "; ".join(lost))

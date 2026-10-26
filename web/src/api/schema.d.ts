@@ -39722,6 +39722,8 @@ export interface components {
         };
         /** BpmnBindingOut */
         BpmnBindingOut: {
+            /** Hints */
+            hints?: string[];
             /** Kind */
             kind: string;
             /** Lane */
@@ -39773,8 +39775,11 @@ export interface components {
             };
             report: components["schemas"]["BpmnReportOut"];
             validation: components["schemas"]["ValidationOut"];
-            /** Yaml */
-            yaml: string;
+            /**
+             * Yaml
+             * @description The draft as YAML; absent when the draft is not valid or too deeply nested.
+             */
+            yaml?: string | null;
         };
         /** BpmnReportOut */
         BpmnReportOut: {

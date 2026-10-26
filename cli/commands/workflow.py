@@ -109,13 +109,13 @@ def workflow_import_bpmn(
     Prints a report of what each element became and which ones were not carried over.
     """
     payload: dict[str, Any] = {"xml": _read(file)}
-    if process:
+    if process is not None:
         payload["process"] = process
     resp = api_post("/api/workflows/bpmn-drafts", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if draft_out:
+    if draft_out and body.get("yaml"):
         Path(draft_out).write_text(body["yaml"], encoding="utf-8")
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -140,6 +140,8 @@ def workflow_import_bpmn(
         for binding in report["bindings_to_fill"]:
             lane = f", lane {binding['lane']}" if binding.get("lane") else ""
             typer.echo(f"  {binding['name']} ({binding['kind']}{lane}): used by {', '.join(binding['used_by'])}")
+            for hint in binding.get("hints") or []:
+                typer.echo(f"    hint from the file: {hint}")
     for note in report["notes"]:
         typer.echo(f"Note: {note}")
     validation = body["validation"]
@@ -148,7 +150,9 @@ def workflow_import_bpmn(
     )
     _issues("error", validation["errors"])
     _issues("warning", validation["warnings"])
-    if draft_out:
+    if body.get("yaml") is None:
+        typer.echo("No YAML was produced because the draft is not valid; use --json to read it.")
+    elif draft_out:
         typer.echo(f"Draft written to {draft_out}. Fill the bindings, then: agnes workflow create {draft_out}")
     else:
         typer.echo("")
