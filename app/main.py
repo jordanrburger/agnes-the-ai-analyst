@@ -640,23 +640,23 @@ from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
+from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
-from app.api.admin_directory import router as admin_directory_router
-from app.api.directory import router as directory_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
+from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
-from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_product_events import router as admin_product_events_router
+from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
@@ -678,7 +678,6 @@ from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
-from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_conversations import router as agent_conversations_router
@@ -708,10 +707,10 @@ from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
+from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
-from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
@@ -763,9 +762,6 @@ from app.api.data_apps_collaborators import router as data_apps_collaborators_ro
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
-from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
-from app.api.knowledge_repository import router as knowledge_repository_router
-from app.api.knowledge_repository_git import router as knowledge_repository_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
@@ -776,12 +772,14 @@ from app.api.decision_requests import router as decision_requests_router
 from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
 from app.api.desktop_artifacts import router as desktop_artifacts_router
+from app.api.directory import router as directory_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
+from app.api.home import router as home_api_router
 from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
@@ -793,6 +791,9 @@ from app.api.jobs import router as jobs_router
 from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
+from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
+from app.api.knowledge_repository import router as knowledge_repository_router
+from app.api.knowledge_repository_git import router as knowledge_repository_git_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
 from app.api.llms_txt import router as llms_txt_router
@@ -813,7 +814,6 @@ from app.api.me import router as me_router
 from app.api.me_conversations import router as me_conversations_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
-from app.api.push_devices import router as push_devices_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.me_product_events import router as me_product_events_router
 from app.api.me_stats import router as me_stats_router
@@ -831,6 +831,7 @@ from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.metadata import router as metadata_router
 from app.api.metric_approvals import router as metric_approvals_router
+from app.api.metric_owner_waiting import router as metric_owner_waiting_router
 from app.api.metrics import router as metrics_router
 from app.api.my_stack import router as my_stack_router
 from app.api.news import reader_router as news_reader_router
@@ -842,6 +843,7 @@ from app.api.ontology import router as ontology_router
 from app.api.otlp import router as otlp_router
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.prompts import router as prompts_router
+from app.api.push_devices import router as push_devices_router
 from app.api.query import router as query_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.recipes import (
@@ -850,7 +852,6 @@ from app.api.recipes import (
 from app.api.recipes import (
     public_router as recipes_public_router,
 )
-from app.api.metric_owner_waiting import router as metric_owner_waiting_router
 from app.api.scripts import router as scripts_router
 from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_feedback import router as semantic_feedback_router
@@ -861,7 +862,6 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
-from app.api.home import router as home_api_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
@@ -4351,24 +4351,31 @@ def create_app() -> FastAPI:
         if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
             explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
-        # A non-admin opening an admin entity URL (a teammate copied their
-        # own address bar) used to dead-end on a generic 403 — but the
-        # id→slug mapping is one repo read, so the page can bridge to the
-        # surface the caller IS allowed to try. The catalog page enforces
-        # its own grant check, so this reveals only what that page's 403
-        # already reveals (data packages are the deliberately-403,
-        # existence-visible kind — collections 404 instead).
         bridge = None
-        if code == 403:
+        if code == 403 and user:
             import re as _re
 
             m = _re.match(r"^/admin/data-packages/([\w\-]+)$", request.url.path)
             if m:
                 try:
+                    from contextlib import contextmanager
+
+                    from fastapi.concurrency import run_in_threadpool
+
+                    from app.api.stack_views import require_readable_package
+                    from app.auth.dependencies import _get_db
                     from src.repositories import data_packages_repo as _dp_repo
 
-                    _pkg = _dp_repo().get(m.group(1))
-                    if _pkg and _pkg.get("slug"):
+                    def _readable_package(pkg_id: str) -> dict | None:
+                        pkg = _dp_repo().get(pkg_id)
+                        if not pkg or not pkg.get("slug"):
+                            return None
+                        with contextmanager(_get_db)() as bridge_conn:
+                            require_readable_package(user, pkg, bridge_conn)
+                        return pkg
+
+                    _pkg = await run_in_threadpool(_readable_package, m.group(1))
+                    if _pkg:
                         bridge = {
                             "href": f"/catalog/p/{_pkg['slug']}",
                             "name": _pkg.get("name") or _pkg["slug"],

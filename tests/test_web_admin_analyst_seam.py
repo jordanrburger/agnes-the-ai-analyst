@@ -183,6 +183,31 @@ class TestNoDeadEnds:
         assert "Locked Domain" not in r.text
         assert "memory domain" in r.text, "the copy uses the right noun"
         assert "copy-access-request" in r.text
+        api = seeded_app["client"].get(
+            "/api/memory/domains/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert api.status_code == 403
+        assert api.json()["detail"] == "access_denied:memory_domain:seam-locked-domain"
+
+    def test_the_same_door_opens_for_a_data_app(self, seeded_app) -> None:
+        from src.repositories import data_apps_repo
+
+        data_apps_repo().create_linked(
+            slug="seam-locked-app",
+            name="Locked Board",
+            external_url="https://example.com/board",
+            source_ref=None,
+            owner_user_id="admin1",
+            managed=False,
+        )
+        r = seeded_app["client"].get(
+            "/apps/detail/seam-locked-app",
+            headers={**_auth(seeded_app["analyst_token"]), **_HTML},
+        )
+        assert r.status_code == 403
+        assert "Not shared with you yet" in r.text
+        assert "seam-locked-app" in r.text
+        assert "Locked Board" not in r.text
 
     def test_a_draft_package_is_not_reachable_by_its_slug(self, seeded_app) -> None:
         """Draft means hidden from every member-facing list. The detail route
@@ -215,22 +240,7 @@ class TestNoDeadEnds:
         assert r.status_code == 403
         assert "/catalog/p/seam-bridge" in r.text, "the 403 must name the analyst page"
 
-    def test_the_bridge_also_fires_for_a_reader_with_no_grant_at_all(self, seeded_app) -> None:
-        """The bridge lookup is NOT scoped to packages the caller can reach, so
-        this pins the real blast radius rather than the happy path.
-
-        Deliberate, on the argument in ``app/main.py``: ``/catalog/p/{slug}``
-        already 403s-with-name for any authenticated caller regardless of grant
-        (data packages are the existence-visible kind; collections 404), so the
-        bridge reveals nothing that split did not. What it adds is reachability
-        from an admin-only URL — and only to someone who already holds the raw
-        id, which is ``pkg_`` + 12 hex, not a guessable slug. Possessing the id
-        is the access control here.
-
-        Pinned because it is the assertion that makes the decision visible: if
-        the bridge is ever narrowed to granted packages, this test is what has
-        to change, deliberately, instead of the scope quietly shifting.
-        """
+    def test_no_bridge_for_a_reader_with_no_grant(self, seeded_app) -> None:
         pkg_id = _make_package(seeded_app, "seam-bridge-ungranted", granted=False)
         c = seeded_app["client"]
         r = c.get(
@@ -238,10 +248,7 @@ class TestNoDeadEnds:
             headers={**_auth(seeded_app["analyst_token"]), **_HTML},
         )
         assert r.status_code == 403
-        assert "/catalog/p/seam-bridge-ungranted" in r.text, (
-            "the bridge stopped firing for an ungranted reader — if that was intended, "
-            "narrow it deliberately and rewrite this test"
-        )
+        assert "seam-bridge-ungranted" not in r.text
 
 
 class TestPublisherKindAtCreate:

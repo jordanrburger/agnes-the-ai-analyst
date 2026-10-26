@@ -91,11 +91,11 @@ def _emit_view(
         logger.warning("usage_events emit failed for %s", event_type)
 
 
-def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> None:
+def _require_access(user: dict, rt: ResourceType, resource_id: str, conn, requested: str) -> None:
     if not can_access(user["id"], rt.value, resource_id, conn):
         raise HTTPException(
             status_code=403,
-            detail=f"access_denied:{rt.value}:{resource_id}",
+            detail=f"access_denied:{rt.value}:{requested}",
         )
 
 
@@ -400,7 +400,7 @@ async def view_memory_domain(
     dom = repo.get_by_slug(slug)
     if not dom:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn)
+    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn, slug)
     _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
     payload = domain_detail_payload(dom["id"], user, conn)
     if payload is None:
