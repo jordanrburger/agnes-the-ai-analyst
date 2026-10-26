@@ -1,6 +1,6 @@
 # The Can't-Answer Report: telling the data admins what is missing
 
-**Status:** Proposed, for review. Design only.
+**Status:** Decided 2026-10-25 (§9). Design only; slice 1 is built separately.
 **Date:** 2026-10-25
 **Author:** Jordan Burger
 **Refs:** TEAG-293. The *Missing data → Data admin, who is notified* row of the Company Brain Map. Builds on the laptop-provenance spec (#4767, rulings L9, L11, L15–L17), the owner-notifications spec (#4464, rulings R2, R3 and its stage S3) and the decision-log spec (#4407, §6.2–6.3).
@@ -119,26 +119,30 @@ Tested against the neighbours: a table that exists but lacks the column asked fo
 
 ## 9. Rulings
 
-Open, sent for a ruling:
+All decided on 2026-10-25, as recommended.
 
-| # | Question | Recommendation |
+| # | Question | Ruling |
 |---|---|---|
-| C1 | Where do reports live? | R2 stands: the request is an Improvement Proposal. Each report is a row in its own `cant_answer_reports` table, not an evidence row, because the sources, the rate limits and the reporter's list need fields evidence rows do not have. |
-| C2 | What groups reports into one request? | The agent's short name for the missing thing (`what`), normalised and matched exactly; admins close paraphrases as duplicates. |
-| C3 | What does a reporter see? | Only their own reports, the request's state and the closing note; never the count or anyone else's words. |
-| C4 | Does slice 1 take the definition branch? | Yes, only for "nothing defines it" (no metric), which reaches admins alone. |
-| C5 | Source Gap's glossary entry | Narrowed to "wrong in the data Agnes has", so it cannot overlap Data Request. |
+| C1 | Where do reports live? | **Their own table.** R2 stands: the request is an Improvement Proposal. Each report is a row in `cant_answer_reports`, never an evidence row, because the sources, the rate limits and the reporter's list need fields evidence rows do not have. The request's count of people is recomputed from its reports. A data request never reaches memory review, memory checks or the improvement agent. |
+| C2 | What groups reports into one request? | **The normalised `what`, matched exactly**, with one open request per key. Admins close paraphrases as duplicates; model-assisted grouping comes later. |
+| C3 | What does a reporter see? | **Only their own reports**, the request's state and the closing note. Filing always answers `recorded`; never a count, never anyone else's words. Memory Curators and Metric Owners see nothing. It is a security property and has a test. |
+| C4 | Does slice 1 take the definition branch? | **Yes**, only for "nothing defines it", with no metric, so it reaches admins alone. |
+| C5 | Source Gap's glossary entry | **Narrowed** to "wrong in the data Agnes has, or wrong or missing in what is written down about it", with "data request" under _Avoid_. The code that sorts source gaps into kinds is unchanged. |
 
-Decided as conservative defaults (say if any is wrong):
+Defaults, also decided:
 
 - The owner is the Admin group (R3), every admin gets the item, and no finer route is built.
 - A call that acts for no person is refused (`needs_person`).
-- The L11 limits are constants, not settings.
+- A `table_id` the caller cannot read is refused with `source_not_readable`, like an unknown one.
+- The L11 limits are constants, not settings. Over one, the call is refused with `cant_answer_rate_limited` (429) and the agent says the gap was not logged.
 - A report after a request closes opens a new request.
 - Nothing closes a request automatically, and nothing expires.
+- The memory decide path refuses a data request.
+- The rollout switch `cant_answer_reports` is off by default.
 - Slice 1 tells reporters nothing on resolution; slice 2 adds the notice.
 - In slice 1 agents learn when to file from the tool's own description, which carries "file and tell" (L9); the workspace-prompt line follows in slice 2 with the other template changes.
-- The builder's calls in §2: limits by session, the 429 refusal, the calling credential's access for `table_ids`, and one semantic-issue row per definition report.
+- The builder's calls in §2: limits by session, the calling credential's access for `table_ids`, and one semantic-issue row per definition report.
+- Whichever of this design's build and #4767 lands second edits the Can't-Answer Report glossary entry rather than adding a second one.
 
 ## 10. Tests (CLAUDE.md exceptions)
 
