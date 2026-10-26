@@ -28,7 +28,7 @@ import {
 import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { SidePanel, type SidePanelBar } from './SidePanel'
+import { SidePanel, tooltipHoldsEscape, type SidePanelBar } from './SidePanel'
 import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
@@ -598,9 +598,19 @@ function useAsideKeys({
 }) {
   const latest = useRef({ docked, onClose, searchRef, menu })
   latest.current = { docked, onClose, searchRef, menu }
+  const tooltipEscape = useRef<KeyboardEvent | null>(null)
   useEffect(() => {
+    const onTooltipKey = (event: KeyboardEvent) => {
+      const { docked, onClose } = latest.current
+      if (!docked || !onClose || event.metaKey || event.ctrlKey || event.altKey) return
+      if (isTyping(event.target as HTMLElement | null)) return
+      if (!tooltipHoldsEscape(event, null)) return
+      tooltipEscape.current = event
+      onClose()
+    }
     const onKey = (event: KeyboardEvent) => {
       const { docked, onClose, searchRef, menu } = latest.current
+      if (event === tooltipEscape.current) return
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
       if (event.key === 'Escape' && docked && onClose) {
@@ -619,8 +629,12 @@ function useAsideKeys({
         menu.setOpen(true)
       }
     }
+    window.addEventListener('keydown', onTooltipKey, true)
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onTooltipKey, true)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
 }
 
