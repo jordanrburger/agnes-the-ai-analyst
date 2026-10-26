@@ -327,7 +327,7 @@ def _finding_summary(finding: dict) -> str:
 @findings_app.command("list")
 def findings_list(
     status: list[str] | None = typer.Option(
-        None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open."
+        None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open and acted."
     ),
     kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_FINDING_KINDS)}."),
     level: str | None = typer.Option(None, "--level", help="topic or category."),
@@ -341,7 +341,7 @@ def findings_list(
     if level is not None and level not in ("topic", "category"):
         typer.echo(f"Unknown level {level!r}: expected topic or category", err=True)
         raise typer.Exit(2)
-    params: dict = {"limit": limit, "status": status or ["open"]}
+    params: dict = {"limit": limit, "status": status or ["open", "acted"]}
     if kind:
         params["kind"] = kind
     if level:
