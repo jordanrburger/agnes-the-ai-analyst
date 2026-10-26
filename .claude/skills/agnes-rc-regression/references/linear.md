@@ -109,7 +109,9 @@ charter directory or absolute inside it; a listed file that is missing is
 reported and left out of the zip and the body. An attachment upload that
 times out after Linear stored it is uploaded again on the next run, which
 leaves a second copy of the same zip on the issue. A finding triage marked
-`status: duplicate` is filed only as a comment on its mapped issue, and counts
+`status: duplicate` is filed only as a comment on its mapped issue; one that
+duplicates another finding of this run is closed as `resolved` instead, and
+`--apply` refuses a `duplicate` with no open issue to comment on, and counts
 as confirmed for `--confirmed-only` when it was reproduced twice. A merge
 group missing plain text blocks `--apply` only when the run selects it. Each child carries: a header naming the
 finding, candidate, baseline, parent and release; a summary; a fact table

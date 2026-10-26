@@ -346,7 +346,8 @@ def plan(args) -> list[dict]:
     meta = {**json.loads(Path(args.meta).read_text()), "run_dir": str(run)}
     out = run / "triage" / "linear"
     out.mkdir(parents=True, exist_ok=True)
-    plain_all = json.loads((run / "triage" / "plain" / "findings_plain.json").read_text())
+    plain_file = run / "triage" / "plain" / "findings_plain.json"
+    plain_all = json.loads(plain_file.read_text()) if plain_file.exists() else {}
     mapping = {row["finding"]: row for row in load_jsonl(run / "triage" / "linear_map.jsonl")}
     for fid, match in mapping.items():
         if match.get("match") and not LINEAR_ID.match(match["match"]):
@@ -362,6 +363,11 @@ def plan(args) -> list[dict]:
         build_zip(run, out, pending["finding"], rel_paths)
     rows = []
     deferred: list[str] = []
+    stranded = [
+        fid
+        for fid, finding in all_findings.items()
+        if finding.get("status") == "duplicate" and fid in mapping and not is_reuse(mapping[fid]) and fid not in already
+    ]
     unmapped: list[str] = []
     grouped: set[str] = set()
     for group in groups:
@@ -427,6 +433,14 @@ def plan(args) -> list[dict]:
                 "zip": str(archive) if archive else None,
             }
         )
+    if stranded:
+        print(
+            f"{stranded}: status duplicate but linear_map.jsonl names no open issue to comment on; "
+            "set the status to resolved (for a duplicate of another finding of this run) or fix the mapping",
+            file=sys.stderr,
+        )
+        if args.apply:
+            raise SystemExit("resolve the stranded duplicates, then re-run --apply")
     if unmapped:
         print(
             f"{unmapped}: not in linear_map.jsonl (map them, null relation when nothing matches); not filed",
