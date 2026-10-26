@@ -854,7 +854,9 @@ describe('ArtifactsFiltersPage', () => {
 
     it('says so when the editor cannot be reached', async () => {
       const { assign, user } = mountEditable(true)
-      handlers.set('POST /api/artifacts/working-copies', () => json({ message: 'Server down' }, 500))
+      handlers.set('POST /api/artifacts/working-copies', () =>
+        json({ message: 'Server down' }, 500),
+      )
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
