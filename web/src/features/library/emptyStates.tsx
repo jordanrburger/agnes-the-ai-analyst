@@ -1,28 +1,51 @@
 import { AppLink } from '../../patterns'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
-import type { Dialog } from './addMenu'
-import type { LibraryPage } from './types'
+import { UPLOAD_LABEL, type Dialog } from './addMenu'
+import type { LibraryPage, Surface } from './types'
 
 const actions = (children: ReactNode) => (
   <span className="tw:mt-2 tw:flex tw:flex-wrap tw:justify-center tw:gap-2">{children}</span>
 )
 
 export interface EmptyArgs {
+  surface?: Surface
   data: LibraryPage | undefined
   isAdmin: boolean
   emptyLibrary: boolean
   openDialog: (dialog: Dialog) => void
+  headerUploads: boolean
 }
 
-export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyArgs): ReactNode {
+export function emptyMessage({
+  surface = 'library',
+  data,
+  isAdmin,
+  emptyLibrary,
+  openDialog,
+  headerUploads,
+}: EmptyArgs): ReactNode {
   const upload = (variant: 'primary' | 'secondary') =>
-    data?.add_menu.upload ? (
+    data?.add_menu.upload && !headerUploads ? (
       <Button type="button" variant={variant} onClick={() => openDialog({ type: 'upload' })}>
-        Upload a file
+        {UPLOAD_LABEL}
       </Button>
     ) : null
   if (!emptyLibrary) return 'Nothing in this view yet.'
+  if (surface === 'plugins')
+    return data?.add_menu.build ? (
+      <>
+        No connections, skills or plugins yet. Build a skill to teach your agents how your team
+        works.
+        {actions(
+          <Button asChild variant="primary">
+            <AppLink href="/skills?type=skill">Build a skill</AppLink>
+          </Button>,
+        )}
+      </>
+    ) : (
+      'No connections, skills or plugins have been shared with you yet. Ask an admin for the ones you need.'
+    )
   if (data?.load_errors.length)
     return (
       <>
@@ -40,14 +63,14 @@ export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyA
       <>
         Nothing has been shared with you yet. This workspace does hold content, and data packages,
         memory and plugins reach people through a grant. You are that admin: grant a group on the
-        access page, then check the result with Simulate.
+        access page, then check the result on the person's page in People.
         {actions(
           <>
             <Button asChild variant="primary">
               <AppLink href="/admin/access">Grant access</AppLink>
             </Button>
             <Button asChild variant="secondary">
-              <AppLink href="/admin/access?lens=simulate">Simulate a person</AppLink>
+              <AppLink href="/admin/users">Check a person's access</AppLink>
             </Button>
           </>,
         )}
@@ -61,8 +84,8 @@ export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyA
     )
   return (
     <>
-      Your library is empty. Use Add to upload a file, keep it on its own or group several in a
-      folder, or to build a skill or a plugin. Everything you make lands here, ready to share.
+      Your library is empty. Upload files to get started. Everything you add lands here, ready to
+      share.
       {actions(upload('primary'))}
     </>
   )

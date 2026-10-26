@@ -33,7 +33,7 @@ Every team has procedures an AI assistant cannot guess, such as which tables a c
 
 **Get curated plugins** · Available — Admins register git repositories of plugins maintained by a team. Agnes syncs them nightly and shows each plugin only to the groups granted it.
 
-**Use tools from other systems** · Available — An admin connects other systems as *MCP sources* (MCP is the standard way AI tools call outside services). A tool marked **Writes not allowed** changes data and stays unavailable until an admin allows writes for one of your groups. Some connections need your own sign-in at **My connections** first.
+**Use tools from other systems** · Available — An admin connects other systems as *MCP sources* (MCP is the standard way AI tools call outside services). A tool marked **Writes not allowed** changes data and stays unavailable until an admin allows writes for one of your groups. Some connections need your own sign-in at **Settings › Connections** first.
 
 ## How it looks {#looks}
 

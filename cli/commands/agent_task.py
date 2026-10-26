@@ -8,7 +8,7 @@ import typer
 from cli.client import api_get, api_post
 from cli.error_render import render_error
 
-task_app = typer.Typer(help="List, cancel and retry the tasks an agent keeps for its owner")
+task_app = typer.Typer(help="List, cancel and retry the tasks an agent keeps for its owner.")
 
 _STATES = ("queued", "running", "waiting_for_answer", "done", "failed", "cancelled")
 _STATE_HELP = "Only this state; repeatable: " + ", ".join(_STATES)

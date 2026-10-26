@@ -124,7 +124,12 @@ from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
 DeployModeChoice = Enum("DeployModeChoice", {"prod": "prod", "dev": "dev"}, type=str)
 
-data_apps_app = typer.Typer(help="Manage hosted data apps")
+data_apps_app = typer.Typer(help="Manage apps: hosted and linked.")
+_SECTION_APPS = "Apps"
+_SECTION_DEPLOY = "Code & deployments"
+_SECTION_RUN = "Running apps"
+_SECTION_ACCESS = "Sharing & access"
+_SECTION_DATA = "Data & files"
 
 _LINKED_NOT_HOSTED = "This app runs outside Agnes, so hosting actions do not apply to it."
 _RESERVED_NAME_CODES = ("reserved_env_name", "reserved_secret_name")
@@ -492,15 +497,28 @@ def _sharing_not_found(slug: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("list")
+@data_apps_app.command("list", rich_help_panel=_SECTION_APPS)
 def list_apps(
     search: str = typer.Argument("", help="Words to find in an app's name, slug, description or owner"),
     limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
+    view: str = typer.Option(
+        "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List data apps you can see (owner, Admin, or a granted group)."""
-    params = {**({"kind": "linked"} if linked else {}), **({"q": search} if search else {})} or None
+    """List the apps you can see; an admin sees every app, marked as such.
+
+    You see apps you own, collaborate on or were granted access to.
+    """
+    if view not in ("mine", "shared", "all", "instance"):
+        typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
+        raise typer.Exit(2)
+    params = {
+        **({"kind": "linked"} if linked else {}),
+        **({"q": search} if search else {}),
+        **({"view": view} if view != "all" else {}),
+    } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -528,7 +546,7 @@ def list_apps(
         )
 
 
-@data_apps_app.command("set-description")
+@data_apps_app.command("set-description", rich_help_panel=_SECTION_APPS)
 def set_description(
     slug: str = typer.Argument(..., help="App slug"),
     description: str = typer.Argument(..., help="New description"),
@@ -558,7 +576,7 @@ def set_description(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("show")
+@data_apps_app.command("show", rich_help_panel=_SECTION_APPS)
 def show_app(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -609,7 +627,7 @@ def show_app(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("create")
+@data_apps_app.command("create", rich_help_panel=_SECTION_APPS)
 def create_app(
     slug: str = typer.Argument(..., help="URL-safe slug"),
     name: str = typer.Argument(..., help="Display name"),
@@ -654,7 +672,7 @@ def create_app(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("link")
+@data_apps_app.command("link", rich_help_panel=_SECTION_APPS)
 def link_app(
     slug: str = typer.Argument(..., help="URL-safe slug"),
     name: str = typer.Argument(..., help="Display name"),
@@ -662,7 +680,9 @@ def link_app(
     description: str = typer.Option("", "--description", help="Description"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Catalogue an app that runs OUTSIDE Agnes (`repo_mode=linked`).
+    """Catalogue an app that runs outside Agnes.
+
+    The app is created with `repo_mode=linked`.
 
     The row is a directory entry: it carries the external URL, a description
     and RBAC grants, and Agnes hosts nothing for it — no repo, no container,
@@ -700,7 +720,7 @@ def link_app(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("deploy")
+@data_apps_app.command("deploy", rich_help_panel=_SECTION_DEPLOY)
 def deploy_app(
     slug: str = typer.Argument(..., help="App slug"),
     sha: str | None = typer.Option(
@@ -717,7 +737,9 @@ def deploy_app(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Deploy (or redeploy) an app — fast-forwards ``agnes-live`` and hands off to the runner.
+    """Deploy or redeploy an app.
+
+    It fast-forwards ``agnes-live`` and hands off to the runner.
 
     ``--mode dev`` deploys a draft app on its pinned iteration branch instead
     (no ``agnes-live`` ref to fast-forward, so ``--sha`` is ignored for a
@@ -804,7 +826,7 @@ def _wait_until_serving(slug: str, deadline: float) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("git-credential")
+@data_apps_app.command("git-credential", rich_help_panel=_SECTION_DEPLOY)
 def git_credential(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -828,8 +850,8 @@ def git_credential(
 # draft (sub-group)
 # ---------------------------------------------------------------------------
 
-draft_app = typer.Typer(help="Manage data-app drafts")
-data_apps_app.add_typer(draft_app, name="draft")
+draft_app = typer.Typer(help="Manage drafts of an app.")
+data_apps_app.add_typer(draft_app, name="draft", rich_help_panel=_SECTION_DEPLOY)
 
 
 @draft_app.command("create")
@@ -878,14 +900,14 @@ def draft_delete(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("fetch")
+@data_apps_app.command("fetch", rich_help_panel=_SECTION_RUN)
 def fetch_app(
     slug: str = typer.Argument(..., help="App slug"),
     path: str = typer.Argument("/", help="Path on the app, e.g. /provenance.json"),
     output: str | None = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
     timeout: float = typer.Option(30.0, "--timeout", help="Seconds to wait for the app"),
 ):
-    """GET a path from a hosted data app, authenticated as you.
+    """Fetch a page from a hosted data app, signed in as you.
 
     Reaches exactly what a browser reaches: the same ingress proxy, the same
     authentication, the same RBAC. It opens no door a grant-holder did not
@@ -951,7 +973,7 @@ def fetch_app(
     typer.echo(r.text)
 
 
-@data_apps_app.command("logs")
+@data_apps_app.command("logs", rich_help_panel=_SECTION_RUN)
 def logs_app(
     slug: str = typer.Argument(..., help="App slug"),
     tail: int = typer.Option(200, "--tail", min=1, max=10000, help="Number of trailing log lines (1-10000)"),
@@ -972,7 +994,7 @@ def logs_app(
     typer.echo(body.get("logs", ""))
 
 
-@data_apps_app.command("usage")
+@data_apps_app.command("usage", rich_help_panel=_SECTION_RUN)
 def usage_app(
     slug: str = typer.Argument(..., help="App slug"),
     days: int = typer.Option(30, "--days", min=1, max=365, help="Number of days to report (1-365)"),
@@ -1011,7 +1033,7 @@ def usage_app(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("open")
+@data_apps_app.command("open", rich_help_panel=_SECTION_RUN)
 def open_app(slug: str = typer.Argument(..., help="App slug")):
     """Print the app's URL. Does NOT launch a browser — headless parity."""
     resp = api_get(f"/api/data-apps/{slug}")
@@ -1028,7 +1050,7 @@ def open_app(slug: str = typer.Argument(..., help="App slug")):
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("stop")
+@data_apps_app.command("stop", rich_help_panel=_SECTION_RUN)
 def stop_app(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -1053,18 +1075,23 @@ def stop_app(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("delete")
+@data_apps_app.command("delete", rich_help_panel=_SECTION_APPS)
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app (runner stop + service-token revoke + registry row delete)."""
+    """Delete a data app with the code Agnes hosts for it and its sharing."""
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:
             raise typer.Abort()
 
-    resp = api_delete(f"/api/data-apps/{slug}")
+    resp = (
+        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"})
+        if keep_tables
+        else api_delete(f"/api/data-apps/{slug}")
+    )
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:
@@ -1129,7 +1156,7 @@ def _print_settings_result(body: dict) -> None:
         )
 
 
-@data_apps_app.command("set")
+@data_apps_app.command("set", rich_help_panel=_SECTION_APPS)
 def set_settings(
     slug: str = typer.Argument(..., help="App slug"),
     idle_timeout: int | None = typer.Option(
@@ -1202,7 +1229,7 @@ def set_settings(
     _print_settings_result(out)
 
 
-@data_apps_app.command("readiness")
+@data_apps_app.command("readiness", rich_help_panel=_SECTION_RUN)
 def readiness_app(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -1221,8 +1248,8 @@ def readiness_app(
     typer.echo(f"Ready: {'yes' if body.get('ready') else 'no'}")
 
 
-secrets_app = typer.Typer(help="Manage a hosted app's secrets (write-only; values are never shown)")
-data_apps_app.add_typer(secrets_app, name="secrets")
+secrets_app = typer.Typer(help="Manage a hosted app's secrets; their values are never shown.")
+data_apps_app.add_typer(secrets_app, name="secrets", rich_help_panel=_SECTION_ACCESS)
 
 
 @secrets_app.command("ls")
@@ -1365,7 +1392,7 @@ def _print_share_state(state: dict, groups: list[dict]) -> None:
         typer.echo(f"Pending approval: {', '.join(names_by_id.get(gid, gid) for gid in pending)}")
 
 
-@data_apps_app.command("share")
+@data_apps_app.command("share", rich_help_panel=_SECTION_ACCESS)
 def share_app(
     slug: str = typer.Argument(..., help="App slug"),
     group: list[str] = typer.Option(
@@ -1439,8 +1466,8 @@ def share_app(
         typer.echo("(some groups are queued for admin approval — see 'Pending approval' above)")
 
 
-collaborators_app = typer.Typer(help="Manage who can change a data app besides its owner")
-data_apps_app.add_typer(collaborators_app, name="collaborators")
+collaborators_app = typer.Typer(help="Manage who can change an app besides its owner.")
+data_apps_app.add_typer(collaborators_app, name="collaborators", rich_help_panel=_SECTION_ACCESS)
 
 
 def _collaborator_fail(resp) -> None:
@@ -1505,7 +1532,10 @@ def collaborators_ls(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List the people and groups who can change this app (owner, Admin or collaborator)."""
+    """List the people and groups who can change this app.
+
+    Owner, Admin or a collaborator.
+    """
     rows = _fetch_collaborators(slug)
     if json:
         typer.echo(json_lib.dumps({"collaborators": rows}, indent=2, default=str))
@@ -1595,7 +1625,7 @@ def _print_redeploy(redeploy: dict | None) -> None:
         typer.echo("Redeploy: triggered")
 
 
-@data_apps_app.command("set-identity")
+@data_apps_app.command("set-identity", rich_help_panel=_SECTION_ACCESS)
 def set_identity(
     slug: str = typer.Argument(..., help="App slug"),
     data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
@@ -1606,7 +1636,9 @@ def set_identity(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Set which identity a data app's own server-side data calls run as (owner/Admin only).
+    """Set which identity an app's own data calls on the server run as.
+
+    Owner/Admin only.
 
     ``owner`` (today's default) runs the app's data calls as the app's
     creator — the app sees everything its owner can. ``viewer`` narrows that
@@ -1644,7 +1676,7 @@ def set_identity(
 # ---------------------------------------------------------------------------
 
 
-@data_apps_app.command("set-data-packages")
+@data_apps_app.command("set-data-packages", rich_help_panel=_SECTION_DATA)
 def set_data_packages(
     slug: str = typer.Argument(..., help="App slug (linked or external-hosted apps only)"),
     package: list[str] = typer.Argument(
@@ -1662,7 +1694,9 @@ def set_data_packages(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Declare which data package(s) a linked or external-hosted data app is built on (owner/Admin only).
+    """Declare the data packages a linked or externally hosted app is built on.
+
+    Owner/Admin only.
 
     Purely declarative metadata (issue #2554) — it does not narrow what the
     app itself can read, and nothing checks that it stays within these
@@ -1714,8 +1748,8 @@ def set_data_packages(
 # task C). Consumes app/api/data_apps_tables.py.
 # ---------------------------------------------------------------------------
 
-tables_app = typer.Typer(help="Manage app-owned tables")
-data_apps_app.add_typer(tables_app, name="tables")
+tables_app = typer.Typer(help="Manage the tables an app owns.")
+data_apps_app.add_typer(tables_app, name="tables", rich_help_panel=_SECTION_DATA)
 
 
 def _table_fail(resp) -> None:
@@ -2000,7 +2034,10 @@ def tables_delete(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Delete a declared app-owned table (owner/Admin only — a service token is refused)."""
+    """Delete a declared app-owned table.
+
+    Owner/Admin only; a service token is refused.
+    """
     if not yes:
         confirmed = typer.confirm(f"Delete table {table} from {slug}? This removes its parquet data.")
         if not confirmed:
@@ -2016,8 +2053,8 @@ def tables_delete(
     typer.echo(f"Deleted {table} from {slug}")
 
 
-files_app = typer.Typer(help="Manage app-owned files (images and documents an app serves)")
-data_apps_app.add_typer(files_app, name="files")
+files_app = typer.Typer(help="Manage the images and documents an app serves.")
+data_apps_app.add_typer(files_app, name="files", rich_help_panel=_SECTION_DATA)
 
 
 def _raw_detail(resp) -> object:
@@ -2153,8 +2190,8 @@ def files_rm(
     typer.echo(f"Deleted {remote_path} from {slug}")
 
 
-deployments_app = typer.Typer(help="Deployment history, per-deployment logs and rollback")
-data_apps_app.add_typer(deployments_app, name="deployments")
+deployments_app = typer.Typer(help="List an app's deployments, read their logs and roll back.")
+data_apps_app.add_typer(deployments_app, name="deployments", rich_help_panel=_SECTION_DEPLOY)
 
 
 def _short_sha(sha: str) -> str:
@@ -2204,7 +2241,10 @@ def deployments_show(
     log: bool = typer.Option(False, "--log", help="Print only the captured runner log tail"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Show one deployment with the runner log tail captured when it finished (owner/Admin only)."""
+    """Show one deployment with the runner log captured when it finished.
+
+    Owner/Admin only.
+    """
     resp = api_get(f"/api/data-apps/{slug}/deployments/{deployment_id}")
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
@@ -2243,7 +2283,10 @@ def deployments_approve(
     note: str | None = typer.Option(None, "--note", help="Note to store on the deployment (max 500 characters)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Approve a succeeded deployment for production, making it a rollback target (owner/Admin only)."""
+    """Approve a succeeded deployment for production, making it a rollback target.
+
+    Owner/Admin only.
+    """
     resp = api_post(
         f"/api/data-apps/{slug}/deployments/{deployment_id}/approve",
         json={"note": note} if note is not None else {},
@@ -2265,7 +2308,10 @@ def deployments_unapprove(
     deployment_id: str = typer.Argument(..., metavar="ID", help="Deployment id from `deployments ls`"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Revoke a deployment's approval so it can no longer be rolled back to (owner/Admin only)."""
+    """Revoke a deployment's approval so it can no longer be rolled back to.
+
+    Owner/Admin only.
+    """
     resp = api_post(f"/api/data-apps/{slug}/deployments/{deployment_id}/unapprove", json={})
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
@@ -2286,7 +2332,10 @@ def deployments_note(
     clear: bool = typer.Option(False, "--clear", help="Remove the note"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Set or clear the note on a deployment, e.g. to warn against rolling back to it (owner/Admin only)."""
+    """Set or clear the note on a deployment.
+
+    For example, to warn against rolling back to it. Owner/Admin only.
+    """
     if clear == (text is not None):
         typer.echo("Give the note text, or --clear to remove it.", err=True)
         raise typer.Exit(2)

@@ -181,9 +181,11 @@ Why it matters: with a broad grant, a caller outside every group the policy enum
 ```bash
 agnes admin data-package create --name "Sales, row-scoped" --slug sales-scoped
 agnes admin data-package add-table sales-scoped orders
-agnes admin grant create sales-cz data_package sales-scoped --requirement required
-agnes admin grant create sales-de data_package sales-scoped --requirement required
+agnes admin grant create sales-cz data_package <pkg-id> --requirement required
+agnes admin grant create sales-de data_package <pkg-id> --requirement required
 ```
+
+`<pkg-id>` is the `id=` that `data-package create` prints (also the ID column of `agnes admin data-package list`): a grant takes the package's id, not its slug.
 
 A caller in `sales-cz`/`sales-de` gets their row-level slice; a caller in neither group gets the table-level 403, never the policy's empty slice. `tests/test_rls_pilot_e2e.py::TestTableLevelGateIsSeparateFromRowLevel` pins this end to end.
 
@@ -299,7 +301,7 @@ Silent row filtering is actively dangerous — an analyst (or an agent, with mor
 
 `reason` is one of `ok` / `empty_slice` / `mapping_empty` / `policy_error` / `identity_unresolvable`, each carrying a `note` explaining it (the mapping table's name and last-sync time for `mapping_empty`, for instance). This is the fastest way to answer "why does Agnes show me nothing on this table" without an admin hunting through table configuration.
 
-Three surfaces render this block: the person lens on `/admin/access`, `/admin/users/<id>` and `/me/profile` — all three through the one renderer in `app/web/static/js/components/table_policy.js`, which sorts the tables that show nothing to the top.
+Three surfaces render this block: the person lens on `/admin/access`, `/admin/users/<id>` and `/settings/profile` — all three through the one renderer in `app/web/static/js/components/table_policy.js`, which sorts the tables that show nothing to the top.
 
 The admin read additionally reports the tables the person **cannot** reach, as `readable: false` with `reason: "not_granted"` and `rows_visible: 0` (TCRD-268). Positive-only, the block could not distinguish "she reaches the table and the row filter empties it" from "no grant of hers reaches it at all" — both rendered as a missing row. `GET /api/me/effective-access` stays positive-only on purpose: a self-audit must not hand a non-admin the id of every table on the instance. `readable` defaults to `true`, so a payload without it means what it always did.
 

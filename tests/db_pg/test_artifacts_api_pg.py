@@ -96,6 +96,26 @@ def test_visibility_public_refused_when_external_access_denied(state_backend, se
 
 
 @pytest.mark.pg_only
+def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, seeded_app_both):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Locked"}, headers=tok).json()
+    url = f"/api/artifacts/{pub['id']}/visibility"
+
+    refused = c.put(url, json={"visibility": "public", "password": "   "}, headers=tok)
+    assert refused.status_code == 400
+    unchanged = c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()
+    assert unchanged["visibility"] == "instance" and unchanged["has_password"] is False
+
+    wrong_reach = c.put(url, json={"visibility": "instance", "password": "hunter22"}, headers=tok)
+    assert wrong_reach.status_code == 409
+    assert wrong_reach.json()["detail"]["error"] == "password_requires_public_link"
+
+    locked = c.put(url, json={"visibility": "public", "password": "hunter22"}, headers=tok)
+    assert locked.status_code == 200, locked.text
+    body = locked.json()
+    assert body["visibility"] == "public" and body["has_password"] is True and body["password_active"] is True
+
+@pytest.mark.pg_only
 def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()
@@ -563,6 +583,14 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     other_tok = _auth(_other_user(state_backend))
     forbidden_update = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Nope"}, headers=other_tok)
     assert forbidden_update.status_code == 403
+
+    for taken in (
+        c.post("/api/design-systems", json={"slug": "house", "name": "Again"}, headers=other_tok),
+        c.post("/api/design-systems/house/fork", json={"slug": "house", "name": "Dup"}, headers=other_tok),
+    ):
+        assert taken.status_code == 409, taken.text
+        assert taken.json()["detail"]["error"] == "slug_taken"
+        assert "design_systems" not in taken.json()["detail"]["message"]
 
     deleted = c.delete(f"/api/design-systems/{ds['slug']}", headers=tok)
     assert deleted.status_code == 204

@@ -1,11 +1,14 @@
+import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
+  FactList,
   KpiTiles,
   Note,
   StateView,
   TimeRange,
   ViewTabs,
+  type DateRangeValue,
   type DetailHeader,
   type DetailSection,
   type TimeRangeOption,
@@ -13,6 +16,7 @@ import {
 } from '../../patterns'
 import {
   CORPORA,
+  UNPLACED,
   WINDOWS,
   type Corpus,
   type FacetFlag,
@@ -25,6 +29,7 @@ import {
 } from './api'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
 import {
+  ConversationSearch,
   ConversationsBody,
   conversationsMeta,
   FilterControl,
@@ -34,6 +39,8 @@ import {
 import { fmtN, plural } from './format'
 import {
   CategoriesTable,
+  CategoriesUnavailable,
+  ThemesTable,
   categoryActions,
   FailureTable,
   headlineTiles,
@@ -45,6 +52,17 @@ import {
   type CategoryOrdering,
 } from './overview'
 import { hrefFor, type Resolved, type SaSearch, type View } from './search'
+import {
+  ChangesControls,
+  ChangesList,
+  TaxonomyActions,
+  TaxonomyTable,
+  taxonomyFacts,
+  taxonomyFind,
+  type TaxonomyIndex,
+  type useTaxonomy,
+  type useTaxonomyEvents,
+} from './taxonomy'
 import { RefitButton, TopicsBody, type useTopics } from './topics'
 
 const SUBTITLE =
@@ -91,6 +109,18 @@ export interface PageContext {
   setCategoryTerm: (term: string) => void
   ordering: CategoryOrdering
   setOrdering: (ordering: CategoryOrdering) => void
+  hierarchy: boolean
+  taxonomy: ReturnType<typeof useTaxonomy>
+  index: TaxonomyIndex | null
+  openNode: string | null
+  onOpenNode: (nodeId: string) => void
+  changes: {
+    range: DateRangeValue
+    onRange: (range: DateRangeValue) => void
+    term: string
+    setTerm: (term: string) => void
+    query: ReturnType<typeof useTaxonomyEvents>
+  }
 }
 
 function scheduleHint(status: Status): string {
@@ -108,7 +138,7 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
     status: status
       ? {
           label: status.enabled ? 'On' : 'Off',
-          color: status.enabled ? 'green-inverse' : 'gray-inverse',
+          tone: status.enabled ? 'ready' : 'stopped',
           hint: scheduleHint(status),
         }
       : undefined,
@@ -163,41 +193,37 @@ const FAILURE_REASONS: Record<NonNullable<Status['last_failure']>['kind'], strin
   quota_exhausted: 'the provider budget is spent for model',
 }
 
-function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
-  return (
-    <Note
-      tone="warn"
-      heading="Facet extraction is failing"
-      action={{
-        label: 'Check the model in Configure',
-        href: '/admin/server-config#session_analysis',
-      }}
-    >
-      The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
-      {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />.
-      No {failure.corpus} conversations are analyzed until it is fixed.
-    </Note>
-  )
+function failureItem(failure: NonNullable<Status['last_failure']>): NoteItem {
+  return {
+    id: 'facet-failure',
+    tone: 'warn',
+    title: 'Facet extraction is failing',
+    detail: (
+      <>
+        The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
+        {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />
+        . No {failure.corpus} conversations are analyzed until it is fixed.
+      </>
+    ),
+    action: { label: 'Check the model', href: '/admin/server-config#session_analysis' },
+  }
 }
 
 export function sessionAnalysisNotes(summary: Summary, status: Status | undefined): ReactNode {
   const failure = status?.last_failure
   if (summary.enabled && !failure) return null
-  return (
-    <>
-      {!summary.enabled && (
-        <Note
-          tone="neutral"
-          heading="Session analysis is off"
-          action={{ label: 'Configure', href: '/admin/server-config#session_analysis' }}
-        >
-          Turn on session_analysis.enabled in Configure to start extracting facets; the schedule
-          starts within about a minute. Any rows already stored are still shown below.
-        </Note>
-      )}
-      {failure && failureNote(failure)}
-    </>
-  )
+  const items: NoteItem[] = []
+  if (failure) items.push(failureItem(failure))
+  if (!summary.enabled)
+    items.push({
+      id: 'analysis-off',
+      tone: 'neutral',
+      title: 'Session analysis is off',
+      detail:
+        'Turn it on in Configure to start extracting facets; the schedule starts within about a minute. Rows already stored are still shown below.',
+      action: { label: 'Configure', href: '/admin/server-config#session_analysis' },
+    })
+  return <Note items={byUrgency(items)} />
 }
 
 function windowSection(summary: Summary, ctx: PageContext): DetailSection {
@@ -241,7 +267,11 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
             id: view,
             label: VIEW_LABELS[view],
-            href: hrefFor({ ...search, view: view === 'overview' ? undefined : view }),
+            href: hrefFor({
+              ...search,
+              view: view === 'overview' ? undefined : view,
+              page: undefined,
+            }),
           }))}
           activeId={resolved.view}
           onSelect={(id) =>
@@ -253,19 +283,31 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
   }
 }
 
-function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
-  const { resolved, client } = ctx
+function taxonomySections(summary: Summary, ctx: PageContext): DetailSection[] {
+  if (!summary.taxonomy.available)
+    return [
+      {
+        id: 'categories',
+        title: 'Themes and categories',
+        body: (
+          <CategoriesUnavailable
+            taxonomy={summary.taxonomy}
+            analysisOn={summary.enabled}
+            clusteringOn={ctx.status?.clustering.available ?? false}
+          />
+        ),
+      },
+    ]
   return [
     {
-      id: 'trends',
-      title: 'Daily trends',
-      frame: false,
-      meta: `Last ${resolved.days} days · per day`,
-      body: <TrendTiles summary={summary} />,
+      id: 'themes',
+      title: 'Themes',
+      meta: "The broadest grouping of what the work is, discovered from this instance's conversations.",
+      body: <ThemesTable rows={summary.by_theme} />,
     },
     {
       id: 'categories',
-      title: 'Task categories',
+      title: 'Categories',
       meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
       actions: categoryActions({
         rows: summary.by_category,
@@ -295,6 +337,120 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       ),
       footer: toolErrorFooter(summary.by_category),
     },
+  ]
+}
+
+function showUnplaced(ctx: PageContext) {
+  ctx.setSearch({
+    view: 'conversations',
+    category: UNPLACED,
+    theme: undefined,
+    topic: undefined,
+    outcome: undefined,
+    sentiment: undefined,
+    failure: undefined,
+    quality: undefined,
+    thread: undefined,
+    source: undefined,
+  })
+}
+
+function hierarchyBody(ctx: PageContext): ReactNode {
+  const { taxonomy, index } = ctx
+  if (taxonomy.isPending)
+    return <StateView state="loading" message="Loading the Conversation Taxonomy…" />
+  if (taxonomy.isError || !index)
+    return (
+      <StateView
+        state="failed"
+        message="Could not load the Conversation Taxonomy. Reload the page to try again."
+      />
+    )
+  return (
+    <>
+      <FactList layout="grid" facts={taxonomyFacts(index, ctx.topics.data)} />
+      <TaxonomyTable
+        index={index}
+        term={ctx.categoryTerm}
+        selectedId={ctx.openNode}
+        onOpen={(node) => ctx.onOpenNode(node.id)}
+        onClear={() => ctx.setCategoryTerm('')}
+      />
+    </>
+  )
+}
+
+function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] {
+  const { index, changes } = ctx
+  return [
+    {
+      id: 'themes',
+      title: 'Themes',
+      meta: "The broadest grouping of what the work is, discovered from this instance's conversations. Select a Theme for its detail.",
+      body: (
+        <ThemesTable
+          rows={summary.by_theme}
+          selectedId={ctx.openNode}
+          onOpen={(id) => (id === UNPLACED ? showUnplaced(ctx) : ctx.onOpenNode(id))}
+        />
+      ),
+    },
+    {
+      id: 'taxonomy',
+      title: 'Conversation Taxonomy',
+      meta: `Every Theme, Category and Topic with its health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.`,
+      actions: (
+        <>
+          {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}
+          <TaxonomyActions client={ctx.client} topics={ctx.topics.data} />
+        </>
+      ),
+      body: hierarchyBody(ctx),
+    },
+    {
+      id: 'changes',
+      title: 'What changed',
+      meta: 'Topics that appeared, split, merged, went quiet or were retired, and every admin edit.',
+      actions: (
+        <ChangesControls
+          range={changes.range}
+          onRange={changes.onRange}
+          count={changes.query.data?.length ?? 0}
+          term={changes.term}
+          setTerm={changes.setTerm}
+        />
+      ),
+      body: index ? (
+        <ChangesList
+          index={index}
+          query={changes.query}
+          term={changes.term}
+          onOpen={ctx.onOpenNode}
+        />
+      ) : ctx.taxonomy.isError ? (
+        <StateView
+          state="failed"
+          message="Could not load what changed, because the Conversation Taxonomy did not load. Reload the page to try again."
+        />
+      ) : (
+        <StateView state="loading" message="Loading what changed…" />
+      ),
+    },
+  ]
+}
+
+function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
+  const { resolved, client } = ctx
+  const hierarchy = ctx.hierarchy && summary.taxonomy.available
+  return [
+    {
+      id: 'trends',
+      title: 'Daily trends',
+      frame: false,
+      meta: `Last ${resolved.days} days · per day`,
+      body: <TrendTiles summary={summary} />,
+    },
+    ...(hierarchy ? hierarchySections(summary, ctx) : taxonomySections(summary, ctx)),
     {
       id: 'failures',
       title: 'Why conversations failed',
@@ -311,13 +467,19 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       title: 'Most-used tools',
       body: <ToolsTable client={client} days={resolved.days} corpus={resolved.corpus} />,
     },
-    {
-      id: 'topics',
-      title: 'Topics',
-      meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
-      actions: <RefitButton client={client} topics={ctx.topics.data} />,
-      body: <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />,
-    },
+    ...(hierarchy
+      ? []
+      : [
+          {
+            id: 'topics',
+            title: 'Topics',
+            meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
+            actions: <RefitButton client={client} topics={ctx.topics.data} />,
+            body: (
+              <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />
+            ),
+          },
+        ]),
   ]
 }
 
@@ -328,7 +490,12 @@ function conversationSections(ctx: PageContext): DetailSection[] {
       id: 'conversations',
       title: 'Conversations',
       meta: conversationsMeta(search, conversations.query.data?.total),
-      actions: <FilterControl filters={filters} rows={conversations.query.data?.rows ?? []} />,
+      actions: (
+        <>
+          {ctx.hierarchy && <ConversationSearch search={search} setSearch={ctx.setSearch} />}
+          <FilterControl filters={filters} rows={conversations.query.data?.rows ?? []} />
+        </>
+      ),
       body: (
         <ConversationsBody
           search={search}
@@ -381,6 +548,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
             days={resolved.days}
             corpus={resolved.corpus}
             check={search.check}
+            page={search.page ?? 1}
             openKey={ctx.openKey}
             onOpen={ctx.onOpen}
           />

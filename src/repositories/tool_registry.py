@@ -180,6 +180,16 @@ class ToolRegistryRepository:
         ).fetchone()
         return row is not None
 
+    def granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        placeholders = ",".join("?" * len(group_ids))
+        rows = self.conn.execute(
+            f"SELECT DISTINCT tool_id FROM tool_grants WHERE group_id IN ({placeholders})",
+            list(group_ids),
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def delete(self, tool_id: str) -> None:
         # One transaction so a concurrent reader never sees the orphan window
         # between the two cascade deletes (tool_grants rows whose parent

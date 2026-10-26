@@ -48,12 +48,20 @@ export interface RunCardItem {
   started_at?: string | null
   run_now?: boolean
   can_cancel?: boolean
+  cancel_requested?: boolean
   files?: RunCardFile[]
   error?: { code?: string | null; text?: string | null; fix?: RunCardFix | null } | null
 }
 
 export type RunCardType =
-  'findings' | 'question' | 'failed' | 'fixed' | 'stopped' | 'quiet' | 'live'
+  | 'findings'
+  | 'finished'
+  | 'question'
+  | 'failed'
+  | 'fixed'
+  | 'stopped'
+  | 'quiet'
+  | 'live'
 
 export interface RunCardData {
   type: RunCardType
@@ -63,6 +71,7 @@ export interface RunCardData {
   busy?: boolean
   stopping?: boolean
   live: boolean
+  admin?: boolean
   now: number
 }
 

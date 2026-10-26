@@ -1,7 +1,8 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
-import { servedAsSpa } from '../routePattern'
+import { FeatureOff } from '../patterns/FeatureOff'
+import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: ServerGate,
@@ -24,13 +25,20 @@ function ServerGate() {
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
     return <SectionHandoff />
+  const off = bootstrap.feature_off
+  if (off && matchesTemplate(bootstrap.route, pathname))
+    return (
+      <FeatureOff
+        name={off.name}
+        what={off.what}
+        settingHref={off.setting_href}
+        askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
+      />
+    )
   return <Outlet />
 }
 
-export function shellSection(path: string): string {
-  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
-  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
-}
+export { shellSection }
 
 function SectionHandoff() {
   const { pathname } = useLocation()

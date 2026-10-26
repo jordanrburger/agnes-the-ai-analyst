@@ -1,2 +1,0 @@
-### Fixed
-- **The MCP `query` tool no longer gives up on a long query the server is still running.** It waited 60 seconds for `/api/query` while the server allows a query `query.timeout_s` (600 seconds by default), so a BigQuery statement that took a few minutes failed for the agent while the server finished it and the scan was paid for anyway. The tool now waits for the server's own query timeout plus 30 seconds, so a slow statement either returns its rows or the server's own timeout error.

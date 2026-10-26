@@ -2,15 +2,16 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import memory_domains_repo
 from src.sharepoint_access import turn_marks
@@ -18,8 +19,6 @@ from src.sharepoint_access import turn_marks
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
-
-BUNDLE_TOKEN_BUDGET = 6000
 
 
 class MemoryDomainOut(BaseModel):
@@ -62,7 +61,7 @@ async def list_memory_domains(
 
 @router.get("/admin/detection-runs")
 async def admin_detection_runs(
-    page: int = 1,
+    page: Annotated[int, Query(le=MAX_OFFSET)] = 1,
     per_page: int = 20,
     user: dict = Depends(require_admin),
 ):
@@ -116,7 +115,7 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
+def build_agent_bundle(user, conn=None, *, now=None, delivery=None, ranked_only: bool = False) -> dict:
     """The token-budgeted bundle of memory items this caller receives.
 
     The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
@@ -124,16 +123,27 @@ def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
     workspace tarball) computes the same answer without an HTTP round trip.
     Empty while ``corporate_memory_v2`` is off or on the DuckDB backend.
     """
+    from app.instance_config import get_memory_rules_budget
     from src.corporate_memory.delivery import agent_bundle, delivery_enabled
 
+    budget = None if ranked_only else get_memory_rules_budget().total
     if delivery_enabled():
-        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now, delivery=delivery)
-    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": BUNDLE_TOKEN_BUDGET}
+        return agent_bundle(user, budget_tokens=budget, now=now, delivery=delivery)
+    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": budget}
 
 
 @router.get("/bundle")
 async def get_bundle(
+    request: Request,
     domain: str | None = None,
+    include: Literal["personal"] | None = Query(
+        None,
+        description=(
+            "`personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share "
+            "of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own "
+            "sign-in or personal access token, never a chat session's token; `null` when it does not apply."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -156,13 +166,19 @@ async def get_bundle(
     bundle = build_agent_bundle(user, conn)
     turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
+    params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}
+    if include == "personal":
+        from app.chat.session_memory import own_credential, personal_bundle
+
+        try:
+            personal = personal_bundle(user, own=own_credential(request, user))
+        except Exception:
+            logger.exception("memory bundle: personal notes unavailable; the response leaves them out")
+        else:
+            bundle = {**bundle, "personal": personal}
+            params["personal_count"] = (personal or {}).get("notes", 0)
     user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
-    )
+    log_safe(user_id=user_id, action="memory.bundle_download", resource="memory:bundle", params=params)
     return bundle
 
 
@@ -240,7 +256,26 @@ class PipelineOut(BaseModel):
     cost: list[CostRowOut]
     check_budget_usd: float
     check_spent_today_usd: float
+    check_budget_state: Literal["off", "ok", "near", "spent", "over", "too_small"] = Field(
+        description="off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start "
+        "today; over: today's spend passed the budget; too_small: one check costs more than the whole budget."
+    )
+    check_budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so no reset lets checks run until it is raised."
+    )
+    check_estimate_usd: float = Field(
+        description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
+    )
+    check_budget_resets_at: datetime = Field(
+        description="When the daily memory check budget starts again (UTC midnight)."
+    )
+    checks_waiting: int = Field(
+        description="Memory proposals waiting for their checks, including those stopped by a spent budget."
+    )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
@@ -254,27 +289,48 @@ class ImpactComparisonOut(BaseModel):
     unattributed_success_rate: float | None
 
 
-class TopicImpactOut(BaseModel):
-    topic_id: int
-    name: str
+class CorpusImpactOut(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    attributable: bool = Field(
+        description="Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed."
+    )
+    conversations: int
+    conversations_attributed: int
+    attributed_success_rate: float | None
+
+
+class NodeImpactOut(BaseModel):
+    node_id: str
+    name: str | None
+    parent_id: str | None
     attributed: int
     attributed_succeeded: int
-    unattributed: int
+    attributed_success_rate: float | None
+    unattributed: int = Field(
+        description="Conversations under this node that used no item, in Conversation Topics where some conversation did."
+    )
     unattributed_succeeded: int
+    unattributed_success_rate: float | None
 
 
 class ImpactOut(BaseModel):
     days: int
-    corpus: Literal["chat"]
+    corpora: list[CorpusImpactOut]
     proposals_created: int
     proposals_open: int
+    proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
+    proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
+    proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
-    topics: list[TopicImpactOut]
+    topics: list[NodeImpactOut] = Field(description="Conversation Topics with an attributed conversation, most first.")
+    categories: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Categories.")
+    themes: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Themes.")
 
 
 def _iso_value(value: object) -> object:
@@ -303,7 +359,12 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
     from src.corporate_memory.impact import compute_impact
 
-    return ImpactOut(**compute_impact(days, datetime.now(UTC)))
+    body = compute_impact(days, datetime.now(UTC))
+    if not reads_transcript_derived(_user):
+        for key in ("topics", "categories", "themes"):
+            body[key] = [{**node, "name": None} for node in body[key]]
+    return ImpactOut(**body)

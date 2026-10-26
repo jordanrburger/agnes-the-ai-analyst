@@ -291,6 +291,7 @@ class AgentSchedule(Base):
     #: the DuckDB sibling has no column for it (A3 ratchet, see
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
@@ -299,6 +300,33 @@ class AgentSchedule(Base):
     )
 
     __table_args__ = (UniqueConstraint("agent_id", "name", name="uq_agent_schedules_agent_name"),)
+
+
+class AgentScheduleProposal(Base):
+    __tablename__ = "agent_schedule_proposals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    schedule: Mapped[str] = mapped_column(String, nullable=False)
+    timezone: Mapped[str] = mapped_column(String, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
+    schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'created', 'declined', 'expired')", name="ck_agent_schedule_proposals_status"
+        ),
+        Index("ix_agent_schedule_proposals_agent_owner", "agent_id", "owner_user_id", "status"),
+    )
 
 
 class AgentRun(Base):

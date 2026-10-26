@@ -397,7 +397,7 @@ def test_a_locally_resolved_report_is_never_filed(state_backend, seeded_app_both
     assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
 
 
-def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend, seeded_app_both):
+def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend, seeded_app_both, monkeypatch):
     """Pinned at the QUEUE level, on its own.
 
     `_deliver_report` re-checks this too, so an end-to-end test passes with
@@ -406,6 +406,7 @@ def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend
     """
     _pg_only(state_backend)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     waiting = _file(c, token, expect_screenshot=True)
     ordinary = _file(c, token)
     since = datetime.now(UTC) - timedelta(days=7)
@@ -417,9 +418,10 @@ def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend
     assert waiting["id"] not in queued, "a worker tick would file it without the attachment"
 
 
-def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both):
+def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both, monkeypatch):
     _pg_only(state_backend)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
     _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
     since = datetime.now(UTC) - timedelta(days=7)

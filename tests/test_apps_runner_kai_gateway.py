@@ -727,7 +727,7 @@ def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
     assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
 
 
-def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway):
+def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway, shared_credentials):
     """Parsing is not the same as being a record. A list, a string, a missing
     `container_id`, a non-numeric deadline — all valid JSON that then raises
     while the record is built. Unhandled, that propagates out of `reconcile`,
@@ -1400,7 +1400,7 @@ def test_another_gateways_spares_are_never_touched(gateway, monkeypatch):
 # --- warm pool, review follow-ups (Copilot on #2462) -----------------------------
 
 
-def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
+def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch, shared_credentials):
     """An image bump reaches this process as a container recreate, and reconcile
     leaves the pool alone — so without this rule the deployment would look
     applied while chats kept getting sandboxes built from the previous image,
@@ -1434,7 +1434,7 @@ def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
     assert body["sandboxID"] != stale_id
 
 
-def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch):
+def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch, shared_credentials):
     """A lookup that failed is not a reason to destroy working containers — nor
     to hand one out. With no answer to "which image is current", the safe move
     is the one that is always correct: start a container."""
@@ -1568,7 +1568,7 @@ def test_reconcile_cannot_sweep_between_the_rename_and_the_record(gateway, monke
     assert spare.removed is False
 
 
-def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
+def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch, shared_credentials):
     """A cleanup nobody asked for must not turn POST /sandboxes into a 500.
 
     `_remove_container` suppresses only `NotFound`, and the claim path retires
@@ -1587,7 +1587,7 @@ def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
     assert r.json()["sandboxID"] != gw._spare_id(spare.name)
 
 
-def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch):
+def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch, shared_credentials):
     """The boundary of last resort: whatever the pool cannot handle, a create
     still starts its own container — which is what a deployment without a pool
     does anyway."""
@@ -1799,7 +1799,7 @@ def test_resuming_a_paused_sandbox_at_the_cap_evicts_nothing(gateway, tmp_path, 
     assert _names(fake) == {"agnes-kaisbx-" + paused, "agnes-kaisbx-" + other}
 
 
-def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path):
+def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     now = time.time()
     ids = [_create_paused(client, fake, now + 10 * (i + 1)) for i in range(4)]
@@ -1810,7 +1810,7 @@ def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_pa
     assert _names(fake) == {"agnes-kaisbx-" + s for s in ids[2:]}
 
 
-def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
+def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     running = [_create(client).json()["sandboxID"] for _ in range(3)]
     _set_cap(tmp_path, 1)
@@ -1820,7 +1820,7 @@ def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
     assert _names(fake) == {"agnes-kaisbx-" + s for s in running}
 
 
-def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path):
+def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     _set_cap(tmp_path, 0)
     for _ in range(4):
@@ -1910,12 +1910,12 @@ def test_a_lowered_cap_sheds_warm_spares(gateway, tmp_path, monkeypatch, shared_
 def test_a_transient_read_failure_does_not_pin_a_stale_cap(gateway, tmp_path, monkeypatch):
     _set_cap(tmp_path, 7)
     assert gw._cfg().max_total_sandboxes == 7
-    _set_cap(tmp_path, 9)
+    _set_cap(tmp_path, 12)
     real_read = Path.read_text
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
     assert gw._cfg().max_total_sandboxes == 7
     monkeypatch.setattr(Path, "read_text", real_read)
-    assert gw._cfg().max_total_sandboxes == 9
+    assert gw._cfg().max_total_sandboxes == 12
 
 
 def test_readiness_counts_a_spare_the_pool_just_started(gateway, monkeypatch):
@@ -2036,7 +2036,7 @@ def test_a_stopped_sandbox_that_will_not_start_is_removed_and_answers_404(gatewa
     assert not (state_dir / f"{sid}.json").exists()
 
 
-def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path):
+def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path, shared_credentials):
     client, fake, _envd, _state_dir = gateway
     (tmp_path / "app-state").mkdir(exist_ok=True)
     (tmp_path / "app-state" / "instance.yaml").write_text(

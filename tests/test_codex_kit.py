@@ -84,6 +84,8 @@ def test_edit_hooks_dispatch_to_codex_hook():
     for event, sub, expected in (
         ("PreToolUse", "pre-tool-use", "Edit|Write"),
         ("PostToolUse", "post-tool-use", "Edit|Write|Bash"),
+        ("Stop", "stop", ""),
+        ("SubagentStop", "subagent-stop", ""),
     ):
         matcher, command = _only_command(codex[event])
         assert matcher == expected, f"{event} must match {expected}"

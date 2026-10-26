@@ -12,6 +12,13 @@ export const SHARING_LABEL: Record<SharingLevel, string> = {
 
 export const SHARING_LABELS: readonly string[] = SHARING_LEVELS.map((level) => SHARING_LABEL[level])
 
+export type GrantTier = 'available' | 'required'
+
+export const TIER_LABEL: Record<GrantTier, string> = {
+  available: 'Optional',
+  required: 'Automatic',
+}
+
 export const SHARING_PENDING = 'Waiting for approval'
 export const SHARING_PENDING_HELP = 'An admin reviews it'
 export const SHARING_DECLINED = 'Declined by an admin'

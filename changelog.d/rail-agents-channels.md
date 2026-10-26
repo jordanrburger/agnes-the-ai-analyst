@@ -1,5 +1,0 @@
-### Changed
-- The navigation lists channels in their own **Channels** section below **Agents**: each row reads `# name` with the agent's name in muted text, a dot for unread messages and the paused or hidden state, and **New channel** sits in the section header. **Agents** lists only agents, each with its initials; a channel-only agent you may not run no longer appears there. An agent's row has a hover button to start a channel with that agent.
-- An agent's topics are indented under it with a guide line, a **Your topics** label and a **+ New topic** link; **Closed topics** is now a small **Done topics** link at the end of the list.
-- Closing a topic is now **Mark done** everywhere, and a channel's threads are shown as **Team topics**. Marking a team topic done asks for confirmation because it applies to everyone in the channel. API paths, URL parameters and CLI commands are unchanged.
-- The MCP `artifact_watch_channel_*` tool descriptions now say they manage artifact-change notification destinations, not team chat channels, so an agent no longer mistakes them for the channels in the navigation.

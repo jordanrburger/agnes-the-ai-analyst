@@ -1,2 +1,0 @@
-### Fixed
-- `customer-instance` Terraform module: `scripts/capacity-guard.sh` no longer stops the first apply of a new instance. A VM in a project the same plan creates has no project id at plan time, and `reserve` tried to hold capacity in project `null`. A VM the plan only creates, replacing none, in such a project is now named and left unchecked; a replacement or resize there is refused with a clear message, and `release` skips locations whose project is not known.

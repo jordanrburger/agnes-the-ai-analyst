@@ -4,7 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { authorizeHref, ConnectionSignIn } from '../my-connections/ConnectionCard'
 import { myConnectionsApi, type ConnectBanner, type ConnectionSource } from '../my-connections/api'
 import { failureText } from '../user-memory/format'
-import { Note, SidePanelSection, StateView, StatusLabel } from '../../patterns'
+import { Note, SidePanelSection, SignInStatus, StateView, type SignInState } from '../../patterns'
 import { KEYS } from './api'
 import type { Entry } from './types'
 
@@ -18,9 +18,9 @@ const MY_CONNECTIONS = ['my-connections'] as const
 
 export const needsPersonalSignIn = (entry: Entry) => entry.connection?.scope === 'per_user'
 
-function signInStatus(source: ConnectionSource): string {
-  if (source.has_secret) return 'Connected'
-  return source.stored ? 'Sign-in expired' : 'Sign in needed'
+function signInState(source: ConnectionSource): SignInState {
+  if (source.has_secret) return 'connected'
+  return source.stored ? 'expired' : 'needed'
 }
 
 function ReturnNote({
@@ -102,15 +102,7 @@ export function ConnectionSignInSection({
             : `Uses your personal token. ${brand} calls this connection as you.`
           : undefined
       }
-      end={
-        source && (
-          <StatusLabel
-            status={source.has_secret ? 'success' : 'warning'}
-            label={signInStatus(source)}
-            size="large"
-          />
-        )
-      }
+      end={source && <SignInStatus state={signInState(source)} />}
     >
       {list.isPending ? (
         <StateView state="loading" message="Loading…" />

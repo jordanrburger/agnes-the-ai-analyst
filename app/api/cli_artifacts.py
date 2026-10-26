@@ -34,6 +34,10 @@ _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]+\Z")
 router = APIRouter(tags=["cli"])
 
 
+class _WheelResponse(FileResponse):
+    chunk_size = 1024 * 1024
+
+
 def _dist_dir() -> Path:
     return Path(os.environ.get("AGNES_CLI_DIST_DIR", "/app/dist"))
 
@@ -80,7 +84,7 @@ async def cli_download():
                 "or run the official docker image (which builds on image-build)."
             ),
         )
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -99,7 +103,7 @@ async def cli_wheel_versioned(wheel_name: str):
     wheel = _find_wheel()
     if not wheel or wheel.name != wheel_name:
         raise HTTPException(status_code=404, detail="Wheel not found")
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -159,6 +163,13 @@ fi
 
 # 2. Install via pip (prefer uv tool install if available)
 if command -v uv >/dev/null 2>&1; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            export UV_TOOL_DIR="$USERPROFILE\\.agnes\\uv\\tools"
+            export UV_TOOL_BIN_DIR="$USERPROFILE\\.local\\bin"
+            export UV_PYTHON_INSTALL_DIR="$USERPROFILE\\.agnes\\uv\\python"
+            ;;
+    esac
     uv tool install --force "$WHEEL"
 else
     python3 -m pip install --user --force-reinstall "$WHEEL"
@@ -288,7 +299,7 @@ fi
 
 echo "Installed."
 echo "Next steps:"
-echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
+echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/settings/api"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
 echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """

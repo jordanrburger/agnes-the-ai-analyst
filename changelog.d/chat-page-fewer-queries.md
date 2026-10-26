@@ -1,2 +1,0 @@
-### Changed
-- The chat page runs far fewer database queries when it opens. The agent picker asks for a short list of just what it shows (`GET /api/v1/agents?runnable=true&view=picker`), and the channel rail, channel and thread pages, team-channel agent options, the agent panel and the conversation list read memberships, grants, agents and scope once per request instead of once per channel, member or agent. Who can see or run what is unchanged. On an instance with a remote database this removes seconds from opening the chat page.

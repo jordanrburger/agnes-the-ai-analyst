@@ -1,3 +1,0 @@
-### Fixed
-- **The sidebar works while a drawer is open.** A drawer opened on a page (an agent share request, an admin record) dimmed the sidebar and swallowed the first click, so Exit admin and other sidebar links only closed the drawer. The sidebar now stays bright and one click navigates. A confirmation dialog still covers it, and phones are unchanged.
-- **The Inbox keeps the admin sidebar when you open it from admin.** The bell in the admin sidebar used to drop you back into the app sidebar. It now stays in admin mode through item clicks, tabs and reloads, and Exit admin still returns to the app page you came from. Opening the Inbox from the app is unchanged.

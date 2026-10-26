@@ -3,11 +3,15 @@ import type { paths } from './schema'
 
 // baseUrl is '' in the browser (same origin). Node's Request rejects relative
 // URLs, so vitest passes 'http://localhost'.
-export function createApiClient(csrfToken: string, baseUrl = '') {
+export function createApiClient(
+  csrfToken: string,
+  baseUrl = '',
+  headers: Record<string, string> = {},
+) {
   return createClient<paths>({
     baseUrl,
     credentials: 'include',
-    headers: { 'X-CSRF-Token': csrfToken, Accept: 'application/json' },
+    headers: { 'X-CSRF-Token': csrfToken, Accept: 'application/json', ...headers },
   })
 }
 

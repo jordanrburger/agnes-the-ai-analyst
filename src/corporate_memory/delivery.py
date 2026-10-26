@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.allocation import greedy
 from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
 from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
 from src.corporate_memory.scope import ALL, MemoryReader
@@ -73,6 +74,15 @@ def _freshness(item: Mapping) -> float:
     return updated.timestamp() if isinstance(updated, datetime) else 0.0
 
 
+def rank_items(
+    items: Sequence[Mapping], *, support: Mapping[str, int], recent_use: Mapping[str, int]
+) -> list[Mapping]:
+    return sorted(
+        items,
+        key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
+    )
+
+
 def core_set(
     items: Sequence[Mapping],
     *,
@@ -80,18 +90,7 @@ def core_set(
     recent_use: Mapping[str, int],
     budget_tokens: int,
 ) -> list[Mapping]:
-    ranked = sorted(
-        items,
-        key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
-    )
-    chosen: list[Mapping] = []
-    remaining = budget_tokens
-    for item in ranked:
-        cost = token_estimate(item)
-        if cost <= remaining:
-            chosen.append(item)
-            remaining -= cost
-    return chosen
+    return greedy(rank_items(items, support=support, recent_use=recent_use), token_estimate, budget_tokens)
 
 
 def bundle_item(item: Mapping) -> dict:
@@ -105,6 +104,7 @@ def bundle_item(item: Mapping) -> dict:
         "audience": item.get("scope") or ALL,
         "domain_ids": list(item.get("domain_ids") or []),
         "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
+        **({"disputed": True} if item.get("disputed") else {}),
     }
 
 
@@ -200,14 +200,31 @@ def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
     return {row["id"]: row for row in rows if row["id"] in wanted}
 
 
+def disputed_item_ids() -> frozenset[str]:
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().disputed_item_ids(reader=MemoryReader.organisation())
+
+
+def mark_disputed(items: Sequence[dict], disputed: frozenset[str] | None = None) -> list[dict]:
+    if disputed is None:
+        disputed = disputed_item_ids() if items else frozenset()
+    return [{**item, "disputed": item["id"] in disputed} for item in items]
+
+
 def select_items(
-    audience: DeliveryAudience, *, domain_id: str | None = None, overlay: CandidateOverlay | None = None
+    audience: DeliveryAudience,
+    *,
+    domain_id: str | None = None,
+    overlay: CandidateOverlay | None = None,
+    disputed: bool = False,
 ) -> list[dict]:
     from src.repositories import memory_items_repo
 
     base_reader = audience.reader if overlay is None else MemoryReader.organisation()
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(reader=base_reader), overlay)
-    return sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    chosen = sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    return mark_disputed(chosen) if disputed and overlay is None else chosen
 
 
 def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
@@ -216,20 +233,21 @@ def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay |
 
 
 def agent_bundle(
-    subject: Any, *, budget_tokens: int, now: datetime | None = None, delivery: CheckDelivery | None = None
+    subject: Any, *, budget_tokens: int | None, now: datetime | None = None, delivery: CheckDelivery | None = None
 ) -> dict:
     from src.repositories import memory_item_usage_repo, memory_items_repo
 
     audience = delivery.audience if delivery else audience_for(subject)
     overlay = delivery.overlay if delivery else None
-    items = select_items(audience, overlay=overlay)
+    items = select_items(audience, overlay=overlay, disputed=delivery is None)
     ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
     support = _with_candidate_support(memory_items_repo().support_counts(ids, reader=audience.reader), overlay)
     recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader)
-    chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
+    ranked = rank_items(items, support=support, recent_use=recent)
+    chosen = ranked if budget_tokens is None else greedy(ranked, token_estimate, budget_tokens)
     return {
         "mandatory": [],
         "approved": [bundle_item(item) for item in chosen],
@@ -238,10 +256,16 @@ def agent_bundle(
     }
 
 
-def domain_bundle_from(audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]) -> tuple[str, list[dict]]:
+def domain_bundle_from(
+    audience: DeliveryAudience,
+    domain: Mapping,
+    items: Sequence[Mapping],
+    disputed: frozenset[str] | None = None,
+) -> tuple[str, list[dict]]:
     domain_id = str(domain["id"])
-    selected = sharepoint_readable(
-        audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    selected = mark_disputed(
+        sharepoint_readable(audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]),
+        disputed,
     )
     return render_domain_bundle(domain, selected), selected
 

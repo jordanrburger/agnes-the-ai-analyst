@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Everything needed to launch one `agnes chat --jsonl` child. Snapshotted per

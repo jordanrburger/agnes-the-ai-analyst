@@ -108,7 +108,7 @@ def _make_channel(world, *, scope=None, name="Pricing") -> dict:
     body = {
         "name": name,
         "agent": "analyst",
-        "scope": scope or [{"type": "data_package", "id": world.package_id}],
+        "scope": scope if scope is not None else [{"type": "data_package", "id": world.package_id}],
     }
     response = _call(world, "POST", "/api/v1/chat-channels", json=body)
     assert response.status_code == 201, response.text
@@ -432,11 +432,11 @@ def test_a_turn_whose_lease_ran_out_is_fenced_and_frees_the_thread(world):
     assert messages[-1]["body"] == "turn_failed:lease_expired"
 
 
-def _running_seat(world, monkeypatch, who: str = "alice"):
+def _running_seat(world, monkeypatch, who: str = "alice", *, session_id: str | None = None, scope=None):
     from app.auth.access import mint_channel_session_jwt
     from src.repositories import chat_channel_repo
 
-    channel = _make_channel(world)
+    channel = _make_channel(world, scope=scope)
     _add_member(world, channel["id"], "bob")
     thread = _thread(world, channel["id"], who)
     manager = FakeManager()
@@ -447,7 +447,7 @@ def _running_seat(world, monkeypatch, who: str = "alice"):
         turn_id=turn["id"],
         channel_id=channel["id"],
         agent_id=world.agent_id,
-        new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        new_session_id=session_id or f"chat_{uuid.uuid4().hex[:12]}",
         renew=False,
         epoch=repo.get_channel(channel["id"])["context_epoch"],
     )
@@ -486,6 +486,21 @@ def test_a_seat_credential_reaches_only_the_declared_scope_and_nothing_else(worl
         response = world.client.request(method, path, headers=bearer, json={} if method == "POST" else None)
         assert response.status_code == 401, (method, path, response.text)
         assert response.json()["detail"] == "channel_capability_not_allowed"
+
+
+def test_a_channel_without_data_is_created_and_its_seat_reads_no_table(world, monkeypatch):
+    seat = _running_seat(world, monkeypatch, scope=[])
+    bearer = _auth(seat.token)
+
+    declared = _call(world, "GET", f"/api/v1/chat-channels/{seat.channel['id']}/scope").json()["data"]
+    assert declared == []
+    assert _call(world, "GET", f"/api/v1/chat-channels/{seat.channel['id']}").json()["status"] == "open"
+
+    catalog = world.client.get("/api/v2/catalog", headers=bearer)
+    assert catalog.status_code == 200, catalog.text
+    assert catalog.json()["tables"] == []
+    refused = world.client.post("/api/query", headers=bearer, json={"sql": "SELECT * FROM t_sales"})
+    assert refused.status_code == 403, refused.text
 
 
 def test_a_seat_credential_stops_working_the_moment_its_turn_is_revoked(world, monkeypatch):
@@ -842,6 +857,7 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
     import sqlalchemy as sa
 
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
     channel = _make_channel(world)
     _add_member(world, channel["id"], "bob")
     thread = _thread(world, channel["id"])
@@ -1038,7 +1054,7 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
 
     monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 40)
     monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
-    seat = _running_seat(world, monkeypatch)
+    seat = _running_seat(world, monkeypatch, session_id=str(uuid.uuid4()))
     mcp_ticket = ticket_repo().mint(seat.seat_id, "kai_mcp")
     credential = ticket_repo().mint(seat.seat_id, "kai_session", ttl_seconds=3600)
 

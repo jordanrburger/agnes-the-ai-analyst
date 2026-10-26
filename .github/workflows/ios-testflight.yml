@@ -1,0 +1,234 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Archive the iPhone app and upload it to TestFlight
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: ios-testflight
+    env:
+      XCODEGEN_VERSION: "2.46.0"
+      XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+    defaults:
+      run:
+        working-directory: clients/ios
+    steps:
+      - name: Require main or a release tag
+        working-directory: .
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/heads/main | refs/tags/v*) ;;
+            *)
+              echo "Uploads to TestFlight run from main or a v* tag, not from $REF" >&2
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a tagged commit to be on main
+        working-directory: .
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/tags/v*)
+              if ! git merge-base --is-ancestor "$SHA" origin/main; then
+                echo "$REF points at a commit that is not on main" >&2
+                exit 1
+              fi
+              ;;
+          esac
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          xcode="$(python3 - <<'PY'
+          import glob
+          import re
+          import sys
+
+          best = None
+          for path in glob.glob("/Applications/Xcode_*.app"):
+              match = re.fullmatch(r"/Applications/Xcode_(\d+(?:\.\d+)*)\.app", path)
+              if not match:
+                  continue
+              version = tuple(int(part) for part in match.group(1).split("."))
+              if version[0] >= 26 and (best is None or version > best[0]):
+                  best = (version, path)
+          if best is None:
+              sys.exit("No Xcode 26 or newer is installed on this runner; Apple requires it for uploads")
+          print(best[1])
+          PY
+          )"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          version_line="$(xcodebuild -version | head -n 1)"
+          xcodebuild -version
+          major="$(printf '%s' "$version_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
+          if [ "$major" -lt 26 ]; then
+            echo "xcodebuild reports '$version_line'; Xcode 26 or newer is required" >&2
+            exit 1
+          fi
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK $sdk"
+          if [ "${sdk%%.*}" -lt 26 ]; then
+            echo "The iOS 26 SDK or newer is required for uploads" >&2
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: |
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL -o "$archive" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/xcodegen"
+          binary="$(find "$RUNNER_TEMP/xcodegen" -path '*/bin/xcodegen' -type f | head -n 1)"
+          test -x "$binary"
+          echo "$(dirname "$binary")" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Work out the version and the build number
+        working-directory: .
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
+            echo "pyproject version '$version' is not a plain dotted number" >&2
+            exit 1
+          fi
+          build="$(( RUN_ID / 1000000 )).$(( RUN_ID % 1000000 )).${RUN_ATTEMPT}"
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$build" >> "$GITHUB_ENV"
+          echo "Version $version, build $build"
+
+      - name: Write the App Store Connect key
+        env:
+          IOS_ASC_KEY_P8_BASE64: ${{ secrets.IOS_ASC_KEY_P8_BASE64 }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          for name in IOS_ASC_KEY_P8_BASE64 IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "The ios-testflight environment has no secret $name" >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$IOS_ASC_KEY_ID" | grep -Eq '^[A-Z0-9]{10}$'
+          printf '%s' "$IOS_TEAM_ID" | grep -Eq '^[A-Z0-9]{10}$'
+          printf '%s' "$IOS_ASC_ISSUER_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'
+          key_path="$RUNNER_TEMP/AuthKey_${IOS_ASC_KEY_ID}.p8"
+          python3 -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode("".join(os.environ["IOS_ASC_KEY_P8_BASE64"].split()), validate=True))' > "$key_path"
+          test -s "$key_path"
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Archive
+        env:
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          xcodebuild archive \
+            -project AgnesPhone.xcodeproj -scheme AgnesPhone -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/AgnesPhone.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$IOS_ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$IOS_ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      - name: Export and upload to App Store Connect
+        env:
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$options" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${IOS_TEAM_ID}</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/AgnesPhone.xcarchive" \
+            -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$IOS_ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$IOS_ASC_ISSUER_ID"
+
+      - name: Summarize
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "### iOS TestFlight upload"
+            echo ""
+            echo "- Version: \`$MARKETING_VERSION\`"
+            echo "- Build: \`$BUILD_NUMBER\`"
+            echo "- Commit: \`$SHA\`"
+            echo ""
+            echo "The upload is accepted. App Store Connect still has to finish processing the build before testers see it in TestFlight."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key and the build products
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/ExportOptions.plist"
+          rm -rf "$RUNNER_TEMP/AgnesPhone.xcarchive" "$RUNNER_TEMP/export" "$RUNNER_TEMP/DerivedData"

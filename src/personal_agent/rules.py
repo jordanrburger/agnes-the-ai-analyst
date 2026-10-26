@@ -3,12 +3,11 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
+from src.human_turn import HumanTurnRefused, verified_human_turn
 from src.personal_agent.audience import audience_decision, refusal_code
 from src.personal_agent.settings import setting
 
 HUMAN_SURFACES = frozenset({"web", "slack_dm", "slack_thread", "teams_dm"})
-UNATTENDED_RUN_KINDS = ("schedule", "webhook", "delegation", "event", "api")
-MESSAGE_SCAN = 200
 MAX_PENDING_RULES = 20
 
 
@@ -27,13 +26,7 @@ def _refuse_while_standing_instructions() -> None:
 
 
 def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
-    from app.chat.turn_context import read_turn
-    from src.repositories import (
-        agent_runs_repo,
-        chat_message_repo,
-        chat_session_repo,
-        personal_agents_repo,
-    )
+    from src.repositories import personal_agents_repo
 
     _require_available(user)
     if not session_id:
@@ -43,36 +36,10 @@ def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
     if binding is None:
         raise RuleRefused("no_personal_agent", 404)
     agent_id = str(binding["agent_id"])
-    session = chat_session_repo().get_session(session_id)
-    if (
-        session is None
-        or str(session.user_email).lower() != str(user.get("email") or "").lower()
-        or getattr(session, "is_co_session", False)
-        or str(getattr(session, "agent_id", None) or "") != agent_id
-    ):
-        raise RuleRefused("not_your_personal_agent")
-    surface = str(getattr(session.surface, "value", session.surface))
-    if surface not in HUMAN_SURFACES or getattr(session, "delegated_from", None):
-        raise RuleRefused("human_turn_required")
-    if agent_runs_repo().session_ids_for_trigger_kinds([session_id], UNATTENDED_RUN_KINDS):
-        raise RuleRefused("human_turn_required")
-    turn = read_turn(session_id)
-    if (
-        turn is None
-        or turn.is_open() is not True
-        or str(turn.user_id or "") != user_id
-        or str(turn.agent_id or "") != agent_id
-        or not turn.message_id
-    ):
-        raise RuleRefused("human_turn_required")
-    email = str(user.get("email") or "").lower()
-    for message in chat_message_repo().list_recent_messages(session_id, limit=MESSAGE_SCAN):
-        if message.id == turn.message_id:
-            sender = str(message.sender_email or "").lower()
-            if message.role == "user" and sender in ("", email):
-                return {"agent_id": agent_id, "turn_id": turn.turn_id, "source_message_id": turn.message_id}
-            break
-    raise RuleRefused("human_turn_required")
+    try:
+        return verified_human_turn(user, session_id, agent_id, HUMAN_SURFACES)
+    except HumanTurnRefused as exc:
+        raise RuleRefused("not_your_personal_agent" if exc.code == "not_your_agent" else exc.code) from exc
 
 
 def _require_available(user: dict[str, Any]) -> None:

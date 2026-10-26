@@ -43,6 +43,13 @@ def test_run_report_prefers_the_stored_values_then_derives():
     assert run_report({"status": "failed", "summary": None}) == ("problem", None)
 
 
+def test_a_success_closed_before_reports_were_recorded_is_not_called_a_finding():
+    kind, headline = run_report({"status": "succeeded", "summary": "No account crossed the churn threshold yesterday."})
+    assert kind is None
+    assert headline == "No account crossed the churn threshold yesterday."
+    assert run_report({"status": "succeeded", "summary": None}) == ("none", None)
+
+
 def test_the_fence_is_read_and_stripped():
     answer = f"Revenue grew.\n\n{FENCE}"
     assert extract_run_report(answer) == {"kind": "findings", "headline": "Revenue is up 4% on last week"}

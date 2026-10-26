@@ -9,7 +9,7 @@ from cli.client import api_delete, api_get
 from cli.error_render import render_error
 
 admin_user_app = typer.Typer(help="One user's data on this instance", no_args_is_help=True)
-admin_user_memory_app = typer.Typer(help="One user's personal memory: counts and erase", no_args_is_help=True)
+admin_user_memory_app = typer.Typer(help="Count or erase one user's personal memory.", no_args_is_help=True)
 admin_user_app.add_typer(admin_user_memory_app, name="memory")
 
 
@@ -33,7 +33,10 @@ def summary(
     user_id: str = typer.Argument(..., help="User id"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Count one user's Memory Notes: active, waiting for them, removed, and the last write. Never shows the text."""
+    """Count one user's Memory Notes by state, with the time of the last write.
+
+    Counts active notes, notes waiting for them and removed notes. Never shows the text.
+    """
     resp = api_get(f"/api/admin/users/{quote(user_id, safe='')}/memory/summary")
     if resp.status_code != 200:
         _fail(resp)
@@ -52,7 +55,10 @@ def erase(
     user_id: str = typer.Argument(..., help="User id"),
     yes: bool = typer.Option(False, "--yes", help="Confirm the erase; it cannot be undone"),
 ):
-    """Erase one user's personal memory for good. Notes an agent's owner shared stay with that agent."""
+    """Erase one user's personal memory for good.
+
+    Notes an agent's owner shared stay with that agent.
+    """
     if not yes:
         typer.echo("Erasing personal memory cannot be undone; pass --yes to confirm.", err=True)
         raise typer.Exit(2)

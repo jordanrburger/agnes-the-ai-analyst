@@ -33,6 +33,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.memory_queue_counts import invalidate_counts
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
     ZONE_NEEDS_FIXING,
@@ -41,6 +42,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from src.request_memo import memoized
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +164,12 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
         return _cache_value
 
 
+def needs_fixing_if_cached() -> list[ResolvedSignal] | None:
+    if _cache_value is None or (time.monotonic() - _cache_at) >= _ZONE_FIXING_TTL_SECONDS:
+        return None
+    return _cache_value
+
+
 #: The setup chain is INSTANCE state, not per-user — every admin sees the same
 #: six steps at the same progress — so one memo serves them all. It exists
 #: because the chain moved from one page (`/chat`) to the rail, which renders
@@ -215,7 +223,7 @@ def resolve_setup_rail(*, force: bool = False) -> dict | None:
                         # `done_cta` is the verb for a finished step ("Add
                         # another source"); the rail lists what the chain IS,
                         # so it always shows the step's own name.
-                        "label": st.get("cta") or st.get("key") or "",
+                        "label": st.get("title") or st.get("key") or "",
                         "done": bool(st.get("done")),
                         "failed": bool(st.get("failed")),
                         "href": st.get("href") or "/admin",
@@ -275,6 +283,7 @@ def invalidate_cache() -> None:
     """Drop the Zone-2 cache. Used by tests, which must not inherit a rollup
     computed against a previous fixture's data."""
     global _cache_value, _cache_at, _setup_rail_value, _setup_rail_at
+    invalidate_counts()
     with _cache_lock:
         _cache_value = None
         _cache_at = 0.0
@@ -334,9 +343,18 @@ def _is_distributable(row: dict) -> bool:
 
 
 def _data_package_grants() -> list[dict]:
-    from src.repositories import resource_grants_repo
+    from connectors.internal.registry import SYSTEM_PACKAGE_SLUGS
+    from src.repositories import data_packages_repo, resource_grants_repo
 
-    return resource_grants_repo().list_all(resource_type="data_package")
+    repo = data_packages_repo()
+    seeded_ids = {
+        pkg["id"] for slug in SYSTEM_PACKAGE_SLUGS if (pkg := repo.get_by_slug(slug, include_deleted=True)) is not None
+    }
+    grants = memoized(
+        ("resource_grants_list_all", "data_package"),
+        lambda: resource_grants_repo().list_all(resource_type="data_package"),
+    )
+    return [g for g in grants if g["resource_id"] not in seeded_ids]
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -444,7 +462,7 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
         return False
 
 
-def readable_connection_ids() -> set[str]:
+def _readable_connection_ids_uncached() -> set[str]:
     """Ids of every source connection that can actually be read.
 
     RAISES rather than degrading. The caller — the chat landing's suggestion
@@ -499,6 +517,16 @@ def readable_connection_ids() -> set[str]:
     return by_env | connection_secrets_repo().has_many(rest)
 
 
+def readable_connection_ids() -> set[str]:
+    return set(memoized(("readable_connection_ids",), _readable_connection_ids_uncached))
+
+
+def _admin_packages(packages: list[dict]) -> list[dict]:
+    from connectors.internal.registry import SYSTEM_PACKAGE_SLUGS
+
+    return [p for p in packages if p.get("slug") not in SYSTEM_PACKAGE_SLUGS]
+
+
 def _area_data() -> dict:
     """Sources, registered tables, packages, and the tables that reach nobody."""
     from src.repositories import (
@@ -508,14 +536,9 @@ def _area_data() -> dict:
         table_registry_repo,
     )
 
-    # `internal` rows (the agnes_* usage tables) are counted like any other
-    # registered table: they are packageable and grantable now, so hiding them
-    # would make this signal disagree with /admin/tables. They are not
-    # distributable (`query_mode='internal'`), so `_is_distributable` still
-    # keeps them out of the `unpackaged` gap count below.
-    tables = table_registry_repo().list_all()
+    tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
     packages_repo = data_packages_repo()
-    member_ids = packages_repo.list_member_ids_bulk()
+    member_ids = memoized(("package_member_ids_bulk",), packages_repo.list_member_ids_bulk)
     packaged: set[str] = set()
     for ids in member_ids.values():
         packaged.update(ids)
@@ -532,13 +555,16 @@ def _area_data() -> dict:
     # only ever suppresses a green tick, so erring toward the warning is safe.
     connections = source_connections_repo().list()
     secrets = connection_secrets_repo()
+    own = {t["id"] for t in tables if (t.get("source_type") or "") != "internal"}
 
     return {
         "sources": len(connections),
         "sources_unhealthy": sum(1 for c in connections if not connection_is_readable(c, secrets)),
         "tables": len(tables),
-        "packages": len(packages_repo.list()),
+        "own_tables": len(own),
+        "packages": len(_admin_packages(memoized(("data_packages_list", None), packages_repo.list))),
         "packages_with_tables": sum(1 for ids in member_ids.values() if ids),
+        "packages_with_own_tables": sum(1 for ids in member_ids.values() if own.intersection(ids)),
         "unpackaged": sum(1 for t in tables if _is_distributable(t) and t["id"] not in packaged),
     }
 
@@ -603,10 +629,13 @@ def _delivery(
     from src.service_accounts import is_person
 
     packages = data_packages_repo()
-    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    member_ids_by_package = memoized(("package_member_ids_bulk",), packages.list_member_ids_bulk)
+    with_tables = {pid for pid, ids in member_ids_by_package.items() if ids}
     deliverable = {
         p["id"]
-        for p in packages.list(limit=100000)
+        for p in _admin_packages(
+            memoized(("stack_registry_rows", str(ResourceType.DATA_PACKAGE)), lambda: packages.list(limit=100000))
+        )
         if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
     }
     people = {u["id"] for u in active_users if is_person(u)} - admin_members
@@ -654,7 +683,7 @@ def _area_access() -> dict:
     """Packages, the ones a group can actually reach, and the grants doing it."""
     from src.repositories import data_packages_repo
 
-    packages = data_packages_repo().list()
+    packages = _admin_packages(memoized(("data_packages_list", None), data_packages_repo().list))
     grants = _data_package_grants()
     granted_ids = {g["resource_id"] for g in grants}
     shared = sum(1 for p in packages if p["id"] in granted_ids)
@@ -784,17 +813,17 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
             "tables",
             "Choose the tables",
             area=data,
-            done=bool(d.get("tables")),
+            done=bool(d.get("own_tables")),
             detail=(
-                f"{d.get('tables', 0)} {_plural(d.get('tables', 0), 'table is', 'tables are')} registered."
-                if d.get("tables")
+                f"{d.get('own_tables', 0)} {_plural(d.get('own_tables', 0), 'table is', 'tables are')} registered."
+                if d.get("own_tables")
                 else "Nothing registered yet."
             ),
             why=(
                 "A source can hold thousands of tables; only the ones you register here are managed — "
                 "which is what keeps sync time, storage, and the analyst's catalog under control."
             ),
-            facts=[{"n": d.get("tables", 0), "label": _plural(d.get("tables", 0), "table", "tables")}],
+            facts=[{"n": d.get("own_tables", 0), "label": _plural(d.get("own_tables", 0), "table", "tables")}],
             href="/admin/data-sources?add=1",
             cta="Choose tables",
             done_cta="Add more tables",
@@ -804,11 +833,11 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
             "package",
             "Group tables into packages",
             area=data,
-            done=bool(d.get("packages_with_tables")),
+            done=bool(d.get("packages_with_own_tables")),
             detail=(
-                f"{d.get('packages_with_tables', 0)} "
-                f"{_plural(d.get('packages_with_tables', 0), 'package holds', 'packages hold')} tables."
-                if d.get("packages_with_tables")
+                f"{d.get('packages_with_own_tables', 0)} "
+                f"{_plural(d.get('packages_with_own_tables', 0), 'package holds', 'packages hold')} tables."
+                if d.get("packages_with_own_tables")
                 else "No package holds a table yet."
             ),
             why=(
@@ -938,18 +967,42 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
                 else "No package has reached anyone besides admins yet."
             ),
             why=(
-                "Simulate a person to see the instance exactly as their groups leave it — the packages, "
+                "Open a person's page to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
             facts=[{"n": reached_people, "label": "reached"}],
-            # The Simulate LENS, not the Access workspace: Simulate is a real
-            # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
-            # while landing on the grant editor is the one broken promise this
-            # step cannot afford — seeing it as they see it is its whole job.
-            href="/admin/access?lens=simulate",
-            cta="Simulate a person",
+            href="/admin/users",
+            cta="Check a person's access",
         )
     )
+    from app.instance_config import feature_enabled
+
+    if feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+        from src.repositories import resource_grants_repo
+
+        holders = {g["group_id"] for g in resource_grants_repo().list_all(resource_type="data_app_authoring")}
+        steps.append(
+            _step(
+                "builders",
+                "Let a team build apps",
+                area=access,
+                done=bool(holders),
+                detail=(
+                    f"{len(holders)} {_plural(len(holders), 'group', 'groups')} may create and deploy apps."
+                    if holders
+                    else "Data apps are on, but no group may create or deploy one yet."
+                ),
+                why=(
+                    "Anyone can open an app shared with them. Building one, pushing code and deploying it, "
+                    "is a permission you give a group. Admins can always build."
+                ),
+                facts=[{"n": len(holders), "label": "groups"}],
+                href="/admin/access?capability=data_app_authoring",
+                cta="Choose a group",
+                done_cta="Change who can build",
+                done_href="/admin/access?capability=data_app_authoring",
+            )
+        )
     return steps
 
 

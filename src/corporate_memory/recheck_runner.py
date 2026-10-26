@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
-from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_budget import CheckBudget
 from src.corporate_memory.check_judge import ClaimJudge, Judge
 from src.corporate_memory.check_runner import (
     _BUDGET,
@@ -251,8 +251,6 @@ def _gate(evaluation: Mapping, item: Mapping, config: Mapping, deadline: float, 
         return _LOST
     if not _room_for_an_attempt(deadline):
         return _DEADLINE
-    if budget_left(config) <= 0:
-        return _BUDGET
     current = memory_items_repo().get(item["id"], reader=MemoryReader.organisation())
     if current is None or current["status"] != ITEM_ACTIVE or current["revision"] != item["revision"]:
         return _DECIDED
@@ -365,6 +363,7 @@ def _recheck_item(
     owner: str,
     moment: datetime,
     stats: dict,
+    budget: CheckBudget,
 ) -> str:
     items, checks = memory_items_repo(), memory_checks_repo()
     item = items.get(row["id"], reader=MemoryReader.organisation())
@@ -377,7 +376,7 @@ def _recheck_item(
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS
-    if budget_left(config) <= 0 or executor.chat_cap_reached():
+    if budget.spent():
         return STOPPED
     evaluation = _open_or_resume(item, config, owner)
     if evaluation is None:
@@ -399,6 +398,7 @@ def _recheck_item(
             judge=judge,
             gate=lambda: _gate(evaluation, item, config, deadline, owner),
             parallel=_parallel_attempts(config),
+            budget=budget,
         )
         reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
         if reason in (_LOST, _DEADLINE):
@@ -426,6 +426,7 @@ def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, ow
     due = memory_items_repo().due_for_recheck(
         interval_days=int(config.get("recheck_interval_days") or 0), limit=MAX_ITEMS_PER_TICK, now=moment, reader=MemoryReader.organisation())
     stats["due"] = len(due)
+    budget = CheckBudget(config)
     for row in due:
         if not _room_for_an_attempt(deadline):
             break
@@ -439,6 +440,7 @@ def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, ow
                 owner=owner,
                 moment=moment,
                 stats=stats,
+                budget=budget,
             )
         except Exception:
             logger.exception("memory re-checks: re-checking %s failed; it stays due", row["id"])

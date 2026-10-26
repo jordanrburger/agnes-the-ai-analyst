@@ -27,7 +27,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.error_render import render_error
 
-trigger_app = typer.Typer(help="Manage an agent's inbound webhook triggers")
+trigger_app = typer.Typer(help="Manage the webhooks that start an agent run.")
 
 _VERIFIERS = ("agnes", "github", "linear")
 
@@ -99,7 +99,7 @@ def _print_secret_once(secret: str) -> None:
 
 
 _WHEN_HELP = (
-    "Run only when the payload satisfies '<path> <op> [value]' (repeatable, all must hold). "
+    "Run only when the payload satisfies '<path> <op> \\[value]' (repeatable, all must hold). "
     "Ops: eq, ne, in, contains, not_contains, exists, missing. "
     "Example: --when 'data.labels[].name contains bot'"
 )
@@ -163,7 +163,9 @@ def trigger_create(
     disabled: bool = typer.Option(False, "--disabled", help="Create the trigger disabled"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create an inbound trigger. Prints the fire URL and — for a secret
+    """Create an inbound trigger and print its URL and signing secret.
+
+    Create an inbound trigger. Prints the fire URL and — for a secret
     Agnes generated — the signing secret, exactly once.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.

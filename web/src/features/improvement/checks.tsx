@@ -1,44 +1,62 @@
 import { useQuery } from '@tanstack/react-query'
-import { CollapsibleList, FactList, StateView, Timestamp, formatTimestamp } from '../../patterns'
+import {
+  ActivityList,
+  CollapsibleList,
+  FactList,
+  ReadMore,
+  StateView,
+  StatusMark,
+  Timestamp,
+  formatTimestamp,
+  type Fact,
+} from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
 import type { ImprovementApi } from './api'
-import { checkState, checkText, percent } from './format'
-import type { Check, CheckListParams } from './types'
+import { checkState } from './check-state'
+import { CheckResult } from './CheckResult'
+import type { Check, CheckDetail, CheckListParams, Verification } from './types'
 
-const EXPECTATION_LABELS: Record<string, string> = {
-  tables: 'Tables',
-  metrics: 'Metrics',
-  must_state: 'Must say',
-  must_contain: 'Must mention',
-  must_not_contain: 'Must not mention',
-  expected_source: 'Expected source',
+function AnswerText({
+  answer,
+  right,
+}: {
+  answer: string | null | undefined
+  right?: boolean | null
+}) {
+  if (!answer) return null
+  return (
+    <>
+      {right == null ? null : (
+        <p>{right ? 'An answer graded right:' : 'An answer graded wrong:'}</p>
+      )}
+      <ReadMore>
+        <ProseBlock source={answer} />
+      </ReadMore>
+    </>
+  )
 }
 
-function humanize(key: string): string {
-  const words = key.replace(/_/g, ' ')
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
-function expectationValue(value: unknown): string {
-  if (Array.isArray(value)) return value.map(expectationValue).filter(Boolean).join(', ')
-  if (value && typeof value === 'object')
-    return Object.entries(value)
-      .map(([kind, id]) => `${kind.replace(/_/g, ' ')} ${expectationValue(id)}`.trim())
-      .join(', ')
-  if (value === null || value === undefined) return ''
-  return String(value).trim()
-}
-
-function expectationText(expectations: Record<string, unknown>): string {
-  return Object.entries(expectations)
-    .map(([key, value]) => [EXPECTATION_LABELS[key] ?? humanize(key), expectationValue(value)])
-    .filter(([, text]) => text !== '')
-    .map(([name, text]) => `${name}: ${text}`)
-    .join('; ')
-}
-
-function expectationSuffix(expectations: Record<string, unknown>): string {
-  const text = expectationText(expectations)
-  return text ? ` (${text})` : ''
+function checkFacts(check: CheckDetail): Fact[] {
+  const latest = check.latest
+  const wrong = check.must_not_say ?? []
+  return [
+    { label: 'Question', value: check.question },
+    ...(check.expected_answer
+      ? [{ label: 'A right answer says', value: check.expected_answer }]
+      : []),
+    ...(wrong.length > 0 ? [{ label: 'A wrong answer says', value: wrong.join(', ') }] : []),
+    { label: 'Verdict', value: latest?.verdict ?? 'Not run yet.' },
+    ...(latest?.answers ?? []).map((answer) => ({
+      key: `answer-${answer.label}`,
+      label: answer.label,
+      value: (
+        <>
+          <p>{answer.outcome}</p>
+          <AnswerText answer={answer.answer} right={answer.answer_right} />
+        </>
+      ),
+    })),
+  ]
 }
 
 function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) {
@@ -49,24 +67,42 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
   if (detail.isPending) return <StateView state="loading" message="Loading runs" />
   if (detail.isError)
     return <StateView state="failed" message="Could not load this check's runs." />
-  if (detail.data.runs.length === 0) return <p>Not run yet.</p>
+  const latest = detail.data.latest?.evaluation_id
+  const earlier = detail.data.runs.filter((run) => run.evaluation_id !== latest)
   return (
-    <FactList
-      facts={detail.data.runs.map((run, index) => ({
-        key: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
-        label: `${run.arm} · ${run.role}`,
-        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatTimestamp(run.created_at)}`,
-      }))}
-    />
+    <>
+      <FactList layout="columns" facts={checkFacts(detail.data)} />
+      {earlier.length > 0 && (
+        <ActivityList
+          label="Earlier runs"
+          layout="table"
+          columns={['Run', 'Result', 'When']}
+          items={earlier.map((run, index) => ({
+            id: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
+            tone:
+              run.attempts === 0 && (run.problems ?? []).length > 0
+                ? ('failed' as const)
+                : ('ready' as const),
+            title: run.label,
+            outcome: run.outcome,
+            when: formatTimestamp(run.created_at),
+          }))}
+        />
+      )}
+    </>
   )
 }
 
 export function ChecksList({
   client,
   params,
+  emptyText,
+  worse = [],
 }: {
   client: ImprovementApi
   params: CheckListParams
+  emptyText?: string
+  worse?: readonly string[]
 }) {
   const checks = useQuery({
     queryKey: ['improvement', 'checks', params],
@@ -74,44 +110,59 @@ export function ChecksList({
   })
   if (checks.isPending) return <StateView state="loading" message="Loading checks" />
   if (checks.isError) return <StateView state="failed" message="Could not load the checks." />
-  if (checks.data.length === 0) return <p>No checks yet.</p>
+  if (checks.data.length === 0)
+    return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (
     <CollapsibleList
       label="Checks"
       initialCount={10}
-      items={checks.data.map((check) => ({
-        id: check.id,
-        summary: (
-          <>
-            <strong>{check.title || check.question}</strong> — {check.question}
-            {expectationSuffix(check.expectations)}
-          </>
-        ),
-        detail: <CheckRuns client={client} check={check} />,
-      }))}
+      items={[...checks.data]
+        .sort((a, b) => Number(worse.includes(b.id)) - Number(worse.includes(a.id)))
+        .map((check) => ({
+          id: check.id,
+          defaultOpen: worse.includes(check.id),
+          summary: (
+            <>
+              {worse.includes(check.id) && <StatusMark tone="failed" label="Got worse" />}{' '}
+              <strong>{check.title || check.question}</strong>
+              {check.title && check.title !== check.question ? ` — ${check.question}` : null}
+            </>
+          ),
+          detail: <CheckRuns client={client} check={check} />,
+        }))}
     />
   )
 }
 
-export function evaluationFacts(
-  status: string,
-  evaluation: {
-    status: string
-    reason?: string | null
-    baseline_rate?: number | null
-    candidate_rate?: number | null
-    finished_at?: string | null
+const rightCount = (passes: number, attempts: number): string => `${passes} of ${attempts}`
+
+const rightAnswers = ({
+  baseline_passes,
+  baseline_attempts,
+  candidate_passes,
+  candidate_attempts,
+}: Verification): Fact[] =>
+  baseline_passes != null && candidate_passes != null && baseline_attempts && candidate_attempts
+    ? [
+        {
+          label: 'Right answers',
+          value: `${rightCount(baseline_passes, baseline_attempts)} without it → ${rightCount(candidate_passes, candidate_attempts)} with it`,
+        },
+      ]
+    : []
+
+export const evaluationFacts = (status: string, verification: Verification): Fact[] => [
+  {
+    label: 'Result',
+    value: (
+      <CheckResult
+        state={checkState({ status, target_kind: 'memory', evaluation: verification })}
+        verification={verification}
+      />
+    ),
   },
-) {
-  const state = checkState({ status, evaluation })
-  const { passed } = state
-  return [
-    ...(passed ? [] : [{ label: 'Result', value: checkText(state) }]),
-    { label: 'Without it', value: percent(evaluation.baseline_rate) },
-    { label: 'With it', value: percent(evaluation.candidate_rate) },
-    ...(state.detail && !passed ? [{ label: 'Why', value: state.detail }] : []),
-    ...(evaluation.finished_at
-      ? [{ label: 'Finished', value: <Timestamp value={evaluation.finished_at} /> }]
-      : []),
-  ]
-}
+  ...rightAnswers(verification),
+  ...(verification.finished_at
+    ? [{ label: 'Finished', value: <Timestamp value={verification.finished_at} /> }]
+    : []),
+]

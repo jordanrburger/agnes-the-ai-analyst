@@ -13,7 +13,7 @@ import {
 import { toast } from '../../patterns/toast'
 import type { SessionAnalysisApi, Topic, TopicConversation, TopicsOverview } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtDistance, fmtN, humanize, pct } from './format'
+import { fmtDistance, fmtN, pct } from './format'
 
 export function useTopics(client: SessionAnalysisApi) {
   return useQuery({
@@ -63,11 +63,11 @@ function topicColumns(total: number): Column<Topic>[] {
   ]
 }
 
-function fitModeLabel(mode: string | null | undefined): string {
+export function fitModeLabel(mode: string | null | undefined): string {
   return mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch'
 }
 
-function runFacts(data: TopicsOverview) {
+export function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
     { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
@@ -132,9 +132,10 @@ export function TopicsBody({
   const data = query.data
   if (!data.available) {
     return (
-      <Note tone="neutral" heading="Topics are not available">
-        {data.reason || 'Topics are unavailable.'}
-      </Note>
+      <StateView
+        state="empty"
+        message={data.reason || 'Topics appear once session analysis has run.'}
+      />
     )
   }
   const total = data.topics.reduce((sum, topic) => sum + topic.size, 0)
@@ -175,7 +176,6 @@ const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
       </span>
     ),
   },
-  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
   {
     id: 'succeeded',
     header: 'Outcome',

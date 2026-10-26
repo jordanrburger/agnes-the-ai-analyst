@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from cli.lib.pull import run_pull
@@ -921,7 +922,11 @@ class TestMaterializedSkippedCount:
             resp.raise_for_status = lambda: None
             return resp
 
+        def _no_server(*_args, **_kwargs):
+            raise httpx.ConnectError("no server behind this test")
+
         monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_server, raising=False)
         return run_pull("http://server", "tok", tmp_path, skip_materialize=True)
 
     def test_counts_a_materialized_row_the_analyst_could_fetch(self, monkeypatch, tmp_path):

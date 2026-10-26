@@ -9,6 +9,7 @@ import {
   IndexSection,
   Note,
   SectionTabs,
+  StateView,
   flatList,
   sharedSection,
   type FacetSelection,
@@ -151,7 +152,11 @@ function DataPackagesIndexRoute() {
       primaryAction={{
         label: 'New',
         menu: [
-          { label: 'New package', href: '/admin/data-packages/new?from=admin' },
+          {
+            label: 'New package',
+            href: '/admin/data-packages/new?from=admin',
+            hint: 'Governed tables analysts can query',
+          },
           {
             label: 'New memory domain',
             href: '/admin/corporate-memory',
@@ -230,14 +235,10 @@ function DataPackagesIndexRoute() {
             className="adp-section"
             query={packagesQuery}
             empty={
-              <div className="empty-state">
-                <h3>No data packages yet</h3>
-                <p>
-                  A package is the unit an analyst receives — group related tables, share the
-                  package with a team, and it lands in their workspace.
-                </p>
-                <p>Create one with New at the top of the page.</p>
-              </div>
+              <StateView
+                state="empty"
+                message="No data packages yet. A package groups related tables for a team and lands in their workspace. Create one with New at the top of the page."
+              />
             }
             nothingFound="No data packages match your search or filters."
             body={{
@@ -256,12 +257,15 @@ function DataPackagesIndexRoute() {
             className="adp-section"
             query={domainsQuery}
             empty={
-              <div className="empty-state">
-                <h3>No memory domains yet</h3>
-                <p>
-                  Create one in <a href="/admin/corporate-memory">Corporate memory</a>.
-                </p>
-              </div>
+              <StateView
+                state="empty"
+                message={
+                  <>
+                    No memory domains yet. Create one in{' '}
+                    <a href="/admin/corporate-memory">Corporate memory</a>.
+                  </>
+                }
+              />
             }
             nothingFound="No memory domains match your search or filters."
             body={{

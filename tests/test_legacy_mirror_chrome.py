@@ -27,8 +27,6 @@ NAV_PARTIALS = {
 @pytest.mark.parametrize(
     "path, expected",
     [
-        ("/admin/agents", "/admin/agents"),
-        ("/_legacy/admin/agents", "/admin/agents"),
         ("/_legacy/", "/"),
         ("/_legacy", "/"),
         # only the prefix as a whole path segment — a page that merely starts

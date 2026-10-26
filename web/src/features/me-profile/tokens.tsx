@@ -74,7 +74,7 @@ function expiryText(token: TokenItem, now: number): string {
 
 export function tokensMeta(tokens: TokenItem[] | undefined): string | undefined {
   if (!tokens) return undefined
-  if (tokens.length === 0) return 'No tokens'
+  if (tokens.length === 0) return undefined
   const now = Date.now()
   const statuses = tokens.map((t) => computeStatus(t, now))
   const expiring = statuses.filter((s) => s === 'expiring').length
@@ -147,14 +147,13 @@ function CreateTokenDialog({
           maxLength={64}
           placeholder="e.g. laptop, github-ci"
           value={name}
-          onChange={(value) => setName(String(value))}
+          onValueChange={(value) => setName(String(value))}
         />
       </FormGroup>
       <FormGroup>
         <Label>Expires in</Label>
         <Select
           aria-label="Expires in"
-          sizing="medium"
           items={EXPIRY_ITEMS}
           value={days}
           onValueChange={(value) => setDays(String(value))}
@@ -221,11 +220,13 @@ export function TokensActions({ onCreate }: { onCreate: () => void }) {
 
 export function TokensBody({
   api,
+  brand,
   query,
   creating,
   onCreateClose,
 }: {
   api: MeProfileApi
+  brand: string
   query: TokensQuery
   creating: boolean
   onCreateClose: () => void
@@ -282,11 +283,12 @@ export function TokensBody({
   return (
     <div>
       <p>
-        LLM token counters live on <AppLink href="/me/activity">Activity</AppLink>.
+        How much you use {brand} is on <AppLink href="/me/activity">Your activity</AppLink>.
       </p>
       {revealed ? <RevealPanel token={revealed} onHide={() => setRevealed(null)} /> : null}
       <IndexSection
         title="Tokens"
+        headless
         query={{
           data: sorted,
           isPending: query.isPending,

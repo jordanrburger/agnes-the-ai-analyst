@@ -492,3 +492,23 @@ def test_a_shared_template_reaches_its_group_only_after_review(seeded_app):
     assert seeded_app["client"].get(url, headers=viewer).status_code == 404
     submit("approved")
     assert seeded_app["client"].get(url, headers=viewer).status_code == 200
+
+
+def test_a_template_everyone_can_use_lists_no_group_still_waiting():
+    from app.api.agent_templates import ShareView
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    view = ShareView.__new__(ShareView)
+    view.owner_view = True
+    view.grants = {}
+    view.pending = {"t1": {"g_fin", "g_ops"}, "t2": {"g_fin"}}
+    view.declined = {"t1": {"g_hr"}}
+    view.names = {"g_fin": "Finance", "g_ops": "Sales Ops", "g_hr": "HR"}
+    everyone = view.fields({"id": "t1", "visibility_status": "approved"})
+    assert everyone == {"access": "everyone", "shared_with": ["Everyone"], "waiting_for": [], "declined_for": []}
+    view.grants = {"t2": {EVERYONE_TARGET_ID}}
+    assert view.fields({"id": "t2", "visibility_status": "hidden"})["waiting_for"] == []
+    private = view.fields({"id": "t3", "visibility_status": "hidden"})
+    assert private["access"] == "private"
+    view.pending["t3"] = {"g_fin"}
+    assert view.fields({"id": "t3", "visibility_status": "hidden"})["waiting_for"] == ["Finance"]

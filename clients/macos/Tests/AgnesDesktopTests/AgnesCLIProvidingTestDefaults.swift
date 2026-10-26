@@ -1,5 +1,6 @@
 import Foundation
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// Shared "not used" defaults for the step-1 surfaces (`whoami` through

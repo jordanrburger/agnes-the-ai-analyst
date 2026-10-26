@@ -1073,7 +1073,7 @@
   function authBody() {
     var body = segHtml('auth_method', AUTH, draft.auth_method);
     if (draft.auth_method === 'bearer') {
-      body += field('Token variable', 'auth_secret_env', 'ACME_MCP_TOKEN',
+      body += field('Token variable', 'auth_secret_env', 'DATABRICKS_TOKEN',
                     'the NAME of the variable, never the token') +
         '<label class="ag-field"><span>Token <em>— stored in the vault, never shown again</em></span>' +
           '<input type="password" data-mcp-field="secret_value" value="' + esc(draft.secret_value) + '" ' +
@@ -1215,7 +1215,7 @@
   function accessBody() {
     var later = needsSignIn()
       ? '<p class="ag-slot-body">These groups get the source\'s tools as soon as they are listed after ' +
-        'sign-in, and can connect their own accounts from My connections. Tools that change data are ' +
+        'sign-in, and can connect their own accounts from Settings › Connections. Tools that change data are ' +
         'allowed per tool on the source page.</p>'
       : '';
     var rows = draft.groups.length
@@ -1231,7 +1231,7 @@
       ? '<div class="ag-slot">' +
           '<p class="ag-slot-head">Everyone, unless you choose groups.</p>' +
           '<p class="ag-slot-body">A source that signs people in is shared with everyone when it is registered: ' +
-          'they see it under My connections, connect their own accounts and get its read-only tools. Tools ' +
+          'they see it under Settings › Connections, connect their own accounts and get its read-only tools. Tools ' +
           'that change data stay off until you allow them on the source page. Add groups to share it with ' +
           'them instead.</p>' +
         '</div>'

@@ -411,23 +411,23 @@ class TestMarketplaceDistributionAudit:
         )
         assert resp.status_code == 200
         rows, _ = audit_repo().query(action="marketplace.git_fetch", limit=5)
-        assert any(r["user_id"] == "admin1" for r in rows)
+        row = next(r for r in rows if r["user_id"] == "admin1")
+        params = row["params"] if isinstance(row["params"], dict) else json.loads(row["params"])
+        assert set(params) == {"included", "dropped"}
 
-    def test_marketplace_git_push_path_classified_as_push(self, git_env):  # noqa: F811
-        """POST .../git-receive-pack is classified `marketplace.git_push` —
-        logged right after PAT resolution, independent of whatever
-        `git http-backend` itself does with the (empty, unsigned) body."""
+    def test_marketplace_git_push_is_refused_and_audited(self, git_env):  # noqa: F811
         c = git_env["client"]
-        c.post(
+        auth = {"Authorization": _basic("x", git_env["admin_pat"])}
+        advertise = c.get("/marketplace.git/info/refs?service=git-receive-pack", headers=auth)
+        push = c.post(
             "/marketplace.git/git-receive-pack",
-            headers={
-                "Authorization": _basic("x", git_env["admin_pat"]),
-                "Content-Type": "application/x-git-receive-pack-request",
-            },
+            headers={**auth, "Content-Type": "application/x-git-receive-pack-request"},
             content=b"",
         )
+        assert advertise.status_code == 403
+        assert push.status_code == 403
         rows, _ = audit_repo().query(action="marketplace.git_push", limit=5)
-        assert any(r["user_id"] == "admin1" for r in rows)
+        assert len([r for r in rows if r["user_id"] == "admin1" and r["result"] == "denied"]) == 2
 
 
 # ---------------------------------------------------------------------------

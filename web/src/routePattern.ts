@@ -37,3 +37,20 @@ export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
         (matchesTemplate(r.path, pathname) && !(r.literal_siblings ?? []).includes(pathname))),
   )
 }
+
+export function shellSection(path: string): string {
+  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
+  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
+}
+
+export function leavesShell(
+  routes: ServerRoute[],
+  currentRoute: string,
+  href: string,
+  embedded: boolean,
+): boolean {
+  if (!href.startsWith('/') || href.startsWith('//')) return true
+  const pathname = href.split(/[?#]/)[0] ?? href
+  if (!servedAsSpa(routes, pathname)) return true
+  return !embedded && shellSection(pathname) !== shellSection(currentRoute)
+}

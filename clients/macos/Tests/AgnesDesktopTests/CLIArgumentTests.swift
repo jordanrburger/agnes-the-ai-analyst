@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// Records every invocation so the adapter's argument arrays are asserted

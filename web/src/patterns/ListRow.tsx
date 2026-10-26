@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode, Ref } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode, Ref } from 'react'
 import { AppLink } from './AppLink'
 
 type Tone = 'danger'
@@ -14,6 +14,7 @@ interface ListRowBase {
   meta?: ReactNode
   trailing?: ReactNode
   action?: ReactNode
+  actionReveal?: 'hover'
   clamp?: number
   muted?: boolean
   strong?: boolean
@@ -21,6 +22,7 @@ interface ListRowBase {
   selected?: boolean
   expanded?: boolean
   tooltip?: string
+  size?: 'large'
 }
 
 export interface ListRowButtonProps
@@ -34,7 +36,11 @@ export interface ListRowButtonProps
 
 export interface ListRowLinkProps extends ListRowBase {
   href: string
+  newTab?: boolean
   'aria-label'?: string
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
+  ref?: Ref<HTMLAnchorElement>
+  [data: `data-${string}`]: string | undefined
 }
 
 export type ListRowProps = ListRowButtonProps | ListRowLinkProps
@@ -80,10 +86,15 @@ function Shell({
   tone,
   selected,
   action,
+  actionReveal,
+  size,
   presentational,
   inert,
   children,
-}: Pick<ListRowBase, 'muted' | 'strong' | 'tone' | 'selected' | 'action'> & {
+}: Pick<
+  ListRowBase,
+  'muted' | 'strong' | 'tone' | 'selected' | 'action' | 'actionReveal' | 'size'
+> & {
   presentational?: boolean
   inert?: boolean
   children: ReactNode
@@ -97,7 +108,9 @@ function Shell({
       data-tone={tone}
       data-selected={selected || undefined}
       data-action={action != null || undefined}
+      data-action-reveal={(action != null && actionReveal) || undefined}
       data-inert={inert || undefined}
+      data-size={size}
     >
       {children}
       {action != null && <span className="list-row__action">{action}</span>}
@@ -105,15 +118,32 @@ function Shell({
   )
 }
 
-function LinkRow({ href, selected, tooltip, 'aria-label': label, ...row }: ListRowLinkProps) {
+const dataAttributes = (props: object) =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => key.startsWith('data-')))
+
+function LinkRow({
+  href,
+  newTab,
+  selected,
+  tooltip,
+  'aria-label': label,
+  onClick,
+  ref,
+  ...row
+}: ListRowLinkProps) {
   return (
     <Shell {...row} selected={selected}>
       <AppLink
+        {...dataAttributes(row)}
+        ref={ref}
         href={href}
+        target={newTab ? '_blank' : undefined}
+        rel={newTab ? 'noopener noreferrer' : undefined}
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
         title={tooltip}
+        onClick={onClick}
       >
         <Body {...row} />
       </AppLink>
@@ -131,6 +161,7 @@ function ButtonRow({
   meta,
   trailing,
   action,
+  actionReveal,
   clamp,
   muted,
   strong,
@@ -138,6 +169,7 @@ function ButtonRow({
   selected,
   expanded,
   tooltip,
+  size,
   interactive = true,
   role,
   ...rest
@@ -164,6 +196,8 @@ function ButtonRow({
       tone={tone}
       selected={selected}
       action={action}
+      actionReveal={actionReveal}
+      size={size}
       inert={!interactive}
       presentational={interactive}
     >

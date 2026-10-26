@@ -181,27 +181,31 @@ def last_full_refresh(connection_id: str, drive_id: str) -> dict[str, Any] | Non
     }
 
 
-def run_one_at_a_time(handler: Callable[[dict], Any], payload: dict) -> Any:
+def membership_users_slot(connection_id: str) -> str:
+    return f"sp-membership-users:{connection_id}"
+
+
+def run_one_at_a_time(handler: Callable[[dict], Any], payload: dict, *, slot: str = LONG_WORK_SLOT) -> Any:
     from app.coordination import coordination
     from app.worker.registry import Deferred
 
     holder = uuid4().hex
     backend = coordination()
-    if not backend.lease_acquire(LONG_WORK_SLOT, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
+    if not backend.lease_acquire(slot, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
         return Deferred(run_after=datetime.now(UTC) + LONG_WORK_RETRY)
     done = threading.Event()
-    keeper = threading.Thread(target=_keep_slot, args=(backend, holder, done), daemon=True)
+    keeper = threading.Thread(target=_keep_slot, args=(backend, slot, holder, done), daemon=True)
     keeper.start()
     try:
         return handler(payload)
     finally:
         done.set()
         keeper.join()
-        backend.lease_release(LONG_WORK_SLOT, holder)
+        backend.lease_release(slot, holder)
 
 
-def _keep_slot(backend: Any, holder: str, done: threading.Event) -> None:
+def _keep_slot(backend: Any, slot: str, holder: str, done: threading.Event) -> None:
     while not done.wait(LONG_WORK_RENEW_S):
-        if not backend.lease_renew(LONG_WORK_SLOT, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
-            logger.warning("sharepoint long-work slot moved away from %s while its job was still running", holder)
+        if not backend.lease_renew(slot, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
+            logger.warning("sharepoint slot %s moved away from %s while its job was still running", slot, holder)
             return

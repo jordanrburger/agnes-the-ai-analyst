@@ -176,6 +176,23 @@ class UserGroupMembersRepository:
         except duckdb.ConstraintException:
             pass  # already a member; preserve original source
 
+    def replace_member_source(
+        self,
+        user_id: str,
+        group_id: str,
+        source: str,
+        added_by: Optional[str] = None,
+    ) -> None:
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        self.conn.execute(
+            """INSERT INTO user_group_members
+               (user_id, group_id, source, added_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (user_id, group_id) DO UPDATE
+               SET source = EXCLUDED.source, added_by = EXCLUDED.added_by, added_at = now()""",
+            [user_id, group_id, source, added_by],
+        )
+
     def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534): a service account may never join the
         system Admin group — its god-mode short-circuit
@@ -443,7 +460,7 @@ class UserGroupMembersRepository:
         Each row: ``{group_id, id, name, description, is_system,
         created_by, source, added_at}`` (``id`` aliases ``group_id`` for
         callers that key off the group's own id). Powers the user-detail
-        endpoints in ``app.api.users`` and the ``/me/profile`` page that
+        endpoints in ``app.api.users`` and the ``/settings/profile`` page that
         need the membership graph + group metadata in a single round-trip.
         """
         rows = self.conn.execute(
@@ -514,7 +531,7 @@ class UserGroupMembersRepository:
         """Count + most recent ``added_at`` of the user's
         ``source='google_sync'`` rows.
 
-        Backs the /me/profile diagnostic's "when did Agnes last hear from
+        Backs the /settings/profile diagnostic's "when did Agnes last hear from
         Google about me?" panel (``app.api.me_debug._last_sync_summary``).
         Not authoritative timestamps — Google sync writes DELETE+INSERT
         every login, so all rows share the same ``added_at`` — but

@@ -1,6 +1,6 @@
 ---
 name: month-end-close-check
-title: Month-end close check
+title: Month-end close review
 description: On the first of each month, checks the close for unreconciled accounts, missing entries and unusual balances.
 category: Finance
 role: Month-end close reviewer

@@ -97,6 +97,15 @@ def test_count_for_agent(repo):
     assert repo.count_for_agent("a2") == 1
 
 
+def test_create_within_cap_stops_at_the_cap_and_at_a_taken_name(repo):
+    fields = {"agent_id": "a1", "schedule": "daily 07:00", "prompt": "p"}
+    assert repo.create_within_cap(2, id="s1", name="one", **fields) == "created"
+    assert repo.create_within_cap(2, id="s2", name="one", **fields) == "name_taken"
+    assert repo.create_within_cap(2, id="s3", name="two", **fields) == "created"
+    assert repo.create_within_cap(2, id="s4", name="three", **fields) == "limit"
+    assert repo.count_for_agent("a1") == 2
+
+
 def test_list_enabled_spans_agents_and_excludes_disabled(repo):
     repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", enabled=True)
     repo.create(id="s2", agent_id="a1", name="evening", schedule="daily 18:00", prompt="p", enabled=False)
@@ -413,3 +422,42 @@ def test_a_cadence_edit_moves_the_anchor_in_the_same_statement(repo):
 
 def _aware(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def test_timezone_round_trips_on_pg_and_is_refused_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    kwargs = {
+        "id": "s1",
+        "agent_id": "a1",
+        "name": "morning",
+        "schedule": "daily 09:00",
+        "prompt": "p",
+        "timezone": "Europe/Prague",
+    }
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend) as excinfo:
+            repo.create(**kwargs)
+        assert excinfo.value.feature == "agent_schedules.timezone"
+        assert repo.get("s1") is None
+    else:
+        repo.create(**kwargs)
+        assert repo.get("s1")["timezone"] == "Europe/Prague"
+        assert repo.list_enabled()[0]["timezone"] == "Europe/Prague"
+        repo.update("s1", timezone=None)
+        assert repo.get("s1")["timezone"] is None
+
+
+def test_timezone_update_is_refused_on_duckdb_and_null_is_a_noop(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 09:00", prompt="p")
+    assert repo.get("s1")["timezone"] is None
+    repo.update("s1", timezone=None, prompt="q")
+    assert repo.get("s1")["prompt"] == "q"
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            repo.update("s1", timezone="Europe/Prague")
+    else:
+        repo.update("s1", timezone="Europe/Prague")
+        assert repo.get("s1")["timezone"] == "Europe/Prague"

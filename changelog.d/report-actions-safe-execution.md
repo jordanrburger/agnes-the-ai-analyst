@@ -1,5 +1,0 @@
-### Added
-- **A report action makes at most one change, and only after the reader approves it.** The run may look things up freely; when the agent is ready to change something in an outside system it waits and shows the system, the tool and every detail of the call. Allowing it authorizes that exact call once: a changed argument, a second change in the run, a replayed or expired approval, or a restarted agent session is refused before anything is sent. A call too large to show in full is refused instead of shortened (`artifacts.limits.action_call_max_bytes`, `artifacts.limits.action_approval_ttl_seconds` in `/admin/server-config`). New `POST /api/artifacts/{id}/action-runs/{run_id}/approval` (browser session only); `GET` of the run shows the pending approval.
-
-### Changed
-- **A report action run only reads as `succeeded` when its one approved change was confirmed.** Finishing the conversation no longer counts. A change that was sent but whose result is uncertain reads as `unknown` and is never retried; a run without an approved change reads as `failed`. A Linear issue or Slack message the system confirms shows its link on the run.

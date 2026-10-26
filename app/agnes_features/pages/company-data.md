@@ -70,7 +70,7 @@ checking the size.
 **See BigQuery as your own Google account sees it** · Admin turns on — For
 tables an admin switches to this mode, Agnes asks BigQuery with your own
 Google account, so you get the rows and columns BigQuery allows you. You
-connect your account once on **My connections**.
+connect your account once on **Settings › Connections**.
 **Requires:** Postgres app-state; Google sign-in set up by your operator;
 BigQuery permissions for each person in Google Cloud.
 
@@ -194,7 +194,7 @@ account.
 
 ### Example: ask a live table one bounded question
 
-**Requires:** a personal access token (`$PAT`, created on `/me/profile`) and a granted
+**Requires:** a personal access token (`$PAT`, created on `/settings/api`) and a granted
 `query_mode='remote'` BigQuery table, here `web_sessions`.
 
 ```bash

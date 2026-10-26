@@ -109,6 +109,12 @@ def after_terminal(job_id: str) -> None:
     except Exception:
         logger.warning("agent job %s: attention notify failed (non-fatal)", job_id, exc_info=True)
     try:
+        from app.services.agent_attention_notify import resolve_after_success
+
+        resolve_after_success(job_id)
+    except Exception:
+        logger.warning("agent job %s: resolving attention failed (non-fatal)", job_id, exc_info=True)
+    try:
         from src.repositories import use_pg
 
         if use_pg():

@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 struct InboxView: View {

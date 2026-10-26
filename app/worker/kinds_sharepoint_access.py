@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import math
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,12 +19,14 @@ logger = logging.getLogger(__name__)
 WALK_KIND = "sp-acl-walk"
 MEMBERSHIP_KIND = "sp-membership-refresh"
 MEMBERSHIP_PART_KIND = "sp-membership-part"
+DIRECTORY_DELTA_KIND = "sp-directory-delta"
 WALK_SLOT = "sp-acl-walk-slot"
 WALK_SLOT_TTL_S = 120
 SLOT_HEARTBEAT_S = 30.0
 NEXT_SLICE = timedelta(seconds=5)
 WAIT_FOR_SLOT = timedelta(seconds=60)
 CHAIN_INTERVAL = timedelta(minutes=15)
+DELAYED_USERS_BUCKET_S = 10
 
 
 def walk_idempotency_key(connection_id: str, drive_id: str) -> str:
@@ -146,9 +149,10 @@ def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     connection_id = str(payload["connection_id"])
     try:
         parts = [{"kind": "site", "site_id": site_id} for site_id in sorted(connection_sites(connection_id))]
-        parts.append({"kind": "users"})
         for part in parts:
             enqueue_membership_part(connection_id, part)
+        enqueue_users_refresh(connection_id)
+        parts.append({"kind": "users"})
     except Exception:
         if payload.get("once"):
             raise
@@ -169,17 +173,34 @@ def run_sp_membership_part(payload: dict) -> dict:
         summary, follow = asyncio.run(refresh_part(connection_id, part))
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
+    except Exception:
+        _retry_failed_requests(connection_id, part)
+        raise
     finally:
         publish_invalidation()
+    if summary.get("users_failed"):
+        _retry_failed_requests(connection_id, part)
     if follow is not None:
         enqueue_membership_part(connection_id, follow)
     logger.info("sharepoint membership part for connection %s: %s continues=%s", connection_id, summary, bool(follow))
     return {"status": "ok", "continues": follow is not None, **summary}
 
 
+def _retry_failed_requests(connection_id: str, part: dict) -> None:
+    from src.sharepoint_access.membership_refresh import document_access_on
+    from src.sharepoint_access.settings import REQUESTED_RETRY_BACKOFF
+
+    if part.get("kind") != "users" or not document_access_on():
+        return
+    try:
+        enqueue_users_refresh(connection_id, run_after=datetime.now(UTC) + REQUESTED_RETRY_BACKOFF)
+    except Exception:
+        logger.exception("sharepoint users retry after a failed refresh was not queued; the next tick queues it")
+
+
 def membership_part_key(connection_id: str, part: dict) -> str:
     target = part.get("site_id") or "users"
-    cursor = part.get("after_group") if part["kind"] == "site" else part.get("after_user")
+    cursor = part.get("after_group") if part["kind"] == "site" else part.get("slice")
     return f"{MEMBERSHIP_PART_KIND}:{connection_id}:{part['kind']}:{target}:{cursor if cursor is not None else 'start'}"
 
 
@@ -194,6 +215,33 @@ def enqueue_membership_part(connection_id: str, part: dict) -> dict | None:
     return result
 
 
+def enqueue_users_refresh(connection_id: str, *, run_after: datetime | None = None) -> dict | None:
+    from src.repositories import jobs_repo
+
+    part = {"kind": "users"}
+    if run_after is not None:
+        bucket = math.ceil(run_after.timestamp() / DELAYED_USERS_BUCKET_S) * DELAYED_USERS_BUCKET_S
+        result: dict | None = jobs_repo().enqueue(
+            MEMBERSHIP_PART_KIND,
+            {"connection_id": connection_id, "part": part},
+            idempotency_key=f"{MEMBERSHIP_PART_KIND}:{connection_id}:users-delayed:{bucket}",
+            run_after=datetime.fromtimestamp(bucket, UTC),
+        )
+        return result
+    key = membership_part_key(connection_id, part)
+    queued = jobs_repo().list_by_idempotency_prefix(
+        f"{MEMBERSHIP_PART_KIND}:{connection_id}:users:", statuses=["queued"]
+    )
+    if queued:
+        return {**queued[0], "deduped": True}
+    job = enqueue_membership_part(connection_id, part)
+    if job is not None and job.get("deduped") and job.get("status") == "running":
+        job = jobs_repo().enqueue(
+            MEMBERSHIP_PART_KIND, {"connection_id": connection_id, "part": part}, idempotency_key=f"{key}:again"
+        )
+    return job
+
+
 def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dict | None:
     from src.repositories import jobs_repo
 
@@ -202,6 +250,29 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
         MEMBERSHIP_KIND,
         {"connection_id": connection_id, "once": once},
         idempotency_key=f"{key}:now" if once else key,
+    )
+    return result
+
+
+@while_connection_exists
+def run_sp_directory_delta(payload: dict) -> dict | Deferred:
+    from connectors.sharepoint.access.directory_delta import run_directory_delta
+
+    summary = asyncio.run(run_directory_delta(str(payload["connection_id"])))
+    if summary.get("continue"):
+        return Deferred(run_after=datetime.now(UTC))
+    return summary
+
+
+def enqueue_directory_delta(connection_id: str) -> dict | None:
+    from app.worker.registry import job_max_attempts
+    from src.repositories import jobs_repo
+
+    result: dict | None = jobs_repo().enqueue(
+        DIRECTORY_DELTA_KIND,
+        {"connection_id": connection_id},
+        idempotency_key=f"{DIRECTORY_DELTA_KIND}:{connection_id}",
+        max_attempts=job_max_attempts(DIRECTORY_DELTA_KIND),
     )
     return result
 

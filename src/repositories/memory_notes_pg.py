@@ -326,7 +326,7 @@ class MemoryNotesPgRepository:
             activated = conn.execute(
                 sa.update(_items)
                 .where(_items.c.id == id, _items.c.status == "pending")
-                .values(status="active", activated_at=now, updated_at=now)
+                .values(status="active", activated_at=now, updated_at=now, auto_applied_at=None)
                 .returning(_items)
             ).first()
             if activated is None:

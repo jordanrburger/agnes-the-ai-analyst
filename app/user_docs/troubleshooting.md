@@ -17,7 +17,7 @@ something is missing, it's usually for one of these reasons:
    [Library](/library) and search for it. Open **Filter**, choose **Agents use it** and
    then **Not added** to see things you could add, and use the row's **Add**
    button to add it to your stack.
-2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
+2. **You don't have access yet.** Open your [Settings](/settings/access) (also in
    the account menu). **Groups** lists the groups you belong to, and
    **Effective access** shows what those groups give you and which group gives
    each item. If the thing you need isn't there, ask an admin to grant it to a
@@ -82,8 +82,8 @@ You can also repeat step 1 on [How it works](/how-it-works#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
-Your tokens are listed under **Personal Authentication Tokens** on your
-[Profile](/me/profile#tokens), where you can create new ones and revoke old
+Your tokens are listed under **Personal access tokens** on your
+[Settings](/settings/api), where you can create new ones and revoke old
 ones.
 
 If the sign-in page in your browser says the sign-in came from an older Agnes
@@ -131,6 +131,41 @@ installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
 
+## On Windows, agnes works only inside the Claude desktop app
+
+If `agnes` works in the Claude desktop app but a normal PowerShell window, or
+Claude Code started from a terminal, says `uv trampoline failed to canonicalize
+script path`, the CLI was installed from inside the desktop app. Windows keeps
+everything such an app writes to AppData in a private folder that only the app
+can see, so the `agnes` command fails everywhere else, and so does a
+[session telemetry](/documentation/session-telemetry) helper that still runs
+`agnes telemetry headers`.
+`agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
+
+The CLI repairs this by itself: the next time a Claude Code session starts in
+the desktop app, it moves itself to `.agnes\uv` in your user folder, and from
+then on it works everywhere. A CLI older than this fix first upgrades itself at
+one session start and moves itself at the next. To do it right away, run
+`agnes self-upgrade` in a Claude Code session in the desktop app. Your sign-in,
+settings and workspace stay as they are.
+
+If `agnes diagnose` still reports `cli-install` after that, reinstall the CLI
+from a normal PowerShell window. Close the Claude desktop app first, then run:
+
+```powershell
+$d = Join-Path $env:TEMP ("agnes-cli-" + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+Push-Location $d; curl.exe -fsSL --max-redirs 0 -OJ {{ server_url }}/cli/download; Pop-Location
+$env:UV_TOOL_DIR = "$env:USERPROFILE\.agnes\uv\tools"
+$env:UV_TOOL_BIN_DIR = "$env:USERPROFILE\.local\bin"
+$env:UV_PYTHON_INSTALL_DIR = "$env:USERPROFILE\.agnes\uv\python"
+uv tool install --force (Get-ChildItem $d -Filter *.whl)[0].FullName
+```
+
+If PowerShell does not find `uv`, install it there first with
+`winget install --id=astral-sh.uv`. Then run `agnes --version` in a new
+PowerShell window and restart Claude Code. The CLI now lives in `.agnes\uv` in
+your user folder and upgrades itself there.
+
 ## Data looks stale, or the CLI won't sync
 
 - Run `agnes status` to see when your data last synced, then `agnes pull` to
@@ -159,6 +194,18 @@ until its permission check has run, usually a few minutes after the reindex.
 If the reindex answers that the folder does not exist although you can see a
 file in it, you can open that file but not the folder: ask someone who can
 open the folder in SharePoint to reindex it.
+
+## I was just added to a group but still can't see its SharePoint files
+
+When your instance uses the Document read model, the SharePoint files you can
+find follow your groups in Microsoft Entra ID, and {{ brand }} reads those
+groups again on a schedule. After you are added to or removed from a group,
+open [Settings › Access](/settings/access) and click **Refresh my access** in the
+**SharePoint documents** section, or run `agnes auth sharepoint-refresh`.
+Your files follow your groups within a minute. You can refresh once a minute.
+The section is there only when you sign in with your Microsoft account. If the
+files are still missing after a refresh, check in SharePoint that the group
+really gives access to them, then tell an admin.
 
 ## The CLI says the server is upgrading
 
@@ -245,6 +292,10 @@ Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
 
+In a chat, you can also ask {{ brand }} to report the problem for you. A
+screenshot or file you added to that conversation, or a chart it made there,
+can go with the report or a comment on it: say which one.
+
 From the CLI:
 
 ```bash
@@ -268,12 +319,13 @@ connectors and group membership. To get a quick answer:
 - For CLI problems, run `agnes doctor`. It writes a support file
   (`agnes-doctor-<timestamp>.md`) with passwords and tokens removed, which
   you can attach.
-- The **Session & troubleshooting** section of your [Profile](/me/profile)
+- The **Session & troubleshooting** section of your [Settings](/settings/api)
   shows account details an admin may ask for.
 
 ## Tips
 
-- Search this documentation from the terminal with `agnes docs list <term>`,
-  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- Search this documentation from the terminal with `agnes docs list <term>`
+  (a search can be up to 2,000 characters long), or just ask {{ brand }}
+  "How do I…?". It reads these same pages.
 - Check [What's new](/whats-new) if something works differently than you
   remember. It lists what changed in the version your instance runs.

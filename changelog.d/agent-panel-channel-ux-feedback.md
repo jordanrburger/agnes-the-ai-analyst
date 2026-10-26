@@ -1,3 +1,0 @@
-### Changed
-- **The agent panel is easier to find and use.** A panel icon next to the agent name in the conversation header opens it, the **Settings** button (**Agent settings** for the artifact agent) now sits in the panel header instead of the bottom of **About**, and each schedule in the **Schedules** tab shows its last run and outcome with a link to the result. **Run now** shows the run as queued, running and finished on the row.
-- **Team threads mark what is new.** Opening a thread with unread messages shows a **New** divider before the first unread message and highlights the unread messages for a few seconds.

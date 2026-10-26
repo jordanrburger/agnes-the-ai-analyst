@@ -85,7 +85,21 @@ def _sidecar():
         thread.join(timeout=10)
 
 
-def _provider_and_client(base_url: str):
+@pytest.fixture
+def daemon_network():
+    from app.chat.docker_provider import INTERNAL_NETWORK_SUFFIX
+
+    name = f"agnes-daemon-test-{secrets.token_hex(4)}"
+    yield name
+    docker = pytest.importorskip("docker")
+    with contextlib.suppress(docker.errors.DockerException):
+        client = docker.from_env()
+        for network_name in (name, f"{name}{INTERNAL_NETWORK_SUFFIX}"):
+            with contextlib.suppress(docker.errors.NotFound):
+                client.networks.get(network_name).remove()
+
+
+def _provider_and_client(base_url: str, network: str):
     from app.chat.docker_provider import DockerSandboxProvider
     from app.chat.sandbox_runner_client import SandboxRunnerClient
 
@@ -93,9 +107,7 @@ def _provider_and_client(base_url: str):
     with patch("app.chat.docker_provider.SandboxRunnerClient", return_value=client):
         provider = DockerSandboxProvider(
             image=IMAGE,
-            # Empty network → the daemon's default bridge; this test never
-            # talks to Agnes, and it leaves no stray network behind.
-            network="",
+            network=network,
             mem_limit="512m",
             cpus=1.0,
             pids_limit=128,
@@ -111,7 +123,7 @@ def _session_dir(tmp_path: Path) -> Path:
     return sdir
 
 
-def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch):
+def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch, daemon_network: str):
     _docker_or_skip()
     monkeypatch.setenv("APPS_RUNNER_TOKEN", RUNNER_TOKEN)
     monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", IMAGE.split(":")[0])
@@ -153,11 +165,11 @@ def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch):
             await prov.destroy(sandbox_id=handle.sandbox_id)
 
     with _sidecar() as base_url:
-        prov, client = _provider_and_client(base_url)
+        prov, client = _provider_and_client(base_url, daemon_network)
         asyncio.run(_run(prov, client))
 
 
-def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatch):
+def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatch, daemon_network: str):
     """`stage_file` writes to a container-only path; the `files` shim reads
     `/work/outputs` back the way `artifact_harvest` does."""
     _docker_or_skip()
@@ -185,5 +197,47 @@ def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatc
             await handle.kill(grace_sec=1.0)
 
     with _sidecar() as base_url:
-        prov, _client = _provider_and_client(base_url)
+        prov, _client = _provider_and_client(base_url, daemon_network)
         asyncio.run(_run(prov))
+
+
+def test_concurrent_native_spawns_enforce_capacity_on_first_network_use(tmp_path, monkeypatch, daemon_network):
+    daemon = _docker_or_skip()
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", IMAGE.split(":")[0])
+
+    from app.chat.provider import SandboxCapacityError
+
+    async def exercise(base_url):
+        providers = [_provider_and_client(base_url, daemon_network)[0] for _ in range(3)]
+        for provider in providers:
+            provider._max_total_sandboxes = 2
+        directories = [_session_dir(tmp_path) for _ in providers]
+        try:
+            results = await asyncio.gather(
+                *(
+                    provider.spawn(
+                        workdir=directory,
+                        env={"AGNES_SESSION_ID": directory.name},
+                        argv=["/bin/sh", "-c", ECHO_PROGRAM],
+                    )
+                    for provider, directory in zip(providers, directories, strict=True)
+                ),
+                return_exceptions=True,
+            )
+            handles = [result for result in results if not isinstance(result, BaseException)]
+            failures = [result for result in results if isinstance(result, BaseException)]
+            assert len(handles) == 2, results
+            assert len(failures) == 1 and isinstance(failures[0], SandboxCapacityError), results
+            networks = [network for network in daemon.networks.list() if network.name == daemon_network + "-internal"]
+            assert len(networks) == 1
+            for handle in handles:
+                assert (await asyncio.wait_for(handle.stdout.readline(), timeout=30)).strip() == b"ready"
+                await handle._detach()
+        finally:
+            for row in await providers[0].list_sandboxes():
+                await providers[0].destroy(sandbox_id=row["name"])
+
+    with _sidecar() as base_url:
+        asyncio.run(exercise(base_url))

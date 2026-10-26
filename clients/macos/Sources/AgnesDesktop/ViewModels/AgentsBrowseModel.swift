@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The Agents page (spec 3.4). Read-only by construction: "the desktop never

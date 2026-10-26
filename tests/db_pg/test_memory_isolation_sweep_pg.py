@@ -9,6 +9,8 @@ import pytest
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.memory_items_pg import ItemFilter
+from tests.helpers.auth import mint_mcp_oauth_token
 from tests.test_memory_reader_guard import ERASURE, REPOSITORIES, WRITES, _public_methods
 
 pytestmark = pytest.mark.pg
@@ -21,12 +23,16 @@ PREFIXES = (
     "/api/sync",
     "/api/v1/agents/{agent_id}/memories",
     "/api/me/memory",
+    "/api/me/conversations",
     "/api/admin/users/{user_id}/memory",
 )
 
 OWNER_READS = {
     ("GET", "/api/v1/agents/{agent_id}/memories"),
     ("GET", "/api/me/memory/notes"),
+    ("GET", "/api/knowledge/search"),
+    ("GET", "/api/memory/bundle"),
+    ("GET", "/api/me/conversations/search"),
 }
 
 SHARED = "Every caller of the helper gets this."
@@ -35,9 +41,7 @@ NAMED_AGENT = "named-agent"
 
 SINCE = datetime(2000, 1, 1, tzinfo=UTC)
 
-EXEMPT_READS = {
-    "MemoryItemsPgRepository.chat_conversations": "reads session facets, not memory rows",
-}
+EXEMPT_READS: dict[str, str] = {}
 
 
 @pytest.fixture
@@ -186,6 +190,14 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
     memory_item_usage_repo().record(
         source="chat", thread_id="t-secret", kind="retrieved", refs=[("mi_personal", 1)], user_id=SECRET
     )
+    from app.chat.types import Surface
+    from src.repositories import chat_message_repo, chat_session_repo
+
+    chat = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB, title="Q3 plan")
+    chat_message_repo().append_message(
+        session_id=chat.id, role="user", content=f"Note that the analyst keeps {SECRET} private.", sender_email="analyst@test.com"
+    )
+    chat_message_repo().append_message(session_id=chat.id, role="assistant", content="Understood, it stays private.")
     return SimpleNamespace(
         client=client,
         admin={"Authorization": f"Bearer {admin_token}"},
@@ -225,15 +237,41 @@ def _urls(path, world):
         yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
 
 
-def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world):
+def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):
+    from app.auth import view_as
+
     world = isolation_world
     client = world.client
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+    )
+    viewers = (
+        ("admin", world.admin),
+        ("analyst", world.analyst),
+        ("outsider", world.outsider),
+        ("admin viewing as the analyst", {}),
+    )
+    admin_cookie = {"access_token": world.admin["Authorization"].removeprefix("Bearer ")}
     reached, owner_saw, governance_saw = set(), set(), False
     for method, path in _routes(client.app):
         for url in _urls(path, world):
-            params = {"q": "analyst keeps private"} if "search" in path else {}
-            for viewer, headers in (("admin", world.admin), ("analyst", world.analyst), ("outsider", world.outsider)):
-                response = client.request(method, url, headers=headers, params=params)
+            params = (
+                {"q": "analyst keeps private"}
+                if "search" in path
+                else {"include": "personal"}
+                if path == "/api/memory/bundle"
+                else {}
+            )
+            for viewer, headers in viewers:
+                with monkeypatch.context() as patch:
+                    viewing_as = viewer.startswith("admin viewing as")
+                    if viewing_as:
+                        patch.setattr(view_as, "active_ticket", lambda: ticket)
+                    client.cookies.clear()
+                    response = client.request(
+                        method, url, headers=headers, params=params, cookies=admin_cookie if viewing_as else None
+                    )
+                    client.cookies.clear()
                 reached.add((method, path))
                 if viewer == "analyst" and (method, path) in OWNER_READS:
                     if SECRET in response.text:
@@ -245,6 +283,92 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
     assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
     assert governance_saw, "an admin no longer sees an agent's shared notes"
+
+
+def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_laptop_copy(isolation_world):
+    import sqlalchemy as sa
+
+    from src.corporate_memory.usage import ANALYST_SOURCE
+    from src.db_pg import get_engine
+
+    world = isolation_world
+    response = world.client.get(
+        "/api/knowledge/search",
+        headers=world.analyst,
+        params={"q": "personal private marker", "client_session_id": "laptop-1"},
+    )
+    assert response.status_code == 200, response.text
+    notes = [hit for hit in response.json()["results"] if hit.get("origin") in ("personal", "agent")]
+    assert "n_personal" in {hit["id"] for hit in notes}
+    assert {(hit["origin"], hit["origin_label"]) for hit in notes} == {("personal", "your note")}
+    assert {hit["id"] for hit in notes} <= {"n_personal", "mi_personal"}
+    with get_engine().connect() as conn:
+        recorded = conn.execute(
+            sa.text("SELECT count(*) FROM memory_item_usage WHERE source = :source AND thread_id = 'laptop-1'"),
+            {"source": ANALYST_SOURCE},
+        ).scalar()
+    assert recorded == 0
+
+    bundle = world.client.get("/api/memory/bundle", headers=world.analyst, params={"include": "personal"}).json()
+    assert SECRET in bundle["personal"]["text"] and "n_caller" not in bundle["personal"]["text"]
+    assert "personal" not in world.client.get("/api/memory/bundle", headers=world.analyst).json()
+    sandbox = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="t-secret")
+    in_session = world.client.get(
+        "/api/memory/bundle", headers={"Authorization": f"Bearer {sandbox}"}, params={"include": "personal"}
+    )
+    assert in_session.status_code == 200, in_session.text
+    assert in_session.json()["personal"] is None
+
+    connector = {
+        "Authorization": f"Bearer {mint_mcp_oauth_token('analyst1', 'analyst@test.com')}"
+    }
+    searched = world.client.get("/api/knowledge/search", headers=connector, params={"q": "personal private marker"})
+    assert searched.status_code == 200, searched.text
+    assert SECRET not in searched.text
+    pulled = world.client.get("/api/memory/bundle", headers=connector, params={"include": "personal"})
+    assert pulled.status_code == 200, pulled.text
+    assert pulled.json()["personal"] is None
+
+
+def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_chat(isolation_world, monkeypatch):
+    from app.auth import view_as
+    from src.repositories import memory_notes_repo
+
+    world = isolation_world
+    memory_notes_repo().create(
+        id="n_auto",
+        scope="user:analyst1",
+        content=f"Auto: {SECRET}.",
+        status="active",
+        created_by="analyst1",
+        reader=MemoryReader.notebook_of_user("analyst1"),
+        auto_applied_at=datetime.now(UTC),
+    )
+
+    from app.chat.config import ChatConfig
+
+    monkeypatch.setattr(world.client.app.state, "chat_config", ChatConfig(enabled=True, provider="kai-agent"), raising=False)
+
+    def as_cookie(headers):
+        return {"access_token": headers["Authorization"].removeprefix("Bearer ")}
+
+    world.client.cookies.clear()
+    own_chat = world.client.get("/chat", cookies=as_cookie(world.analyst))
+    assert own_chat.status_code == 200 and SECRET in own_chat.text
+
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+    )
+    monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
+    admin = as_cookie(world.admin)
+    world.client.cookies.clear()
+    viewed_chat = world.client.get("/chat", cookies=admin)
+    assert viewed_chat.status_code == 200 and SECRET not in viewed_chat.text
+    notes = world.client.get("/api/me/memory/notes", cookies=admin)
+    assert notes.status_code == 403 and notes.json()["detail"]["code"] == "view_as_not_allowed"
+    shared = world.client.get(f"/api/v1/agents/{NAMED_AGENT}/memories", cookies=admin)
+    assert shared.status_code == 200 and SHARED in shared.text and SECRET not in shared.text
+    world.client.cookies.clear()
 
 
 def _argument(name, world, conn):
@@ -265,6 +389,8 @@ def _argument(name, world, conn):
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
+        "waiting_reason": "budget_exhausted",
+        "max_evaluations": 3,
         "prompt_version": 5,
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],
@@ -296,6 +422,7 @@ def _argument(name, world, conn):
         "domain_id": None,
         "id": "n_personal",
         "session_ids": ["t-secret"],
+        "filters": ItemFilter(),
     }
     return values[name]
 

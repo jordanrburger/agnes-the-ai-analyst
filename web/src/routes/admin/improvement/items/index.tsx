@@ -1,19 +1,26 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo } from 'react'
-import { AppLink, IndexPage, Note, SectionTabs, ViewTabs } from '../../../../patterns'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AppLink, IndexPage, LoadMore, Note, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { WAITING_STATUSES } from '../../../../features/improvement/format'
 import {
   itemColumns,
   itemFacets,
   ITEM_VIEWS,
-  itemSearchText,
   type ItemView,
 } from '../../../../features/improvement/item-columns'
 import {
+  fetchItemsPage,
+  FIRST_ITEM_PAGE,
+  itemFacetCounts,
+  itemFilters,
+  mergeItemPages,
+} from '../../../../features/improvement/itemList'
+import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   itemPath,
   ITEMS_PATH,
 } from '../../../../features/improvement/paths'
@@ -23,12 +30,18 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../../features/improvement/listState'
-import type { Domain, Item, ProposalSummary } from '../../../../features/improvement/types'
+import type {
+  Domain,
+  Item,
+  ItemPage,
+  ProposalSummary,
+} from '../../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
 
 const PROPOSAL_PAGE = 200
 
 const SUBTITLE =
-  'The approved statements agents receive in every conversation, with who each one is shared with, its revisions, evidence, checks and use.'
+  'The approved statements agents receive in every conversation, with who each one reaches, its revisions, evidence, checks and use.'
 
 type ItemsSearch = {
   view?: ItemView
@@ -52,7 +65,7 @@ function validateSearch(raw: Record<string, unknown>): ItemsSearch {
 }
 
 function previewPath(userId: string): string {
-  return `/admin/access?lens=simulate&user=${encodeURIComponent(userId)}`
+  return `/admin/users/${encodeURIComponent(userId)}#library`
 }
 
 export const Route = createFileRoute('/admin/improvement/items/')({
@@ -121,11 +134,27 @@ function ItemsRoute() {
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
 
-  const items = useQuery({
-    queryKey: ['improvement', 'items', view],
-    queryFn: () => client.items({ status: view }),
-  })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const [shownPage, setShownPage] = useState<ItemPage | undefined>(undefined)
+  const filters = itemFilters(view, selection, domains.data ?? [], shownPage, search.q)
+  const awaitsDomainNames = (selection.domain?.length ?? 0) > 0 && !domains.data
+  const items = useInfiniteQuery({
+    queryKey: ['improvement', 'items', filters],
+    queryFn: ({ pageParam }) => fetchItemsPage(client, filters, pageParam),
+    initialPageParam: FIRST_ITEM_PAGE,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: !awaitsDomainNames,
+  })
+  const rows = useMemo(
+    () => (items.data ? mergeItemPages(items.data.pages) : undefined),
+    [items.data],
+  )
+  const firstPage = items.data?.pages[0]
+  useEffect(() => {
+    if (firstPage) setShownPage(firstPage)
+  }, [firstPage])
+  const failedFirstPage = items.isError && !items.data
+  const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const proposals = useQuery({
     queryKey: ['improvement', 'proposals', 'memory'],
     queryFn: () => client.proposals({ target_kind: 'memory' }),
@@ -141,7 +170,7 @@ function ItemsRoute() {
       search: (prev) => ({
         ...prev,
         domain: undefined,
-        f: name ? { ...(prev.f ?? {}), domain: [name] } : prev.f,
+        f: name ? { ...prev.f, domain: [name] } : prev.f,
       }),
       replace: true,
     })
@@ -157,12 +186,16 @@ function ItemsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       notice={
         preview ? (
           <Note tone="neutral">
-            Opened from a person's access preview.{' '}
-            <AppLink href={previewPath(preview)}>Back to the preview</AppLink>
+            Opened from a person's Library preview.{' '}
+            <AppLink href={previewPath(preview)}>Back to the person</AppLink>
           </Note>
         ) : undefined
       }
@@ -172,6 +205,7 @@ function ItemsRoute() {
           views={ITEM_VIEWS.map((v) => ({
             id: v.id,
             label: v.label,
+            count: firstPage?.status_counts?.[v.id],
             href: viewHref(ITEMS_PATH, search, v.id === 'active' ? undefined : v.id),
           }))}
           activeId={view}
@@ -191,20 +225,22 @@ function ItemsRoute() {
         placeholder: 'Search corporate memory',
         value: term,
         onChange: setTerm,
-        searchText: itemSearchText,
+        server: true,
       }}
       facets={{
         label: 'Filter items',
-        list: itemFacets(domains.data ?? []),
+        list: itemFacets(domains.data ?? [], itemFacetCounts(firstPage, domains.data ?? [])),
         selection,
         onChange: setSelection,
         noun: 'item',
       }}
       query={{
-        data: items.data,
+        data: rows,
         isPending: items.isPending,
-        isError: items.isError,
+        isError: failedFirstPage,
         error: items.error,
+        total: firstPage?.total,
+        narrowed,
       }}
       body={{
         columns: itemColumns(domains.data ?? []),
@@ -214,8 +250,19 @@ function ItemsRoute() {
           loading: 'Loading corporate memory',
           empty: view === 'active' ? emptyActive : 'No item has been retired.',
           nothingFound: view === 'active' && domainNames.length && !term ? emptyActive : undefined,
-          failed: items.error ? 'Failed to load: ' + items.error.message : undefined,
+          failed:
+            failedFirstPage && items.error ? 'Failed to load: ' + items.error.message : undefined,
         },
+        footer:
+          firstPage && rows ? (
+            <LoadMore
+              hasMore={items.hasNextPage}
+              busy={items.isFetchingNextPage}
+              onLoad={() => void items.fetchNextPage()}
+              label={items.isFetchNextPageError ? 'Could not load more. Try again' : undefined}
+              shown={{ count: rows.length, noun: `of ${plural(firstPage.total, 'item')}` }}
+            />
+          ) : undefined,
       }}
     />
   )

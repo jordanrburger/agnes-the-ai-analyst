@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Optional
+from urllib.parse import quote
 
 from pydantic import BaseModel
 
@@ -31,11 +32,23 @@ _QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
 }
 
 
-def _mode_words(query_mode: str | None) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``."""
+def _mode_words(query_mode: str | None, server_only: bool = False) -> dict[str, str]:
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
+    if server_only:
+        label = _QUERY_MODE_WORDS["server_only"][0]
     return {"label": label, "word": word}
+
+
+def named_package_tables(package_id: str) -> list[dict]:
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    registry = table_registry_repo()
+    tables = [
+        {**table, "display_name": display_name_for_registry_row(registry.get(table["id"]) or table)}
+        for table in data_packages_repo().list_tables(package_id)
+    ]
+    return sorted(tables, key=lambda table: table["display_name"])
 
 
 # ── Arrival context resolvers ───────────────────────────────────────────────
@@ -64,7 +77,7 @@ def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
         "user_id": user_id,
         "name": person.get("name") or person.get("email") or user_id,
         "groups": [g for g in groups if g],
-        "back_href": f"/admin/access?lens=simulate&user={user_id}",
+        "back_href": f"/admin/users/{quote(user_id, safe='')}#library",
     }
 
 
@@ -259,7 +272,7 @@ def build_package_overview(
                 display_name=display_name_for_registry_row(row),
                 bucket=row.get("bucket") or "",
                 source_type=row.get("source_type") or "",
-                mode=OverviewTableMode(**_mode_words(row.get("query_mode"))),
+                mode=OverviewTableMode(**_mode_words(row.get("query_mode"), bool(row.get("server_only")))),
                 last_sync=last.isoformat() if last else None,
                 age_minutes=int((now - last).total_seconds() // 60) if last else None,
                 status=st.get("status") or "",

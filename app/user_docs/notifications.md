@@ -8,7 +8,7 @@ requires: notifications
 
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
-- **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it. An agent of yours that failed, runs too long or asks you something is not listed here: it shows on the [Agents](/agents) page, in its **Needs you** view and on the badge beside Agents.
+- **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it. Your agents that failed or ask you something are listed here too, grouped under **Agents** at the head of the tab, with a count of what they did today.
 - **Updates** is everything that asks nothing of you: mentions, shares, news about problems you reported (a support reply, or the report resolved, waiting for you or closed to replies), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
@@ -83,7 +83,20 @@ On a phone, press and hold a row for about half a second to open the same action
 
 These keys do nothing while you are typing in a field or have a dialog open.
 
-Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
+Reading a notification does not approve, decline or resolve anything. To settle work, use the row's own buttons (below) or the page where the work lives.
+
+## Resolving right in the Inbox
+
+Many rows in **Needs you** can be settled without opening anything:
+
+- An **access request** has **Approve** and **Decline** on the row. With the row highlighted, **A** approves and **D** declines.
+- An **agent question** opens a small answer box under the row. Write your answer and send it.
+- A **failed agent task** has **Retry**.
+- An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
+
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing.
+
+**J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
 ## When the work is handled
 
@@ -97,17 +110,23 @@ When you are the one who handled it, the name reads "by you": "Approved by you".
 
 An access request that closes on its own, because the artifact was moved to the bin or deleted, the requester's account was deactivated or the requester got access another way, is marked handled too. If the artifact is restored from the bin while the request is still waiting, the notification comes back to Needs you as new.
 
+## If you own a metric
+
+When metric governance is on, each metric you own has at most one notification, such as "Monthly churn: 3 things wait on you" with "2 proposed changes · 1 report of a wrong answer" (a source gap that describes a fix to make counts as "fix to make"). It opens the metric. The title follows the current count, it counts on the bell as that many, and it comes back as new only when the count grows, so working through the list never makes it new again. It is marked **Handled** ("Nothing left") once nothing waits, "You no longer own this metric" when the owner changes, and "Metric governance is off" when an admin turns governance off. How to decide and resolve is in [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
+
 ## If you are an admin
 
 Work that waits for an admin is in Needs you too: submissions and verification requests for the store, agent shares to approve, Studio suggestions, open issue reports, proposed changes to the semantic layer, reports that an answer looked wrong, certification requests, and, when Corporate Memory is on, source gaps, open knowledge questions and memory proposals waiting for review. These are the same items as the decisions on [Admin](/admin), and every admin gets the same ones.
 
 Each waiting item is its own notification. The title is the item's own name, such as "Sales Helper 1.2.0" or "Export fails", and the line under it says what happened and who it involves, such as "Blocked by AI review · Marek Svoboda", "Wants verification · Dana Nováková", "Share with Finance? · Jana Procházková" or "Report #42 · Petr Novák" (a report that reached the support tracker is named by its tracker key instead of its number). A proposed change to the semantic layer is named by the object it changes, such as "orders.status", with "Proposed change · Petr Novák"; a report that an answer looked wrong by its question, with "Answer looked wrong · Jana Nováková"; and a certification request by its question, with "Wants a certified number · 3 votes". Each is labelled with what it is ("Store submission", "Verification request", "Agent share", "Studio suggestion", "Issue report", "Semantic finding", "Wrong-answer report" or "Certification request"), and opening it takes you to that one item (an agent share opens its request under Agents, and a wrong-answer report or a certification request opens its queue). Every item counts once on the bell. Items are checked every few minutes, so a new one can take that long to show up, and a queue only appears when its feature is on. An item you handle yourself is marked handled within seconds.
 
-When any admin handles an item, it is marked **Handled** for every admin and stops counting, with how it ended: "Approved by …", "Approved by the automatic review" (a store submission that passed a new review without an admin), "Overridden by …", "Rejected by …", "Withdrawn by …" (an agent share its owner took back), "Verified by …", "Resolved by …" or "Deleted". While an item is still waiting, its title follows its current state, for example a submission that moves from failing the upload checks to being blocked by review, without becoming new again. If the item comes back, because an issue is reopened or a blocked submission is blocked again, it returns to Needs you as new.
+When any admin handles an item, it is marked **Handled** for every admin and stops counting, with how it ended: "Approved by …", "Approved by the automatic review" (a store submission that passed a new review without an admin), "Overridden by …", "Rejected by …", "Withdrawn by …" (an agent share its owner took back), "Closed, everyone already has it" (a group share for an agent that was then shared with everyone), "Verified by …", "Resolved by …" or "Deleted". While an item is still waiting, its title follows its current state, for example a submission that moves from failing the upload checks to being blocked by review, without becoming new again. If the item comes back, because an issue is reopened or a blocked submission is blocked again, it returns to Needs you as new.
 
 Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 store submissions from before the Inbox", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. An old item that comes back later, such as a blocked store submission or a reopened issue, gets its own notification. A queue is marked **Handled** when its feature is turned off ("Turned off"), and when it is turned on again whatever is waiting then is summarised in one notification rather than announced item by item.
 
-Three queues are not split into items, because they fill up from conversations and one item each would bury everything else: each admin gets one item for the whole queue. They are **Source gaps** ("7 source gaps found in conversations", which opens [Source gaps](/admin/improvement/source-gaps)), **Open questions** ("4 open questions nobody has answered", which opens [Open knowledge questions](/admin/improvement/questions)) and **Memory review** ("Memory review: 12 waiting", which opens [Improvement](/admin/improvement)). The title follows the current count. The item comes back to Needs you as new only when the count grows past what it last showed, so working through the queue never makes it new again. It is marked **Handled** ("Queue cleared") when nothing is left, and counts on the bell as the number of things waiting, not as one. A decision on any of these pages updates the item within seconds.
+Three queues are not split into items, because they fill up from conversations and one item each would bury everything else: each admin gets one item for the whole queue. They are **Source gaps** ("7 source gaps found in conversations", which opens [Source gaps](/admin/improvement/source-gaps)), **Open questions** ("4 open questions nobody has answered", which opens [Open knowledge questions](/admin/improvement/questions)) and **Memory review** ("Memory review: 12 waiting", which opens [Improvement](/admin/improvement)). The source gaps count leaves out the fixes that went to a metric's owner. The title follows the current count. The item comes back to Needs you as new only when the count grows past what it last showed, so working through the queue never makes it new again. It is marked **Handled** ("Queue cleared") when nothing is left, and counts on the bell as the number of things waiting, not as one. A decision on any of these pages updates the item within seconds.
+
+A proposed change that applies to the whole organization, or a report that an answer looked wrong, about a metric that has an owner goes to that owner instead (see above); an admin item already waiting for it is marked **Handled** with "Sent to the metric owner". Anything about a metric without an owner stays with the admins.
 
 When an admin decides one of the other new items, it ends as "Approved by …", "Rejected by …", "Moved to memory by …" (a proposed change turned into a memory proposal), "Resolved by …", or for a certification request "Approved by …", "Certified by …", "Marked duplicate by …" or "Declined by …".
 
@@ -122,6 +141,8 @@ The bell and the Needs you tab show "99+" when more than 99 things need you. To 
 Your Inbox keeps notifications for 90 days. You see only your own; nobody else, including admins, can read your notifications. The background sync's own runs are not kept here; a folder reindex you started yourself is, when it finishes or fails.
 
 You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
+
+To link Telegram, send `/start` to your instance's bot in a private chat (in a group it only asks you to message it privately) and enter the code it sends on your profile page within 10 minutes. After five wrong codes in a row, wait 10 minutes before trying again. A Telegram chat links to one account at a time: to move it to another account, unlink it on the profile page of the account it is linked to, then send `/start` again. If the bot no longer recognises you, send `/start` again and link once more.
 
 ## From the command line or your agent
 

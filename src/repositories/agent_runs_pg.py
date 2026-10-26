@@ -44,6 +44,7 @@ from src.agent_runs import (
     SUPERSEDED_BY,
     TERMINAL_STATUSES,
 )
+from src.product_events.emit import record_agent_run
 from src.repositories.jobs_pg import decode_job_row
 
 logger = logging.getLogger(__name__)
@@ -320,6 +321,26 @@ def close_run_on(
     )
 
 
+_FENCE_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
+_FENCE_JOB_ERROR_PREFIXES = ("engine_error:", "turn_failed:", "task_yielded:")
+
+
+def _is_fence_failure(error_code: str | None, error_message: str | None) -> bool:
+    if error_code in _FENCE_ERROR_CODES:
+        return True
+    return error_code == "job_failed" and str(error_message or "").startswith(_FENCE_JOB_ERROR_PREFIXES)
+
+
+def _yield_kind_on(conn: Any, run_id: str) -> str | None:
+    return conn.execute(
+        sa.text(
+            "SELECT yield_kind FROM agent_task_runs WHERE run_id = :r AND yielded_at IS NOT NULL "
+            "AND (yield_kind = 'ask' OR (yield_kind = 'deliver' AND yield_receipt IS NOT NULL))"
+        ),
+        {"r": run_id},
+    ).scalar()
+
+
 def close_run_row_on(
     conn: Any,
     id: str,
@@ -344,6 +365,15 @@ def close_run_row_on(
 ) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
+    fenced = status == "failed" and _is_fence_failure(error_code, error_message)
+    yield_kind = _yield_kind_on(conn, id) if fenced else None
+    yielded_on_ask = yield_kind == "ask"
+    if yield_kind is not None:
+        status = "succeeded"
+        error_code = None
+        error_message = None
+        attention_reason = None
+        report_kind = "question" if yielded_on_ask else "findings"
     res = conn.execute(
         sa.text(
             f"""
@@ -392,7 +422,9 @@ def close_run_row_on(
                 ELSE cancel_confirmed_at
               END
             WHERE id = :id AND status NOT IN ({terminal})
-            RETURNING trigger_kind, trigger_ref, started_at, status
+            RETURNING id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, owner_user_id,
+                      session_id, started_at, finished_at, status, error_code, duration_ms,
+                      tokens_input, tokens_output, cost_usd
             """
         ),
         {
@@ -417,8 +449,10 @@ def close_run_row_on(
         },
     )
     closed = res.first()
-    if closed is not None and closed.status == "succeeded":
-        _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+    if closed is not None:
+        record_agent_run(closed._mapping, conn=conn)
+        if closed.status == "succeeded" and not yielded_on_ask:
+            _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 
 
@@ -1520,7 +1554,7 @@ class AgentRunsPgRepository:
             return conn.execute(
                 sa.text(
                     "SELECT id FROM agent_runs WHERE trigger_kind = 'schedule' AND trigger_ref = :ref "
-                    "AND status = 'succeeded' AND started_at > :after ORDER BY started_at ASC, id ASC LIMIT 1"
+                    "AND status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND started_at > :after ORDER BY started_at ASC, id ASC LIMIT 1"
                 ),
                 {"ref": trigger_ref, "after": after_started_at},
             ).scalar()
@@ -1581,6 +1615,53 @@ class AgentRunsPgRepository:
             )
         return _decode(row) if row else None
 
+    def latest_for_triggers(self, trigger_kind: str, trigger_refs: list[str]) -> dict[str, dict[str, Any]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["trigger_ref"]: _decode(r) for r in rows}
+
+    def recent_succeeded_for_triggers(
+        self, trigger_kind: str, trigger_refs: list[str], per: int = 2
+    ) -> dict[str, list[dict[str, Any]]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_COLS}, ROW_NUMBER() OVER ("
+                        "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
+                        "FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs, "per": per},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(r["trigger_ref"], []).append(_decode(r))
+        return out
+
     def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
         """The newest asking run of EVERY schedule that has one, keyed by
         schedule id — the same predicate as :meth:`list_attention_for_owner`,
@@ -1636,6 +1717,25 @@ class AgentRunsPgRepository:
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def list_recent_for_owner(
+        self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
+                        "AND trigger_kind <> 'chat' "
+                        "AND COALESCE(finished_at, started_at) >= :since "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
                 )
                 .mappings()
                 .all()

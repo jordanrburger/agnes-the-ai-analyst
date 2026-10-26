@@ -304,5 +304,6 @@ def start_fake_warehouse(tmp_path: Path, routes: List[Route], monkeypatch) -> Fa
     """
     cert_path, key_path = make_self_signed_cert(tmp_path)
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(cert_path))
+    monkeypatch.setattr("connectors.databricks.client._POLL_INTERVAL_S", 0.0)
     warehouse = FakeWarehouse(routes, cert_path, key_path)
     return warehouse

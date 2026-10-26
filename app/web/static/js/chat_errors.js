@@ -46,9 +46,9 @@ export const SAY = {
   conversationCap:
     "You already have the maximum number of conversations running. " +
     "Wait for one to finish, or delete it, then try again.",
-  // "instance" is a deployment word; the reader has a workspace.
   monthlyBudget:
-    "This workspace has used its AI budget for the month. An admin can raise it.",
+    "This agent has used up its monthly token budget, so it cannot answer until the next month. " +
+    "The agent's owner can raise the monthly token cap in the agent's boundaries settings.",
   // Agnes's own per-sender throttle — the reader really is going too fast.
   senderThrottle:
     "You're sending messages faster than this workspace allows. Wait a few minutes and try again.",
@@ -197,6 +197,7 @@ export function refusalCopy(refusal, fallback) {
   const detailText = String(r.hint || r.message || "");
   if (status === 429) {
     if (code === "concurrency_cap") return conversationCapCopy(r.open, r.cap);
+    if (code === "run_budget_exhausted") return SAY.runBudget;
     if (/budget/i.test(code)) return SAY.monthlyBudget;
     // Agnes's own sender throttle answers 429 too, and it is the one 429 that
     // really is about how fast the reader is going.
@@ -271,6 +272,13 @@ export function chatErrorTone(raw, kind) {
   return _tone(`${String(kind == null ? "" : kind)} ${String(raw == null ? "" : raw)}`);
 }
 
+const _NOT_RETRYABLE =
+  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i;
+
+export function chatErrorRetryable(kind) {
+  return !_NOT_RETRYABLE.test(String(kind == null ? "" : kind).trim());
+}
+
 /** Tone for a failed REQUEST (an upload, a rename, a session create).
  *
  *  Pass the status and, when the body carried one, the server's error code.
@@ -299,6 +307,9 @@ export function chatErrorCopy(raw, kind, opts) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
+  if (k === "session_plugins_changed") {
+    return msg || "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working.";
+  }
   /* Mistyping a command, or reaching for a skill this session was never
      given, is the most ordinary way to get an error frame — and entirely the
      reader's to fix. The generic copy below framed it as Agnes breaking and
@@ -356,8 +367,7 @@ export function chatErrorCopy(raw, kind, opts) {
     return SAY.runBudget;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return `${BRAND} needs a chat engine to answer, and none is configured on this ` +
-      "instance yet. An admin sets that up — your message was not lost.";
+    return `${BRAND} needs a chat engine to answer, and an admin hasn't set one up yet.`;
   }
   if (/concurrency_cap/i.test(both)) {
     return SAY.conversationCap;
@@ -389,6 +399,9 @@ export function chatErrorCopy(raw, kind, opts) {
   }
   // Agnes's own per-agent monthly budget. Keyed on its code so it stays ahead
   // of the upstream-rate-limit branch below, which a bare 429 also matches.
+  if (/run_budget_exhausted/i.test(both)) {
+    return SAY.runBudget;
+  }
   if (/budget_exhausted/i.test(both) || /budget/i.test(k)) {
     return SAY.monthlyBudget;
   }

@@ -105,7 +105,7 @@ def _callback(e, params, headers=None):
 def _err(resp):
     assert resp.status_code == 303, resp.text
     loc = resp.headers["location"]
-    assert loc.startswith("/me/connections?")
+    assert loc.startswith("/settings/connections?")
     return parse_qs(urlparse(loc).query).get("connect_error", [None])[0]
 
 
@@ -242,7 +242,7 @@ def test_callback_happy_path_stores_encrypted_credential(pg):
     state = _state_of(_start(pg))
     r = _callback(pg, {"code": "auth-code", "state": state})
     assert r.status_code == 303
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
     ex = pg["google"].exchanges[0]
     assert ex["code"] == "auth-code"
@@ -346,7 +346,7 @@ def test_the_scope_banner_tells_the_person_to_tick_the_box(pg):
 def test_callback_accepts_email_case_insensitively(pg):
     pg["google"].claims["email"] = "Analyst@TEST.com"
     r = _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
 
 @pytest.mark.pg_only
@@ -361,7 +361,7 @@ def test_tampered_state_is_refused_and_flow_survives(pg):
 @pytest.mark.pg_only
 def test_replayed_state_is_refused(pg):
     state = _state_of(_start(pg))
-    assert _callback(pg, {"code": "c", "state": state}).headers["location"] == "/me/connections?connected=bigquery"
+    assert _callback(pg, {"code": "c", "state": state}).headers["location"] == "/settings/connections?connected=bigquery"
     assert _err(_callback(pg, {"code": "c2", "state": state})) == "flow_consumed"
     assert len(pg["google"].exchanges) == 1
     _assert_one_refusal(pg, "flow_consumed", "analyst1")
@@ -576,7 +576,7 @@ def test_reconnect_succeeds_when_revoking_the_old_token_fails(pg):
     pg["google"].refresh_token = "rt-secret-2"
     pg["google"].revoke_error = RuntimeError("google down")
     r = _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
     assert _stored()["refresh_token"] == "rt-secret-2"
 
 
@@ -825,7 +825,7 @@ def test_a_refused_identity_after_sign_in_lands_on_the_target_and_is_audited(pg)
 def test_an_offsite_next_is_dropped(pg):
     state = _state_of(_start_with_next(pg, "https://evil.example/x"))
     r = _callback(pg, {"code": "auth-code", "state": state})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
 
 @pytest.mark.pg_only

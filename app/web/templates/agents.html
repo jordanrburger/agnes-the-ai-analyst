@@ -49,18 +49,17 @@
   .ag-build-menu .chat-rowmenu-btn:hover, .ag-build-menu .chat-rowmenu-btn[aria-expanded="true"] { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
   .ag-share-btn { display: inline-flex; align-items: center; gap: 6px; }
   .ag-share-btn .ui-ico { flex: 0 0 auto; }
-  .ag-share-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 18px; vertical-align: middle; }
+  .ag-share-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); line-height: 18px; vertical-align: middle; }
   .ag-share-chip--shared { color: var(--ds-text-primary); }
-  .ag-share-chip--waiting { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .ag-share-chip--declined { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .ag-share-chip.status-mark { display: inline-flex; padding: 0; background: none; font-size: 11.5px; font-weight: 600; line-height: 18px; }
   /* Non-interactive group heading inside the skill picker's branded menu —
      mirrors the native <optgroup label> the select itself still carries
      (ds_dropdown.js's item-scan is `[role="menuitemradio"]`, so a
      `role="presentation"` row here is automatically excluded from both
      keyboard nav and click-to-select — no ds_dropdown.js change needed). */
   .ds-dropdown-menu-group {
-    padding: 6px 10px 2px; font-size: 11px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.4px;
+    padding: 6px 10px 2px; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px);
     color: var(--ds-text-muted); cursor: default;
   }
   /* Page chrome only — all colors ride --ds-* tokens. The agent's own
@@ -75,9 +74,9 @@
      now (`.ag-new`), so there is no toolbar row above the collection. */
   .ag-group + .ag-group { margin-top: 30px; }
   .ag-group-h { margin-bottom: 12px; }
-  .ag-group-h h2 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  .ag-group-n { font-size: 12px; font-weight: 600; color: var(--ds-text-muted); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 0 8px; }
-  .ag-group-h p { margin: 3px 0 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .ag-group-h h2 { font-size: var(--fs-15, 15px); margin: 0; display: flex; align-items: center; gap: 8px; }
+  .ag-group-n { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-muted); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 0 8px; }
+  .ag-group-h p { margin: 3px 0 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
   .ag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   /* Every card opens the builder, ready or draft, so there is one hover
      treatment (on `.ag-card` below) rather than a state-dependent one. */
@@ -91,7 +90,7 @@
   .ag-card-id { min-width: 0; flex: 1; min-height: 38px; display: flex; flex-direction: column; justify-content: center; }
   /* What is different about this agent, under its name — owner, default,
      draft — and nothing when nothing is. */
-  .ag-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); line-height: 1.3; }
+  .ag-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 3px; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); line-height: 1.3; }
   .ag-card-metaitem { white-space: nowrap; }
   /* The row menu's slot: pulled into the card's padding so the trigger's hit
      area is 26px without pushing the name down, and sized here because the
@@ -103,7 +102,7 @@
      put the pill a few pixels above the name it labels.) Only the horizontal
      margin pulls the 26px trigger into the card's padding. */
   .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
-  .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
+  .ag-card-side .ag-status { font-size: var(--fs-11, 11px); line-height: 1.5; }
   .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
   /* A draft card as a whole: a dashed outline says "not finished yet" before
      the pill is read, in the same surface as every other card — a different
@@ -121,13 +120,13 @@
      tile is only a 38px slot here, so a second background would sit behind it
      as a ring the other surfaces do not have. */
   .ag-ava--mark { background: none; }
-  .ag-ava--mark .agent-mark { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+  .ag-ava--mark .agent-mark { width: 30px; height: 30px; border-radius: 8px; font-size: var(--fs-13, 13px); }
   .ag-ava--mark .agent-mark-ico { width: 18px; height: 18px; }
   .ag-ava svg { width: 21px; height: 21px; }
   /* Two lines at most, the full name on hover: the name gets the width the
      status pill used to take, and a long one no longer pushes the role and
      footer down a card-height. */
-  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; }
+  .ag-card h3 { font-size: var(--fs-15, 15px); margin: 0; line-height: 1.25; }
   .ag-card-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .ag-card-open::after { content: ""; position: absolute; inset: 0; }
   .ag-card-open:focus-visible { outline: none; }
@@ -135,26 +134,24 @@
   .ag-card-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; pointer-events: none; }
   .ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip] { pointer-events: auto; }
-  .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ag-card-role { font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ag-card-foot { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
   .ag-card-foot > :last-child { flex: 0 0 auto; margin-left: auto; }
   .ag-facts { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-width: 0; overflow: hidden; padding: 4px 6px; margin: -4px -6px; }
-  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; }
+  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; }
   .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
   .ag-share-slot { display: inline-flex; align-items: center; gap: 4px; }
-  .ag-share-status { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
+  .ag-share-status { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); line-height: 1.2; white-space: nowrap; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
   .ag-share-status .ui-ico { width: 14px; height: 14px; flex: 0 0 auto; }
   .ag-share-status:hover, .ag-share-status:focus-visible { background: var(--ds-surface-sunken); }
-  .ag-share-status--waiting { color: var(--ds-accent-warn-ink); }
-  .ag-share-status--declined { color: var(--ds-accent-danger-ink); }
-  .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
+  .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); text-decoration: none; }
   .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
   .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
   .ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
-  .ag-chat { font-size: 13px; font-weight: 600; color: var(--ds-primary); text-decoration: none; padding: 2px 8px; border-radius: 8px; }
+  .ag-chat { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-primary); text-decoration: none; padding: 2px 8px; border-radius: 8px; }
   /* The same slot carries a <button> on a draft card (Preview), which has to
      be stripped of the UA's own button chrome to sit beside the anchor as one
      control rather than two. */
@@ -162,27 +159,27 @@
   .ag-chat:hover { background: var(--ds-primary-light); }
   /* In a card footer the action is a real secondary button (cc-btn), not a
      text link: icon + label, 30px tall so the footer stays one line. */
-  .ag-chat.cc-btn { height: 30px; padding: 0 12px; gap: 6px; font-size: 13px; color: var(--ds-text-primary); border: 1px solid var(--ds-border); background: var(--ds-surface); }
+  .ag-chat.cc-btn { height: 30px; padding: 0 12px; gap: 6px; font-size: var(--fs-13, 13px); color: var(--ds-text-primary); border: 1px solid var(--ds-border); background: var(--ds-surface); }
   .ag-chat.cc-btn:hover { background: var(--ds-surface-dim); }
   .ag-chat.cc-btn .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); }
-  .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
-  .ag-sch-history { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+  .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: var(--fs-13, 13px); padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-sch-history { color: var(--ds-primary); font-weight: var(--fw-600, 600); text-decoration: none; }
   .ag-sch-history:hover, .ag-sch-history:focus-visible { text-decoration: underline; }
-  .ag-sch-needs { color: var(--ds-text-primary); font-weight: 600; }
+  .ag-sch-needs { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ag-cad { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .ag-cad select, .ag-cad input { width: auto; min-width: 0; }
   .ag-cad input[type="number"] { width: 64px; }
-  .ag-cad-txt { font-size: 13px; color: var(--ds-text-secondary); }
-  .ag-sch-cadence-label { font-size: 12.5px; font-weight: 400; color: var(--ds-text-secondary); }
-  .ag-edit { border: none; background: none; color: var(--ds-text-secondary); cursor: pointer; font-size: 13px; font-weight: 600; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-cad-txt { font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+  .ag-sch-cadence-label { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-400, 400); color: var(--ds-text-secondary); }
+  .ag-edit { border: none; background: none; color: var(--ds-text-secondary); cursor: pointer; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); padding: 2px 6px; border-radius: 8px; font-family: inherit; }
   .ag-edit:hover, .ag-edit[aria-pressed="true"] { color: var(--ds-text-primary); background: var(--ds-surface-dim); }
   .ag-del:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
-  .ag-new { border: 1.5px dashed var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); border-radius: 14px; padding: 16px 18px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 14px; font-weight: 600; cursor: pointer; min-height: 158px; font-family: inherit; transition: color var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ag-new { border: 1.5px dashed var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); border-radius: 14px; padding: 16px 18px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); cursor: pointer; min-height: 158px; font-family: inherit; transition: color var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-new:hover { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
   .ag-new:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   /* The plus at the weight of the cards' avatar tile, so the first cell has a
      mark where its neighbours have one and the row's rhythm survives. */
-  .ag-new-plus { font-size: 19px; font-weight: 500; line-height: 1; }
+  .ag-new-plus { font-size: var(--fs-19, 19px); font-weight: var(--fw-500, 500); line-height: 1; }
   /* Template picker — the first step of "New agent" once the caller has any
      Agent Template installed. */
   /* No --ds-* scrim token exists (every modal in the codebase hard-codes its
@@ -190,19 +187,19 @@
      would need a value in all three themes for one dialog's sake. */
   .ag-tpl-back { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
   .ag-tpl-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 20px; width: min(520px, 100%); max-height: 80vh; overflow: auto; }
-  .ag-tpl-card h3 { margin: 0 0 4px; font-size: 16px; color: var(--ds-text-primary); }
-  .ag-tpl-lede { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-secondary); }
+  .ag-tpl-card h3 { margin: 0 0 4px; font-size: var(--fs-16, 16px); color: var(--ds-text-primary); }
+  .ag-tpl-lede { margin: 0 0 14px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
   .ag-tpl-list { display: flex; flex-direction: column; gap: 8px; }
   .ag-tpl-row { text-align: left; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); border-radius: 10px; padding: 11px 13px; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 3px; }
   .ag-tpl-row:hover { border-color: var(--ds-primary); background: var(--ds-state-hover); }
-  .ag-tpl-name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
-  .ag-tpl-desc { font-size: 12px; color: var(--ds-text-muted); }
+  .ag-tpl-name { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ag-tpl-desc { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ag-tpl-foot { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
-  .ag-tpl-x { border: 0; background: none; color: var(--ds-text-muted); font-size: 13px; cursor: pointer; font-family: inherit; }
+  .ag-tpl-x { border: 0; background: none; color: var(--ds-text-muted); font-size: var(--fs-13, 13px); cursor: pointer; font-family: inherit; }
   .ag-empty { text-align: center; padding: 48px 20px; border: 1px dashed var(--ds-border); border-radius: 14px; }
   .ag-empty .ag-ava { margin: 0 auto 12px; width: 46px; height: 46px; }
-  .ag-empty h3 { margin: 0 0 6px; font-size: 16px; color: var(--ds-text-primary); }
-  .ag-empty p { margin: 0 0 16px; color: var(--ds-text-secondary); font-size: 14px; }
+  .ag-empty h3 { margin: 0 0 6px; font-size: var(--fs-16, 16px); color: var(--ds-text-primary); }
+  .ag-empty p { margin: 0 0 16px; color: var(--ds-text-secondary); font-size: var(--fs-14, 14px); }
   /* The builder's own copy of a notice (rendered in JS) sits after the
      columns; the page-level one rides `.idx-band-inner > .pnote`. */
   #ag-builder-view .pnote { margin: 18px 0 0; }
@@ -210,36 +207,31 @@
   /* ── Autonomy sections (js/agents_autonomy.js): Triggers · Unattended
      approvals · Credentials · Execution · Runs. Everything else they wear is
      the builder shell's own (.ag-row, .ag-field, .ag-tglbtn, .ag-sch-*). */
-  .cc-btn.aa-sm { padding: 3px 10px; font-size: 12.5px; }
+  .cc-btn.aa-sm { padding: 3px 10px; font-size: var(--fs-12-5, 12.5px); }
   .ag-row.aa-row-col { flex-direction: column; align-items: stretch; gap: 0; }
   .aa-row-top { display: flex; align-items: flex-start; gap: 10px; }
   .aa-row-top .ag-row-body { flex: 1; min-width: 0; }
   .aa-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .aa-muted { color: var(--ds-text-muted); }
-  .aa-mono { font-family: var(--ds-font-mono); font-size: 12px; }
+  .aa-mono { font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px); }
   .aa-loading { padding: 12px 0; }
   /* Body ink: the run's red "failed" chip already carries the colour — red on
      the sentence too made one failure read as two (the Schedules tab rule). */
   .aa-err-text { color: var(--ds-text-primary); }
-  .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
-  .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
-  .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
-  .aa-tone--info { color: var(--ds-accent-info-ink); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); }
-  .aa-tone--muted { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
   .aa-chipset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .ag-field .aa-chipset input.aa-chip-in { width: auto; flex: 1 1 160px; min-width: 120px; padding: 6px 10px; }
-  .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
-  .aa-chip-x { border: 0; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: var(--ds-radius-pill); font-family: inherit; }
+  .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12-5, 12.5px); font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
+  .aa-chip-x { border: 0; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: var(--fs-14, 14px); line-height: 1; padding: 0 4px; border-radius: var(--ds-radius-pill); font-family: inherit; }
   .aa-chip-x:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
   .aa-reveal { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--ds-accent-warn-line); background: var(--ds-accent-warn-bg); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
-  .aa-reveal-h { margin: 0; font-size: 13.5px; color: var(--ds-accent-warn-ink); }
-  .aa-reveal-b { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .aa-reveal-h { margin: 0; font-size: var(--fs-13-5, 13.5px); color: var(--ds-accent-warn-ink); }
+  .aa-reveal-b { margin: 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
   .aa-reveal > .cc-btn { align-self: flex-start; }
   .aa-copyrow { display: flex; gap: 6px; align-items: center; }
   .aa-copyrow input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); }
   .aa-group { margin-bottom: 12px; }
   .aa-group-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ds-border); }
-  .aa-group-name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-secondary); }
+  .aa-group-name { font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.04em); color: var(--ds-text-secondary); }
   .aa-link { border: 0; background: none; padding: 0; color: var(--ds-primary); cursor: pointer; font: inherit; text-decoration: underline; }
   /* Agnes tools: Approved block, search box, and the per-area <details>. */
   .aa-appr-approved { margin-bottom: 14px; }
@@ -251,61 +243,57 @@
   .aa-appr-group[open] > summary::before { transform: rotate(90deg); }
   .aa-appr-group > summary .aa-group-name { flex: 1; min-width: 0; }
   .aa-appr-group > summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
-  .aa-appr-area-meta { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
+  .aa-appr-area-meta { font-size: var(--fs-12, 12px); font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
   .aa-appr-more { display: flex; justify-content: flex-start; padding-top: 8px; }
   .aa-appr-group > .ag-rows { padding: 8px 12px; }
-  .ag-signin { margin-top: 8px; font-size: 12.5px; color: var(--ds-text-secondary); }
-  .ag-signin strong { color: var(--ds-text-primary); font-weight: 600; }
+  .ag-signin { margin-top: 8px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
+  .ag-signin strong { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ag-signin-acts { display: flex; gap: 6px; margin-top: 6px; }
   .ag-signin-opts { display: grid; gap: 6px; margin-top: 8px; }
-  .ag-signin-opt { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--ds-text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+  .ag-signin-opt { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-12-5, 12.5px); cursor: pointer; }
   .ag-signin-opt:hover { border-color: var(--ds-primary); }
   .ag-signin-opt.on { border-color: var(--ds-primary); background: var(--ds-primary-light); }
-  .ag-signin-opt-title { font-weight: 600; color: var(--ds-text-primary); font-size: 13px; }
-  .ag-signin-opt-tag { font-weight: 500; font-size: 11px; color: var(--ds-primary); margin-left: 4px; }
-  .ag-signin-token { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .ag-signin-opt-title { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); font-size: var(--fs-13, 13px); }
+  .ag-signin-opt-tag { font-weight: var(--fw-500, 500); font-size: var(--fs-11, 11px); color: var(--ds-primary); margin-left: 4px; }
+  .ag-signin-token { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
   .ag-cred-form { margin-top: 8px; }
   .aa-inline-form { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ds-border); }
-  .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
-  .aa-table th { text-align: left; font-weight: 600; color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }
+  .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: var(--fs-12-5, 12.5px); }
+  .aa-table th { text-align: left; font-weight: var(--fw-600, 600); color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }
   .aa-table td { padding: 5px 6px; border-bottom: 1px solid var(--ds-border-light); color: var(--ds-text-primary); }
   .aa-runs-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
-  .aa-detail { margin-top: 8px; padding: 10px 12px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+  .aa-detail { margin-top: 8px; padding: 10px 12px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-12-5, 12.5px); }
   .aa-kv { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-  .aa-kv > span:first-child { min-width: 64px; font-weight: 600; color: var(--ds-text-muted); }
+  .aa-kv > span:first-child { min-width: 64px; font-weight: var(--fw-600, 600); color: var(--ds-text-muted); }
   .aa-kv--block { flex-direction: column; gap: 4px; }
-  .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
+  .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px); color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
   .aa-offscreen { position: fixed; left: -9999px; top: 0; }
   .ag-card-warnrow { display: flex; flex-wrap: wrap; gap: 6px; position: relative; z-index: 1; pointer-events: none; }
-  .ag-warn-chip { display: inline-block; max-width: 100%; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); font-size: 11.5px; font-weight: 600; line-height: 18px; }
+  .ag-warn-chip { display: inline-block; max-width: 100%; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); line-height: 18px; }
   .ag-abt { max-width: 760px; margin: 0 auto; padding: 4px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
   body.ag-building .ag-abt { padding-top: 18px; }
-  .ag-abt-via { margin: 0; font-size: 14px; color: var(--ds-text-primary); }
+  .ag-abt-via { margin: 0; font-size: var(--fs-14, 14px); color: var(--ds-text-primary); }
   .ag-abt-who { margin: -10px 0 0; }
-  .ag-abt-muted { color: var(--ds-text-muted); font-size: 13px; }
-  .ag-abt-p { margin: 0 0 6px; font-size: 14px; color: var(--ds-text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+  .ag-abt-muted { color: var(--ds-text-muted); font-size: var(--fs-13, 13px); }
+  .ag-abt-p { margin: 0 0 6px; font-size: var(--fs-14, 14px); color: var(--ds-text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
   p.ag-abt-muted { margin: 0; }
   .ag-abt-muted[data-ag-abt-acts-as="broken"] { color: var(--ds-accent-danger-ink); }
   #ag-abt-reach { display: flex; flex-direction: column; gap: 16px; }
   .ag-abt-sec { border-top: 1px solid var(--ds-border); padding-top: 14px; }
-  .ag-abt-h { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+  .ag-abt-h { margin: 0 0 8px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .ag-abt-reach { display: flex; flex-direction: column; gap: 10px; }
-  .ag-abt-reach-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; font-size: 13.5px; color: var(--ds-text-primary); }
-  .ag-abt-reach-k { font-weight: 600; color: var(--ds-text-secondary); }
+  .ag-abt-reach-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); }
+  .ag-abt-reach-k { font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); }
   .ag-abt-reach-v { overflow-wrap: anywhere; line-height: 1.5; }
-  .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
-  .ag-abt-callout-t { font-weight: 600; }
+  .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: var(--fs-13-5, 13.5px); line-height: 1.45; }
+  .ag-abt-callout-t { font-weight: var(--fw-600, 600); }
   .ag-abt-callout-b { margin-top: 2px; }
-  .ag-status--paused { background: var(--ds-surface-dim); color: var(--ds-text-muted); }
-  .ag-status--failed { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); border: 0; }
-  .ag-status--stuck, .ag-status--needs-you { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 0; }
-  .ag-status--running { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border: 0; }
-  .ag-paused-label { font-size: 13px; font-weight: 600; color: var(--ds-text-muted); padding: 2px 8px; }
+  .ag-paused-label { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-muted); padding: 2px 8px; }
   .ag-abt-callout[data-ag-abt-callout="deactivated"] { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border-color: var(--ds-accent-info-line, var(--ds-accent-info-bg)); }
   ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
   .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
-  .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
-  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; line-height: 1.55; color: var(--ds-text-muted); background: none; border: 0; border-left: 3px solid var(--ds-border); border-radius: 0; padding: 2px 0 2px 14px; }
+  .ag-abt-details summary { cursor: pointer; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--fs-13, 13px); line-height: 1.55; color: var(--ds-text-muted); background: none; border: 0; border-left: 3px solid var(--ds-border); border-radius: 0; padding: 2px 0 2px 14px; }
   body.ag-building .ag-abt-wrap .ag-build-head { max-width: 760px; margin: 0 auto; padding: 14px 28px; }
   .ag-abt-titlerow { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .ag-abt-titlerow h2 { min-width: 0; }
@@ -328,7 +316,7 @@
     #ag-builder-view .ag-build-actions .cc-btn { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
   }
   .ag-more { margin-top: 4px; }
-  .ag-more-sum { display: flex; align-items: center; gap: 10px; padding: 10px 18px 16px; cursor: pointer; font-size: 15px; font-weight: 600; color: var(--ds-text-primary); list-style: none; }
+  .ag-more-sum { display: flex; align-items: center; gap: 10px; padding: 10px 18px 16px; cursor: pointer; font-size: var(--fs-15, 15px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); list-style: none; }
   .ag-more-sum::-webkit-details-marker { display: none; }
   .ag-more-sum::after { content: ''; width: 7px; height: 7px; margin-left: auto; border-right: 1.5px solid var(--ds-text-muted); border-bottom: 1.5px solid var(--ds-text-muted); transform: rotate(-45deg); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-more[open] > .ag-more-sum::after { transform: rotate(45deg); }
@@ -408,6 +396,7 @@
 
 <script type="application/json" id="ag-action-config">{{ {'report_actions': (true if report_actions_enabled is defined and report_actions_enabled else false)} | tojson }}</script>
 {% if standing_instructions_enabled is defined and standing_instructions_enabled %}<script type="application/json" id="ag-standing-config">true</script>{% endif %}
+{% if agent_artifact_reach is defined and agent_artifact_reach %}<script type="application/json" id="ag-artifact-reach-config">true</script>{% endif %}
 <script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false), 'builder_only': (true if builder_only else false)} | tojson }}</script>
 
@@ -503,6 +492,7 @@
   }
   watchBounceToasts();
   var STANDING_ON = !!document.getElementById('ag-standing-config');
+  var ARTIFACT_REACH_ON = !!document.getElementById('ag-artifact-reach-config');
   var standing = null;
   var standingGen = 0;
   var STANDING_MESSAGES = {
@@ -532,16 +522,19 @@
      in B's panel. Every loadSchedules takes the next number and only writes
      `schedules`/`schedulesErr` while it is still the current one. */
   var schedGen = 0;
-  var schedRunsAvailable = true;
+  var schedRunsAvailable = null;
   var skills = null;            // /api/v2/marketplace/skills, RBAC-filtered, page-wide
   var schedForm = null;         // create-form working copy, survives re-renders
+  function newScheduleZone() {
+    return schedRunsAvailable === true ? localZone() : '';
+  }
   function blankSchedForm() {
     // `editing` holds the id of the schedule the form is editing (null = the
     // add form); `original` is that schedule as loaded, so Save sends only
     // what changed.
     // `cad` is the cadence picker's state, derived from `schedule` on first
     // render (see parseCadence).
-    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null };
+    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null, tz: newScheduleZone() };
   }
 
   /* ── Editing is explicit ──
@@ -650,6 +643,7 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'));
       // The status toggle (`data-ag-status`) mutates `a.status` locally and
       // saves immediately — refresh `a.card` from the server's own response
       // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
@@ -969,10 +963,10 @@
   };
   function isPaused(a) { return !!a && a.mine === false && (cardOf(a).ownership || {}).owner_active === false; }
   function statusPill(a) {
-    if (isPaused(a)) return '<span class="ag-status ag-status--paused">Unavailable</span>';
+    if (isPaused(a)) return window.runStatus.mark('unavailable', 'Unavailable', { klass: 'ag-status ag-status--paused' });
     return cardOf(a).status === 'ready'
-      ? '<span class="ag-status ag-status--ready">● Ready</span>'
-      : '<span class="ag-status ag-status--draft">○ Draft</span>';
+      ? window.runStatus.mark('ready', 'Ready', { klass: 'ag-status ag-status--ready' })
+      : window.runStatus.mark('draft', 'Draft', { klass: 'ag-status ag-status--draft' });
   }
 
   var runStatus = {};
@@ -1005,7 +999,7 @@
   function headerStatusPill(a) {
     var run = isPaused(a) ? null : runStatusWords(a);
     if (!run) return statusPill(a);
-    return '<span class="ag-status ag-status--' + run.kind + '" data-ag-run-status="' + run.kind + '">' + esc(run.label) + '</span>';
+    return window.runStatus.mark(run.kind, run.label, { klass: 'ag-status ag-status--' + run.kind, attrs: ' data-ag-run-status="' + run.kind + '"' });
   }
 
   /* A row the caller does not own (shared into one of their groups) names its
@@ -1103,7 +1097,9 @@
     return { label: sharingChips(s, sh).map(function (c) { return c.label; }).join(', ') };
   }
   function sharingChipHtml(s, sh) {
+    var marks = { waiting: 'draft', declined: 'stopped' };
     return sharingChips(s, sh).map(function (c) {
+      if (marks[c.tone]) return window.runStatus.mark(marks[c.tone], c.label, { klass: 'ag-share-chip ag-share-chip--' + c.tone });
       return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
     }).join('');
   }
@@ -1382,7 +1378,7 @@
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
       (isRecipient(a) && cardOf(a).status !== 'ready'
-        ? '<div class="ag-card-warnrow"><span class="ag-status ag-status--draft">Draft · may still change</span></div>' : '') +
+        ? '<div class="ag-card-warnrow">' + window.runStatus.mark('draft', 'Draft · may still change', { klass: 'ag-status ag-status--draft' }) + '</div>' : '') +
       withheldCardLine(a) +
       ((facts || alt) ? '<div class="ag-card-foot">' +
         (facts ? '<span class="ag-facts">' + facts + '</span>' : '') +
@@ -1964,7 +1960,7 @@
       return attachedRow({ id: id, attr: 'data-ag-conn', name: 'A connection you can’t see', state: 'Not available',
         desc: 'It was removed, or it’s no longer shared with you, so the agent can’t use it. Remove it, or ask an admin to share it again.' });
     }
-    var href = src.auth_kind === 'oauth' ? '/api/mcp/sources/' + encodeURIComponent(src.id) + '/oauth/authorize' : '/me/connections';
+    var href = src.auth_kind === 'oauth' ? '/api/mcp/sources/' + encodeURIComponent(src.id) + '/oauth/authorize' : '/settings/connections';
     if (!src.has_secret) {
       var expired = !!src.stored;
       return attachedRow({ id: id, attr: 'data-ag-conn', name: src.name || id,
@@ -2080,18 +2076,24 @@
      could be: it lists only what is actually attached. The full pool lives one
      click away behind the header "+", because the intended way to fill this in
      is to say so in the conversation. */
+  function artifactReachNote() {
+    return ARTIFACT_REACH_ON
+      ? '<div class="ag-note">This agent can read every artifact you can open, and comment where comments are open.</div>'
+      : '';
+  }
+
   function knowledgeBody(a) {
     var attached = KNOWLEDGE.filter(function (k) { return a.knowledge.indexOf(k.id) >= 0; });
     var unknown = a.knowledge.filter(function (id) {
       return !KNOWLEDGE.some(function (k) { return k.id === id; });
     });
     if (!attached.length && !unknown.length) {
-      return dataGapHtml(a) + emptySlot('knowledge',
+      return dataGapHtml(a) + artifactReachNote() + emptySlot('knowledge',
         'Nothing grounded yet.',
         'Say what it should know — “ground it in our sales data” — and the builder attaches it. Or add one by hand.',
         'Add data, memory or files');
     }
-    return dataGapHtml(a) + '<div class="ag-rows">' +
+    return dataGapHtml(a) + artifactReachNote() + '<div class="ag-rows">' +
         attached.map(function (k) { return knowledgeRow(a, k, 'attached'); }).join('') +
         unknown.map(function (id) { return unknownKnowledgeRow(id, a); }).join('') +
       '</div>' +
@@ -2197,7 +2199,9 @@
     } else if (!mine) {
       line = {
         each_person: 'Signs in with <strong>your own account</strong>. If it does not work, connect your account in ' +
-          '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.',
+          (document.getElementById('nav-plugins')
+            ? '<a href="/plugins?sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Plugins</a>.'
+            : '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.'),
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
@@ -2730,6 +2734,7 @@
           // Without run history (a DuckDB-backed deployment) Run now always
           // answers 501: the rows do not offer it, as the Schedules tab does not.
           schedRunsAvailable = d.runs_available !== false;
+          if (schedRunsAvailable && schedForm && !schedForm.editing && !schedForm.tz && !schedForm.name && !schedForm.prompt) schedForm = blankSchedForm();
         });
         // 403 {"kind": "agent_profiles_disabled"} = the instance-level toggle
         // is off — the whole /api/v1/agents* surface is closed, so say that
@@ -2799,7 +2804,8 @@
      back to the server's own message text. */
   var SCHED_ERR = {
     invalid_name: 'Give the schedule a name of up to 64 characters, on one line (e.g. Morning briefing).',
-    invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. All times are UTC.',
+    invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. Times are in the schedule’s time zone, UTC when it has none.',
+    invalid_timezone: 'That time zone is not recognized. Pick a name such as Europe/Prague.',
     invalid_prompt: 'Prompt is required — it is what the agent is asked to do on every run.',
     invalid_enabled: 'Enabled must be on or off.',
     schedule_name_taken: 'This agent already has a schedule with that name — pick another.',
@@ -2821,12 +2827,12 @@
     var st = row.last_status;
     if (!st) return '';
     if (st === 'backlogged') {
-      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">Still queued</span>';
+      return window.runStatus.mark('stuck', 'Still queued', { klass: 'ag-sch-status', title: 'The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.' });
     }
     if (st === 'failed_enqueue') {
-      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">Could not queue</span>';
+      return window.runStatus.mark('failed', 'Could not queue', { klass: 'ag-sch-status', title: 'The last due tick could not queue a run — check the server logs.' });
     }
-    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
+    return window.runStatus.mark(st === 'enqueued' ? 'ready' : 'draft', st === 'enqueued' ? 'Queued' : window.runStatus.label(st), { klass: 'ag-sch-status', title: 'The last due tick queued a run.' });
   }
 
   /* How this schedule's last run went — the same facts, in the same words, as
@@ -2850,7 +2856,7 @@
   function scheduleLastHtml(s) {
     var history = '<a class="ag-sch-history" href="/agents/schedules#schedule-' + encodeURIComponent(s.id) + '">History →</a>';
     if (s.last_run) {
-      var badge = window.runStatus ? window.runStatus.badgeHtml(s.last_run.status) : esc(s.last_run.status);
+      var badge = window.runStatus.markHtml(s.last_run.status, s.last_run.report_kind);
       var n = s.attention_count || 0;
       return badge + ' <span>' + esc(agoText(s.last_run.started_at)) + '</span>' +
         (n ? ' · <strong class="ag-sch-needs">' + n + ' need' + (n === 1 ? 's' : '') + ' you</strong>' : '') +
@@ -2868,7 +2874,7 @@
       var fired = scheduleLastHtml(s);
       var cadence = scheduleCadenceText(s);
       var shown = (s.enabled ? '' : 'Paused · ') + (cadence || s.schedule);
-      var tip = s.schedule + (cadence ? ' · times in your time zone' + zoneText() : '');
+      var tip = s.schedule + (cadence ? (s.timezone ? ' · times in ' + s.timezone : ' · times in your time zone' + zoneText()) : '');
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +
@@ -2912,6 +2918,10 @@
       shift: dayDiff([d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()], [d.getFullYear(), d.getMonth(), d.getDate()]),
     };
   }
+  function writtenClock(hhmm) {
+    var p = String(hhmm || '').split(':');
+    return { h: +p[0] || 0, m: +p[1] || 0, shift: 0 };
+  }
   function toLocalClock(h, m) {
     var now = new Date();
     var d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m));
@@ -2953,13 +2963,13 @@
       l = read(+m[2], +m[1]);
       out = cadWith({ kind: 'monthly', time: l.time, dom: +m[3] + l.shift });
     }
-    if (!out || (!asWritten && composeCadence(out) !== x)) return cadWith({ kind: 'custom' });
+    if (!out || (!asWritten && composeCadence(out, '') !== x)) return cadWith({ kind: 'custom' });
     return out;
   }
-  function composeCadence(c) {
+  function composeCadence(c, zone) {
     if (c.kind === 'hourly') return 'every ' + Math.max(1, Math.min(23, +c.n || 1)) + 'h';
     if (c.kind === 'custom') return null;
-    var u = toUtcClock(c.time);
+    var u = zone ? writtenClock(c.time) : toUtcClock(c.time);
     if (c.kind === 'daily') return 'daily ' + pad2(u.h) + ':' + pad2(u.m);
     if (c.kind === 'weekdays' || c.kind === 'days') {
       var local = c.kind === 'weekdays' ? [1, 2, 3, 4, 5] : cadDays(c.days);
@@ -3024,19 +3034,19 @@
     return words.replace(m[0], times) + (shift > 0 ? ' (next day your time)' : shift < 0 ? ' (previous day your time)' : '');
   }
   function scheduleCadenceText(s) {
-    var c = parseCadence(s.schedule);
-    if (c.kind !== 'custom') return cadenceWords(c);
+    var c = parseCadence(s.schedule, !!s.timezone);
+    if (c.kind !== 'custom') return s.timezone && c.kind !== 'hourly' ? cadenceWords(c) + ' ' + s.timezone : cadenceWords(c);
     if (s.schedule_label && s.schedule_label !== s.schedule) return localLabel(s.schedule_label);
     return '';
   }
   function zoneText() {
-    var zone = localZone();
+    var zone = (schedForm && schedForm.tz) || localZone();
     return zone ? ' (' + zone + ')' : ' (your time)';
   }
   function cadenceHtml() {
     if (!schedForm.cad) {
-      schedForm.cad = parseCadence(schedForm.schedule);
-      var composed = composeCadence(schedForm.cad);
+      schedForm.cad = parseCadence(schedForm.schedule, !!schedForm.tz);
+      var composed = composeCadence(schedForm.cad, schedForm.tz);
       if (composed && !schedForm.schedule) schedForm.schedule = composed;
     }
     var c = schedForm.cad;
@@ -3068,17 +3078,18 @@
     }
     if (c.kind === 'custom') {
       html += '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 1 * *" autocomplete="off" aria-label="Cadence">' +
-        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word <code>cron</code> first. Custom times are UTC.</span>';
+        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word <code>cron</code> first. Custom times are ' + (schedForm.tz ? 'in ' + esc(schedForm.tz) : 'UTC') + '.</span>';
     } else {
       html += '<span class="ag-hint" data-ag-cad-preview>' + esc(cadencePreview(c)) + '</span>';
     }
     return html;
   }
   function cadencePreview(c) {
-    var composed = composeCadence(c);
+    var composed = composeCadence(c, schedForm.tz);
     if (!composed) return cadenceProblem(c);
     var words = cadenceWords(c);
     if (c.kind === 'hourly') return words + '.';
+    if (schedForm.tz) return words + zoneText() + '. It keeps this time after daylight-saving changes.';
     var u = toUtcClock(c.time);
     var dst = zoneHasDst() ? ' Schedules run on UTC, so after a daylight-saving change it runs an hour earlier or later on your clock. Edit it to move it back.' : '';
     return words + zoneText() + '. Saved as ' + pad2(u.h) + ':' + pad2(u.m) + ' UTC.' + dst;
@@ -3099,7 +3110,7 @@
     syncCadence(true, null, day);
   }
   function syncCadence(redraw, key, day) {
-    if (schedForm.cad.kind !== 'custom') schedForm.schedule = composeCadence(schedForm.cad) || '';
+    if (schedForm.cad.kind !== 'custom') schedForm.schedule = composeCadence(schedForm.cad, schedForm.tz) || '';
     if (redraw) {
       var block = document.querySelector('[data-ag-cad-block]');
       if (block) block.innerHTML = cadenceHtml();
@@ -3318,6 +3329,10 @@
      from — worse than a clear no. */
   var BINARY_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|key|pages|numbers|rtf|odt|zip|png|jpe?g|gif|webp|heic)$/i;
   var MAX_CHAT_FILE_BYTES = 512 * 1024;
+  var IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
+  var IMAGE_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp';
+  var IMAGE_MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+  var MAX_CHAT_IMAGE_BYTES = 640 * 1024;
   /* Mirrors MAX_ATTACHMENT_CHARS in app/api/builder_core.py, so the page can
      SAY it sent "the first 20,000 of 84,000 characters". */
   var MAX_ATTACH_CHARS = 20000;
@@ -3532,7 +3547,7 @@
       /* A turn that ended on the service's side — an engine error, a stop
          before the first token, a dropped socket — must end here too, or
          the composer stays dead. A parked card is not an ended turn. */
-      if (convBusy && !be.busy && !be.question && !be.approval) {
+      if (convBusy && !convSending && !be.busy && !be.question && !be.approval) {
         convBusy = false;
         if (be.err) convErr = be.err;
         /* A turn can also end having reported NOTHING — no reply, no error.
@@ -3557,6 +3572,7 @@
   });
   var be = builderEngine.state;
   var lastEngineSend = null;    // {text, file, shown} of the engine turn in flight — see onRefused
+  var convSending = false, convSendGen = 0;
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
@@ -3802,6 +3818,7 @@
      rather than the agent being left. */
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
+    convSending = false; convSendGen++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
     builderTab = 'create'; touched = {}; pendingSection = null; aboutPreview = false;
     builderEngine.reset();
@@ -3942,9 +3959,9 @@
      change shape with an instance setting nobody can see. */
   function createAttach() {
     return {
-      label: 'Attach a file to the conversation',
+      label: engineTransport ? 'Attach a file or a screenshot to the conversation' : 'Attach a file to the conversation',
       file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
-        note: 'Read as notes to build from.' } : null,
+        note: convFile.image ? 'Opened by the assistant as a picture.' : 'Read as notes to build from.' } : null,
     };
   }
 
@@ -5521,9 +5538,13 @@
     }
     var file = convFile;
     if (!text && !file) return false;
+    if (file && file.image && !engineTransport) {
+      toast('The assistant is not running as a chat any more, so a screenshot cannot be sent \u2014 remove it and say in words what it shows.', 'error', 9000);
+      return false;
+    }
     convFile = null;
     turnSeq++;
-    turnFile = file ? file.name : null;
+    turnFile = file && !file.image ? file.name : null;
     turnOrigin = deepCopy(agentPayload(current()));
     convTurnNote = null;
     convKept = [];   // the last turn's "Left X as you had it" is not this turn's
@@ -5565,6 +5586,59 @@
   function attachTranscriptLine(f) {
     return '[Attached ' + f.name + ' · ' + attachMeta(f) + ']';
   }
+  function isImageFile(file) {
+    return /^image\//.test(file.type || '') || IMAGE_EXT_RE.test(file.name || '');
+  }
+  function imageUploadName(file) {
+    var name = String(file.name || ''), dot = name.lastIndexOf('.');
+    var ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+    if (!/^[a-z0-9]{1,8}$/.test(ext)) ext = IMAGE_MIME_EXT[String(file.type || '').toLowerCase()] || 'png';
+    var stem = (dot > 0 ? name.slice(0, dot) : name).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_')
+      .replace(/^[^A-Za-z0-9]+/, '').slice(0, 60);
+    if (!stem || stem.toLowerCase() === 'image') stem = 'screenshot';
+    return stem + '-' + Date.now().toString(36) + '.' + ext;
+  }
+  function takeImage(file) {
+    if (!engineTransport) {
+      toast('A screenshot needs the assistant to run as a chat, which is not available here right now \u2014 ' +
+            'say in words what you see, or paste the text itself.', 'error', 9000);
+      return;
+    }
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      toast('That image is ' + fmtSize(file.size) + ', over the ' + fmtSize(MAX_CHAT_IMAGE_BYTES) +
+            ' a conversation turn can carry. Crop it to the part that matters.', 'error', 9000);
+      return;
+    }
+    fileReadGen++;
+    convFile = { name: imageUploadName(file), image: file, size: file.size };
+    renderConvPane();
+    var box = builderView.querySelector('[data-ag-comp="create"]');
+    if (box) box.focus();
+  }
+  function uploadImage(file) {
+    return builderEngine.connect().then(function () {
+      var session = builderEngine.state.session;
+      if (!session || !session.id) throw new Error('The conversation could not be opened for the image.');
+      var fd = new FormData();
+      fd.append('file', file.image, file.name);
+      fd.append('kind', 'image');
+      fd.append('chat_id', session.id);
+      return fetch('/api/chat/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
+    }).then(function (r) {
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        var d = b && b.detail;
+        throw new Error(typeof d === 'string' ? d : (r.status === 413 ? 'The image is too large to attach.' : 'The image could not be uploaded (HTTP ' + r.status + ').'));
+      });
+    });
+  }
+  function imageBlock(path) {
+    return '\n\n[Attached image: ' + path + ' \u2014 open it with the Read tool before answering.]' +
+      ATTACHED_MARK + ' \u2014 a picture from the owner, usually of the configuration panel beside this ' +
+      'conversation, its tool check, or an error. Open it with Read before you answer, say what it shows, ' +
+      'and answer about that. A tool it shows as not available has its reason and remedy in the session ' +
+      'context; repeat those rather than changing the configuration.)';
+  }
   function visibleText(text, file) {
     return file ? [text, attachTranscriptLine(file)].filter(Boolean).join('\n\n') : text;
   }
@@ -5578,6 +5652,7 @@
      rather than leaving the owner to find out from an answer that only
      covers the first third of their notes. */
   function attachMeta(f) {
+    if (f.image) return fmtSize(f.size);
     var words = f.text.split(/\s+/).filter(Boolean).length;
     if (!f.truncated) return words.toLocaleString() + (words === 1 ? ' word' : ' words');
     return 'first ' + MAX_ATTACH_CHARS.toLocaleString() + ' of ' + f.totalChars.toLocaleString() + ' characters';
@@ -5648,14 +5723,15 @@
       toast('No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand.', 'error', 8000);
       return;
     }
+    if (isImageFile(file) && !/\.heic$/i.test(file.name)) { takeImage(file); return; }
     if (BINARY_EXT_RE.test(file.name) || (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || ''))) {
       /* The likeliest refusal — a brief kept as a PDF or a Word document —
          gets named, with the export that works. */
       toast(/\.(pdf|docx?|pages|rtf|odt)$/i.test(file.name)
         ? file.name + ' can\u2019t be read here yet \u2014 the builder reads text files. Export it as ' +
           'Markdown or plain text, or paste the part that matters into the message.'
-        : 'The builder reads ' + CHAT_FILE_KINDS + ' files. ' + file.name +
-          ' is not one of those \u2014 copy the part that matters into a .md file, or paste it into the message.',
+        : 'The builder reads ' + CHAT_FILE_KINDS + ' files' + (engineTransport ? ' and screenshots' : '') + '. ' +
+          file.name + ' is not one of those \u2014 copy the part that matters into a .md file, or paste it into the message.',
         'error', 10000);
       return;
     }
@@ -5804,7 +5880,21 @@
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
-    builderEngine.send(shown + (file ? attachedBlock(file) : '') + note + directive).catch(function (err) {
+    var sendGen = ++convSendGen;
+    convSending = true;
+    var body = file && file.image
+      ? uploadImage(file).then(function (up) {
+          if (current() !== a) throw Object.assign(new Error('cancelled'), { kind: 'cancelled' });
+          if (up.delivery_warning) toast(up.delivery_warning, 'info', 9000);
+          return shown + imageBlock(up.workspace_path || ('uploads/' + file.name)) + note + directive;
+        })
+      : Promise.resolve(shown + (file ? attachedBlock(file) : '') + note + directive);
+    body.then(function (text) { return builderEngine.send(text); }).then(function () {
+      if (sendGen !== convSendGen) return;
+      convSending = false;
+      renderConvPane();
+    }).catch(function (err) {
+      if (sendGen === convSendGen) convSending = false;
       /* The owner moved to another agent while this send was still
          connecting: the service cancelled it, and the pane state now belongs
          to the new agent — nothing here is ours to change. */
@@ -5814,6 +5904,12 @@
       if (shouldFallBack(err)) {
         console.warn('agents: builder session unavailable, answering without the engine', err);
         engineTransport = false; fallbackShown = true;
+        if (file && file.image) {
+          toast('The assistant cannot run as a chat here, so the screenshot was not sent \u2014 say in words what it shows.', 'error', 9000);
+          if (text) handBack('create', text);
+          renderConvPane();
+          return;
+        }
         return sendOneShotTurn(text, file);
       }
       /* Hand the message back, as the one-shot path does on a failure —
@@ -5944,12 +6040,14 @@
     templateSchedule = null;
     if (!sug || !sug.cadence) return;
     var c = parseCadence(sug.cadence, true);
-    var cadence = c.kind === 'custom' ? null : composeCadence(c);
+    var zone = newScheduleZone();
+    var cadence = c.kind === 'custom' ? null : composeCadence(c, zone);
     if (!cadence) c = cadWith({ kind: 'custom' });
     templateSchedule = {
       agentId: LOCAL_DRAFT_ID,
       name: String(pre.fields.name || 'Scheduled run').slice(0, 64),
       cadence: cadence || sug.cadence,
+      timezone: cadence && zone ? zone : '',
       words: c.kind === 'custom' ? (sug.text || sug.cadence) : cadenceWords(c) + ' (your time)',
       prompt: sug.prompt || '',
       keep: true,
@@ -5977,7 +6075,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ name: t.name, schedule: t.cadence, prompt: t.prompt || 'Run your usual check and report what you find.', enabled: true })
+      body: JSON.stringify(Object.assign({ name: t.name, schedule: t.cadence, prompt: t.prompt || 'Run your usual check and report what you find.', enabled: true }, t.timezone ? { timezone: t.timezone } : {}))
     }).catch(function (err) {
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Saved, but the suggested schedule could not be added: ' + err.message });
     });
@@ -6167,7 +6265,7 @@
     if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
     if (t.hasAttribute('data-ag-attach')) {
       var ci = document.getElementById('ag-chat-file-input');
-      if (ci) { ci.setAttribute('accept', CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
+      if (ci) { ci.setAttribute('accept', engineTransport ? CHAT_FILE_ACCEPT + ',' + IMAGE_ACCEPT : CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
       return;
     }
     if (t.hasAttribute('data-ag-offer')) {
@@ -6389,10 +6487,10 @@
   function startScheduleEdit(id) {
     var row = (schedules || []).find(function (s) { return s.id === id; });
     if (!row) return false;
-    var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled };
+    var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled, timezone: row.timezone || null };
     schedForm = {
       name: original.name, schedule: original.schedule, prompt: original.prompt, enabled: original.enabled,
-      skill: '', busy: false, editing: id, original: original, cad: null
+      skill: '', busy: false, editing: id, original: original, cad: null, tz: row.timezone || ''
     };
     return true;
   }
@@ -6508,7 +6606,8 @@
       name: (schedForm.name || '').trim(),
       schedule: (schedForm.schedule || '').trim(),
       prompt: (schedForm.prompt || '').trim(),
-      enabled: !!schedForm.enabled
+      enabled: !!schedForm.enabled,
+      timezone: schedForm.tz || null
     };
     if (!next.name || !next.schedule || !next.prompt) {
       setSchedErr(!(schedForm.schedule || '').trim() && schedForm.cad && schedForm.cad.kind !== 'custom'
@@ -6517,7 +6616,7 @@
       return;
     }
     var body = {};
-    Object.keys(next).forEach(function (k) { if (next[k] !== o[k]) body[k] = next[k]; });
+    Object.keys(next).forEach(function (k) { if (next[k] !== (k === 'timezone' ? (o[k] || null) : o[k])) body[k] = next[k]; });
     if (!Object.keys(body).length) { schedForm = blankSchedForm(); renderBuilder(); return; }
     schedForm.busy = true;
     btn.disabled = true;
@@ -6570,7 +6669,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ name: name, schedule: cadence, prompt: prompt, enabled: !!schedForm.enabled })
+      body: JSON.stringify(Object.assign({ name: name, schedule: cadence, prompt: prompt, enabled: !!schedForm.enabled }, schedForm.tz ? { timezone: schedForm.tz } : {}))
     }).then(function (created) {
       if (gen !== schedGen) return;
       schedules.push(created);

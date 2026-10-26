@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The executable-locator failure: a single, already-final user-facing
@@ -142,15 +143,7 @@ public final class ChatModel: ObservableObject {
   private let opIDs = ChatOpIDGenerator()
 
   var controller: ChatSessionController?
-  private var openAgentItemID: String?
-  /// The current turn's agent bubble id, kept even after `closeOpenItem`
-  /// clears `openAgentItemID` — `applyTurnEnd` needs it to attach TURN_END's
-  /// own tags (possibly-incomplete, dropped records, a non-finished outcome)
-  /// to a bubble that a preceding TEXT_MESSAGE_END already closed. Reset at
-  /// the start of every new turn (`send()`) and at the end of every turn
-  /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
-  private var turnAgentItemID: String?
-  private var sealedAgentItemIDs: [String] = []
+  private var transcript = TranscriptReducer()
   private var isShuttingDown = false
   /// Unlike `isShuttingDown` (reset by `disconnect`'s `defer` so
   /// `handleExecutablePathChanged()` can keep using the model afterward), this
@@ -891,13 +884,10 @@ public final class ChatModel: ObservableObject {
   private func resetLiveFields() {
     flushTask?.cancel()
     flushTask = nil
-    deltaBuffer.removeAll()
     deltaBufferKey = nil
     turn = .idle
     pending = PendingCommands()
-    openAgentItemID = nil
-    turnAgentItemID = nil
-    sealedAgentItemIDs = []
+    transcript.reset()
     watermarkAttempt = nil
     watchdog?.cancel()
     watchdog = nil
@@ -1123,44 +1113,6 @@ public final class ChatModel: ObservableObject {
     evaluateReadAck()
   }
 
-  static func historyItem(_ message: ChatHistoryMessage) -> TranscriptItem {
-    let parsed = message.role == "assistant"
-      ? NextActionsTrailer.parse(message.content)
-      : NextActionsTrailer.Result(text: message.content, actions: [])
-    let kind: TranscriptItem.Kind
-    // The spec calls a non-standard history role "rendered as inspectable
-    // entries" — carrying the original message payload onto the item is what
-    // makes that literally true, now that `TranscriptItem.raw` is a
-    // `JSONValue?` a view can format lazily instead of a
-    // pre-formatted string this method would have had to build eagerly.
-    var raw: JSONValue?
-    switch message.role {
-    case "user": kind = .user
-    case "assistant": kind = .agent
-    default:
-      kind = .note
-      raw = .object([
-        "id": .string(message.id),
-        "role": .string(message.role),
-        "content": .string(message.content),
-        "tool_calls": message.toolCalls ?? .null,
-        "created_at": message.createdAt.map(JSONValue.string) ?? .null,
-      ])
-    }
-    return TranscriptItem(
-      id: message.id,
-      kind: kind,
-      role: message.role,
-      text: parsed.text,
-      actions: parsed.actions,
-      isOpen: false,
-      isPersisted: true,
-      contentTruncated: message.contentTruncated,
-      raw: raw,
-      createdAt: message.createdAt
-    )
-  }
-
   // MARK: - Commands
 
   public func send() async {
@@ -1175,11 +1127,7 @@ public final class ChatModel: ObservableObject {
     let opID = opIDs.next()
     let key = conversationKey
     turn = .starting(opID: opID)
-    // A fresh turn has no agent bubble yet — cleared here rather than only
-    // at the end of the previous turn, so a turn that never touches
-    // `closeOpenItem` (see `applyTurnEnd`) can't inherit a stale id.
-    turnAgentItemID = nil
-    sealedAgentItemIDs = []
+    transcript.beginTurn()
     sendTexts[opID] = text
     mutate(key) { $0.draft = "" }
     appendItem(
@@ -1412,38 +1360,11 @@ public final class ChatModel: ObservableObject {
       if let opID, turn.opID == opID { turn = .running(opID: opID) }
     case .textDelta(let delta):
       appendDelta(delta, key: key)
-    case .textEnd(let content):
-      // `content` replaces the accumulated text — never appends.
-      let unsealed = Self.removingSealedPrefix(
-        content, sealed: sealedAgentItemIDs.compactMap { id in
-          state(for: key).items.first { $0.id == id }?.text
-        })
-      closeOpenItem(replacingWith: unsealed.isEmpty ? nil : unsealed, tags: [], key: key)
-    case .toolCallStart(let name, let args):
-      appendActivity(name, raw: args ?? raw, key: key, role: ToolSteps.callRole)
-    case .toolCallEnd(let result):
-      appendActivity("Tool result", raw: result ?? raw, key: key, role: ToolSteps.resultRole)
-    case .runFinished:
-      retireOutstandingCards(key: key, turnOpID: opID)
-    case .runError(let message, let code):
-      // Not proof of stopping — TURN_END.remote_state decides.
-      if let cardEvent = InteractiveCardDecoder.decode(type: "RUN_ERROR", raw: raw, turnOpID: opID) {
-        applyCardEvent(cardEvent, key: key)
+    default:
+      let effects = withTranscript(key: key) { transcript, items in
+        transcript.apply(event, opID: opID, raw: raw, to: &items)
       }
-      retireOutstandingCards(key: key, turnOpID: opID)
-      appendActivity("Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw, key: key)
-    case .truncated(let type, let bytes):
-      appendActivity("\(type) payload dropped (\(bytes) bytes)", raw: raw, key: key)
-    case .other(let type, _):
-      if let cardEvent = InteractiveCardDecoder.decode(type: type, raw: raw, turnOpID: opID) {
-        if case .request = cardEvent, let openID = openAgentItemID {
-          sealedAgentItemIDs.append(openID)
-          closeOpenItem(replacingWith: nil, tags: [], key: key)
-        }
-        applyCardEvent(cardEvent, key: key)
-      } else {
-        appendActivity("Event: \(type)", raw: raw, key: key)
-      }
+      settle(effects)
     }
   }
 
@@ -1475,83 +1396,23 @@ public final class ChatModel: ObservableObject {
       // refusal path (`applyCLIError`) uses; a stale/duplicate `TURN_END`
       // for an op this model has already moved past must not re-trigger it.
       if isConversationBusy { refreshAfterConversationBusy() }
-      if openAgentItemID != nil {
-        // The normal case: the answer is still streaming (or never closed by
-        // an earlier TEXT_MESSAGE_END) — finalize it in place.
-        closeOpenItem(replacingWith: nil, tags: tags, key: key)
-      } else if let agentItemID = turnAgentItemID, !tags.isEmpty {
-        // TEXT_MESSAGE_END already closed the answer's bubble before
-        // TURN_END arrived (the common, well-behaved sequence). `closeOpenItem`
-        // has nothing left to close — `openAgentItemID` is already nil — but
-        // the tags TURN_END carries (possibly-incomplete, dropped records,
-        // a non-finished outcome) still belong on that same bubble, not
-        // nowhere.
-        mutate(key) { state in
-          if let index = state.items.firstIndex(where: { $0.id == agentItemID }) {
-            state.items[index].tags.append(contentsOf: tags)
-          }
-        }
-      }
-      // Also tag the originating user item (its id is always `opID`, set in
-      // `send()`) — the same belt-and-suspenders spot `reconcileDisconnection`
-      // and the malformed-record watchdog already tag. This is what makes the
-      // outcome visible even for a turn that produced no agent bubble at all
-      // (an error before any TEXT_MESSAGE_CONTENT/END).
-      //
-      // Deliberately unconditional, not an `else` of the branch above: a
-      // turn WITH an agent bubble gets tagged on both the bubble and its
-      // originating user item, so `possibly incomplete` (for example) can
-      // show twice in the transcript. That duplication is accepted here as
-      // the safer default — the user item is the one guaranteed to exist for
-      // every turn, so it must always carry the tag on its own; whether a
-      // rendered row should suppress a tag it can see already shown on its
-      // paired bubble is a display decision for Task 7, not a data decision
-      // for this model. The server's own `turn_in_flight` 409 rejects the
-      // send just as surely as the CLI's local refusal does (`failSend`,
-      // below) — the message never reached anything — so it gets the
-      // composer text back the same way, rather than silently dropping it as
-      // this used to (only `sendTexts[end.opID] = nil`, no restore). Popped
-      // BEFORE the mutate closure so the "nothing is lost to a refusal" rule
-      // applies even if this branch has no other tags to append (kept for
-      // symmetry with `failSend`, though `isConversationBusy` always adds
-      // one today).
       let restoredDraftText = isConversationBusy ? sendTexts.removeValue(forKey: end.opID) : nil
-      if !tags.isEmpty || restoredDraftText != nil {
+      if let restoredDraftText {
         mutate(key) { state in
-          if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
-            state.items[index].tags.append(contentsOf: tags)
-          }
-          if let restoredDraftText,
-            state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          {
+          if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             state.draft = restoredDraftText
           }
         }
       }
-      // A clean finish means the turn's items are now persisted
-      // server-side. Marking them here — rather than leaving that to a
-      // later history fetch — is what lets `applyHistory`'s reconciliation
-      // replace them with the server's own rows instead of keeping a
-      // second, "unconfirmed" copy alongside those rows. Gated on
-      // `!end.marksSessionUncertain` even though `.finished` should never
-      // pair with an unknown remote state in practice — a turn the protocol
-      // itself cannot vouch for must never be marked as safely persisted.
-      if end.outcome == .finished, !end.marksSessionUncertain {
-        markPersisted(itemID: end.opID, key: key)
-        if let agentItemID = turnAgentItemID {
-          markPersisted(itemID: agentItemID, key: key)
-        }
-        for sealedID in sealedAgentItemIDs {
-          markPersisted(itemID: sealedID, key: key)
-        }
+      let persisted = end.outcome == .finished && !end.marksSessionUncertain
+      let effects = withTranscript(key: key) { transcript, items in
+        transcript.finishTurn(opID: end.opID, tags: tags, markPersisted: persisted, items: &items)
       }
-      retireOutstandingCards(key: key, turnOpID: end.opID)
+      settle(effects)
       turn = .idle
       watchdog?.cancel()
       watchdog = nil
       sendTexts[end.opID] = nil
-      turnAgentItemID = nil
-      sealedAgentItemIDs = []
       onTurnFinished?()
     } else {
       appendActivity(
@@ -1697,12 +1558,9 @@ public final class ChatModel: ObservableObject {
     if hadTurn {
       var tags = [TranscriptTag.cancelledLocally, TranscriptTag.unknown]
       if !sawCLIExit { tags.append(TranscriptTag.interruptedNoCLIExit) }
-      closeOpenItem(replacingWith: nil, tags: tags, key: key)
       if let opID = turn.opID {
-        mutate(key) { state in
-          if let index = state.items.firstIndex(where: { $0.id == opID }) {
-            state.items[index].tags.append(contentsOf: tags)
-          }
+        withTranscript(key: key) { transcript, items in
+          transcript.interruptTurn(opID: opID, tags: tags, items: &items)
         }
       }
       mutate(key) {
@@ -1729,12 +1587,11 @@ public final class ChatModel: ObservableObject {
     watchdog = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
       guard !Task.isCancelled, let self, self.turn.opID == opID else { return }
-      self.closeOpenItem(
-        replacingWith: nil, tags: [TranscriptTag.interruptedMalformedRecord], key: key)
+      self.withTranscript(key: key) { transcript, items in
+        transcript.interruptTurn(
+          opID: opID, tags: [TranscriptTag.interruptedMalformedRecord], items: &items)
+      }
       self.mutate(key) { state in
-        if let index = state.items.firstIndex(where: { $0.id == opID }) {
-          state.items[index].tags.append(TranscriptTag.interruptedMalformedRecord)
-        }
         state.executionMayContinue = true
         state.uncertainOpID = opID
       }
@@ -1747,30 +1604,16 @@ public final class ChatModel: ObservableObject {
 
   // MARK: - Transcript helpers
 
-  private var deltaBuffer: [String: String] = [:]
-  /// The conversation `deltaBuffer` currently belongs to. A scheduled flush
-  /// only drains the buffer when this still matches the key it was scheduled
-  /// for; `clearLiveState` clears both together on teardown, so a task that
-  /// wakes after the conversation has since switched finds a mismatch and
-  /// does nothing instead of misapplying stale text to the wrong
-  /// conversation's items. Belt-and-suspenders on top of
-  /// `flushTask?.cancel()`, which alone cannot stop a task already past its
-  /// `Task.sleep` when teardown runs.
   private var deltaBufferKey: String?
   private var throttle = TranscriptPublishThrottle()
   private var flushTask: Task<Void, Never>?
 
   private func appendDelta(_ delta: String, key: String) {
     guard !delta.isEmpty else { return }
-    if openAgentItemID == nil {
-      let id = "agent-\(UUID().uuidString)"
-      openAgentItemID = id
-      turnAgentItemID = id
-      appendItem(
-        TranscriptItem(id: id, kind: .agent, role: "assistant", text: "", isOpen: true), key: key)
+    if let item = transcript.openAgentItemIfNeeded() {
+      appendItem(item, key: key)
     }
-    guard let openID = openAgentItemID else { return }
-    deltaBuffer[openID, default: ""] += delta
+    transcript.bufferDelta(delta)
     deltaBufferKey = key
 
     if throttle.shouldPublish() {
@@ -1787,82 +1630,42 @@ public final class ChatModel: ObservableObject {
     }
   }
 
-  /// Also called before any transition that reads the item's text (closing
-  /// it, finalizing a turn, disconnecting, tearing down), so no delta is ever
-  /// lost to the timer. Cancels any still-pending scheduled flush: after this
-  /// call the buffer is empty, so a woken timer task would only no-op, and a
-  /// redundant wake is worth removing rather than merely tolerating.
   func flushDeltas(key: String) {
-    guard !deltaBuffer.isEmpty else { return }
-    let pendingDeltas = deltaBuffer
-    deltaBuffer = [:]
+    guard transcript.hasBufferedText else { return }
+    settleDeltaTimers()
+    mutate(key) { [self] state in transcript.flushBufferedText(into: &state.items) }
+  }
+
+  private func settleDeltaTimers() {
     deltaBufferKey = nil
     throttle.markPublished()
     flushTask?.cancel()
     flushTask = nil
-    mutate(key) { state in
-      for (id, text) in pendingDeltas {
-        guard let index = state.items.firstIndex(where: { $0.id == id }) else { continue }
-        state.items[index].text += text
-        state.items[index].byteCount = state.items[index].text.utf8.count
-        state.items[index].revision += 1
-      }
-    }
+  }
+
+  @discardableResult
+  private func withTranscript<Result>(
+    key: String,
+    _ body: (inout TranscriptReducer, inout [TranscriptItem]) -> Result
+  ) -> Result {
+    let hadBufferedText = transcript.hasBufferedText
+    var result: Result?
+    mutate(key) { [self] state in result = body(&transcript, &state.items) }
+    if hadBufferedText && !transcript.hasBufferedText { settleDeltaTimers() }
+    return result!
   }
 
   private func closeOpenItem(replacingWith content: String?, tags: [String], key: String) {
-    flushDeltas(key: key)
-    guard let openID = openAgentItemID else {
-      if let content, !content.isEmpty {
-        let id = "agent-\(UUID().uuidString)"
-        turnAgentItemID = id
-        let parsed = NextActionsTrailer.parse(content)
-        appendItem(
-          TranscriptItem(
-            id: id, kind: .agent, role: "assistant", text: parsed.text,
-            actions: parsed.actions, isOpen: false, tags: tags),
-          key: key)
-      }
-      return
+    withTranscript(key: key) { transcript, items in
+      transcript.closeOpenItem(replacingWith: content, tags: tags, items: &items)
     }
-    mutate(key) { state in
-      guard let index = state.items.firstIndex(where: { $0.id == openID }) else { return }
-      if let content { state.items[index].text = content }
-      let parsed = NextActionsTrailer.parse(state.items[index].text)
-      state.items[index].text = parsed.text
-      state.items[index].actions = parsed.actions
-      state.items[index].tags.append(contentsOf: tags)
-      state.items[index].isOpen = false
-      state.items[index].revision += 1
-    }
-    openAgentItemID = nil
   }
 
-  /// The one place an activity item's id is minted.
-  static func activityID() -> String { "activity-\(UUID().uuidString)" }
-
-  /// `internal`, not `private`: `ChatModelDirectory.swift` reuses this instead
-  /// of hand-rolling its own copy of the same `TranscriptItem(kind: .activity,
-  /// …)` shape — the same reasoning already applied to `pending` and
-  /// `conversationsError`/`agentsError` above.
   func appendActivity(
     _ text: String, raw: JSONValue?, key: String? = nil, role: String = "system"
   ) {
-    // The raw payload is stored as-is, never pretty-printed here.
-    // `JSONValue.prettyPrinted`'s own doc comment says this is never done on
-    // arrival; formatting a `HELLO.limits. event_payload_bytes`-sized (up to
-    // 4 MiB) payload synchronously, on the main actor, for every tool
-    // call/result/unknown event/refusal was exactly that violation. The
-    // inspector views format lazily, off the main actor, only for the item
-    // the user actually expands.
     appendItem(
-      TranscriptItem(
-        id: Self.activityID(),
-        kind: .activity,
-        role: role,
-        text: text,
-        raw: raw
-      ),
+      .activity(text: text, raw: raw, role: role),
       key: key ?? conversationKey)
   }
 
@@ -1874,19 +1677,6 @@ public final class ChatModel: ObservableObject {
     var state = states[key] ?? ConversationState()
     body(&state)
     states[key] = state
-  }
-
-  /// Flips an item from "local, unresolved" to "persisted server-side" in
-  /// place, clearing `isUnconfirmed` at the same time — a clean finish is
-  /// proof positive, not merely "no longer flagged suspicious", so leaving
-  /// a stale `true` behind would be its own lie.
-  private func markPersisted(itemID: String, key: String) {
-    mutate(key) { state in
-      if let index = state.items.firstIndex(where: { $0.id == itemID }) {
-        state.items[index].isPersisted = true
-        state.items[index].isUnconfirmed = false
-      }
-    }
   }
 
   /// Test seam used by `testCanSendRequiresEveryGateAtOnce`.

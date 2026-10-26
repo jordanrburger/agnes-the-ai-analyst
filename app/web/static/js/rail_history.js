@@ -201,20 +201,25 @@
       return letters.join("").toUpperCase();
     }
 
-    function makeAvatar(name) {
+    function makeAvatar(agentId, name) {
       const avatar = document.createElement("span");
       avatar.className = "rail-agent-avatar";
       avatar.setAttribute("aria-hidden", "true");
-      avatar.textContent = agentInitials(name);
+      if (agentId) {
+        avatar.dataset.agentAvatarSize = "20";
+        avatar.dataset.agentAvatar = agentId;
+      } else {
+        avatar.textContent = agentInitials(name);
+      }
       return avatar;
     }
 
     function chatHref(row) {
-      return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
+      return `/agents?open=${encodeURIComponent(row.agent_id)}`;
     }
 
-    function topicHref(topic) {
-      return `/chat?session=${encodeURIComponent(topic.session_id)}`;
+    function topicHref(row, topic) {
+      return `/agents?open=${encodeURIComponent(row.agent_id)}&session=${encodeURIComponent(topic.session_id)}`;
     }
 
     function topicTitle(topic) {
@@ -223,7 +228,7 @@
 
     function openTopic(row, topic) {
       if (!openHandler) {
-        window.location.assign(topicHref(topic));
+        window.location.assign(topicHref(row, topic));
         return;
       }
       openHandler(row, topic);
@@ -254,7 +259,7 @@
 
       const link = document.createElement("a");
       link.className = "cloud-chat-list-link";
-      link.href = topicHref(topic);
+      link.href = topicHref(row, topic);
       link.title = topicTitle(topic);
       link.setAttribute("aria-label", topic.unread && !closed ? `${topicTitle(topic)}, unread messages` : topicTitle(topic));
       if (topic.session_id === activeSessionId) link.setAttribute("aria-current", "page");
@@ -344,20 +349,6 @@
       const group = document.createElement("li");
       group.className = "rail-topics-group";
       group.dataset.agentId = row.agent_id;
-      const head = document.createElement("div");
-      head.className = "rail-topics-head";
-      const headLabel = document.createElement("span");
-      headLabel.className = "rail-topics-label";
-      headLabel.textContent = "Your topics";
-      head.appendChild(headLabel);
-      const addTopic = document.createElement("button");
-      addTopic.type = "button";
-      addTopic.className = "rail-topics-add";
-      addTopic.textContent = "+ New topic";
-      addTopic.setAttribute("aria-label", `New topic with ${row.agent_name}`);
-      addTopic.addEventListener("click", () => startNewTopic(row));
-      head.appendChild(addTopic);
-      group.appendChild(head);
       const ul = document.createElement("ul");
       ul.className = "cloud-chat-list rail-topic-list";
       ul.setAttribute("role", "list");
@@ -516,7 +507,7 @@
       link.className = "cloud-chat-list-link";
       link.href = chatHref({ agent_id: entry.agentId });
       link.title = entry.agentName;
-      link.appendChild(makeAvatar(entry.agentName));
+      link.appendChild(makeAvatar(entry.agentId, entry.agentName));
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
       label.textContent = entry.agentName;
@@ -602,12 +593,21 @@
       link.setAttribute("aria-label", row.unread ? `${row.agent_name}, unread messages` : row.agent_name);
       if (row.session_id === activeSessionId) link.setAttribute("aria-current", "page");
 
-      link.appendChild(makeAvatar(row.agent_name));
+      link.appendChild(makeAvatar(row.agent_id, row.agent_name));
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
       label.textContent = row.agent_name;
       link.appendChild(label);
+
+      const openTopics = (row.topics || []).length;
+      if (topicsOn && openTopics > 0 && !expandedAgents.has(row.agent_id)) {
+        const count = document.createElement("span");
+        count.className = "rail-agent-topic-count";
+        count.title = openTopics === 1 ? "1 open topic" : `${openTopics} open topics`;
+        count.textContent = String(openTopics);
+        link.appendChild(count);
+      }
 
       if (row.unread) {
         const dot = document.createElement("span");
@@ -1043,7 +1043,8 @@
   // never flashes open on load.
   railSectionsSync();
 
-  if (window.railAgents) window.railAgents.reload();
+  const afterEmbeddedPaint = window.agnesAfterEmbeddedPaint || ((run) => run());
+  if (window.railAgents) afterEmbeddedPaint(() => window.railAgents.reload());
 
   if (document.body.classList.contains("chat-page-body")) return;
 
@@ -1113,8 +1114,8 @@
     // /library and the row chat.js draws on /chat are the same row — which is
     // the whole reason the mark is a shared component and the monogram is
     // derived on the server (js/components/agent_mark.js).
-    const mark = window.agentMark && window.agentMark.el(s);
-    if (mark) link.appendChild(mark);
+    const kind = window.agentMark && window.agentMark.register(s);
+    if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";
@@ -1214,6 +1215,10 @@
     railSectionsSync();
   }
 
+  function railFailed(what, err) {
+    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+  }
+
   function announceChange(change) {
     document.dispatchEvent(new CustomEvent("agnes:chat-session-changed", { detail: change }));
   }
@@ -1224,8 +1229,9 @@
         method: "PUT",
         body: JSON.stringify({ pinned }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed(`Could not ${pinned ? "pin" : "unpin"}`, err);
+      return;
     }
     announceChange({ id, pinned });
     await load(); // re-fetch so the row moves into (or out of) the Pinned group
@@ -1250,8 +1256,9 @@
         method: "PUT",
         body: JSON.stringify({ title }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not rename", err);
+      return;
     }
     announceChange({ id: s.id, title });
     await load();
@@ -1276,8 +1283,9 @@
     }
     try {
       await api(`/api/chat/sessions/${id}`, { method: "DELETE" });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not archive", err);
+      return;
     }
     announceChange({ id, archived: true });
     await load();
@@ -1285,7 +1293,14 @@
 
   async function load() {
     try {
-      const sessions = await api("/api/chat/sessions");
+      const pending = api(document.documentElement?.dataset?.look === "next" ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
+      const seen = { at: 0, promise: pending };
+      window.agnesSessionsSeen = seen;
+      const sessions = await pending.catch((err) => {
+        if (window.agnesSessionsSeen === seen) window.agnesSessionsSeen = null;
+        throw err;
+      });
+      seen.at = Date.now();
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;
@@ -1310,7 +1325,7 @@
     if (retryBtn) retryBtn.addEventListener("click", load);
   }
 
-  load();
+  afterEmbeddedPaint(load);
 
   // See the note at the top of this file: the one hook another page needs to
   // keep this feed honest. Merged into whatever the rail already published

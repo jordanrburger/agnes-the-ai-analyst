@@ -10,7 +10,7 @@ export const Route = createFileRoute('/auth/password/change')({
   component: PasswordChangeRoute,
 })
 
-const PROFILE = { href: '/me/profile', label: 'Back to Profile' }
+const PROFILE = { href: '/settings/profile', label: 'Back to Settings' }
 
 function PasswordChangeRoute() {
   const { api, bootstrap } = Route.useRouteContext()
@@ -27,11 +27,11 @@ function PasswordChangeRoute() {
     id: 'change',
     title: 'New password',
     fields: [
-      { kind: 'secret', name: 'current_password', label: 'Current Password', state: 'unset' },
+      { kind: 'secret', name: 'current_password', label: 'Current password', state: 'unset' },
       {
         kind: 'secret',
         name: 'new_password',
-        label: 'New Password',
+        label: 'New password',
         state: 'unset',
         placeholder: 'Create a strong password',
         help: 'At least 8 characters.',
@@ -39,13 +39,13 @@ function PasswordChangeRoute() {
       {
         kind: 'secret',
         name: 'confirm_password',
-        label: 'Confirm New Password',
+        label: 'Confirm new password',
         state: 'unset',
         placeholder: 'Re-enter your new password',
       },
     ],
     values: {},
-    submitLabel: 'Change Password',
+    submitLabel: 'Change password',
     onSubmit: async (values) => {
       const next = String(values.new_password ?? '')
       requireMatch(next, String(values.confirm_password ?? ''), 'New passwords do not match.')
@@ -61,7 +61,7 @@ function PasswordChangeRoute() {
     <FormPage<boolean>
       query={query}
       header={(has) => ({
-        title: 'Change Password',
+        title: 'Change password',
         subtitle: has ? 'Enter your current password and choose a new one.' : undefined,
         back: PROFILE,
       })}

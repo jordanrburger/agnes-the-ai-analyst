@@ -54,6 +54,7 @@ export function meProfileApi(api: ApiClient) {
     effectiveAccess: () => unwrap(api.GET('/api/me/effective-access')),
     setDisplayName: (name: string) => unwrap(api.PATCH('/api/me/display-name', { body: { name } })),
     setElevation: (paused: boolean) => unwrap(api.POST('/api/me/elevation', { body: { paused } })),
+    refreshSharePointAccess: () => unwrap(api.POST('/api/me/sharepoint-access/membership-refresh')),
     refetchGroups: async () =>
       (await unwrap(api.POST('/me/profile/refetch-groups'))) as RefetchResult,
     verifyTelegram: async (code: string) => {
@@ -106,6 +107,12 @@ export function meProfileApi(api: ApiClient) {
       ),
     setLanguage: (language: 'cs' | 'en' | null) =>
       unwrap(api.PUT('/api/me/preferences/language', { body: { language } })),
+    setArtifactCommentEmails: (value: 'all' | 'mentions' | 'none') =>
+      unwrap(
+        api.PUT('/api/me/preferences/artifact-comment-emails', {
+          body: { artifact_comment_emails: value },
+        }),
+      ),
     setPin: (pin: string) => unwrap(api.PUT('/api/me/phone-pin', { body: { pin } })),
     removePin: async () => {
       const { error, response } = await api.DELETE('/api/me/phone-pin')

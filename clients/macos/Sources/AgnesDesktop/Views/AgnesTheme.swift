@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -6,49 +7,46 @@ import SwiftUI
 /// The palette deliberately follows Agnes' light web surface: a cool canvas,
 /// quiet white cards, slate text, and a single sky-blue action color.
 enum AgnesTheme {
-  static let canvas = Color(light: "f3f6fa", dark: "0c1224")
-  static let surface = Color(light: "ffffff", dark: "141a30")
-  static let surfaceMuted = Color(light: "f5f7fb", dark: "1c2440")
-  static let surfaceSunken = Color(light: "eaeef2", dark: "1a2038")
-  static let border = Color(light: "e2e8f0", dark: "283255")
-  static let divider = Color(light: "edf2f8", dark: "1f2845")
-  static let text = Color(light: "0f172a", dark: "f3f6ff")
-  static let textSecondary = Color(light: "475569", dark: "b9c1d8")
-  static let textMuted = Color(light: "5c6b80", dark: "939bb6")
-  static let textDisabled = Color(light: "94a3b8", dark: "4a5168")
+  static let canvas = Color(AgnesPalette.canvas)
+  static let surface = Color(AgnesPalette.surface)
+  static let surfaceMuted = Color(AgnesPalette.surfaceMuted)
+  static let surfaceSunken = Color(AgnesPalette.surfaceSunken)
+  static let border = Color(AgnesPalette.border)
+  static let divider = Color(AgnesPalette.divider)
+  static let text = Color(AgnesPalette.text)
+  static let textSecondary = Color(AgnesPalette.textSecondary)
+  static let textMuted = Color(AgnesPalette.textMuted)
+  static let textDisabled = Color(AgnesPalette.textDisabled)
 
-  static let primaryHex = "0369a1"
-  static let primaryLightHex = "e0f2fe"
+  static let action = Color(AgnesPalette.action)
+  static let actionHover = Color(AgnesPalette.actionHover)
+  static let actionFill = Color(AgnesPalette.actionFill)
+  static let actionFillHover = Color(AgnesPalette.actionFillHover)
+  static let actionInk = Color(AgnesPalette.actionInk)
+  static let actionTint = Color(AgnesPalette.actionTint)
+  static let selectedInk = Color(AgnesPalette.selectedInk)
 
-  static let action = Color(light: primaryHex, dark: "7dd3fc")
-  static let actionHover = Color(light: "075985", dark: "bae6fd")
-  static let actionFill = Color(light: primaryHex, dark: "38bdf8")
-  static let actionFillHover = Color(light: "075985", dark: "7dd3fc")
-  static let actionInk = Color(light: "ffffff", dark: "0c1224")
-  static let actionTint = Color(light: primaryLightHex, dark: "38bdf8", darkOpacity: 0.16)
-  static let selectedInk = Color(light: "075985", dark: "7dd3fc")
-
-  static let assistant = Color(light: "0284c7", dark: "38bdf8")
-  static let assistantHover = Color(light: "0369a1", dark: "7dd3fc")
-  static let assistantSoft = Color(light: "e0f2fe", dark: "38bdf8", darkOpacity: 0.16)
-  static let assistantLine = Color(light: "bae6fd", dark: "38bdf8", darkOpacity: 0.4)
-  static let userBubble = Color(light: "f0f9ff", dark: "1c2440")
+  static let assistant = Color(AgnesPalette.assistant)
+  static let assistantHover = Color(AgnesPalette.assistantHover)
+  static let assistantSoft = Color(AgnesPalette.assistantSoft)
+  static let assistantLine = Color(AgnesPalette.assistantLine)
+  static let userBubble = Color(AgnesPalette.userBubble)
 
   static let hoverWash = text.opacity(0.055)
   static let pressedWash = text.opacity(0.095)
 
-  static let successBackground = Color(light: "e6f6f4", dark: "86e1a3", darkOpacity: 0.14)
-  static let successInk = Color(light: "0f766e", dark: "86e1a3")
-  static let warnBackground = Color(light: "fff7e8", dark: "ffd970", darkOpacity: 0.14)
-  static let warnInk = Color(light: "b45309", dark: "ffd970")
-  static let warnIcon = Color(light: "d47206", dark: "ffd970")
-  static let dangerBackground = Color(light: "feecec", dark: "ff9b9b", darkOpacity: 0.14)
-  static let dangerInk = Color(light: "d12222", dark: "ff9b9b")
-  static let infoBackground = Color(light: "f0f9ff", dark: "7dd3fc", darkOpacity: 0.14)
-  static let infoInk = Color(light: "075985", dark: "7dd3fc")
+  static let successBackground = Color(AgnesPalette.successBackground)
+  static let successInk = Color(AgnesPalette.successInk)
+  static let warnBackground = Color(AgnesPalette.warnBackground)
+  static let warnInk = Color(AgnesPalette.warnInk)
+  static let warnIcon = Color(AgnesPalette.warnIcon)
+  static let dangerBackground = Color(AgnesPalette.dangerBackground)
+  static let dangerInk = Color(AgnesPalette.dangerInk)
+  static let infoBackground = Color(AgnesPalette.infoBackground)
+  static let infoInk = Color(AgnesPalette.infoInk)
 
-  static let agentTileBackground = Color(light: "ecfdf5", dark: "10b981", darkOpacity: 0.16)
-  static let agentTileInk = Color(light: "047857", dark: "6ee7b7")
+  static let agentTileBackground = Color(AgnesPalette.agentTileBackground)
+  static let agentTileInk = Color(AgnesPalette.agentTileInk)
   static let agentTileSize: CGFloat = 38
 
   static let cardRadius: CGFloat = 10
@@ -83,57 +81,10 @@ enum AgnesTheme {
   static let metaFont = font(size: 12)
   static let bodyFont = font(size: 13)
 
-  /// `--ds-kind-*` per Library kind, resolved for the paper theme's actual
-  /// `--ds-resource-*` aliases (`design-tokens.css` lines ~360-536) — NOT
-  /// the illustrative hexes in the task brief, which named a different,
-  /// non-existent token set. An unknown kind uses the neutral one so a
-  /// newer server's section still renders (spec 5, unknown values); the
-  /// fallback hex is `--ds-text-muted`, also used verbatim elsewhere in
-  /// this theme.
-  ///
-  /// This is the ONE key set for `LibraryRow.kind` — `kindColor(for:)` and
-  /// `systemImage(forKind:)` below both switch on exactly these eight
-  /// strings, so the two can no longer recognise disjoint kinds the way
-  /// `AgnesTheme`'s colour switch (`"files"`) and `LibraryView`'s old icon
-  /// switch (`"file"`/`"artifact"`/`"collection"`) did. Sourced from the
-  /// strings actually asserted elsewhere in this client
-  /// (`LibraryBrowseModel.capabilitiesKinds`, `AgnesThemeTests`) — the
-  /// CLI's own wire vocabulary is a different track's deliverable and
-  /// cannot be settled here.
-  static let kindKeys = [
-    "data_package", "files", "data_app", "recipe", "memory_domain", "skill", "plugin",
-    "agent_template",
-  ]
-  static let kindFallbackHex = "64748b"
-
-  /// Non-optional: the old `String?` never returned `nil` (its `default:`
-  /// produced the fallback), which made
-  /// `XCTAssertNotNil(kindColorHex(for:))` vacuous — it passed against a
-  /// switch body reduced to `default:` alone. The fallback is now the
-  /// function's own honest return value for an unrecognised kind, not an
-  /// unreachable `nil` case a caller has to unwrap around.
-  static func kindColorHex(for kind: String) -> String {
-    switch kind {
-    case "data_package": "0f5f5c"
-    case "files": "92590a"
-    case "data_app": "1f6b32"
-    case "recipe": "86216f"
-    case "memory_domain": "b0246a"
-    case "skill": "6d28d9"
-    case "plugin": "1857b8"
-    case "agent_template": "4338ca"
-    default: kindFallbackHex
-    }
-  }
-
   static func kindColor(for kind: String) -> Color {
-    Color(hex: kindColorHex(for: kind))
+    Color(hex: AgnesPalette.kindColorHex(for: kind))
   }
 
-  /// SF Symbol per Library kind — the sibling switch to
-  /// `kindColorHex(for:)`, sharing `kindKeys` so the two cannot drift onto
-  /// different kind vocabularies again. Moved here from `LibraryView` so
-  /// there is exactly one place that knows what a `LibraryRow.kind` is.
   static func systemImage(forKind kind: String) -> String {
     switch kind {
     case "data_package": "cylinder.split.1x2"
@@ -206,6 +157,10 @@ extension Color {
     self.init(nsColor: NSColor(hex: hex))
   }
 
+  init(_ token: PaletteColor) {
+    self.init(light: token.light, dark: token.dark, darkOpacity: CGFloat(token.darkOpacity))
+  }
+
   init(light: String, dark: String, darkOpacity: CGFloat = 1) {
     let lightColor = NSColor(hex: light)
     let darkColor = NSColor(hex: dark).withAlphaComponent(darkOpacity)
@@ -218,16 +173,11 @@ extension Color {
 
 extension NSColor {
   convenience init(hex: String) {
-    var value: UInt64 = 0
-    let scanned = Scanner(string: hex).scanHexInt64(&value)
-    precondition(
-      scanned && hex.count == 6,
-      "Color(hex:) expects a 6-digit hex string with no '#', got \(hex.debugDescription)")
-    self.init(
-      srgbRed: CGFloat((value & 0xFF0000) >> 16) / 255,
-      green: CGFloat((value & 0x00FF00) >> 8) / 255,
-      blue: CGFloat(value & 0x0000FF) / 255,
-      alpha: 1)
+    guard let color = RGBColor(hex: hex) else {
+      preconditionFailure(
+        "Color(hex:) expects a 6-digit hex string with no '#', got \(hex.debugDescription)")
+    }
+    self.init(srgbRed: CGFloat(color.red), green: CGFloat(color.green), blue: CGFloat(color.blue), alpha: 1)
   }
 }
 

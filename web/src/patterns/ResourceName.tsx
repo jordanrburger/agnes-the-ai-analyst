@@ -8,6 +8,7 @@ export interface ResourceNameProps {
   /** The mark before the name. Omit it for a list that draws no tile. */
   kind?: KindGlyphName
   tone?: string
+  mark?: ReactNode
   title: string
   href?: string
   meta?: ReactNode
@@ -48,6 +49,7 @@ export interface ResourceNameProps {
 export function ResourceName({
   kind,
   tone,
+  mark,
   title,
   href,
   meta,
@@ -121,7 +123,7 @@ export function ResourceName({
         ) : (
           alignWithExpand && <span aria-hidden className="resource-name__expand-slot" />
         ))}
-      {kind && <KindTile kind={kind} tone={tone} size={card ? 40 : nested ? 24 : 32} />}
+      {mark ?? (kind && <KindTile kind={kind} tone={tone} size={card ? 32 : nested ? 24 : 32} />)}
       <span className="resource-name__text">
         <span className="resource-name__line">
           {titleNode}

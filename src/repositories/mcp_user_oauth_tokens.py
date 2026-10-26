@@ -100,3 +100,18 @@ class MCPUserOAuthTokenRepository:
             [source_id, user_id],
         ).fetchone()
         return row is not None
+
+    def list_for_source(self, source_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT user_id, expires_at, access_token_enc, refresh_token_enc
+               FROM mcp_user_oauth_tokens WHERE source_id = ? ORDER BY user_id""",
+            [source_id],
+        ).fetchall()
+        usable = []
+        for user_id, expires_at, access_enc, refresh_enc in rows:
+            context = f"mcp_user_oauth_tokens[{source_id}/{user_id}]"
+            if decrypt_optional(access_enc, context=f"{context}.access_token") is None:
+                continue
+            refresh = decrypt_optional(refresh_enc, context=f"{context}.refresh_token")
+            usable.append({"user_id": user_id, "expires_at": expires_at, "has_refresh_token": refresh is not None})
+        return usable

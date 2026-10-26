@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
@@ -207,7 +208,7 @@ def _anthropic_key_source() -> Literal["page", "server", "unset"]:
 async def set_chat_secrets(
     body: ChatSecretsBody,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
     conn=Depends(_get_db),
 ):
     """Persist chat provider secrets to the env-overlay (survives restart).
@@ -246,7 +247,7 @@ async def set_chat_secrets(
 
 
 @router.delete("/secrets/anthropic_api_key", status_code=204)
-async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
+async def remove_chat_key(admin: dict = Depends(require_super_admin)) -> None:
     """Remove the chat key saved from the admin page. A key set in the server's own
     environment can't be removed here (it would come back on restart): 409."""
     from app.secrets import overlay_token_present, persist_overlay_token
@@ -329,7 +330,7 @@ async def admin_kill(chat_id: str, request: Request, _admin: dict = Depends(requ
 async def admin_debug(
     chat_id: str,
     request: Request,
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_transcript_access),
 ) -> dict:
     """Admin-only introspection of per-session in-process counters.
 
@@ -341,11 +342,10 @@ async def admin_debug(
     instead. The shape is intentionally narrow: just the counters the
     suite needs to assert on.
     """
-    # bq_bytes — process-local accumulator inside app/api/query.py.
     try:
-        from app.api.query import _per_session_bq_bytes
+        from app.api.query import session_bq_bytes
 
-        bq_bytes = int(_per_session_bq_bytes.get(chat_id, 0))
+        bq_bytes = session_bq_bytes(chat_id)
     except Exception:
         bq_bytes = 0
     # session_state — live-manager view, if attached
@@ -376,7 +376,7 @@ async def admin_debug(
 async def tail_ticket(
     chat_id: str,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_transcript_access),
 ) -> AdminChatTailTicket:
     """Issue a short-TTL one-shot ticket for the tail WebSocket.
 
@@ -400,8 +400,11 @@ async def tail_ticket(
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
         raise HTTPException(status_code=503, detail="chat_disabled")
-    if repo.get_session(chat_id) is None:
+    session = repo.get_session(chat_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        raise HTTPException(status_code=403, detail="transcript_withheld")
     ticket = _issue_admin_ticket(admin["id"])
     return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
@@ -428,6 +431,17 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         )
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
+    if super_admin_mode() and not await asyncio.to_thread(can_read_transcripts, user_id):
+        log_safe(
+            user_id=user_id,
+            action="chat.session.tail_rejected",
+            resource=f"chat_session:{chat_id}",
+            params={"reason": "transcript_access_required"},
+            result="denied",
+            client_kind="web",
+        )
+        await ws.close(code=4403, reason="transcript_access_required")
+        return
     repo = getattr(ws.app.state, "chat_repo", None)
     if repo is None:
         await ws.close(code=4404)
@@ -435,6 +449,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     s = repo.get_session(chat_id)
     if s is None:
         await ws.close(code=4404)
+        return
+    if getattr(s, "knowledge_repository_touched_at", None) is not None:
+        await ws.close(code=4403, reason="transcript_withheld")
         return
     await ws.accept()
     # The admin is now streaming ANOTHER user's live chat log. The ticket
@@ -468,10 +485,27 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         f.seek(0, 2)  # tail: start from end
         try:
             while True:
-                line = f.readline()
-                if line:
-                    await ws.send_json({"type": "line", "text": line.rstrip()})
-                else:
+                batch = []
+                while len(batch) < _TAIL_BATCH_LINES and (line := f.readline()):
+                    batch.append(line)
+                if not batch:
                     await asyncio.sleep(0.5)
+                    continue
+                if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
+                for line in batch:
+                    await ws.send_json({"type": "line", "text": line.rstrip()})
         except WebSocketDisconnect:
             return
+
+
+_TAIL_BATCH_LINES = 200
+
+
+def _repository_touched_now(repo, chat_id: str) -> bool:
+    try:
+        current = repo.get_session(chat_id)
+    except Exception:  # noqa: BLE001
+        return True
+    return current is None or getattr(current, "knowledge_repository_touched_at", None) is not None

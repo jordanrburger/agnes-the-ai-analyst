@@ -38,18 +38,22 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
+import threading
+import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
-from cli.client import api_get
+from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
 from cli.lib.query_dry_run import (
@@ -86,6 +90,7 @@ from src.mcp_tooling import (
     require_path_segment,
     resolve_share_group_ids,
     surface_tool_failure_reasons,
+    tool_result_is_error,
 )
 
 mcp = MCPServer(
@@ -170,6 +175,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
+    from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
@@ -178,7 +184,8 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
+        prefix = "SELECT * FROM (\n"
+        wrapped = f"{prefix}{body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -187,7 +194,10 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            raise
+            unwrapped = error_without_prefix(exc, prefix, body)
+            if unwrapped is exc:
+                raise
+            raise unwrapped from exc
 
     return ensure_output_size(
         {
@@ -1082,14 +1092,24 @@ def report_issue(
     body: str | None = None,
     page_url: str | None = None,
     context: dict | None = None,
+    screenshot_file: str | None = None,
 ) -> dict:
     """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
+    In a chat, `screenshot_file` names an image in this conversation's workspace
+    (`uploads/<name>` or `outputs/<name>`) to attach as the report's screenshot;
+    the server reads it itself, so never base64 it.
     """
     payload = {
         k: v
-        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
+        for k, v in {
+            "title": title,
+            "body": body,
+            "page_url": page_url,
+            "context": context,
+            "screenshot_file": screenshot_file,
+        }.items()
         if v is not None
     }
     try:
@@ -1141,13 +1161,18 @@ def get_issue(issue_id: str) -> dict:
 
 
 @tool(read_only=False)
-def issue_comment(issue_id: str, body: str) -> dict:
+def issue_comment(issue_id: str, body: str, attachment_file: str | None = None) -> dict:
     """Add a comment to an issue report you filed (or, as admin, any report).
 
-    Same tool as the server's `issue_comment`.
+    Same tool as the server's `issue_comment`. In a chat, `attachment_file`
+    names a file in this conversation's workspace (`uploads/<name>` or
+    `outputs/<name>`) to attach to the comment.
     """
+    payload: dict[str, Any] = {"body": body}
+    if attachment_file is not None:
+        payload["attachment_file"] = attachment_file
     try:
-        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", payload, headers=_ISSUE_HEADERS)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("issue_comment", exc)) from exc
 
@@ -1180,7 +1205,11 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
+def data_apps_list(
+    kind: Literal["", "hosted", "linked"] = "",
+    query: str = "",
+    view: Literal["mine", "shared", "all", "instance"] = "all",
+) -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1196,13 +1225,21 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") 
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
+        view: ``"all"`` (default: apps you own, collaborate on, or were
+              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
+              admins only).
 
-    Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}), **({"q": query} if query else {}))
+        return api_get_json(
+            "/api/data-apps",
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+        )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -2052,25 +2089,31 @@ def data_app_stop(slug: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk and
-    its app-owned tables stay in the catalog. There is no undo, so ``confirm_slug``
-    must repeat ``slug`` exactly; ask the user before calling.
+    secrets, the git repository Agnes hosts for it with its whole history and
+    its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
+        keep_tables:  Keep the tables the app collected (default false).
 
-    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}``
-    and ``agnes app delete``.
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if keep_tables:
+            api_delete(path, params={"delete_tables": "false"})
+        else:
+            api_delete(path)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}
@@ -2460,6 +2503,95 @@ def tool_docs(tool_name: str) -> dict:
     return {"tool": tool_name, "docs": doc}
 
 
+_CLIENT_RECORD_PATH = "/api/me/product-events"
+_CLIENT_RECORD_TIMEOUT_S = 5.0
+_CLIENT_RECORD_COOLDOWN_S = 300.0
+_CLIENT_RECORD_INSTALLED_ATTR = "_agnes_client_record_installed"
+_client_record_state = {"blocked_until": 0.0}
+
+
+def _client_identity(context) -> tuple[str | None, str | None]:
+    try:
+        params = context.request_context.session.client_params
+        info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+        name = getattr(info, "name", None)
+        version = getattr(info, "version", None)
+    except Exception:
+        return None, None
+    return (name if isinstance(name, str) else None, version if isinstance(version, str) else None)
+
+
+def _client_error_type(exc: BaseException) -> str:
+    seen: BaseException | None = exc
+    for _ in range(8):
+        if seen is None:
+            break
+        if isinstance(seen, asyncio.CancelledError):
+            return "cancelled"
+        if isinstance(seen, (TimeoutError, httpx.TimeoutException)):
+            return "timeout"
+        if isinstance(seen, httpx.TransportError):
+            return "transport_error"
+        seen = seen.__cause__
+    return "tool_error" if isinstance(exc, ToolError) else "other"
+
+
+def _post_tool_called(body: dict) -> None:
+    for _ in range(2):
+        try:
+            response = api_post(_CLIENT_RECORD_PATH, json=body, timeout=_CLIENT_RECORD_TIMEOUT_S)
+        except (httpx.TransportError, AgnesTransportError):
+            continue
+        except (Exception, RedirectHardStop):
+            return
+        if response.status_code in (404, 405, 501):
+            _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+        return
+    _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+
+
+def _report_tool_called(name: str, error_type: str | None, started: float, context) -> None:
+    try:
+        if time.monotonic() < _client_record_state["blocked_until"]:
+            return
+        client_name, client_version = _client_identity(context)
+        body = {
+            "event": "tool.called",
+            "tool_name": name,
+            "ok": error_type is None,
+            "error_type": error_type,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+            "client_name": client_name,
+            "client_version": client_version,
+        }
+        threading.Thread(target=_post_tool_called, args=(body,), daemon=True).start()
+    except Exception:
+        return
+
+
+def install_client_record(server: MCPServer) -> None:
+    if server.__dict__.get(_CLIENT_RECORD_INSTALLED_ATTR):
+        return
+    base_call_tool = server.call_tool
+
+    async def _recorded_call_tool(name: str, arguments: dict, context=None):
+        started = time.perf_counter()
+        error_type = None
+        try:
+            result = await base_call_tool(name, arguments, context)
+            if tool_result_is_error(result):
+                error_type = "tool_error"
+            return result
+        except BaseException as exc:
+            error_type = _client_error_type(exc)
+            raise
+        finally:
+            _report_tool_called(name, error_type, started, context)
+
+    server.call_tool = _recorded_call_tool  # type: ignore[method-assign]
+    server.__dict__[_CLIENT_RECORD_INSTALLED_ATTR] = True
+
+
 def run() -> None:
     """Entry point — start the MCP server (stdio transport).
 
@@ -2492,6 +2624,7 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
+    install_client_record(mcp)
     mcp.run()
 
 

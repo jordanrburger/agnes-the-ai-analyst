@@ -86,11 +86,11 @@ acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtain
     tags "Vendor"
 }
 
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist." {
+cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
     tags "Vendor"
 }
 
-cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
+gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email." {
     tags "Vendor"
 }
 
@@ -118,6 +118,10 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+    tags "Vendor" "Messaging"
+}
+
 smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
     tags "Vendor" "Messaging"
 }
@@ -134,6 +138,10 @@ otlpCollector = softwareSystem "OTLP collector" "Admin-configured endpoint for L
     tags "Vendor"
 }
 
+usageReceiver = softwareSystem "Usage receiver" "The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source." {
+    tags "Vendor"
+}
+
 evmChain = softwareSystem "EVM chain (Base)" "JSON-RPC node for USDC state and wallet reconciliation." {
     tags "Vendor"
 }
@@ -147,6 +155,10 @@ e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can ru
 }
 
 clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+    tags "Vendor"
+}
+
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
     tags "Vendor"
 }
 

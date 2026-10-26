@@ -1,4 +1,0 @@
-### Added
-
-- Personal artifact agent groundwork, behind the new `personal_artifact_agent` switch (off by default): artifact changes are recorded as events and each person keeps a list of followed artifacts, filled automatically from what they create, publish, comment on, are mentioned in or are shared. Settings live under `artifacts.follows` in `/admin/server-config`. Postgres only.
-- Followed artifacts are readable as an event feed over `GET /api/me/artifact-events`, `agnes artifact events` and the `artifact_events` MCP tool, and the follow list and per-person settings (automatic following, digest time, time zone) are managed with `/api/me/artifact-follows`, `/api/me/personal-agent/settings`, `agnes artifact follow` and matching MCP tools. A person's first follow backfills the last 30 days of what they took part in; events older than 90 days are purged.

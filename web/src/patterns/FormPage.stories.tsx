@@ -462,3 +462,44 @@ export const PatternBody: Story = {
     )
   },
 }
+
+const saveRetention = fn(async () => undefined)
+
+function RetentionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ eyebrow: 'Workspace', title: 'Retention' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'retention',
+          title: 'Retention',
+          fields: [{ kind: 'number', name: 'days', label: 'Keep runs for (days)', min: 0 }],
+          values: { days: 30 },
+          submitConfirm: (values) =>
+            Number(values.days) === 0
+              ? {
+                  title: 'Delete runs right away?',
+                  body: 'With 0 days, finished runs are deleted as soon as they end.',
+                  label: 'Save anyway',
+                }
+              : null,
+          onSubmit: saveRetention,
+        },
+      ]}
+      loading="Loading retention…"
+    />
+  )
+}
+
+export const ConfirmOnlySometimes: Story = {
+  render: () => <RetentionPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const days = canvas.getByRole('spinbutton', { name: /Keep runs for/ })
+    await userEvent.clear(days)
+    await userEvent.type(days, '7')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveRetention).toHaveBeenCalledWith({ days: 7 }))
+  },
+}

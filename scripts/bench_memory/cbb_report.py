@@ -99,6 +99,7 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
         "epochs": len(tier.epochs()),
         "spent_usd": round(ctx.budget.spent(), 2),
         "max_usd": ctx.settings.max_usd,
+        "check_budget_usd": ctx.settings.check_budget_usd if ctx.settings.policy == "auto" else None,
         "ingest": {
             "conversations": len(tier.uploads),
             "seed_conversations": len(tier.seed_uploads),

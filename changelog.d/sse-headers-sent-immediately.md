@@ -1,2 +1,0 @@
-### Fixed
-- **An event-stream response now sends its headers as soon as it starts, not with its first event.** The compression middleware held back the headers of every `text/event-stream` response (MCP tool calls, streamed chat) until the first body chunk, so a client or proxy that waits a limited time for response headers cut off a slow tool call even though the server was still working on it. Event streams are still never compressed.

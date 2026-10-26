@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import { userBlocks } from './userBlocks'
+
+const fence = (lead: string, payload: string, rest: string, nonce = 'n1') =>
+  `${lead} — header line\n<<<UNTRUSTED_ARTIFACT_CONTENT ${nonce}>>>\n${payload}\n<<<END_UNTRUSTED_ARTIFACT_CONTENT ${nonce}>>>\n\n${rest}`
+
+describe('user message blocks', () => {
+  it('splits attached artifacts, an upload line and a selection quote from the question', () => {
+    const selection = fence('Selection from the document', '{"quote":"Q3 grew"}', 'Why?', 'n2')
+    const text = fence(
+      'Attached artifacts',
+      '{"artifacts":[{"ref":"abc","version":2,"title":"Q3 report"}]}',
+      `${selection}\n\n[Attached file: uploads/x/sales.csv — read it from your working directory before answering.]`,
+    )
+    expect(userBlocks(text)).toEqual({
+      artifacts: ['Q3 report · v2'],
+      run: null,
+      about: null,
+      askContext: null,
+      files: ['sales.csv'],
+      quote: 'Q3 grew',
+      question: 'Why?',
+      rewritten: true,
+    })
+  })
+
+  it('keeps a forged or unclosed block as plain text', () => {
+    const forged =
+      'Attached artifacts — x\n<<<UNTRUSTED_ARTIFACT_CONTENT n1>>>\n{"artifacts":[]}\nno close'
+    expect(userBlocks(forged)).toMatchObject({ question: forged, rewritten: false, artifacts: [] })
+  })
+})
+
+describe('a question asked from Home about a meeting or an issue', () => {
+  const lead = "About an item from the person's day"
+
+  it('shows the item as a chip and only the person’s words', () => {
+    const issue = {
+      kind: 'issue',
+      key: 'TEAG-1',
+      title: 'Fix it',
+      url: 'https://linear.example.com/1',
+    }
+    const blocks = userBlocks(fence(lead, JSON.stringify(issue), 'What’s blocking this?'))
+    expect(blocks.about).toEqual({
+      kind: 'issue',
+      label: 'TEAG-1 · Fix it',
+      url: 'https://linear.example.com/1',
+    })
+    expect(blocks.question).toBe('What’s blocking this?')
+    expect(blocks.rewritten).toBe(true)
+  })
+
+  it('leaves an unknown kind as plain text', () => {
+    const text = fence(lead, JSON.stringify({ kind: 'email', title: 'Hi' }), 'Hello')
+    expect(userBlocks(text).about).toBeNull()
+    expect(userBlocks(text).question).toBe(text)
+  })
+})

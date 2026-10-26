@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {

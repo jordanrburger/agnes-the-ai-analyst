@@ -705,22 +705,3 @@ def test_me_external_identity_linked_shape(sso_env):
     assert body["subject"] == "oid-analyst"
     assert body["linked_at"] is not None
     assert body["last_login_at"] is None
-
-
-def test_profile_page_shows_linked_identity(sso_env):
-    client, _, analyst_token = sso_env
-    from src.repositories import user_external_identities_repo
-
-    client.cookies.set("access_token", analyst_token)
-    page = client.get("/_legacy/me/profile").text
-    assert "Linked identity" in page
-
-    user_external_identities_repo().link(
-        user_id="analyst1",
-        provider_type="entra_oidc",
-        tenant_id=TENANT_GUID,
-        subject="oid-analyst",
-        email_at_link="analyst@test.com",
-    )
-    page = client.get("/_legacy/me/profile").text
-    assert "oid-analyst" in page

@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
-# Generates Sources/AgnesDesktop/Generated/Vocabulary.swift from
-# clients/shared/vocabulary.json. The output is checked in; VocabularyTests
-# fails when the two drift.
-#
-# Validates the catalog before emitting anything:
-#   - no duplicate key across `keys` and `desktop_only` combined
-#   - every entry has non-empty `text`
-#   - the set of `{placeholder}` names in `text` exactly matches `vars`
-#     (an undeclared placeholder or an unused declared var is an error)
-# On any violation this exits non-zero with the offending key on stderr and
-# writes nothing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/../../.." && pwd)"
 catalog="$repo_root/clients/shared/vocabulary.json"
-out="$repo_root/clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift"
+out="$repo_root/clients/macos/Sources/AgnesCore/Generated/Vocabulary.swift"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;

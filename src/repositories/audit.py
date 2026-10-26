@@ -8,6 +8,7 @@ from typing import Any, Optional, List, Dict
 import duckdb
 
 from src.audit_context import (
+    apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
     auto_client_kind,
@@ -143,6 +144,7 @@ class AuditRepository:
         # (a request-scoped fact no call site can be expected to thread
         # through); mirrored verbatim in audit_pg.py.
         user_id, params = apply_view_as_attribution(user_id, params)
+        client_kind, params = apply_broker_replay_attribution(client_kind, params)
         self.conn.execute(
             """INSERT INTO audit_log
                (id, timestamp, user_id, action, resource, params, result, duration_ms,
@@ -646,6 +648,21 @@ class AuditRepository:
             [since],
         ).fetchone()
         return int(row[0] or 0) if row else 0
+
+    def mcp_tool_call_groups(self, since: datetime) -> "list[dict[str, Any]]":
+        rows = self.conn.execute(
+            """SELECT CAST(timestamp AS DATE) AS day, user_id, client_ip,
+                      json_extract_string(params, '$.client') AS client,
+                      COUNT(*) AS calls, MAX(timestamp) AS last_at
+                 FROM audit_log
+                WHERE action = 'mcp.tool_call'
+                  AND timestamp >= ?
+                  AND user_id IS NOT NULL
+                  AND COALESCE(json_extract_string(params, '$.surface'), '') != 'channel'
+                GROUP BY 1, 2, 3, 4""",
+            [since],
+        ).fetchall()
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline

@@ -23,18 +23,55 @@ function CliAuthStartRoute() {
       ? { data: parsed.request, isPending: false, isError: false }
       : { isPending: false, isError: true }
 
+  const instanceName = bootstrap.instance.name
+  const copy = {
+    cli: {
+      eyebrow: 'CLI',
+      title: `Authorize the ${brand} CLI`,
+      subtitle: `A command-line login on this computer is requesting access to ${instanceName}.`,
+      sectionTitle: 'Command-line sign-in',
+      description: (
+        <>
+          Approving creates a personal access token (valid 90 days) and hands it back to the
+          terminal automatically. Only continue if you just ran <code>agnes auth login</code> on
+          this machine or pressed Sign in in the Agnes app.
+        </>
+      ),
+      note: (
+        <>
+          Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the Agnes app?
+          Cancel and nothing is created.
+        </>
+      ),
+    },
+    ios: {
+      eyebrow: 'iPhone',
+      title: `Authorize the ${brand} iPhone app`,
+      subtitle: `The ${brand} iPhone app is requesting access to ${instanceName}.`,
+      sectionTitle: 'iPhone app sign-in',
+      description: (
+        <>
+          Approving creates a personal access token (valid 90 days) and hands it back to the {brand}{' '}
+          iPhone app automatically. Only continue if you just pressed Sign in in the {brand} iPhone
+          app.
+        </>
+      ),
+      note: (
+        <>
+          Didn&rsquo;t just press Sign in in the {brand} iPhone app? Cancel and nothing is created.
+        </>
+      ),
+    },
+  }
+  const clientCopy =
+    parsed.kind === 'ready' && parsed.request.redirect === 'ios' ? copy.ios : copy.cli
+
   const authorize = (loopback: LoopbackRequest): FormSection => ({
     id: 'authorize',
-    title: 'Command-line sign-in',
-    description: (
-      <>
-        Approving creates a personal access token (valid 90 days) and hands it back to the terminal
-        automatically. Only continue if you just ran <code>agnes auth login</code> on this machine
-        or pressed Sign in in the Agnes app.
-      </>
-    ),
+    title: clientCopy.sectionTitle,
+    description: clientCopy.description,
     fields: [
-      { kind: 'readonly', name: 'instance', label: 'Instance', value: bootstrap.instance.name },
+      { kind: 'readonly', name: 'instance', label: 'Instance', value: instanceName },
       {
         kind: 'readonly',
         name: 'account',
@@ -54,14 +91,13 @@ function CliAuthStartRoute() {
     <FormPage<LoopbackRequest>
       query={query}
       header={() => ({
-        eyebrow: 'CLI',
-        title: `Authorize the ${brand} CLI`,
-        subtitle: `A command-line login on this computer is requesting access to ${bootstrap.instance.name}.`,
+        eyebrow: clientCopy.eyebrow,
+        title: clientCopy.title,
+        subtitle: clientCopy.subtitle,
       })}
       notes={() => (
         <Note tone="neutral" action={{ label: 'Cancel', href: '/' }}>
-          Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the Agnes app?
-          Cancel and nothing is created.
+          {clientCopy.note}
         </Note>
       )}
       sections={(loopback) => [authorize(loopback)]}

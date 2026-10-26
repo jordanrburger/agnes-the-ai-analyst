@@ -774,7 +774,8 @@ def test_no_admin_recipients_leaves_every_row_alone(env, monkeypatch):
     sid = env.submission()
     env.run()
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [])
-    assert env.run() == {"status": "skipped", "reason": "no_admin_recipients"}
+    result = env.run()
+    assert (result["status"], result["reason"]) == ("skipped", "no_admin_recipients")
     assert env.item_row(env.admins[0], "store_submissions", sid)["resolved_at"] is None
 
 
@@ -900,9 +901,9 @@ def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
 
 
 def test_open_questions_count_every_undecided_or_reopened_question_past_the_listing_limit(env):
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_open_questions_repo, memory_signals_repo
-    from src.repositories.memory_signals_pg import DIRECT_PROMPT_VERSION, ORIGIN_OPEN_QUESTION
+    from src.corporate_memory.open_questions import count_open_questions, dismiss_open_question, list_open_questions
+    from src.repositories import memory_signals_repo
+    from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
 
     def ask(subject, thread):
         memory_signals_repo().record_direct(
@@ -919,28 +920,14 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
 
     for i, subject in enumerate(["Who owns churn?", "What is ARR?", "Where is the CRM?"]):
         ask(subject, f"t{i}")
-    repo = memory_open_questions_repo()
-    org = MemoryReader.organisation()
-    assert len(repo.groups(prompt_version=DIRECT_PROMPT_VERSION, include_decided=False, limit=1, reader=org)) == 1
-    assert repo.count_open(DIRECT_PROMPT_VERSION, reader=org) == 3
+    assert len(list_open_questions(include_decided=False, limit=1)) == 1
+    assert count_open_questions() == 3
 
-    for group, status in zip(
-        repo.groups(prompt_version=DIRECT_PROMPT_VERSION, include_decided=False, limit=2, reader=org), ("answered", "dismissed")
-    ):
-        repo.decide(
-            question_key=group["k"],
-            question_id=group["question_id"],
-            status=status,
-            decided_by="admin1",
-            note=None,
-            answer_signal_id=None,
-            considered_threads=repo.threads(group["k"], prompt_version=DIRECT_PROMPT_VERSION, reader=org),
-        )
-    assert repo.count_open(DIRECT_PROMPT_VERSION, reader=org) == 1
+    for question in list_open_questions(include_decided=False, limit=2):
+        dismiss_open_question(question.question_id, actor_id="admin1", note=None)
+    assert count_open_questions() == 1
 
-    decided = repo.groups(prompt_version=DIRECT_PROMPT_VERSION, include_decided=True, limit=10, reader=org)
-    ask(next(g["subject"] for g in decided if g["decided_status"]), "t-new")
-    assert repo.count_open(DIRECT_PROMPT_VERSION, reader=org) == 2
-    assert repo.count_open(DIRECT_PROMPT_VERSION, reader=org) == len(
-        repo.groups(prompt_version=DIRECT_PROMPT_VERSION, include_decided=False, limit=50, reader=org)
-    )
+    decided = list_open_questions(include_decided=True, limit=10)
+    ask(next(q.subject for q in decided if q.status != "open"), "t-new")
+    assert count_open_questions() == 2
+    assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))

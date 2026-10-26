@@ -144,7 +144,7 @@ def test_the_bench_example_end_to_end(world):
     assert candidates and all(a["overlay_fingerprint"] for a in candidates)
     assert drafting.labels == [("corporate_memory", "memory_check_draft", proposal["id"])] + [
         ("corporate_memory", "memory_check_grade", None)
-    ] * 4
+    ] * 6
     assert executor.calls == 4
 
     decided = decide(proposal["id"], decision="approve", actor_id="admin1")

@@ -11,7 +11,8 @@ if curl -fs "127.0.0.1:$PORT/json/version" >/dev/null; then
   fi
   pids=$(grep -o 'pid=[0-9]*' <<<"$listeners" | cut -d= -f2 | sort -u)
   for pid in $pids; do
-    if ! tr '\0' '\n' <"/proc/$pid/cmdline" | grep -qxF -- "--user-data-dir=$PROFILE"; then
+    cmdline=" $(tr '\0' ' ' <"/proc/$pid/cmdline") "
+    if [[ "$cmdline" != *" --user-data-dir=$PROFILE --"* && "$cmdline" != *" --user-data-dir=$PROFILE " ]]; then
       echo "Port $PORT is held by pid $pid, not the Chrome with profile $PROFILE; close it or set M365_CDP_PORT" >&2
       exit 1
     fi

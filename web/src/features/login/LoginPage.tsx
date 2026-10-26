@@ -1,7 +1,14 @@
-import { Button } from '@keboola/design'
+import { Alert, Button } from '@keboola/design'
 import { Fragment } from 'react'
 import { FeatureCards } from './FeatureCards'
-import { Divider, LoginLogo, LoginSplit } from './LoginSplit'
+import {
+  Divider,
+  FeaturesSubtitle,
+  FeaturesTitle,
+  LoginHeading,
+  LoginLogo,
+  LoginSplit,
+} from './LoginSplit'
 
 export type LoginProvider = {
   name: string
@@ -31,35 +38,34 @@ export function LoginPage({
     <LoginSplit
       features={
         <>
-          <h1 className="features-title">{instanceName}</h1>
-          {operator ? <p className="features-operator">Operated by {operator}</p> : null}
-          <p className="features-subtitle">
+          <FeaturesTitle>{instanceName}</FeaturesTitle>
+          {operator ? <p className="tw:text-sm tw:opacity-70">Operated by {operator}</p> : null}
+          <FeaturesSubtitle>
             One place for your team’s curated data, plugins, skills, and shared memory — so your AI
             agent stops guessing and starts answering.
-          </p>
+          </FeaturesSubtitle>
           <FeatureCards hidden={hiddenFeatures} />
         </>
       }
     >
       <LoginLogo svg={logoSvg} />
-      <h2>Sign In</h2>
-      <p className="login-description">Access your AI data analysis workspace</p>
+      <LoginHeading title="Sign In" description="Access your AI data analysis workspace" />
       {error ? (
-        <div className="flash flash-error login-error" role="alert">
+        <Alert variant="error" role="alert" className="tw:text-left">
           {error}
-        </div>
+        </Alert>
       ) : null}
       {providers.length ? (
         providers.map((provider, index) => (
           <Fragment key={provider.name}>
             {index > 0 ? <Divider /> : null}
-            <Button asChild variant={provider.variant} className="btn-block login-provider-btn">
+            <Button asChild block variant={provider.variant}>
               <a href={provider.url}>{provider.label}</a>
             </Button>
           </Fragment>
         ))
       ) : (
-        <p className="login-note">
+        <p className="tw:text-sm tw:text-muted-foreground">
           No authentication providers are configured. Please set up at least one provider.
         </p>
       )}

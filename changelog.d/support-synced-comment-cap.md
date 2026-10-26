@@ -1,3 +1,0 @@
-### Fixed
-- The support tracker receiver (`POST /api/support/changes`) now accepts a synced comment of up to 65,536 characters instead of 8,000. A longer reply written in the tracker used to refuse the whole push with `400 invalid_payload`, and because the sender re-sends the full thread on every push, that ticket and every ticket batched with it stopped syncing for good. The 8,000-character limit on comments written in Agnes is unchanged.
-- A synced comment whose text carries half of a split character (a body cut in the middle of an emoji) is now refused with `400 invalid_payload` instead of failing the push with a server error.

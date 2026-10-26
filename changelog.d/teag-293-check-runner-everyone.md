@@ -1,2 +1,0 @@
-### Fixed
-- Memory checks now see what every person sees. The check runner was in no group, so a memory domain shared with the `Everyone` group never reached it, and since `memory_domain` cannot take an everyone-scope grant, no supported setting could fix that. Every proposal therefore ended `audience_not_checkable`, and no check ran. The runner now joins `Everyone` on every check and re-check tick.

@@ -373,12 +373,16 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     if not ids:
         return set()
     from src.repositories import resource_grants_repo
+    from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
-    granted_anywhere = {
-        g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-    }
+    granted_anywhere = memoized(
+        ("mcp_source_ids_with_any_grant",),
+        lambda: {
+            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
+        },
+    )
     return ids - granted_anywhere
 
 
@@ -434,7 +438,12 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
     for the call seam (``enforce_passthrough_access``)."""
     if not user_id or not source_id:
         return False
-    return source_id in visible_mcp_source_ids(user_id, [source_id])
+    from src.request_memo import memoized
+
+    return memoized(
+        ("mcp_source_visible", user_id, source_id),
+        lambda: source_id in visible_mcp_source_ids(user_id, [source_id]),
+    )
 
 
 def enforce_passthrough_access(
@@ -618,11 +627,11 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -636,7 +645,7 @@ class PerUserCredentialMissing(Exception):
 
     ``source_label`` is the human-facing source name for the sentence;
     ``source_id`` is the opaque primary key used to build the deep link
-    (``/me/connections?source=<id>``) — never the name, which would break the
+    (``/settings/connections?source=<id>``) — never the name, which would break the
     id-based page lookup and leak into browser history / referrers.
     """
 
@@ -711,11 +720,15 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
         return False
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
+    from src.request_memo import memoized
 
-    group_ids = list(_user_group_ids(user_id))
-    return tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), group_ids) and mcp_source_is_visible_to(
-        user_id, tool.get("source_id")
+    group_ids = sorted(_user_group_ids(user_id))
+    tool_id = tool.get("tool_id")
+    granted_ids = memoized(
+        ("granted_tool_ids", tuple(group_ids)),
+        lambda: tool_registry_repo().granted_tool_ids_for_groups(group_ids),
     )
+    return tool_id in granted_ids and mcp_source_is_visible_to(user_id, tool.get("source_id"))
 
 
 def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
@@ -812,7 +825,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
 def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
     """Status-surface twin of :func:`_oauth_credential_missing`: True iff the
     caller's OAuth connection would pass ``enforce_per_user_credential`` right
-    now. The /me/connections page, the admin "Your connection" card, and
+    now. The /settings/connections page, the admin "Your connection" card, and
     ``GET …/my-secret`` must use THIS — not bare row existence — so a lapsed,
     unrenewable connection never shows a green "Connected" badge while every
     actual call 403s (Devin Review on #1130)."""

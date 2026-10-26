@@ -78,9 +78,11 @@ class ResourceUnitLimiter:
         while True:
             now = self._clock()
             minute = int(now // 60)
-            used = coordination().incr(f"sp-ru:{self._scope}:{minute}", amount=units, ttl_s=WINDOW_TTL_S)
+            key = f"sp-ru:{self._scope}:{minute}"
+            used = coordination().incr(key, amount=units, ttl_s=WINDOW_TTL_S)
             if used <= self._budget() or used == units:
                 return
+            coordination().incr(key, amount=-units, ttl_s=WINDOW_TTL_S)
             await self._sleep((minute + 1) * 60 - now)
 
     def on_throttle(self, retry_after_s: float) -> None:

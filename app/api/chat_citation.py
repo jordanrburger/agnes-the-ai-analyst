@@ -45,12 +45,12 @@ several did. Neither is ever an error and neither is an empty panel.
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
@@ -58,7 +58,81 @@ from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from src.metric_urls import metric_link, metrics_browse_path
 from src.source_links import source_urls_for_files
 
-logger = logging.getLogger(__name__)
+
+class CitationModel(BaseModel):
+    slug: str
+    title: str
+    href: str
+
+
+class CitationFact(BaseModel):
+    label: str
+    value: str
+
+
+class CitationBlock(BaseModel):
+    label: str
+    code: str
+
+
+class CitationList(BaseModel):
+    label: str
+    items: list[str]
+    code: bool
+
+
+class CitationColumn(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    nullable: bool | None = None
+    masked: bool | None = None
+
+
+class CitationTerm(BaseModel):
+    """A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere."""
+
+    label: str
+    kind: Literal["table", "metric", "glossary"] | None = None
+    ref: str | None = None
+
+
+class CitationCandidate(BaseModel):
+    title: str
+    path: str | None = None
+    collection: str | None = None
+    url: str | None = None
+
+
+class CitationPreview(BaseModel):
+    collection_id: str | None = None
+    file_id: str | None = None
+    url: str
+
+
+class Citation(BaseModel):
+    """What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors."""
+
+    kind: Literal["table", "metric", "glossary", "document"]
+    ref: str
+    status: Literal["ok", "missing", "ambiguous"]
+    eyebrow: str
+    title: str
+    subtitle: str | None = None
+    summary: str | None = None
+    detail: str | None = None
+    defined_in: list[CitationModel]
+    defined_in_label: str | None = None
+    facts: list[CitationFact]
+    blocks: list[CitationBlock]
+    lists: list[CitationList]
+    columns: list[CitationColumn]
+    terms: list[CitationTerm]
+    candidates: list[CitationCandidate]
+    href: str | None = None
+    href_label: str
+    source_url: str | None = None
+    preview: CitationPreview | None = None
+
 
 router = APIRouter(tags=["chat"])
 
@@ -394,10 +468,9 @@ def _source_label(source: str | None) -> str | None:
 
 
 def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    from app.resource_types import ResourceType
+    from app.api.catalog import table_parent_packages_and_access
     from app.web.catalog_view import table_columns
-    from src.rbac import can_access_table, get_accessible_ids
-    from src.repositories import data_packages_repo, sync_state_repo, table_registry_repo
+    from src.repositories import sync_state_repo, table_registry_repo
 
     out = _blank("table", ref)
     out["href"] = f"/catalog/t/{quote(ref)}"
@@ -413,21 +486,9 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
 
     # The gate `/catalog/t/{id}` applies, in the same order: admin god-mode, a
     # grant on ANY Data Package containing the table, or the table-level check.
-    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
-    is_admin = accessible_pkg_ids is None
-    packages: list[str] = []
-    has_grant = False
-    try:
-        member_map = data_packages_repo().list_member_ids_bulk()
-        for p in data_packages_repo().list(limit=10000):
-            if ref not in member_map.get(p["id"], []):
-                continue
-            packages.append(p["name"])
-            if not is_admin and p["id"] in accessible_pkg_ids:
-                has_grant = True
-    except Exception:
-        logger.warning("citation: could not enumerate parent packages for %s", ref, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, ref, conn)):
+    parent_packages, allowed = table_parent_packages_and_access(ref, user, conn)
+    packages = [p["name"] for p in parent_packages]
+    if not allowed:
         raise HTTPException(
             status_code=403,
             detail=(
@@ -561,7 +622,7 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
 _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "document": _document}
 
 
-@router.get("/api/chat/citation")
+@router.get("/api/chat/citation", response_model=Citation, response_model_exclude_unset=True)
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),

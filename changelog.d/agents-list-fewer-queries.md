@@ -1,2 +1,0 @@
-### Fixed
-- The agents list (`GET /api/v1/agents`, used by the chat page's agent picker and the agents page) runs about a quarter of the database queries it did: group memberships, tool and connection lookups and SharePoint reach are read once per request instead of once per agent, and shared agents are loaded in one query. On an instance with a remote database this removes seconds from opening the chat page.

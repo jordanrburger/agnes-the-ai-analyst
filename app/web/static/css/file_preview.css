@@ -63,8 +63,8 @@
 }
 .fp-head__name {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,7 +72,7 @@
 }
 .fp-head__meta {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
 }
 .fp-close {
@@ -85,7 +85,7 @@
   border-radius: 8px;
   background: var(--ds-surface);
   color: var(--ds-text-secondary);
-  font-size: 18px;
+  font-size: var(--fs-18, 18px);
   line-height: 1;
   cursor: pointer;
 }
@@ -130,7 +130,7 @@
   border: 1px solid var(--ds-border-light);
   border-radius: 10px;
   font-family: var(--ds-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5, 12.5px);
   line-height: 1.6;
   color: var(--ds-text-primary);
   white-space: pre-wrap;
@@ -153,22 +153,22 @@
 .fp-slide__num {
   display: block;
   margin-bottom: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: var(--ls-label, 0.04em);
+  text-transform: var(--tt-label, uppercase);
   color: var(--ds-text-muted);
 }
 .fp-slide__title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-15, 15px);
   line-height: 1.35;
   color: var(--ds-text-primary);
 }
 .fp-slide__lines {
   margin: 8px 0 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   line-height: 1.55;
   color: var(--ds-text-secondary);
 }
@@ -177,7 +177,7 @@
 }
 .fp-slide__empty {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   font-style: italic;
   color: var(--ds-text-muted);
 }
@@ -200,10 +200,10 @@
 .fp-sheet__name {
   display: block;
   margin-bottom: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: var(--ls-label, 0.04em);
+  text-transform: var(--tt-label, uppercase);
   color: var(--ds-text-muted);
 }
 .fp-sheet__wrap {
@@ -215,7 +215,7 @@
 .fp-sheet__grid {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5, 12.5px);
   line-height: 1.5;
   color: var(--ds-text-primary);
 }
@@ -236,7 +236,7 @@
   white-space: nowrap;
   vertical-align: bottom;
   text-align: left;
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
   background: var(--ds-surface-dim);
   color: var(--ds-text-primary);
 }
@@ -266,14 +266,14 @@
    parent — so unscoped this rule drew that table's first DATA row as a second
    header. */
 .fp-sheet__grid > tbody:first-child > tr:first-child > td {
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
   background: var(--ds-surface-dim);
   color: var(--ds-text-primary);
 }
 .fp-sheet__empty {
   margin: 0;
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   font-style: italic;
   color: var(--ds-text-muted);
 }
@@ -284,7 +284,7 @@
   gap: 8px;
   min-height: 180px;
   text-align: center;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5, 13.5px);
   line-height: 1.55;
   color: var(--ds-text-secondary);
 }
@@ -300,7 +300,7 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
 }
 .fp-foot .btn {

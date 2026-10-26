@@ -43,8 +43,8 @@ can always go straight to [a new chat](/chat).
 
 ### 2. Follow the Getting started checklist
 
-Most instances show a **Getting started** row in the navigation, with the
-number of steps you have left. Open it to see them. Each
+While you have steps left, the navigation shows a **Getting started** row
+with the number of steps to go. Open it to see them. Each
 step links to the place where you do it, and it ticks itself off when you
 actually do the thing — you do not need to tick boxes by hand:
 
@@ -54,11 +54,12 @@ actually do the thing — you do not need to tick boxes by hand:
 | Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
 | Take {{ brand }} to your tools | Connect an AI tool you already use — see [How {{ brand }} works](/how-it-works#connect). |
 
-The row disappears once everything is done. To see it again, choose **Start
-over onboarding** from the **Help** menu. **Skip onboarding** inside the
-checklist hides it for this browser without marking anything done; the same
-Help entry brings it back. Your admin can turn the checklist off for the whole
-instance, in which case you will not see it at all.
+The row disappears once every step is done, so many people never see it after
+their first days. **Hide getting started** inside the checklist puts it away
+for this browser without marking anything done. To see it again either way,
+choose **Restart getting started** from the **Help** menu. Your admin can turn
+the checklist off for the whole instance, in which case you will not see it
+at all.
 
 If you are an admin and your instance is not fully set up yet, the row reads
 **Finish setup** instead, with the number of setup steps left. Open it to see
@@ -95,13 +96,15 @@ its address.
 | Place | What it is for |
 |---|---|
 | [New chat](/chat) | Start a conversation with {{ brand }}. |
-| [Chats](/chats) | Every conversation you have had: search, pin, rename, archive or delete them. |
-| [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
-| [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. Some instances split this into separate Marketplace, Data packages and Memory pages; the Library still links to them. |
-| [Definitions](/semantic-layer) | Your organization's official metric definitions and glossary of business terms. |
+| [Home](/home) | Your start page: ask a question, pick up recent work and see what needs you today. |
+| [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
-| [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
-| [What's new](/whats-new) | What changed in the version your instance runs. |
+| [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
+| [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
+| [Chats](/chats) | Every conversation you have had, listed under **Chats** in the navigation: search, pin, rename, archive or delete them. |
+
+[How {{ brand }} works](/how-it-works) and [What's new](/whats-new) are in the
+**Help** menu.
 
 You can shrink the navigation to a column of icons with the **Collapse
 navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
@@ -168,30 +171,32 @@ are typing):
   explains what {{ brand }} can do and what is new in plain language.
 - **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
   the navigation and opening Help.
-- **Start over onboarding** — or, for an admin whose instance is not set up
+- **Restart getting started** — or, for an admin whose instance is not set up
   yet, **Show setup steps**.
 
 ### The account menu
 
 Your account menu (your name or picture) holds your personal pages:
 
-- [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools. Your display name — the name
-  other people see next to your work — is edited there, or from the
-  terminal with `agnes auth set-name "Your Name"`. Your email address stays
-  the same, and signing in again does not undo the change.
-- [My connections](/me/connections) — your own connections to data sources
-  and tools.
-- [Activity center](/me/activity) — your recent sessions, usage and data
+- [Settings](/settings/profile) — one place for everything personal: your
+  profile (details and your display name, the name other people see next to
+  your work, also editable from the terminal with `agnes auth set-name "Your
+  Name"`; your email address stays the same, and signing in again does not
+  undo the change), notifications, connections (see
+  [Connecting your accounts](/documentation/connect-your-accounts)), what
+  {{ brand }} remembers,
+  the groups you belong to and your effective access, and the access tokens
+  for connecting other tools.
+- [Your activity](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads
   "$X + unknown" — never as $0.
-- [Change password](/auth/password/change) — only if your instance uses
-  password sign-in.
-- **My watches**, if your instance has artifacts turned on.
-- **My reports**, if your instance has issue reporting turned on — the
-  problems you reported. It is also in the Help menu.
-- **Logout**.
+- **Sign out**.
+
+Your password is changed from **Change password** on Settings › Profile,
+shown only for an account that signs in with a password. Your artifact
+watches are on Settings › Notifications (**Manage watches**). **My
+reports**, the problems you reported, is in the Help menu.
 
 The menu also has a **Theme** switch: light, dark, or the system setting.
 Until you pick one, {{ brand }} follows your operating system, so a computer

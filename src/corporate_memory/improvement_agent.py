@@ -1,13 +1,22 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader
 
 import logging
 import time
+from dataclasses import replace
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
+from src.company_decisions.memory_conflicts import file_for_proposal
+from src.corporate_memory.conflict_owner import (
+    RESOLVE_CONFLICT,
+    STATEMENT_AUTHOR_KEY,
+    authored_by,
+    conflict_owner,
+    is_conflict,
+)
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     Decision,
@@ -16,15 +25,31 @@ from src.corporate_memory.improvement_decision import (
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.proposal_combine import (
+    COMBINABLE_ACTION,
+    MAX_COMBINE_CANDIDATES,
+    combinable,
+    judge_combination,
+    merge_enabled,
+)
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
-from src.corporate_memory.review import auto_apply_if_allowed
-from src.corporate_memory.source_gaps import SOURCE_GAP, belongs_to_semantic_layer, load_semantic_coverage
+from src.corporate_memory.checks import checks_disabled_reason
+from src.corporate_memory.review import auto_apply_if_allowed, combine_into
+from src.corporate_memory.source_gaps import (
+    GAP_FIX,
+    GAP_KNOWLEDGE,
+    SOURCE_GAP,
+    belongs_to_semantic_layer,
+    gap_kind,
+    load_semantic_coverage,
+)
 from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
     improvement_proposals_repo,
     memory_domains_repo,
+    memory_items_repo,
     memory_signals_repo,
     resource_grants_repo,
     resource_source_tags_repo,
@@ -38,6 +63,7 @@ from src.repositories.improvement_proposals_pg import (
     normalise_statement,
 )
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -105,9 +131,37 @@ def _target_kind(signal: dict) -> str:
     return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
 
 
+def _fix_gap(decision: Decision, signal: dict) -> Decision:
+    filed = fallback_decision(signal, decision.reason)
+    return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
+
+
+def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
+    if decision.statement_kind != STATEMENT_FINDING:
+        return {"gap_kind": GAP_KNOWLEDGE}
+    return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
+
+
+def _proposed_scope(decision: Decision) -> str:
+    if decision.action not in SCOPE_KEEPING_ACTIONS or not decision.target_id:
+        return ALL
+    target = memory_items_repo().get(decision.target_id, reader=MemoryReader.organisation())
+    return str(target["scope"]) if target else ALL
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
     return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
+
+
+def _domain_ids(decision: Decision, signal: dict) -> list[str]:
+    if signal.get("source") == KAI_MEMORY_SOURCE:
+        return _connection_domain_ids(signal["source_ref"])
+    return list(decision.domain_ids)
+
+
+def _subject_id(signal: dict) -> str:
+    return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
 
 class _Run:
@@ -132,6 +186,7 @@ class _Run:
             "created": 0,
             "source_gaps": 0,
             "attached": 0,
+            "combined": 0,
             "no_change": 0,
             "skipped": 0,
             "held_source_gaps": 0,
@@ -164,6 +219,12 @@ class _Run:
     def _after_write(self, proposal_id: str) -> None:
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if proposal is None or not is_conflict(proposal):
+            return
+        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
+            file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         try:
@@ -178,14 +239,12 @@ class _Run:
         return True
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
-        domain_ids = list(decision.domain_ids)
-        if signal.get("source") == KAI_MEMORY_SOURCE:
-            domain_ids = _connection_domain_ids(signal["source_ref"])
+        domain_ids = _domain_ids(decision, signal)
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "scope": "all",
+            "scope": _proposed_scope(decision),
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
@@ -193,8 +252,13 @@ class _Run:
             "statement_kind": decision.statement_kind,
             CONFLICT_AWARE_KEY: True,
         }
+        if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            payload.update(_gap_route(decision, payload["entities"]))
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
+        author = authored_by(signal, decision.statement)
+        if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
+            payload[STATEMENT_AUTHOR_KEY] = author
         if reopen is not None:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
             payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
@@ -233,10 +297,21 @@ class _Run:
         )
 
     def _write_unless_finding(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> None:
-        if decision.statement_kind == STATEMENT_FINDING:
-            self.stats["held_findings"] += 1
-        else:
+        if decision.statement_kind != STATEMENT_FINDING:
             self._write(decision, signal, reopen)
+        elif _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            self._write(_fix_gap(decision, signal), signal, reopen)
+        else:
+            self.stats["held_findings"] += 1
+
+    def _is_fix_gap(self, proposal_id: str) -> bool:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        return (
+            proposal.get("target_kind") == TARGET_KIND_SOURCE_GAP
+            and gap_kind(payload) == GAP_FIX
+            and bool(str(payload.get("statement") or "").strip())
+        )
 
     def _rejected_match(
         self, kind: str, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
@@ -272,10 +347,13 @@ class _Run:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
-            self.stats["held_source_gaps"] += 1
-            return None
+            return self._semantic_layer_gap(signal, handled, key)
         existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
-        if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
+        if (
+            existing is not None
+            and signal.get("signal_kind") == SOURCE_GAP
+            and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
+        ):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)
@@ -307,6 +385,89 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
+        decision = self._decide(signal, ranked)
+        if decision.statement_kind == STATEMENT_FINDING:
+            self._write_unless_finding(decision, signal, reopen)
+        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+            self.stats["no_change"] += 1
+        elif decision.action == "attach" and decision.target_id:
+            if not self._attach(decision.target_id, signal):
+                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+        elif not self._combined(decision, signal, ranked, reopen):
+            self._write(decision, signal, reopen)
+        handled.add(key)
+        return self._last_touched
+
+    def _combine_candidates(
+        self, ranked: list[tuple[Candidate, float]], domain_ids: list[str], scope: str
+    ) -> list[dict]:
+        found: list[dict] = []
+        for candidate, _ in ranked:
+            if candidate.kind != "proposal" or set(candidate.domain_ids) != set(domain_ids):
+                continue
+            proposal = self.proposals.get(candidate.id, reader=MemoryReader.organisation())
+            if proposal is not None and combinable(proposal, domain_ids=domain_ids, scope=scope):
+                found.append(proposal)
+            if len(found) == MAX_COMBINE_CANDIDATES:
+                break
+        return found
+
+    def _combined(
+        self, decision: Decision, signal: dict, ranked: list[tuple[Candidate, float]], reopen: dict[str, str] | None
+    ) -> bool:
+        if (
+            reopen is not None
+            or decision.action != COMBINABLE_ACTION
+            or decision.fallback
+            or decision.statement_kind != STATEMENT_RULE
+            or _target_kind(signal) != TARGET_KIND_MEMORY
+            or signal.get("approved_upstream")
+            or not merge_enabled()
+        ):
+            return False
+        domain_ids = _domain_ids(decision, signal)
+        scope = _proposed_scope(decision)
+        candidates = self._combine_candidates(ranked, domain_ids, scope) if domain_ids else []
+        remaining = self.deadline - time.monotonic()
+        if not candidates or remaining < MIN_CALL_SECONDS:
+            return False
+        try:
+            combination = judge_combination(
+                self.extractor,
+                title=decision.title,
+                statement=decision.statement,
+                candidates=candidates,
+                subject_id=_subject_id(signal),
+                timeout_s=remaining,
+            )
+        except (LLMRateLimitError, LLMTimeoutError) as exc:
+            raise _Stop from exc
+        if combination is None:
+            return False
+        target = next(p for p in candidates if p["id"] == combination.proposal_id)
+        combined = combine_into(
+            combination.proposal_id,
+            statement=combination.statement,
+            title=combination.title,
+            expected_statement=str((target.get("payload") or {}).get("statement") or ""),
+            domain_ids=domain_ids,
+            scope=scope,
+            reason=f"Combined with a related signal: {combination.reason}".strip(),
+            entities=_entities(signal),
+            audience_hint=signal.get("audience_hint"),
+            evidence=[_evidence(signal)],
+        )
+        if not combined:
+            return False
+        self.stats["combined"] += 1
+        self._touch(combination.proposal_id)
+        self.index.replace(
+            Candidate("proposal", combination.proposal_id, combination.title, combination.statement, tuple(domain_ids))
+        )
+        self._after_write(combination.proposal_id)
+        return True
+
+    def _decide(self, signal: dict, ranked: list[tuple[Candidate, float]]) -> Decision:
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
@@ -322,15 +483,14 @@ class _Run:
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
         self.stats["signals"] += 1
+        return decision
+
+    def _semantic_layer_gap(self, signal: dict, handled: set[tuple[str, str]], key: tuple[str, str]) -> str | None:
+        decision = self._decide(signal, [])
         if decision.statement_kind == STATEMENT_FINDING:
-            self.stats["held_findings"] += 1
-        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
-            self.stats["no_change"] += 1
-        elif decision.action == "attach" and decision.target_id:
-            if not self._attach(decision.target_id, signal):
-                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+            self._write(_fix_gap(decision, signal), signal)
         else:
-            self._write(decision, signal, reopen)
+            self.stats["held_source_gaps"] += 1
         handled.add(key)
         return self._last_touched
 

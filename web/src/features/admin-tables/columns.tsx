@@ -1,22 +1,17 @@
-import { AppLink, Timestamp, TitleCell, type Column } from '../../patterns'
-import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
+import { Link } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
+import { AppLink, StatusMark, Timestamp, TitleCell, type Column } from '../../patterns'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { enforcementNote, modeLabel, policyEligible, reachText } from './model'
 import type { TableRow } from './types'
 
-const MUTED = STATUS_INK.neutral
+const MUTED = 'tw:text-muted-foreground'
 
-const SYNC_TONE: Record<string, StatusTone> = {
-  ok: 'success',
-  error: 'destructive',
-  skipped: 'warning',
-  pending: 'neutral',
-}
-
-const SYNC_LABEL: Record<string, string> = {
-  ok: 'Synced',
-  error: 'Failed',
-  skipped: 'Skipped',
-  pending: 'Pending',
+function syncStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'error') return { tone: 'failed', label: 'Failed' }
+  if (status === 'skipped') return { tone: 'nothing-new', label: 'Skipped' }
+  if (status === 'pending') return { tone: 'scheduled', label: 'Pending' }
+  return { tone: 'draft', label: sentenceWord(status) }
 }
 
 export function editHref(id: string): string {
@@ -27,7 +22,11 @@ function SyncCell({ t }: { t: TableRow }) {
   const status = t.row.last_sync_status || 'pending'
   return (
     <span title={t.row.last_sync_error ?? undefined}>
-      <span style={STATUS_INK[SYNC_TONE[status] ?? 'neutral']}>{SYNC_LABEL[status] ?? status}</span>
+      {status === 'ok' ? (
+        <span className={MUTED}>Synced</span>
+      ) : (
+        <StatusMark {...syncStatus(status)} />
+      )}
       {t.row.last_sync ? (
         <>
           {' · '}
@@ -40,7 +39,7 @@ function SyncCell({ t }: { t: TableRow }) {
 
 function PackageCell({ t }: { t: TableRow }) {
   const packages = t.delivery?.packages ?? []
-  if (packages.length === 0) return <span style={MUTED}>In no package</span>
+  if (packages.length === 0) return <span className={MUTED}>In no package</span>
   return (
     <>
       {packages.map((p, i) => (
@@ -55,25 +54,34 @@ function PackageCell({ t }: { t: TableRow }) {
   )
 }
 
-function AccessCell({ t }: { t: TableRow }) {
-  if (!policyEligible(t.row)) return <span style={MUTED}>Not available — distributed</span>
-  if (!t.row.access_policy_sql) return <span style={MUTED}>No policy</span>
+function PolicyLink({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <span
-      title={
-        t.row.access_policy_updated_by
-          ? `Last changed by ${t.row.access_policy_updated_by}`
-          : undefined
-      }
-    >
-      Policy set
+    <Link from="/admin/tables" to="." search={(prev) => ({ ...prev, policy: id })}>
+      {children}
+    </Link>
+  )
+}
+
+function AccessCell({ t }: { t: TableRow }) {
+  if (!policyEligible(t.row)) return <span className={MUTED}>Not available — distributed</span>
+  if (!t.row.access_policy_sql) return <span className={MUTED}>No policy</span>
+  return (
+    <span title={t.row.access_policy_note ?? undefined}>
+      <PolicyLink id={t.id}>Policy</PolicyLink>
+      {t.row.access_policy_updated_at ? (
+        <span className={MUTED}>
+          {' · '}
+          {t.row.access_policy_updated_by ? `${t.row.access_policy_updated_by}, ` : null}
+          <Timestamp value={t.row.access_policy_updated_at} />
+        </span>
+      ) : null}
     </span>
   )
 }
 
 function ReachCell({ t }: { t: TableRow }) {
   const reach = reachText(t)
-  return <span style={reach.alarm ? STATUS_INK.destructive : undefined}>{reach.text}</span>
+  return reach.alarm ? <StatusMark tone="needs-you" label={reach.text} /> : <>{reach.text}</>
 }
 
 export const TABLE_COLUMNS: Column<TableRow>[] = [
@@ -93,7 +101,7 @@ export const TABLE_COLUMNS: Column<TableRow>[] = [
     cell: (t) => (
       <span>
         {t.row.source_type ?? '—'}
-        {t.project ? <span style={MUTED}>{' · ' + t.project}</span> : null}
+        {t.project ? <span className={MUTED}>{' · ' + t.project}</span> : null}
       </span>
     ),
   },
@@ -105,7 +113,7 @@ export const TABLE_COLUMNS: Column<TableRow>[] = [
       return (
         <span>
           {modeLabel(t.row)}
-          {note ? <span style={MUTED}>{' · ' + note}</span> : null}
+          {note ? <span className={MUTED}>{' · ' + note}</span> : null}
         </span>
       )
     },
@@ -113,7 +121,7 @@ export const TABLE_COLUMNS: Column<TableRow>[] = [
   {
     id: 'sync',
     header: 'Sync',
-    cell: (t) => (t.internal ? <span style={MUTED}>—</span> : <SyncCell t={t} />),
+    cell: (t) => (t.internal ? <span className={MUTED}>—</span> : <SyncCell t={t} />),
   },
   {
     id: 'package',

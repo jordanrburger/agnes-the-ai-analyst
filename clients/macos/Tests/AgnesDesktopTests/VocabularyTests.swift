@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class VocabularyTests: XCTestCase {
@@ -10,7 +11,7 @@ final class VocabularyTests: XCTestCase {
 
   private static var generatedURL: URL {
     ChatFixture.repositoryRoot
-      .appendingPathComponent("clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift")
+      .appendingPathComponent("clients/macos/Sources/AgnesCore/Generated/Vocabulary.swift")
   }
 
   private static var generatorURL: URL {
@@ -19,6 +20,10 @@ final class VocabularyTests: XCTestCase {
 
   private static var sourcesRoot: URL {
     ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesDesktop")
+  }
+
+  private static var coreSourcesRoot: URL {
+    ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesCore")
   }
 
   /// Runs the generator against `catalog` (a fixture file written under
@@ -136,11 +141,11 @@ final class VocabularyTests: XCTestCase {
     /// each pair really does render the identical word or aria-label in
     /// two different chrome positions).
     let allowedDuplicatePairs: Set<[String]> = [
-      ["library.title", "rail.library", "search.group_library"],
+      ["desktop_only:library.title", "rail.library", "search.group_library"],
       ["rail.chats", "rail.chats_heading", "search.group_chats"],
       ["agents.title", "rail.agents"],
       ["agents.delete", "chats.delete"],
-      ["chat.attach_file", "library.upload_file"],
+      ["chat.attach_file", "desktop_only:library.upload_file"],
       // The Library detail sheet's "Agents" field label (the agents bundled
       // inside a plugin, verbatim from marketplace_plugin_detail.html's
       // `buildCardSection('Agents', …)`) is the same plain word as the
@@ -151,7 +156,7 @@ final class VocabularyTests: XCTestCase {
       // (`global_search.js`'s `GROUPS` — the corporate-memory result
       // bucket) is the same plain English word as the Library tab named
       // "Knowledge" — two different screens, one correct word each.
-      ["desktop_only:search.group_knowledge", "library.tab_knowledge"],
+      ["desktop_only:library.tab_knowledge", "desktop_only:search.group_knowledge"],
       // Library and Chats each get their own paging "Load more" row —
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load
@@ -180,8 +185,11 @@ final class VocabularyTests: XCTestCase {
       // `shared_with_me`) is the same plain English phrase the Agents
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
-      ["agents.shared_with_you", "library.filter_shared"],
+      ["agents.shared_with_you", "desktop_only:library.filter_shared"],
       ["rail.artifacts", "search.group_artifacts"],
+      ["desktop_only:desktop.menu_settings", "menu.profile"],
+      ["agents.ready", "agents.status_ready"],
+      ["agents.status_draft", "desktop_only:artifacts.status_draft"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
@@ -270,19 +278,18 @@ final class VocabularyTests: XCTestCase {
       ".alert(\"", ".searchable(",
     ]
 
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: Self.sourcesRoot, includingPropertiesForKeys: nil)
-    else {
-      XCTFail("could not enumerate \(Self.sourcesRoot.path)")
-      return
-    }
-
     var swiftFiles: [(relativePath: String, url: URL)] = []
-    for case let url as URL in enumerator where url.pathExtension == "swift" {
-      let relativePath = url.path.replacingOccurrences(
-        of: Self.sourcesRoot.path + "/", with: "")
-      swiftFiles.append((relativePath, url))
+    for root in [Self.sourcesRoot, Self.coreSourcesRoot] {
+      guard
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+      else {
+        XCTFail("could not enumerate \(root.path)")
+        return
+      }
+      for case let url as URL in enumerator where url.pathExtension == "swift" {
+        let relativePath = url.path.replacingOccurrences(of: root.path + "/", with: "")
+        swiftFiles.append((relativePath, url))
+      }
     }
     XCTAssertFalse(swiftFiles.isEmpty, "Sources/AgnesDesktop must not be empty")
 

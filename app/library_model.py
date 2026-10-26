@@ -296,31 +296,6 @@ def _library_row_base(
     }
 
 
-def _library_type_map(user: dict) -> list[dict]:
-    """Node types with caller-scoped counts for the Knowledge tab's head.
-
-    Fails soft on every axis, because this is a decoration on a page that
-    must render without it: the `facts` feature can be off, the app-state
-    backend can be DuckDB (the facts repo is PG-only under the A3 ratchet),
-    and the graph can simply be empty. Any of those renders the Library
-    exactly as it does today, with no type map — never a 500 on the
-    caller's main inventory page.
-    """
-    try:
-        from app.instance_config import feature_enabled_with_legacy
-
-        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-            return []
-        from src.repositories import graph_repo
-        from src.sharepoint_access.scope import read_scope_for_request
-
-        counts = graph_repo().count_visible_nodes_by_type(read_scope_for_request(user))
-    except Exception:
-        logger.debug("library: type map unavailable", exc_info=True)
-        return []
-    return [{"type": t, "count": n} for t, n in counts.items()]
-
-
 def library_file_href(slug: str, file_id: str) -> str:
     """The Library's own per-file detail page path.
 
@@ -376,7 +351,9 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     row["connection"] = {
         "scope": source["scope"],
         "state": state if per_user else None,
-        "connect_path": "/me/connections" if per_user else None,
+        "connect_path": "/settings/connections" if per_user else None,
+        "catalog_slug": source.get("catalog_slug"),
+        "catalog_name": source.get("catalog_name"),
     }
     row["status_label"] = status_label
     return row
@@ -933,6 +910,39 @@ class LibraryRowModel:
 
     wire: dict
     page: dict
+
+
+def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
+    from src.registry_view_name import display_name_for_registry_row
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    if not package_ids:
+        return {}
+    members = {
+        pkg_id: table_ids
+        for pkg_id, table_ids in data_packages_repo().list_member_ids_bulk().items()
+        if pkg_id in package_ids
+    }
+    if not members:
+        return {}
+    registry = table_registry_repo()
+    names = dict(registry.list_name_index())
+    id_named = {
+        table_id
+        for table_ids in members.values()
+        for table_id in table_ids
+        if table_id in names and (not names[table_id] or names[table_id] == table_id)
+    }
+    display = {str(row["id"]): display_name_for_registry_row(row) for row in registry.get_many(sorted(id_named))}
+    terms: dict[str, str] = {}
+    for pkg_id, table_ids in members.items():
+        words: list[str] = []
+        for table_id in table_ids:
+            if table_id not in names:
+                continue
+            words.extend((table_id, str(names[table_id] or ""), display.get(table_id, "")))
+        terms[pkg_id] = " ".join(w for w in dict.fromkeys(words) if w)
+    return terms
 
 
 #: The Library's own row vocabulary, in the shape `_owner_block`,
@@ -1837,6 +1847,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
+    _required_entity_ids: frozenset[str] = frozenset()
+    from app.instance_config import get_plugins_destination_enabled
+
+    if _sweep_needed("skill", "plugin") and get_plugins_destination_enabled():
+        try:
+            from app.auth.access import required_store_entity_ids
+
+            _required_entity_ids = required_store_entity_ids(uid)
+        except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
+            logger.warning("/library: could not resolve required store entities: %s", e)
 
     # Per-entity sharing state, tallied in ONE pass — same shape as
     # `file_shared_groups` above. `resource_grants` is the live truth of who a
@@ -1981,13 +2001,21 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
+            _required = s["id"] in _required_entity_ids
             items[-1]["stack_endpoint"] = f"/api/store/entities/{s['id']}/install"
             # The endpoint is ``/install`` and a store entity was never a stack
             # member (``/api/stack`` takes only data_package and memory_domain),
             # so the row says what the click actually does.
             items[-1]["stack_action"] = _AGENT_ADD
             items[-1]["stack_undo"] = _AGENT_REMOVE
-            if _inst:
+            if _required:
+                items[-1]["stack_state"] = "in_stack"
+                items[-1]["stack_pill"] = _AGENT_HAS
+                items[-1]["stack_locked"] = True
+                items[-1]["stack_removable"] = False
+                items[-1]["requirement"] = "required"
+                items[-1]["stack_title"] = _LOCKED_STACK_TOOLTIP
+            elif _inst:
                 items[-1]["stack_state"] = "in_stack"
                 items[-1]["stack_pill"] = _AGENT_HAS
                 items[-1]["stack_removable"] = True
@@ -2096,6 +2124,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         owner_key=None,
         in_stack=True,
         droppable=False,
+        extra_search="",
     ) -> None:
         """Append one access-granted row (never owner-shareable).
 
@@ -2126,8 +2155,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 requirement=requirement,
                 tags=tags,
                 owner_key=owner_key or "workspace",
+                extra_search=extra_search,
             )
         )
+        if extra_search:
+            items[-1]["search_terms"] = extra_search.lower()
         # What this column can offer depends on which membership mode the
         # instance runs, because the two modes disagree about what a
         # subscription DOES.
@@ -2207,6 +2239,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
     except Exception:
         pkg_slugs = {}
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
+    pkg_table_terms: dict[str, str] = {}
     try:
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
@@ -2236,7 +2272,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
     ):
         try:
-            for e in resolver.browse(uid, rt):
+            entries = list(resolver.browse(uid, rt))
+            if type_key == "data_package" and index_package_tables:
+                try:
+                    pkg_table_terms = _package_table_terms({e.id for e in entries})
+                except Exception as exc:
+                    logger.warning("/library: could not index data-package tables for search: %s", exc)
+            for e in entries:
                 if type_key == "data_package":
                     slug = pkg_slugs.get(e.id)
                     href = f"/catalog/p/{slug}" if slug else "/catalog"
@@ -2279,6 +2321,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # unchanged); classic → required ∪ subscribed only.
                     in_stack=e.in_stack,
                     droppable=(not _auto_membership and e.in_stack and e.requirement != "required"),
+                    extra_search=pkg_table_terms.get(e.id, "") if type_key == "data_package" else "",
                 )
         except Exception as e:
             _lost(_RT_LABELS.get(rt.value, rt.value), e)

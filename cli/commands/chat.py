@@ -2002,7 +2002,8 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
     elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
-        if status == 409:
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if status == 409 and isinstance(detail, dict) and detail.get("code") == "turn_in_flight":
             msg += (
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
@@ -2496,32 +2497,19 @@ def _conversation_summary(body: dict) -> str:
     return f"{sid}  {link}" if link else str(sid)
 
 
-@chat_app.command("conversations")
-def chat_conversations(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your earlier conversations with an agent, newest first."""
-
-    def summary(body: dict) -> str:
-        rows = body.get("items") or []
-        lines = [
-            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
-            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
-            for r in rows
-        ]
-        return "\n".join(lines) or "No conversations."
-
-    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
-
-
 @chat_app.command("conversation-runs")
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    session: str = typer.Option(..., "--session", help="Conversation id (see `agnes chat conversations`)"),
+    session: str | None = typer.Option(
+        None,
+        "--session",
+        help="Conversation id (see `agnes chat conversations <agent>`). Leave out before your first conversation "
+        "with the agent to see the runs it will start with",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """The scheduled and Run now results that landed in one conversation with an agent."""
+    params = {"session_id": session} if session else {}
 
     def summary(body: dict) -> str:
         lines = [
@@ -2529,11 +2517,11 @@ def chat_conversation_runs(
             f"{r.get('headline') or ''}"
             for r in body.get("items") or []
         ]
-        return "\n".join(lines) or "No runs in this conversation."
+        return "\n".join(lines) or ("No runs in this conversation." if session else "No runs yet.")
 
     _mutate(
         as_json,
-        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", session_id=session),
+        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
         summary,
     )
 
@@ -2756,17 +2744,33 @@ def _conversation_rows(body: object) -> list[dict]:
 
 @chat_app.command("conversations")
 def chat_conversations(
+    agent: str | None = typer.Argument(
+        None, help="Agent slug or id: list your earlier conversations with that one agent instead"
+    ),
     as_json: bool = typer.Option(
-        False, "--json", help="Emit {data: [...], source: server}; each row adds main_unread and a relative url"
+        False,
+        "--json",
+        help="Emit {data: [...], source: server}, each row with main_unread and a relative url; "
+        "with an agent, the server's {live_session_id, items}",
     ),
 ) -> None:
-    """Your main conversation with each agent you can run, with its open topics; `*` marks unread.
+    """List your conversations with agents, or your earlier ones with one agent.
+
+    Without an agent: your main conversation with each agent you can run, with
+    its open topics; `*` marks what you have not read. With an agent: your
+    conversations with that agent, newest first, with the id
+    `agnes chat conversation-runs --session` takes; `*` marks the live one.
+    Where agent conversations are on, that is your main conversation with it;
+    otherwise every web chat you had with it.
 
     Server-only: conversations are server app-state, never pulled locally, so
     there is no --scope; the output ends with `source: server`. A row's
     `unread` covers the main conversation and its open topics, `main_unread`
     the main conversation alone.
     """
+    if agent is not None:
+        _agent_conversation_history(agent, as_json=as_json)
+        return
     try:
         body = api_get_json("/api/v1/agent-conversations")
     except (V2ClientError, AuthError) as exc:
@@ -2795,6 +2799,20 @@ def chat_conversations(
                 typer.echo(f"        {topic_link}")
     typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
     typer.echo("source: server")
+
+
+def _agent_conversation_history(agent: str, *, as_json: bool) -> None:
+    def summary(body: dict) -> str:
+        rows = body.get("items") or []
+        lines = [
+            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
+            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
+            for r in rows
+        ]
+        listing = "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
+        return f"{listing}\nsource: server"
+
+    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:

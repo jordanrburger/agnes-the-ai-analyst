@@ -36,7 +36,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/directory/person": ("directory person", "directory_person"),
+    "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
+    "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
+    "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
+    "/api/me/knowledge-repository/files/{path}": ("knowledge-repo read", "knowledge_repository_read"),
+    "/api/me/knowledge-repository/links": ("knowledge-repo links", "knowledge_repository_links"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -175,6 +181,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
+    "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
@@ -407,7 +415,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # landed for the `data_app` resource type. `GET /api/sharing/groups` is
     # shared plumbing (the audience picker), so it's asserted against the
     # `share` command rather than a bespoke one.
-    "/api/sharing/groups": ("app share", "data_app_share_get"),
+    "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.
@@ -578,9 +586,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
+    "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
+    "/api/admin/data-apps/usage": ("admin apps usage", "admin_data_apps_usage"),
+    "/api/admin/data-apps/{slug}/transfer-ownership": ("admin apps transfer", "admin_data_app_transfer"),
+    "/api/admin/data-apps/gc": ("admin apps gc", "admin_data_apps_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
     # read/write paths join their `stack_browse` / `marketplace_*` siblings on
     # all three surfaces: an agent asking "what can I draw on" should not have
@@ -591,6 +604,19 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
+    "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
+        "admin session-analysis taxonomy show",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/events": (
+        "admin session-analysis taxonomy events",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/findings": (
+        "admin session-analysis findings list",
+        "admin_session_taxonomy",
+    ),
 }
 
 
@@ -1051,12 +1077,26 @@ _AGENT_SCHEDULES_REASON = (
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
     "owner-scoped standing-config CRUD, same posture as "
     "_AGENT_WEBHOOKS_REASON above: reachable via `agnes agent schedule "
-    "list/add/remove/enable/disable`. No MCP analogue by design: a schedule "
-    "grants an agent UNATTENDED future runs on the owner's behalf, which "
-    "must stay an interactive, human-witnessed action — an agent tool call "
-    "that could give itself new autonomous cadences is the same "
-    "self-service-authority-widening class _AGENT_TOKENS_REASON and "
-    "_AGENT_SCOPE_REASON already exempt."
+    "list/add/remove/enable/disable`. No MCP tool creates, edits or removes "
+    "one by design: a schedule grants an agent UNATTENDED future runs on "
+    "the owner's behalf, which must stay an interactive, human-witnessed "
+    "action — an agent tool call that could give itself new autonomous "
+    "cadences is the same self-service-authority-widening class "
+    "_AGENT_TOKENS_REASON and _AGENT_SCOPE_REASON already exempt. The one "
+    "agent-facing tool, `agent_schedule_propose`, only records an inert "
+    "proposal (_AGENT_SCHEDULE_PROPOSALS_REASON); the schedule exists once "
+    "the owner presses Create in a browser."
+)
+_AGENT_SCHEDULE_PROPOSALS_REASON = (
+    "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
+    "an agent proposes a recurring run from the owner's live web chat "
+    "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
+    "proposals`, which the session credential reaches and only a live "
+    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposal are browser-only on purpose: confirm and decline refuse every "
+    "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
+    "MCP confirm would let the agent grant itself unattended runs. No CLI "
+    "command by design: the owner confirms on the confirmation page."
 )
 _AGENT_RUN_ACK_REASON = (
     "marking an agent run's question or failure as SEEN (agent-operations-"
@@ -1313,12 +1353,38 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/knowledge-repository": (
+        "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
+        "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
+        "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
+        "and are offered only in a Private Session"
+    ),
+    "/api/me/knowledge-repository/local-only-paths": (
+        "which folders never leave a person's computer is that person's own choice, made with "
+        "`agnes knowledge-repo local-only add|remove|list`; no agent tool may widen what reaches Agnes"
+    ),
+    "/api/admin/knowledge-repositories": (
+        "an admin read of repository counts and sizes is never an agent tool; it is reached by "
+        "`agnes admin knowledge-repo list`"
+    ),
+    "/api/admin/users/{user_id}/knowledge-repository": (
+        "an admin erase of a person's repository is never an agent tool; it is reached by "
+        "`agnes admin user knowledge-repo erase`"
+    ),
     "/api/desktop/macos/latest": (
         "desktop installer discovery and download, CLI-reachable (`agnes desktop download`); a person installs an "
         "app on their own computer, which no agent tool can do for them"
     ),
     "/api/admin/users/{user_id}/memory": (
         "an admin erase of a person's memory is never an agent tool; it is reached by `agnes admin user memory erase`"
+    ),
+    "/api/admin/super-admins": (
+        "authority changes stay interactive: who is a super admin is read and changed with "
+        "`agnes admin super-admin list|add`, never by an agent tool"
+    ),
+    "/api/admin/super-admins/{user_id}": (
+        "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
+        "never by an agent tool"
     ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
@@ -1383,24 +1449,33 @@ _EXEMPT: dict[str, str] = {
     "/api/decision-requests/{request_id}/withdrawal": (
         "person credential only: reached by `agnes decision-request withdraw`; there is no MCP tool"
     ),
+    "/api/metric-catalog/{metric_id}/waiting": (
+        "the metric owner's own queue: reached by `agnes metrics waiting`; what waits on an owner is a person's to "
+        "decide, so there is no MCP tool"
+    ),
+    "/api/semantic-feedback/{feedback_id}/resolution": (
+        "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
+        "there is no MCP tool"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
     ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
-        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
-        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
-        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+        "preparing a report action freezes the reader's own results into a private preview of the task for the "
+        "trusted page; it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has "
+        "no CLI command or MCP tool by design - the declarations and legacy run status are `agnes artifact "
+        "actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": (
+        "a preview is the reader's own frozen task, read by the chat page to pre-fill its composer; it is a "
+        "browser-session read of private numbers, so it has no CLI command or MCP tool by design"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
-        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
-        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
-        "tool call can do, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
-        "allowing the one external change a running action asks to make is the initiating reader's own click on "
-        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
-        "can never approve it, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
@@ -1412,8 +1487,7 @@ _EXEMPT: dict[str, str] = {
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
     ),
     "/api/library/folders/{collection_id}/files": (
-        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / "
-        "`collection_get` rows"
+        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
     ),
     "/api/library/facets/{facet}": (
         "the Library page's facet typeahead, a typed alias of the HTML page's own endpoint with no "
@@ -1431,6 +1505,11 @@ _EXEMPT: dict[str, str] = {
         "certifying a query is an owner/admin decision that runs it as its owner, reached by "
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
         "certify, so there is no MCP tool"
+    ),
+    "/api/certified-queries/{query_id}/refresh-policy": (
+        "the owner's refresh-on-open switch for a certified query, reached by `agnes certified-query "
+        "refresh-policy`; an agent reads it in `certified_query_get` and it is never agent-callable, so there is "
+        "no MCP tool"
     ),
     "/api/certified-queries/{query_id}/certification/revoke": (
         "revoking a certification is an owner/admin decision, reached by `agnes certified-query revoke`; "
@@ -1507,6 +1586,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/{entity_id}/content-system": (
         "publishing a content-system version is refused from agent sessions (deny_non_human), so it has no MCP "
         "tool; `agnes content-system update` is the scripted surface"
+    ),
+    "/api/design-systems/resolve": (
+        "web editor only: the editor's design-system picker reads which bundled fonts a pinned version gives the page; "
+        "agents and scripts publish with the design_system argument or agnes.design_system in the Markdown header, "
+        "so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
@@ -1695,6 +1779,23 @@ _EXEMPT: dict[str, str] = {
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
     ),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/move": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": (
+        "triage of a Topic Finding by an admin, not agent work; the CLI has it as "
+        "admin session-analysis findings dismiss"
+    ),
+    "/api/admin/session-analysis/taxonomy/health": (
+        "admin-console read behind /admin/session-analysis: per-node health of "
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read carries the same health to the CLI "
+        "(admin session-analysis taxonomy list) and the admin MCP read tool "
+        "(admin_session_taxonomy)"
+    ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
         "cross-owner inventory an admin opens when offboarding a person; the "
@@ -1722,6 +1823,22 @@ _EXEMPT: dict[str, str] = {
         "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
         "verb and no MCP tool); the scriptable sibling is the owner's own "
         "`agnes agent token` flow over /api/v1/agents"
+    ),
+    "/api/admin/grants:batch": (
+        "the /admin/access grant picker and its 'grant/revoke all in this "
+        "block' controls sending one all-or-nothing request instead of a loop "
+        "of single grants. It HAS a CLI (`agnes admin grant batch`); like the "
+        "single-grant writes it is withheld from MCP, because a tool that "
+        "creates and revokes grants in bulk hands an agent a lever on who can "
+        "see what, and that decision stays with an admin"
+    ),
+    "/api/admin/view-as": (
+        "the JSON twin of the browser-only POST /admin/view-as for the React "
+        "admin pages: it starts a read-only view-as session, which needs an "
+        "interactive browser session and the web CSRF token and refuses a PAT "
+        "or service token. No CLI command and no MCP tool by design: a tool "
+        "that changes whose eyes the caller looks through is a "
+        "privilege-escalation seam, the same reason the form route has none"
     ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
@@ -2077,6 +2194,16 @@ _EXEMPT: dict[str, str] = {
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
+    "/api/admin/directory/sources/{source}": (
+        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import`, deliberately "
+        "never MCP-exposed: it replaces the unit, manager and title of every person a source knows in one "
+        "call from a bulk personnel file, a human admin action rather than an agent tool"
+    ),
+    "/api/admin/directory/sources": (
+        "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
+        "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
+        "`directory_unit`"
+    ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
         "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
@@ -2230,10 +2357,22 @@ _EXEMPT: dict[str, str] = {
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
     ),
+    "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
+    "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
+    "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
+    "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
+    "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
+    "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
         "person who speaks on the call, never an agent's choice"
+    ),
+    "/api/me/preferences/artifact-comment-emails": (
+        "caller's own choice of which artifact comments email them - profile "
+        "page only; a personal notification setting, never an agent's choice"
     ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "
@@ -2246,6 +2385,29 @@ _EXEMPT: dict[str, str] = {
     "/api/me/phone-calls/{call_id}/report": (
         "reporting a phone call the caller did not make - profile page only, "
         "a person's own judgement and never an agent's (spec 4.6)"
+    ),
+    "/api/v1/me/push-devices": (
+        "the caller's own iPhone push registrations - registered by the iPhone app with the "
+        "signed-in person's own personal access token and listed with `agnes push-devices list`; "
+        "deliberately never MCP-exposed: a device token binds an alert channel to a person and is "
+        "never an agent's action"
+    ),
+    "/api/v1/me/push-devices/{device_id}": (
+        "removing one of the caller's iPhone push registrations - `agnes push-devices remove`; "
+        "deliberately never MCP-exposed: it is a person's own device binding, not an agent's action"
+    ),
+    "/api/admin/push-secrets": (
+        "APNs signing key presence (never a value) - CLI-reachable via `agnes admin "
+        "push-secret status`, deliberately never MCP-exposed per the 'operator security-posture "
+        "diagnostics' standing exemption in CONTRIBUTING.md: it reports which credentials this "
+        "instance signs Apple push requests with"
+    ),
+    "/api/admin/push-secrets/{environment}": (
+        "APNs signing key set/rotate/clear (write-only vault write) - CLI-reachable via `agnes "
+        "admin push-secret set|clear`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md: an agent-invokable "
+        "tool that stores the key an external provider authenticates this instance with is a "
+        "privilege-escalation seam, not a convenience"
     ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
@@ -2284,6 +2446,12 @@ _EXEMPT: dict[str, str] = {
         "shipped reference text with the instance brand and workspace folder "
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
+    ),
+    "/api/home": (
+        "web-page-only read backing the /home SPA migration (#3132) — the "
+        "caller's setup state, the agent tiles, example prompts and setup "
+        "script the onboarding page shows; CLI and MCP callers are already "
+        "set up, so it has no other surface"
     ),
     "/api/setup/install": (
         "web-page-only read backing the /setup SPA migration (#3132) — the "
@@ -2334,6 +2502,11 @@ _EXEMPT: dict[str, str] = {
         "person's page asks for a single-use code that the CLI then consumes via "
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/sharepoint-access/membership-refresh": (
+        "self-service trigger that marks the caller's own SharePoint membership snapshot due now — "
+        "CLI-reachable (agnes auth sharepoint-refresh) and on /me/profile, not MCP-exposed: a once-a-minute "
+        "operator-style refresh of the caller's own access, not an analyst tool a chat session needs"
     ),
     "/api/me/stats/summary": (
         "self-scoped header of the /me/activity page (activity strip, leaderboard, "
@@ -2468,6 +2641,92 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'operator security-posture diagnostics' "
         "standing exemption in CONTRIBUTING.md: it discloses whether "
         "outbound delivery to an admin-chosen external collector is healthy"
+    ),
+    "/api/admin/product-events/auth-header": (
+        "the product-event receiver's auth header presence/set/clear — write-only "
+        "vault write; CLI-reachable via `agnes admin product-events auth-header "
+        "set|clear|status`, deliberately never MCP-exposed. GET (presence-only) is "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
+        "(same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
+    "/api/admin/product-events/endpoint-secret": (
+        "the secret path segment of the product-event receiver's URL presence/set/"
+        "clear — write-only vault write; CLI-reachable via `agnes admin "
+        "product-events endpoint-secret set|clear|status`, deliberately never "
+        "MCP-exposed. GET (presence-only) is the 'operator security-posture "
+        "diagnostics' standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin "
+        "credential-provisioning writes' one (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
+    "/api/admin/product-events/status": (
+        "product-event delivery health (queued, last flush/success/error, paused, "
+        "rejected, delivery verdict, counts of the last day) — CLI-reachable via "
+        "`agnes admin product-events status`, deliberately never MCP-exposed per "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md: it discloses whether outbound delivery of usage metadata "
+        "to an admin-chosen external receiver is healthy"
+    ),
+    "/api/admin/product-events/send-test": (
+        "one synthetic `product.test` event posted to the admin-configured "
+        "receiver now — CLI-reachable via `agnes admin product-events send-test`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: an operator action that "
+        "exercises the endpoint and credentials the writes above provision, "
+        "against the live receiver)"
+    ),
+    "/api/admin/product-events/backfill": (
+        "queues the rebuild of product events from existing history for a time "
+        "window — CLI-reachable via `agnes admin product-events backfill`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: an operator action on the "
+        "reporting pipeline the writes above provision; it re-emits in bulk)"
+    ),
+    "/api/admin/product-events/export": (
+        "the product-event pull for a time window — CLI-covered (`agnes admin "
+        "product-events export`); no MCP tool by design — handing a live agent a "
+        "tool that reads back every person's recorded activity is a bulk admin "
+        "export, not an agent-facing query (same reasoning as "
+        "`/api/admin/conversations/corpus`)"
+    ),
+    "/api/admin/ops-export/token": (
+        "the ops export Storage token presence/set/clear — write-only vault write; "
+        "CLI-reachable via `agnes admin ops-export token set|clear|status`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md, "
+        "PUT/DELETE the 'admin credential-provisioning writes' one (same reasoning "
+        "as `/api/admin/product-events/auth-header`); DELETE also switches the "
+        "export off for good"
+    ),
+    "/api/admin/ops-export/status": (
+        "ops export health (last attempt and success, failure streak, per-table "
+        "outcome) — CLI-reachable via `agnes admin ops-export status`, deliberately "
+        "never MCP-exposed per the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md: it discloses whether outbound delivery of "
+        "operating aggregates to an operator-chosen Storage destination is healthy"
+    ),
+    "/api/admin/ops-export/runs": (
+        "queues an export run ahead of its schedule — CLI-reachable via `agnes "
+        "admin ops-export run`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md "
+        "(an operator action on the pipeline the token write provisions; it "
+        "re-sends a window of aggregates in bulk)"
+    ),
+    "/api/admin/ops-export/setup": (
+        "configures the ops export destination and Storage token by hand — "
+        "CLI-reachable via `agnes admin ops-export setup`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: the request body carries the Storage token"
+    ),
+    "/api/me/product-events": (
+        "the local MCP bridge's own channel for reporting a tool call it served "
+        "itself (`cli/mcp/server.py` is the only caller) — no CLI command, because "
+        "a person never types it, and no MCP tool, because it is the write channel "
+        "of the bridge itself, not something an agent invokes. It records only a "
+        "closed tool name, an outcome and a duration, and a client-reported call "
+        "never counts toward an active person"
     ),
     "/api/admin/artifacts/code-review/models": (
         "the option list of the security check's model picker on "
@@ -2766,6 +3025,10 @@ _EXEMPT: dict[str, str] = {
     # CRUD's own reason (starting unattended work is not an agent's to do).
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,
@@ -2784,6 +3047,11 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
+    "/api/v1/agent-runs/recent": (
+        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
+        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
+        "the same rows would add no capability"
+    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -3262,8 +3530,12 @@ _EXEMPT: dict[str, str] = {
         "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
-        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
-        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+        "admin trigger that marks every linked user of the connection's tenant due now — CLI-reachable (agnes "
+        "admin sharepoint access membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": (
+        "admin trigger that marks one user's membership snapshot due now — CLI-reachable (agnes admin sharepoint "
+        "access membership-refresh --user), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
@@ -3489,17 +3761,37 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/open-questions/{question_id}/dismissal": (
         "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
     ),
+    "/api/memory/open-questions/merge": (
+        "admin merges open knowledge questions into one group; CLI only (agnes admin memory questions merge), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/split": (
+        "admin splits an open knowledge question out of its group or undoes it; CLI only "
+        "(agnes admin memory questions split), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/domain": (
+        "admin sets an open knowledge question group's owning domain; CLI only "
+        "(agnes admin memory questions domain), never MCP (spec §7)"
+    ),
     "/api/memory/pipeline": (
         "admin reads corporate memory's loop health; CLI only (agnes admin memory pipeline), "
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/impact": (
-        "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
+        "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
         "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/statement": (
+        "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
+        "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/merge": (
+        "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
+        "(agnes admin memory proposals merge), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
@@ -3841,6 +4133,14 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/v1/agents/avatar-looks": (
+        "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
+        "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
+    ),
+    "/api/v1/agents/{agent_id}/avatar": (
+        "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
+        "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
+    ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
         "that `agnes agent list` and the agent_list MCP tool already read through "
@@ -3852,6 +4152,12 @@ _EXEMPT: dict[str, str] = {
         "the rail and `agnes chat sessions` already read through /api/chat/sessions, "
         "with the page's filter tallies; no new agent-reachable data, so no "
         "separate CLI/MCP surface"
+    ),
+    "/api/chat/landing": (
+        "read model for the web chat's empty state — the setup notice, reach "
+        "and starter questions the /chat page already renders for the caller; "
+        "the analyst-facing questions are served by /api/chat/suggestions and "
+        "the chat_suggestions MCP tool, so no separate CLI/MCP surface"
     ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "
@@ -4182,6 +4488,62 @@ _EXEMPT: dict[str, str] = {
         "Refused to agent principals by design; a CLI or MCP caller reads a version "
         "through artifact show / the reader host with its own credentials, so there is "
         "nothing to wrap"
+    ),
+    "/api/artifacts/working-copies": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "lists, starts and reopens the drafts of the editor. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "reads, autosaves with a revision check and deletes one draft. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/publish": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "publishes one saved revision of that draft, retry-safe through a publish token. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/rebase": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "moves one draft onto the artifact's newest version when a newer one was published meanwhile, optionally replacing its text, "
+        "so the editor's conflict choices can publish it on top. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant for a proposal for the text selected in that draft, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the text themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/slides": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant where the open document should be split into slides, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/summary": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant for a short summary to put at the top of the open document, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant to draw a diagram to insert into the open document, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the editor reports whether the person accepted or rejected an assistant proposal, which only the browser knows. "
+        "Agents and scripts have no proposal to accept, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "mints the single-use code that lets the reader host render one saved revision in the editor's preview frame. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "

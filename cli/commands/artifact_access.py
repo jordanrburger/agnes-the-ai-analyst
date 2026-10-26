@@ -7,7 +7,7 @@ import typer
 from cli.client import api_get, api_post
 
 access_requests_app = typer.Typer(
-    help="Requests from people who opened an artifact link they cannot read", no_args_is_help=True
+    help="Handle requests from people who cannot open an artifact link.", no_args_is_help=True
 )
 
 _BASE = "/api/artifacts/access-requests"

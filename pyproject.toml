@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.6.0"
+version = "2026.43.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -116,6 +116,7 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "defusedxml>=0.7.1",
     "boto3>=1.34",
     "eth-account>=0.13.0",
     "google-cloud-storage>=2.0",
@@ -201,7 +202,7 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.140,<0.3.0",
+    "claude-agent-sdk>=0.2.163,<0.3.0",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's
@@ -311,13 +312,6 @@ slack-socket = [
     "aiohttp>=3.14.3",
 ]
 telegram = [
-    # services/telegram_bot/bot.py imports `from aiohttp import web` at module
-    # scope — unconditionally, unlike the Slack client's lazy import — so this
-    # is a hard requirement, not a fail-closed one. It used to work only
-    # because the shipped image installs [slack-socket] alongside, which
-    # happens to pull aiohttp in: an operator installing [server] and running
-    # only the Telegram bot got ImportError at startup (Devin Review on #1163).
-    "aiohttp>=3.14.3",
     # services/telegram_bot/test_report.py::generate_test_report — imported at
     # module scope by bot.py and wired to the `/test` command — lazily imports
     # matplotlib to render its demo dashboard chart. matplotlib was dropped
@@ -534,4 +528,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "2c03a637fb6ad8c08aa70cabe730234db3519be931e14603874d1cf9053fdb61"
+released_changelog_sha256 = "3bbb54dc6325594b2a6afa0a67d980165a9c350e1fbf6ae278e802c73f1272a8"

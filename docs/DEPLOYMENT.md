@@ -198,7 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
-| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and status counts (`agnes.http.request.duration.sum` / `.count`, `agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
 
 Three things to know:
 
@@ -625,6 +625,15 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
   later is another full domain migration.
+- **App subdomains trust app authors with viewers' sessions.** With
+  `subdomain_base` set, an app's own script can plant a second `access_token`
+  cookie for a parent domain. That signs a viewer out, or into the author's
+  account. With a dedicated hostname the planted session cookie reaches the
+  main host through its parent domain; with an apex `DOMAIN`, it reaches only
+  the other app hosts. Turn
+  subdomains on only when app authors are trusted that far; see
+  [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
+  subdomains*.
 - **Google sign-in needs the domain verified.** The OAuth consent screen's
   *Authorized domains* must list the redirect URI's registrable domain, and
   Google's brand verification requires proving ownership of it in Search
@@ -1170,6 +1179,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
+
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
@@ -1975,12 +2001,33 @@ the chat surfaces to gateway-role upstreams:
   route); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
-  api replica the post is stored and answered `503 chat_disabled`).
+  api replica the post is stored and answered `503 chat_disabled`);
+- the agent session API — `/api/v1/agents/*/sessions` (create, what
+  `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
+  approvals, questions, cancel, delete);
+- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
+  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
+  run in its session;
+- the LLM broker the chat sandboxes and the kai-agent engine call through
+  the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
+  (it resolves the ticket's session through the `ChatManager`); the other
+  broker surfaces, OTLP among them, stay on the api replicas;
+- the kai-agent engine's callbacks, `/api/kai/*`;
+- `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
+  session, and the `/admin/chat` pages.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
 *before* the `api1`/`api2` catch-all (Caddy evaluates same-name directives
-in order of appearance). Slack webhooks that land on an api replica anyway
+in order of appearance). The shipped `Caddyfile` carries the same rule
+behind two environment variables the `caddy` compose service passes through
+from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
+`AGNES_API_UPSTREAM` for everything else (the hosted data apps site in
+`deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
+single-process deployment is unchanged and a deployment that runs a
+`gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

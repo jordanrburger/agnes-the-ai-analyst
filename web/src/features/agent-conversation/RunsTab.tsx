@@ -13,9 +13,9 @@ import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
-import { Muted, SectionHead, sortSchedules } from '../agents-list/agentParts'
+import { SectionHead, sortSchedules } from '../agents-list/agentParts'
 import { isFailed } from '../agents-list/RunDrawer'
-import { stopFailure, useRunStopping } from '../agents-list/runStop'
+import { stopFailure, type RunStopping } from '../agents-list/runStop'
 import { RunDetail } from './RunDetail'
 import { RunsIndex } from './RunsIndex'
 import { runFacets, runMoment, type IndexRun } from './runIndex'
@@ -53,6 +53,7 @@ export function RunsTab({
   schedules,
   schedulesLoading,
   client,
+  runStop,
   scheduleClient,
   onSchedulesChanged,
   selectedId,
@@ -67,6 +68,7 @@ export function RunsTab({
   schedules: ScheduleRow[]
   schedulesLoading: boolean
   client: AgentsListApi
+  runStop: RunStopping
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   selectedId: string | null
@@ -83,7 +85,6 @@ export function RunsTab({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
 
-  const runStop = useRunStopping(client)
   const history = useRunHistory(client, slug, recipient)
   const runs = (history.data?.pages.flatMap((p) => p.data) ?? []) as IndexRun[]
   const detailRun = useQuery({
@@ -199,7 +200,7 @@ export function RunsTab({
           return (
             <div className="agent-panel-run">
               {detailRun.isError ? (
-                <Muted>That run could not be loaded.</Muted>
+                <StateView state="failed" message="That run could not be loaded." />
               ) : (
                 <StateView state="loading" message="Loading run…" />
               )}
@@ -291,7 +292,7 @@ export function RunsTab({
           {schedulesLoading && schedules.length === 0 ? (
             <StateView state="loading" message="Loading schedules…" />
           ) : schedules.length === 0 ? (
-            <Muted>No schedules yet.</Muted>
+            <StateView state="empty" message="No schedules yet." />
           ) : (
             <SchedulesList
               schedules={sortSchedules(schedules)}

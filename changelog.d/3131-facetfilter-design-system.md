@@ -1,2 +1,0 @@
-### Internal
-- The shared filter bar (`web/src/patterns/FacetFilter.tsx`) is built from `@keboola/design` components — `ButtonInline`, `SearchInput`, `Checkbox` with `Label`, and `RadioGroup` for a single-choice facet — instead of native buttons, inputs and labels. The `fbar-*` rules that only styled the native search field and checkbox are removed. Keyboard movement through a single-choice facet now picks the option it lands on, as a native radio group does.

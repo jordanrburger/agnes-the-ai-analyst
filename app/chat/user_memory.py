@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.audit_helpers import log_safe
@@ -288,6 +289,23 @@ def caller_may_remember(authorization: str) -> bool:
         return False
 
 
+def caller_may_search_conversations(authorization: str) -> bool:
+    try:
+        from app.chat.types import Surface
+        from src.source_access.session_origin import effective_origin
+
+        caller, _code, _claims = _resolve_caller(authorization)
+        if caller is None or personal_mode(caller["user_id"]) == "off":
+            return False
+        session = caller["session"]
+        return session is None or (
+            getattr(session, "surface", None) == Surface.WEB and effective_origin(session) == "session"
+        )
+    except Exception:
+        logger.exception("chat user memory: could not decide whether to list the conversation search; hiding it")
+        return False
+
+
 def remember_from_chat(
     authorization: str,
     *,
@@ -352,8 +370,9 @@ def default_agent_of(user_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _notes_a_new_conversation_would_load(user_id: str) -> int:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+def _notes_a_new_conversation_would_load(user_id: str) -> list[dict[str, Any]]:
+    from app.chat.session_memory import within_share
+    from src.corporate_memory.allocation import PERSONAL
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
@@ -361,21 +380,51 @@ def _notes_a_new_conversation_would_load(user_id: str) -> int:
     notes = readable_agent_memories(
         reader_scopes([user_id]), memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(user_id))
     )
-    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return len(in_budget)
+    return within_share(notes, PERSONAL)
 
 
-def composer_state(user_id: str) -> dict[str, Any]:
-    off = {"on": False, "notes": 0}
-    if not chat_user_memory_available():
+AUTO_NOTED_LIMIT = 10
+
+
+def _chatted_since(user_email: str, since: datetime) -> list[datetime]:
+    from src.repositories import chat_session_repo
+
+    repo = chat_session_repo()
+    active = repo.recently_active_session_ids(user_email, since)
+    sessions = [session_id for session_id, _agent, co_session in active if not co_session]
+    return list(repo.last_message_at_for(sessions).values())
+
+
+def _auto_noted(loaded: list[dict[str, Any]], user_email: str | None) -> list[dict[str, Any]]:
+    from app.services.memory_capture_notify import REMEMBERED_WINDOW_DAYS, recently_applied
+
+    since = datetime.now(UTC) - timedelta(days=REMEMBERED_WINDOW_DAYS)
+    notes = [note for note in loaded if recently_applied(note, since)]
+    if not notes:
+        return []
+    chats = _chatted_since(user_email, min(note["auto_applied_at"] for note in notes)) if user_email else []
+    unseen = [note for note in notes if not any(moment > note["auto_applied_at"] for moment in chats)]
+    unseen.sort(key=lambda note: note["auto_applied_at"], reverse=True)
+    return [{"id": note["id"], "content": note["content"]} for note in unseen[:AUTO_NOTED_LIMIT]]
+
+
+def composer_state(user_id: str, user_email: str | None = None, *, viewing_as: bool = False) -> dict[str, Any]:
+    off: dict[str, Any] = {"on": False, "notes": 0, "agent_id": None, "auto_noted": []}
+    if viewing_as or not chat_user_memory_available():
         return off
     try:
         agent = default_agent_of(user_id)
         if agent is None:
-            return {"on": True, "notes": 0}
+            return {**off, "on": True}
         if personal_mode(user_id) == "off":
             return off
-        return {"on": True, "notes": _notes_a_new_conversation_would_load(user_id)}
+        loaded = _notes_a_new_conversation_would_load(user_id)
+        return {
+            "on": True,
+            "notes": len(loaded),
+            "agent_id": agent["id"],
+            "auto_noted": _auto_noted(loaded, user_email),
+        }
     except Exception:
         logger.exception("chat user memory: composer state could not be resolved")
         return off

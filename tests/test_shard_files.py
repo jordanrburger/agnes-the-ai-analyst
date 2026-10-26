@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -11,10 +12,12 @@ from scripts.ci.shard_files import (
     discover,
     file_node_weights,
     file_weights,
+    id_weights,
     main,
     pack,
     parse_entry,
     restrict,
+    select_units,
     split_units,
     weights_for,
 )
@@ -246,3 +249,63 @@ class TestShardChunksInPytest:
         assert sum(len(part) for part in parts) == len(whole)
         both = self._collect(tmp_path, "tests/test_shard_files.py#1/3\ntests/test_shard_files.py#3/3\n")
         assert both == parts[0] | parts[2]
+
+    def test_an_id_no_longer_collected_runs_its_whole_file_and_leaves_other_files_narrowed(self, tmp_path):
+        whole = self._collect(tmp_path, "tests/test_shard_files.py\n")
+        narrowed = self._collect(tmp_path, "tests/test_shard_files.py::TestSplitting\n")
+        assert narrowed and narrowed < whole
+        mixed = self._collect(
+            tmp_path,
+            "tests/test_shard_files.py::TestSplitting\n"
+            "tests/test_shard_files.py::test_renamed_away\n"
+            "tests/test_test_lanes.py::TestFastLanePartition\n",
+        )
+        lanes = {node for node in mixed if node.startswith("tests/test_test_lanes.py::")}
+        assert mixed - lanes == whole
+        assert lanes and all(node.startswith("tests/test_test_lanes.py::TestFastLanePartition::") for node in lanes)
+
+
+class TestTestIds:
+    DURATIONS: ClassVar[dict[str, float]] = {
+        "tests/test_a.py::test_one[x]": 2.0,
+        "tests/test_a.py::test_one[y]": 3.0,
+        "tests/test_a.py::test_two": 4.0,
+        "tests/test_b.py::test_only": 10.0,
+    }
+
+    def test_an_id_weighs_the_sum_of_its_parametrizations(self):
+        assert id_weights(["tests/test_a.py::test_one"], self.DURATIONS) == {"tests/test_a.py::test_one": 5.0}
+
+    def test_an_unrecorded_id_weighs_its_files_median_then_the_overall_median(self):
+        weights = id_weights(["tests/test_a.py::test_new", "tests/test_c.py::test_new"], self.DURATIONS)
+        assert weights == {"tests/test_a.py::test_new": 3.0, "tests/test_c.py::test_new": 3.5}
+
+    def test_an_id_under_a_selected_file_or_outside_the_suite_is_dropped(self):
+        weights = {"tests/test_a.py": 9.0, "tests/test_b.py": 10.0}
+        units = select_units(
+            weights,
+            [
+                "tests/test_a.py",
+                "tests/test_a.py::test_two",
+                "tests/test_b.py::test_only",
+                "tests/db_pg/test_p.py::test_x",
+            ],
+            self.DURATIONS,
+        )
+        assert units == {"tests/test_a.py": 9.0, "tests/test_b.py::test_only": 10.0}
+
+    def test_the_ids_of_one_file_spread_over_shards_and_all_land_somewhere(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        _touch(tmp_path, "tests/test_a.py", "tests/test_b.py")
+        Path(".test_durations").write_text(json.dumps(self.DURATIONS))
+        Path("only.txt").write_text("tests/test_a.py::test_one tests/test_a.py::test_two tests/test_b.py\n")
+        listed = []
+        for group in (1, 2):
+            main(["--splits", "2", "--group", str(group), "--only", "only.txt", "tests"])
+            listed.append(capsys.readouterr().out.split())
+        assert sorted(listed[0] + listed[1]) == [
+            "tests/test_a.py::test_one",
+            "tests/test_a.py::test_two",
+            "tests/test_b.py",
+        ]
+        assert all(len(shard) >= 1 for shard in listed)

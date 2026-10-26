@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ def env(pg_engine, tmp_path, monkeypatch):
     migrate_to_head(cfg)
 
     app, repo = _make_app(tmp_path, monkeypatch)
+    importlib.import_module("app.api.agent_runtime")
     from app.auth.dependencies import get_current_user
     from src import repositories
     from src.repositories import agent_schedules_repo, agents_repo, users_repo
@@ -88,6 +90,22 @@ def test_runs_land_in_the_conversation_whose_window_holds_them(env):
     assert item["schedule_name"] == "Morning check"
     assert item["headline"] == "New" and item["report_kind"] == "findings"
     assert item["run_now"] is False
+
+
+def test_before_any_conversation_the_runs_the_first_one_will_hold_come_back(env):
+    now = datetime.now(UTC)
+    _run(env, "r_ancient", now - timedelta(days=90), summary="Too old.")
+    _run(env, "r_recent", now - timedelta(hours=2), summary="Recent news.")
+    client = env["client"]
+    landing = client.get("/api/chat/agents/helper/runs").json()
+    assert [i["run_id"] for i in landing["items"]] == ["r_recent"]
+    assert landing["live"] is False
+    first = _conversation(env, _naive(now))
+    assert (
+        client.get("/api/chat/agents/helper/runs", params={"session_id": first}).json()["items"][0]["run_id"]
+        == "r_recent"
+    )
+    assert client.get("/api/chat/agents/helper/runs").json()["items"] == []
 
 
 def test_the_run_to_conversation_lookup_says_which_window_and_whether_live(env):

@@ -101,6 +101,13 @@ def instance_digest_time() -> str:
     return value if valid_digest_time(value) else DEFAULTS["default_digest_time"]
 
 
+def user_timezone(user_id: str) -> str | None:
+    from src.repositories import personal_agent_settings_repo
+
+    own = (personal_agent_settings_repo().get(user_id) or {}).get("timezone")
+    return str(own).strip() if valid_timezone(own) else None
+
+
 def instance_timezone() -> str:
     value = setting("default_timezone")
     return value if valid_timezone(value) else DEFAULTS["default_timezone"]

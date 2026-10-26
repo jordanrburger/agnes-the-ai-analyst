@@ -354,12 +354,12 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
         _tool_error(
             "call_nc",
-            "You are not connected to 'Linear'. Open http://localhost:9031/me/connections?source=linear "
+            "You are not connected to 'Linear'. Open http://localhost:9031/settings/connections?source=linear "
             "and add your token, then try again.",
         ),
         _text(
             "\n\nI can't search Linear for you yet: this agent uses **your own Linear account**, and it isn't "
-            "connected. [Connect Linear](http://localhost:9031/me/connections?source=linear), then ask me again."
+            "connected. [Connect Linear](http://localhost:9031/settings/connections?source=linear), then ask me again."
         ),
         {"type": "finish"},
     ],

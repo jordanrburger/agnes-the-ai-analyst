@@ -603,7 +603,7 @@ budget belongs to one agent and one task.
 - **Which token the CLI needs.** Creating a budget is reserved for a person.
   The token `agnes auth login` stores is a stack-surface token and is refused
   with `stack_surface_credential`. Create a full-surface token on
-  [your profile](/me/profile) and load it with `agnes auth import-token --server
+  [your settings](/settings/api) and load it with `agnes auth import-token --server
   {{ server_url }}`. That makes this CLI login able to control spending, so keep
   it on your own machine and never put it in a sandbox or chat. An agent token
   is refused too (`agent_pat_not_allowed`): the person who owns the agent makes
@@ -807,7 +807,8 @@ searched. When the copy has not been refreshed for more than twice the
 refresh interval, the answer says so (`catalog_stale`) and the CLI prints a
 warning: results may be outdated. Right after the wallet is first switched on,
 the copy can take up to an hour to arrive; until then a search answers
-`discovery_unavailable`.
+`discovery_unavailable`. While the wallet is switched off, a search answers
+from the last copy, or `wallet_disabled` when there never was one.
 
 An admin sees how fresh the copy is, when the last refresh failed and why, and
 how many listings it holds with `agnes admin wallet catalog status` (MCP

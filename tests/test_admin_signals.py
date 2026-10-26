@@ -35,6 +35,7 @@ from app.web.admin_signals import (
 )
 from app.web.page_registry import routes_document
 
+LIST_SEARCH_PARAMS = ("q", "f")
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
 
@@ -163,7 +164,8 @@ class TestRuleThreeDestinationsAreReal:
                 # arguments, so the name appears followed by ':' or '='. A
                 # React route reads them in `validateSearch` as `raw.<param>`.
                 pattern = rf"\braw\.{re.escape(param)}\b" if spa else rf"\b{re.escape(param)}\s*[:=]"
-                if not re.search(pattern, handler):
+                reads_list_search = spa and param in LIST_SEARCH_PARAMS and "listSearch(raw)" in handler
+                if not reads_list_search and not re.search(pattern, handler):
                     unread.append((href, param))
         assert not unread, f"signal href(s) passing a filter the destination ignores: {unread}"
 

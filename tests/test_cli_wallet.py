@@ -80,7 +80,7 @@ def test_create_with_login_token_prints_the_token_remedy():
         result = runner.invoke(app, ["wallet", "mandate", "create", "--agent", "a1", "--amount", "5", "--task", "t"])
     assert result.exit_code == 1
     assert "needs a full-surface token" in result.output
-    assert "https://agnes.example/me/profile" in result.output
+    assert "https://agnes.example/settings/api" in result.output
     assert "agnes auth import-token" in result.output
 
 

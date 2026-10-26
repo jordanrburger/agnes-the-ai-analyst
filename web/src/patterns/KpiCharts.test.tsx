@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { ChartTile, KpiTiles } from './KpiCharts'
 
 describe('KpiTiles', () => {
@@ -44,6 +44,24 @@ describe('KpiTiles', () => {
     expect(history.location.search).toBe('?only_errors=1')
   })
 
+  it('keeps the number itself as the link in today’s look', () => {
+    render(
+      <KpiTiles
+        label="Needs you"
+        tiles={[
+          {
+            label: 'Submissions to review',
+            value: 3,
+            valueLink: { href: '/admin/store', label: 'Review: Submissions to review (3)' },
+          },
+        ]}
+      />,
+    )
+    expect(
+      screen.getByRole('link', { name: 'Review: Submissions to review (3)' }),
+    ).toHaveTextContent('3')
+  })
+
   it('renders nothing without tiles', () => {
     render(<KpiTiles label="Your activity" tiles={[]} />)
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
@@ -64,5 +82,70 @@ describe('ChartTile', () => {
     )
     expect(screen.getByRole('heading', { name: 'Daily rhythm' })).toBeInTheDocument()
     expect(screen.getByText('No sessions in this period.')).toBeInTheDocument()
+  })
+})
+
+describe('KpiTiles in the new look', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.look
+  })
+
+  it('keeps the footnote and the selected filter link on the new-look card', () => {
+    document.documentElement.dataset.look = 'next'
+    render(
+      <KpiTiles
+        label="Adoption"
+        tiles={[
+          {
+            label: 'Sessions',
+            value: '7,921',
+            footnote: 'Claude Code',
+            href: '/admin/adoption',
+            current: true,
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByText('Claude Code')).toBeInTheDocument()
+  })
+
+  it('says a change is better or worse by the metric’s own polarity, and neither without one', () => {
+    document.documentElement.dataset.look = 'next'
+    render(
+      <KpiTiles
+        label="Health"
+        tiles={[
+          {
+            label: 'Tool errors',
+            value: '17',
+            trend: { direction: 'up', text: '4 more than last week', goodWhen: 'down' },
+          },
+          { label: 'Sessions', value: '210', trend: { direction: 'up', text: '12 more' } },
+        ]}
+      />,
+    )
+    expect(screen.getAllByText(/than before/)).toHaveLength(1)
+    expect(screen.getByText(/worse than before/)).toHaveTextContent(/4 more/)
+  })
+
+  it('makes the whole card the link when the number links somewhere', () => {
+    document.documentElement.dataset.look = 'next'
+    render(
+      <KpiTiles
+        label="Needs you"
+        tiles={[
+          {
+            label: 'Submissions to review',
+            value: 3,
+            valueLink: { href: '/admin/store', label: 'Review: Submissions to review (3)' },
+          },
+        ]}
+      />,
+    )
+    const link = screen.getByRole('link', { name: 'Review: Submissions to review (3)' })
+    expect(link).toHaveAttribute('href', '/admin/store')
+    expect(link).toHaveTextContent('Submissions to review')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 })

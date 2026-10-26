@@ -288,6 +288,27 @@ def test_user_token_has_reflects_presence(user_tokens_repo, monkeypatch):
     assert user_tokens_repo.has("src-1", "user-1") is True
 
 
+def test_user_tokens_list_for_source_returns_users_without_secrets(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    expired = datetime.now(UTC) - timedelta(hours=1)
+    user_tokens_repo.upsert("s1", "u1", "tok-a", refresh_token="refresh-a")
+    user_tokens_repo.upsert("s1", "u2", "tok-b", expires_at=expired)
+    user_tokens_repo.upsert("s2", "u1", "tok-c")
+    rows = user_tokens_repo.list_for_source("s1")
+    assert {r["user_id"]: r["has_refresh_token"] for r in rows} == {"u1": True, "u2": False}
+    assert all(r["expires_at"] is not None for r in rows if r["user_id"] == "u2")
+    for r in rows:
+        assert [k for k in r if "token" in k] == ["has_refresh_token"]
+        assert "tok-a" not in r.values() and "refresh-a" not in r.values()
+    assert user_tokens_repo.list_for_source("s3") == []
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", "kQ9WkkFvvQ0dQXKtGZLUpb0N7cHRTiDSCNSHKmZfXBg=")
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    _reset_ephemeral_key_for_tests()
+    assert user_tokens_repo.list_for_source("s1") == []
+
+
 def test_user_token_delete_removes_row(user_tokens_repo, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
     user_tokens_repo.upsert("src-1", "user-1", "tok")

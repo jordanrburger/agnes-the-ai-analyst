@@ -1,2 +1,0 @@
-### Added
-- **Roll a Postgres database back to a release's schema without `alembic downgrade -1`.** `scripts/ops/alembic_downgrade.py --target-ref <tag>` (or `--target-rev <head-id>`) reverts exactly one migration per step, only ever one that no other applied migration depends on, until the database is inside the target release's revision set; `--dry-run` lists the steps. It refuses a target whose revisions the source does not fully define and a database revision the image does not know.

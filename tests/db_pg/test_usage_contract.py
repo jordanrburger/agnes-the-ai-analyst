@@ -83,6 +83,7 @@ def _seed_summary(
     distinct_tools=0,
     active_seconds=10,
     wall_seconds=20,
+    ended_at=None,
 ):
     repo.upsert_summary(
         {
@@ -95,7 +96,7 @@ def _seed_summary(
             "username": username,
             "user_id": user_id,
             "started_at": started_at,
-            "ended_at": started_at,
+            "ended_at": ended_at or started_at,
             "active_seconds": active_seconds,
             "wall_seconds": wall_seconds,
             "user_messages": user_messages,
@@ -1523,10 +1524,37 @@ def test_execute_readonly_select_identical_across_backends(usage_repo):
         )
 
     cols, rows = repo.execute_readonly_select(
-        "SELECT username, COUNT(*) AS n FROM usage_events GROUP BY username ORDER BY username"
+        "SELECT username, COUNT(*) AS n FROM usage_events WHERE username LIKE 'ali%' GROUP BY username ORDER BY username",
+        max_rows=10,
+        timeout_ms=5000,
     )
     assert cols == ["username", "n"]
     assert [(r[0], int(r[1])) for r in rows] == [("alice", 2)]
+
+    _, capped = repo.execute_readonly_select(
+        "SELECT i FROM generate_series(1, 50) AS t(i)", max_rows=10, timeout_ms=5000
+    )
+    assert len(capped) == 10
+
+
+_SLOW_SELECT = {
+    "pg": "SELECT pg_sleep(5)",
+    "duckdb": "SELECT SUM(a.range * b.range) FROM range(100000000) a, range(100000000) b",
+}
+
+
+def test_execute_readonly_select_discards_writes_and_times_out(usage_repo):
+    repo, _, backend = usage_repo
+    if backend == "pg":
+        with pytest.raises(Exception, match="read-only transaction"):
+            repo.execute_readonly_select("SELECT lo_from_bytea(0, 'x'::bytea)", max_rows=1, timeout_ms=5000)
+    else:
+        repo.execute_readonly_select("CREATE TABLE ask_write_probe AS SELECT 1 AS x", max_rows=1, timeout_ms=5000)
+        with pytest.raises(Exception, match="ask_write_probe"):
+            repo.execute_readonly_select("SELECT x FROM ask_write_probe", max_rows=1, timeout_ms=5000)
+
+    with pytest.raises(TimeoutError):
+        repo.execute_readonly_select(_SLOW_SELECT[backend], max_rows=1, timeout_ms=200)
 
 
 # ---------------------------------------------------------------------------
@@ -3030,6 +3058,10 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=5,
         distinct_tools=2,
+        input_tokens=100,
+        output_tokens=20,
+        cache_read_tokens=1000,
+        cache_creation_tokens=30,
     )
     _seed_summary(
         repo,
@@ -3048,6 +3080,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=3,
         distinct_tools=1,
+        input_tokens=50,
     )
 
     since = datetime(2026, 9, 1, tzinfo=UTC)
@@ -3056,6 +3089,54 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
+    assert row["tokens"] == 1200
+
+
+def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
+    repo, _raw, _backend = usage_repo
+    _seed_summary(
+        repo,
+        session_file="ad/span.jsonl",
+        username="olga",
+        user_id="u-olga",
+        started_at=datetime(2026, 9, 1, 10, 0, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 3, 8, 0, tzinfo=UTC),
+        input_tokens=40,
+        output_tokens=2,
+    )
+
+    since = datetime(2026, 8, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
+    assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
+    assert repo.summary_activity_by_day("u-olga", since) == [
+        {"day": "2026-09-01", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-02", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-03", "sessions": 1, "prompts": 0},
+    ]
+
+
+def test_a_session_started_before_the_window_counts_its_days_inside_it(usage_repo):
+    repo, _raw, _backend = usage_repo
+    _seed_summary(
+        repo,
+        session_file="ad/long.jsonl",
+        username="pavel",
+        user_id="u-pavel",
+        started_at=datetime(2026, 8, 20, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 2, 12, 0, tzinfo=UTC),
+        user_messages=4,
+        distinct_tools=3,
+        input_tokens=500,
+    )
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-pavel")[0]
+    assert (row["active_days"], row["sessions"], row["tools_used"]) == (2, 1, 3)
+    assert (row["prompts"], row["prompted_sessions"], row["tokens"]) == (0, 0, 0)
+    assert [(d["day"], d["prompts"]) for d in repo.summary_activity_by_day("u-pavel", since)] == [
+        ("2026-09-01", 0),
+        ("2026-09-02", 0),
+    ]
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):
@@ -3507,3 +3588,36 @@ def test_purge_for_session_counts_the_events_it_removed(usage_repo):
     assert repo.count_events() == 1
     assert repo.get_session_summary("u-1/a.jsonl") is None
     assert repo.get_session_summary("u-1/b.jsonl") is not None
+
+
+def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_repo):
+    repo, _raw, _backend = usage_repo
+    events = [
+        ("a", "grpn:design", "curated", "grpn", "u-1"),
+        ("b", "grpn:design", "builtin", None, "u-2"),
+        ("c", "grpn:design", "curated", "grpn", "u-2"),
+        ("d", "flea:xlsx-by-al", "flea", None, "u-1"),
+        ("e", "split", "curated", "one", "u-1"),
+        ("f", "split", "curated", "two", "u-1"),
+    ]
+    repo.upsert_events(
+        [
+            {
+                **_session_event(event_id, "u/skills.jsonl", source=source, ref_id=ref_id),
+                "event_type": "tool_use",
+                "command_name": None,
+                "skill_name": skill,
+                "user_id": user_id,
+            }
+            for event_id, skill, source, ref_id, user_id in events
+        ],
+        processor_version=14,
+    )
+
+    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10, min_users=1)
+
+    assert rows == [
+        {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},
+        {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
+        {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
+    ]

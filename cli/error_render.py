@@ -161,17 +161,25 @@ def render_error(status_code: int, body: Any, web_path: str | None = None) -> st
     detail = _detail_dict(body)
     refusal = credential_refusal_text(detail, web_path)
     if refusal is not None:
-        return f"HTTP {status_code}: {refusal}"
+        return f"{_http_prefix(status_code)}{refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
         return _format_validation_failed(status_code, detail)
     if detail is not None and ("kind" in detail or "reason" in detail or "code" in detail):
         return _format_dict(status_code, detail)
     if isinstance(body, dict) and isinstance(body.get("detail"), str):
-        return _with_session_only_hint(f"HTTP {status_code}: {body['detail']}", body["detail"])
+        return _with_session_only_hint(f"{_http_prefix(status_code)}{body['detail']}", body["detail"])
     text = str(body) if not isinstance(body, str) else body
     if len(text) > 500:
         text = text[:497] + "..."
-    return f"HTTP {status_code}: {text}"
+    return f"{_http_prefix(status_code)}{text}"
+
+
+def _http_prefix(status_code: int) -> str:
+    return f"HTTP {status_code}: " if status_code else ""
+
+
+def _http_suffix(status_code: int) -> str:
+    return f" (HTTP {status_code})" if status_code else ""
 
 
 #: The server's refusals for a PAT (or service token) on a route that
@@ -235,7 +243,7 @@ def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | N
     except Exception:
         return lines[0]
     if code == "stack_surface_credential":
-        lines.append(f"  Create the token at {base}/me/profile, then run: agnes auth import-token --server {base}")
+        lines.append(f"  Create the token at {base}/settings/api, then run: agnes auth import-token --server {base}")
     elif code == "agent_pat_not_allowed":
         lines.append(f"  The owner can do this at {base}{web_path or ''}")
     elif code == "interactive_session_required":
@@ -280,7 +288,7 @@ def _format_dict(status_code: int, detail: dict) -> str:
         None,
     )
     label = detail.get(label_key) if label_key else "error"
-    lines: list[str] = [f"Error: {label} (HTTP {status_code})"]
+    lines: list[str] = [f"Error: {label}{_http_suffix(status_code)}"]
 
     # Only the key actually used in the label is hidden from the kv block.
     seen: set[str] = {label_key} if label_key else set()
@@ -348,7 +356,7 @@ def _format_validation_failed(status_code: int, detail: dict) -> str:
     cols. No truncation: the whole point is that the submitter fixes
     everything in ONE round instead of replaying upload-fix-upload.
     """
-    lines: list[str] = [f"Error: validation_failed (HTTP {status_code})"]
+    lines: list[str] = [f"Error: validation_failed{_http_suffix(status_code)}"]
     checks = detail.get("checks")
     if not isinstance(checks, dict):
         return "\n".join(lines)

@@ -10,9 +10,10 @@ export type StatusTone =
   | 'stopped'
   | 'paused'
   | 'draft'
+  | 'unpublished'
   | 'unavailable'
 
-export type StatusColour = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
+export type StatusColor = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
 
 export const STATUS_WORDS: Record<StatusTone, string> = {
   'needs-you': 'Needs you',
@@ -26,16 +27,19 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
   stopped: 'Stopped',
   paused: 'Paused',
   draft: 'Draft',
+  unpublished: 'Unpublished changes',
   unavailable: 'Unavailable',
 }
 
 export const NEEDS_OWNER_WORD = 'Needs owner'
 
+export const FINISHED_WORD = 'Finished'
+
 export function needsYouWords(count: number): string {
   return count > 1 ? `${count} need you` : STATUS_WORDS['needs-you']
 }
 
-export const STATUS_COLOUR: Record<StatusTone, StatusColour> = {
+export const STATUS_COLOR: Record<StatusTone, StatusColor> = {
   'needs-you': 'warning',
   stuck: 'warning',
   failed: 'destructive',
@@ -47,6 +51,7 @@ export const STATUS_COLOUR: Record<StatusTone, StatusColour> = {
   stopped: 'neutral',
   paused: 'neutral',
   draft: 'neutral',
+  unpublished: 'neutral',
   unavailable: 'neutral',
 }
 
@@ -79,8 +84,32 @@ export function runStatus(
   if (FAILED.has(status) || reportKind === 'problem') return outcome('failed')
   if (ASKING.has(status) || reportKind === 'question') return outcome('needs-you')
   if (reportKind === 'none') return outcome('nothing-new')
+  if (FINISHED.has(status) && reportKind === null) return outcome('found', FINISHED_WORD)
   if (FINISHED.has(status) || reportKind === 'findings') return outcome('found')
   return outcome('stopped', status.replace(/_/g, ' '))
 }
 
 export const isMutedTone = (tone: StatusTone): boolean => tone === 'nothing-new'
+
+export type SignInState = 'connected' | 'needed' | 'expired'
+
+export const SIGN_IN_WORDS: Record<SignInState, string> = {
+  connected: 'Connected',
+  needed: 'Sign in needed',
+  expired: 'Sign-in expired',
+}
+
+export function signInStatus(state: SignInState): {
+  label: string
+  color: 'green-inverse' | 'amber-inverse'
+} {
+  return {
+    label: SIGN_IN_WORDS[state],
+    color: state === 'connected' ? 'green-inverse' : 'amber-inverse',
+  }
+}
+
+export const sentenceWord = (word: string): string => {
+  const text = word.replace(/_/g, ' ').trim()
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}

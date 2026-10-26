@@ -431,27 +431,48 @@ def shared_session_spend_usd(session_id: str) -> Optional[float]:
 
 
 RUN_BUDGET_REFUSAL_TTL_S = 300
+BUDGET_REFUSAL_CODES = frozenset({"budget_exhausted", "run_budget_exhausted"})
 
 
-def run_budget_refusal_key(session_id: str) -> str:
+def budget_refusal_key(session_id: str) -> str:
     return f"agent-run-budget-refused:{session_id}"
 
 
-def mark_run_budget_refused(session_id: str | None) -> None:
+def mark_budget_refused(session_id: str | None, code: str) -> None:
     if not session_id:
         return
     try:
-        coordination().kv_set(run_budget_refusal_key(session_id), "1", ttl_s=RUN_BUDGET_REFUSAL_TTL_S)
+        coordination().kv_set(budget_refusal_key(session_id), code, ttl_s=RUN_BUDGET_REFUSAL_TTL_S)
     except Exception:
-        logger.warning("run budget refusal marker for session %s not recorded", session_id, exc_info=True)
+        logger.warning("budget refusal marker for session %s not recorded", session_id, exc_info=True)
 
 
-def consume_run_budget_refusal(session_id: str) -> bool:
+def consume_budget_refusal(session_id: str) -> Optional[str]:
     try:
-        return coordination().kv_delete(run_budget_refusal_key(session_id)) is not None
+        code = coordination().kv_delete(budget_refusal_key(session_id))
     except Exception:
-        logger.warning("run budget refusal marker for session %s not readable", session_id, exc_info=True)
-        return False
+        logger.warning("budget refusal marker for session %s not readable", session_id, exc_info=True)
+        return None
+    if code is None:
+        return None
+    return code if code in BUDGET_REFUSAL_CODES else "run_budget_exhausted"
+
+
+def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
+    from src.repositories import agents_repo, chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return None
+    agent_row = agents_repo().get_by_id(agent_id)
+    if agent_row is None:
+        return None
+    if agent_row.get("token_budget_monthly") is not None:
+        monthly = check_budget(agent_row, cached_month_total(agent_id, ttl_s))
+        if monthly:
+            return monthly
+    return check_run_budget(run_budget_state(agent_id, session_id))
 
 
 def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:

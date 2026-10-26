@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
 PREVIEW = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js").read_text(encoding="utf-8")
 SHELL = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")
-PROFILE = (ROOT / "app" / "web" / "templates" / "profile.html").read_text(encoding="utf-8")
+RUN_STATUS = (ROOT / "app" / "web" / "static" / "js" / "components" / "run_status.js").read_text(encoding="utf-8")
 DOCS = (ROOT / "app" / "user_docs" / "agents.md").read_text(encoding="utf-8")
 
 FNS = [
@@ -74,6 +74,8 @@ FNS = [
 
 def _run(body: str, prelude: str = "") -> object:
     parts = [
+        "var window = globalThis;",
+        RUN_STATUS,
         extract_var(SHELL, "ENTITIES"),
         extract_function(SHELL, "esc"),
         "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '', phone: '' };",
@@ -409,10 +411,6 @@ def test_preview_error_copy_does_not_promise_saved_work_to_a_recipient():
                 == "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on."
             )
             assert "—" not in owner
-
-
-def test_profile_agent_rows_link_to_the_about_page():
-    assert 'resource_type === "agent"' in PROFILE and '"/agents?open=" + encodeURIComponent(it.resource_id)' in PROFILE
 
 
 def test_user_docs_describe_what_recipients_see():

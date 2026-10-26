@@ -18,7 +18,7 @@ export interface ServerSectionProps {
 function ConnectAnother() {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
-      <a href="/admin/mcp-sources/new">+ Connect another server</a>
+      <a href="/admin/mcp-sources?add=1">Connect a tool</a>
       <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
         This opens the source builder, so you will leave this page. You can publish the new server's
         apps there — it carries this same panel — or come back here afterwards and pick it from the
@@ -56,7 +56,7 @@ export function ServerSection({
         <StateView
           state="empty"
           message="No server is connected yet. Apps are cataloged from a connected tool server that can list them."
-          action={<a href="/admin/mcp-sources/new">+ Connect another server</a>}
+          action={<a href="/admin/mcp-sources?add=1">Connect a tool</a>}
         />
       )
     const visible = term.trim()

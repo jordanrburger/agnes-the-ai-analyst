@@ -165,8 +165,8 @@ def test_missing_row_raises_the_same_remedy_contract_as_secret_backed_sources(oa
     secret_msg = str(secret_exc.value).replace("secret-src", "X").replace("src_secret1", "Y")
 
     assert oauth_msg.split(". ")[0] == secret_msg.split(". ")[0] == "You are not connected to 'X'"
-    assert "https://agnes.example/me/connections?source=Y" in oauth_msg
-    assert "https://agnes.example/me/connections?source=Y" in secret_msg
+    assert "https://agnes.example/settings/connections?source=Y" in oauth_msg
+    assert "https://agnes.example/settings/connections?source=Y" in secret_msg
     assert "token" not in oauth_msg and "sign in" in oauth_msg
 
 

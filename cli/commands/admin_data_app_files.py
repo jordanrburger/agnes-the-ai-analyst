@@ -21,7 +21,10 @@ def _fail(resp) -> None:
 
 @admin_data_app_files_secret_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Whether the bucket is configured and which credentials are stored. Never a value."""
+    """Show whether the bucket is configured and which credentials are stored.
+
+    Never shows a value.
+    """
     resp = api_get(_API)
     if resp.status_code != 200:
         _fail(resp)

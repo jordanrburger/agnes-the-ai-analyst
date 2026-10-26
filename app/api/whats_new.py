@@ -1,19 +1,3 @@
-"""``GET /api/whats-new`` — the product changelog of the running build, as JSON.
-
-Same source as the ``/whats-new`` web page (`app.web.router.whats_new_page`):
-`app.whats_new` parses the bundled ``CHANGELOG.md`` plus any pending
-``changelog.d/`` fragments of exactly this build. This endpoint exists so a
-non-browser caller — chiefly `agnes changelog` — can read the same content.
-Any authenticated user; no admin gate, matching the web page.
-
-Deliberately narrower than the web page: `whats_new_page` also pins the
-admin-authored news item on top when that feature is enabled
-(`get_news_enabled()`), so one "what's new" destination serves both. This
-endpoint returns ONLY the product changelog — an agent or script reading it
-is asking "what changed in the software", not "what has an admin announced" —
-and makes no claim of parity with the page's rendered content.
-"""
-
 from __future__ import annotations
 
 import os
@@ -24,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app import whats_new
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 
 router = APIRouter(prefix="/api", tags=["whats-new"])
 
@@ -147,6 +132,7 @@ def api_whats_new(
     page: int | None = Query(
         None,
         ge=1,
+        le=MAX_OFFSET,
         description=(
             "One page of the changelog, as the `/whats-new` page shows it. "
             "Cannot be combined with `limit` or `since`; past the last page, the last page is returned."

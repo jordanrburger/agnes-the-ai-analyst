@@ -1,7 +1,7 @@
 cliCore -> caddy "Every server call: JSON REST with a bearer PAT" "HTTPS"
 cliCore -> cliSharedContracts "Matches the 401 detail literals" "in-process"
 
-cliAuth -> apiOnboarding "Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me" "HTTPS"
+cliAuth -> apiOnboarding "Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access" "HTTPS"
 cliAuth -> apiIdentityApi "Personal access tokens under /auth/tokens" "HTTPS"
 cliAuth -> apiAuthProviders "Password login and group refresh" "HTTPS"
 
@@ -25,6 +25,7 @@ cliKnowledge -> apiSemanticApi "Semantic models, their annotations and feedback"
 cliKnowledge -> apiCatalog "Glossary" "HTTPS"
 cliKnowledge -> apiCollectionsApi "Collections and the fact graph" "HTTPS"
 cliKnowledge -> apiDecisions "/api/decisions, /api/decision-requests" "HTTPS"
+cliKnowledge -> apiKnowledgeRepository "agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links" "HTTPS"
 cliKnowledge -> apiOnboarding "Documentation and the connector manifest" "HTTPS"
 cliKnowledge -> apiManifest "Connector attachments" "HTTPS"
 cliKnowledge -> apiSourceConnections "Per-user data-source credentials" "HTTPS"
@@ -62,7 +63,7 @@ cliMcp -> cliQuery "Snapshot tools and local knowledge search" "in-process"
 cliMcp -> apiKnowledgeApi "knowledge_search tool" "HTTPS"
 cliMcp -> gwChatApi "chat_upload_file tool" "HTTPS"
 
-cliStack -> apiStackApi "/api/stack, /api/library and /api/my-stack" "HTTPS"
+cliStack -> apiStackApi "/api/stack, /api/library, /api/my-stack and the share targets (agnes groups list)" "HTTPS"
 cliStack -> apiMarketplaceApi "/api/marketplace and /api/store" "HTTPS"
 cliStack -> apiMarketplaceServer "Clone and fetch of the per-user marketplace" "git smart HTTP"
 cliStack -> claudeCode "Registers the marketplace and installs plugins" "claude CLI"
@@ -98,6 +99,7 @@ cliAdminData -> wkProfiler "agnes admin autodoc-tables prompt and parse core" "i
 
 cliAdminContent -> apiUsage "Activity, telemetry, sessions and usage" "HTTPS"
 cliAdminContent -> apiKnowledgeApi "Memory, memory domains and digests" "HTTPS"
+cliAdminContent -> apiKnowledgeRepository "Personal Knowledge Repository counts and erase" "HTTPS"
 cliAdminContent -> apiArtifacts "Artifacts administration" "HTTPS"
 cliAdminContent -> apiMarketplaceApi "Marketplaces, store and contributed skills" "HTTPS"
 cliAdminContent -> apiCollectionsApi "Fact graph" "HTTPS"

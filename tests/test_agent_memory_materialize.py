@@ -1,25 +1,15 @@
-"""V1c Task 3: memory materialization at spawn.
-
-Covers `app/chat/agent_profile.py::select_in_budget` / `materialize_memories`
-(pure unit tests) and the `ChatManager._spawn_live` seam that must call
-`materialize_memories` BEFORE `_spawn_runner` uploads the session workdir
-into the (remote) sandbox — see that module's docstring for
-why the post-spawn `record_snapshot` seam is the wrong place for this.
-"""
-
 from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.chat import agent_profile
+from app.chat.session_memory import write_agent_notes
 
-# ---------------------------------------------------------------------------
-# select_in_budget
-# ---------------------------------------------------------------------------
+AGENT = {"id": "agent-1", "owner_user_id": "u1", "is_default": False, "deleted_at": None}
 
 
 def _memory(content: str, **overrides) -> dict:
@@ -30,24 +20,10 @@ def _memory(content: str, **overrides) -> dict:
         "content": content,
         "source_session_id": None,
         "status": "active",
-        "created_at": "2026-07-20 10:00:00",
+        "observed_at": "2026-07-20 10:00:00",
     }
     row.update(overrides)
     return row
-
-
-def test_select_in_budget_splits_at_boundary():
-    """Newest-first: memories[0] is newest. With a budget that fits exactly
-    the first two but not the third, the split must land precisely there."""
-    memories = [_memory("a" * 10), _memory("b" * 10), _memory("c" * 10)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=20)
-    assert in_budget == memories[:2]
-    assert shadowed == memories[2:]
-
-
-# ---------------------------------------------------------------------------
-# materialize_memories — pure unit tests against a fake repo
-# ---------------------------------------------------------------------------
 
 
 class _FakeMemoriesRepo:
@@ -63,81 +39,60 @@ class _FakeMemoriesRepo:
 
 def _patch_repo(monkeypatch, repo):
     monkeypatch.setattr("src.repositories.memory_notes_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: SimpleNamespace(get_by_id=lambda agent_id: AGENT))
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1", "email": email})
+    )
 
 
-def test_materialize_memories_writes_two_active_memories(tmp_path, monkeypatch):
+def _session(**kw):
+    base = {
+        "id": "s1",
+        "user_email": "u1@x.com",
+        "agent_id": "agent-1",
+        "is_co_session": False,
+        "surface": "web",
+        "origin": None,
+        "profile": None,
+        "memory_off": False,
+        "channel_thread_id": None,
+        "started_at": None,
+    }
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_the_agent_notes_are_written_with_their_ids_and_dates(tmp_path, monkeypatch):
     memories = [
-        _memory("Remember to always confirm budget.", created_at="2026-07-22 09:00:00"),
-        _memory("Prefers metric units.", created_at="2026-07-18 09:00:00"),
+        _memory("Remember to always confirm budget.", observed_at="2026-07-22 09:00:00"),
+        _memory("Prefers metric units.", observed_at="2026-07-18 09:00:00"),
     ]
     _patch_repo(monkeypatch, _FakeMemoriesRepo(memories))
 
-    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
+    assert write_agent_notes(_session(), tmp_path) == 2
 
-    assert count == 2
-    memory_file = tmp_path / ".claude" / "rules" / "agent_memory.md"
-    assert memory_file.exists()
-    text = memory_file.read_text(encoding="utf-8")
-    assert "Remember to always confirm budget." in text
-    assert "Prefers metric units." in text
-    assert "2026-07-22" in text
-    assert "2026-07-18" in text
-
-
-def test_materialize_memories_respects_char_budget_only_newest_fit(tmp_path, monkeypatch):
-    big = "x" * (agent_profile._MEMORY_BUDGET_CHARS - 10)
-    memories = [
-        _memory(big, created_at="2026-07-22 09:00:00"),  # newest, consumes almost the whole budget
-        _memory("this older memory should be shadowed", created_at="2026-07-01 09:00:00"),
-    ]
-    _patch_repo(monkeypatch, _FakeMemoriesRepo(memories))
-
-    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
-
-    assert count == 1
     text = (tmp_path / ".claude" / "rules" / "agent_memory.md").read_text(encoding="utf-8")
-    assert big in text
-    assert "this older memory should be shadowed" not in text
+    assert f"- [{memories[0]['id']}] (2026-07-22) Remember to always confirm budget." in text
+    assert f"- [{memories[1]['id']}] (2026-07-18) Prefers metric units." in text
 
 
-def test_materialize_memories_no_active_memories_writes_nothing(tmp_path, monkeypatch):
+def test_no_active_notes_or_no_agent_writes_nothing(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
-
-    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
-
-    assert count == 0
-    assert not (tmp_path / ".claude" / "rules" / "agent_memory.md").exists()
-
-
-def test_materialize_memories_no_agent_id_writes_nothing(tmp_path, monkeypatch):
-    repo = _FakeMemoriesRepo([_memory("should never be read")])
-    _patch_repo(monkeypatch, repo)
-
-    count = agent_profile.materialize_memories({}, tmp_path, ["u1"])
-
-    assert count == 0
+    assert write_agent_notes(_session(), tmp_path) == 0
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("should never be read")]))
+    assert write_agent_notes(_session(agent_id=None), tmp_path) == 0
     assert not (tmp_path / ".claude").exists()
 
 
-def test_materialize_memories_repo_raising_returns_zero_no_exception(tmp_path, monkeypatch):
+def test_a_repo_or_disk_failure_writes_nothing_and_never_raises(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo(raise_on_list=True))
-
-    # must not raise
-    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
-
-    assert count == 0
+    assert write_agent_notes(_session(), tmp_path) == 0
     assert not (tmp_path / ".claude" / "rules" / "agent_memory.md").exists()
 
-
-def test_materialize_memories_disk_error_returns_zero_no_exception(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("hi")]))
-    # session_dir isn't a directory at all -> mkdir()/write_text() blow up.
     bogus_dir = tmp_path / "not_a_dir"
     bogus_dir.write_text("i am a file, not a directory")
-
-    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, bogus_dir, ["u1"])
-
-    assert count == 0
+    assert write_agent_notes(_session(), bogus_dir) == 0
 
 
 def _plain_session(tmp_path: Path) -> tuple[Path, Path]:
@@ -151,11 +106,11 @@ def _plain_session(tmp_path: Path) -> tuple[Path, Path]:
     return sdir, shared
 
 
-def test_materialize_memories_never_writes_through_the_shared_claude_link(tmp_path, monkeypatch):
+def test_the_notes_never_write_through_the_shared_claude_link(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("private to this agent")]))
     sdir, shared = _plain_session(tmp_path)
 
-    assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 1
+    assert write_agent_notes(_session(), sdir) == 1
 
     assert not (shared / "rules" / "agent_memory.md").exists()
     assert not (sdir / ".claude").is_symlink()
@@ -163,7 +118,7 @@ def test_materialize_memories_never_writes_through_the_shared_claude_link(tmp_pa
     assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").read_text() == "skill"
 
 
-def test_materialize_memories_copies_the_workspace_not_a_repointed_link(tmp_path, monkeypatch):
+def test_the_notes_copy_the_workspace_not_a_repointed_link(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("hi")]))
     sdir, _ = _plain_session(tmp_path)
     elsewhere = tmp_path / "host_secrets"
@@ -172,19 +127,19 @@ def test_materialize_memories_copies_the_workspace_not_a_repointed_link(tmp_path
     (sdir / ".claude").unlink()
     (sdir / ".claude").symlink_to(elsewhere)
 
-    agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"])
+    write_agent_notes(_session(), sdir)
 
     assert not (sdir / ".claude" / "key").exists()
     assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").exists()
 
 
-def test_materialize_memories_drops_a_previous_spawns_file_when_none_remain(tmp_path, monkeypatch):
+def test_a_previous_spawns_file_is_dropped_when_no_note_remains(tmp_path, monkeypatch):
     sdir, _ = _plain_session(tmp_path)
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("forgotten later")]))
-    agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"])
+    write_agent_notes(_session(), sdir)
 
     _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
-    assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 0
+    assert write_agent_notes(_session(), sdir) == 0
 
     assert not (sdir / ".claude" / "rules" / "agent_memory.md").exists()
 
@@ -233,7 +188,7 @@ def spawn_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 
@@ -268,7 +223,10 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
         slug="memory-agent",
         system_prompt="You have memories.",
     )
-    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("Analyst prefers charts over tables.")]))
+    monkeypatch.setattr(
+        "src.repositories.memory_notes_repo",
+        lambda: _FakeMemoriesRepo([_memory("Analyst prefers charts over tables.")]),
+    )
 
     seen_at_spawn_runner = {}
     real_spawn_runner = mgr._spawn_runner

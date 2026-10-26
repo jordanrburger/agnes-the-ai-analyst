@@ -31,8 +31,9 @@ same way:
 A read command omits `--scope` only when there is nothing to scope: the data
 lives exclusively in server app-state and no local copy can exist (`agnes
 pull` mirrors table data, never app-state). Such a command must still label
-its origin, must say in its help text that it is server-only and why, and
-must be listed here. Never grow a fake `--scope` whose `local` value cannot
+its origin, must say in its help text that it is server-only and why (in a
+paragraph after the summary, never in the summary itself — see "Help text"),
+and must be listed here. Never grow a fake `--scope` whose `local` value cannot
 work — that is worse than not having the flag.
 
 | command | why no `--scope` |
@@ -49,6 +50,8 @@ work — that is worse than not having the flag.
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
+| `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
+| `agnes knowledge-repo search\|read\|links` | the index of a person's Personal Knowledge Repository is owner-only server app-state; the laptop vault is the person's own and is not Agnes's to search. Every hit is labelled "your repository"; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
@@ -73,6 +76,36 @@ already exist but are never added to new commands.
 
 Dependent flags must not be silently ignored — either make the implied flag
 implicit (`catalog --show` implies `--metrics`) or error loudly.
+
+## Help text
+
+`agnes <group> --help` lists every subcommand with its **summary**: the first
+paragraph of the command's help (its docstring, or `help=` on a
+`typer.Typer`). That list is what a person scans to find the right command,
+so the summary is held to a fixed shape. Everything else — flags, caveats, why
+a command is server-only, which sign-in it needs, the REST route behind it —
+goes in later paragraphs, which only the command's own `--help` shows.
+
+- **One line, at most 80 characters, a sentence ending with a period.**
+  Start with a capital letter, usually the verb: "List your agents.",
+  "Create a personal access token for an agent."
+- **The user's language.** No API paths or HTTP verbs, no spec references,
+  no backticks, no internal words (`app-state`, `server-only`, `PAT` — say
+  "personal access token"). Use the terms in `GLOSSARY.md`.
+- **A group with more than 12 visible subcommands is split into named
+  sections** with `rich_help_panel=` on each `@app.command(...)` and
+  `add_typer(...)`, the way `agnes --help` and `agnes agent --help` are. Name
+  the sections by what a user wants to do ("Runs & results", "Sharing &
+  access"), define them once as module constants, and put every visible
+  subcommand in one.
+
+`scripts/cli_help_lint.py` walks the whole command tree and checks these
+rules; `tests/test_cli_help_panels.py` fails on a command that breaks one.
+Commands that broke them before the rule existed are frozen in
+`tests/snapshots/cli_help_violations.txt`. The list only shrinks: fix the
+help text and run `python scripts/cli_help_lint.py --write`; never add a line
+to it. `python scripts/cli_help_lint.py --group "agnes admin"` prints what is
+left under one group.
 
 ## `--json` list shapes
 
@@ -139,6 +172,8 @@ next correct step, not just echo the server error:
       new scope flag — or it is server-only, says so in its help text, and is
       listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
+- [ ] Help text: a one-line summary in the user's language, details in later
+      paragraphs; a group past 12 subcommands is split into sections.
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
 - [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`

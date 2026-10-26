@@ -69,7 +69,7 @@ def client(engine, monkeypatch) -> TestClient:
         provider=provider,
         workdir_mgr=workdirs,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=3),
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(user: dict = Depends(get_current_user)) -> dict:

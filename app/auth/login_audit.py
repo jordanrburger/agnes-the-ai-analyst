@@ -19,11 +19,16 @@ non-interactive credential as a human clicking through the UI.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import Request
 
 from src.audit_helpers import log_safe
+from src.product_events import emit as product_events
+from src.repositories import users_repo
+
+logger = logging.getLogger(__name__)
 
 # Sibling of the long-standing `login_failed`, which is why this is
 # `login_success` rather than a bare `login` — the two read as a pair in the
@@ -40,6 +45,24 @@ ACCOUNT_ACTIVATED = "account_activated"
 # response is deliberately identical whether or not the address matched, so
 # this row is the only place the real outcome is visible.
 SETUP_LINK_REQUESTED = "setup_link_requested"
+
+
+def _record_account_activated(user_id: str, client_kind: str) -> None:
+    try:
+        if not product_events.enabled():
+            return
+        subject = users_repo().get_by_id(user_id)
+        if subject is None:
+            return
+        product_events.record(
+            "user.activated",
+            actor=subject,
+            object_id=product_events.person_id_for(subject["email"]),
+            client_kind=client_kind,
+            source_ref=("user", user_id),
+        )
+    except Exception:
+        logger.warning("product events: could not record user.activated", exc_info=True)
 
 
 def audit_auth_event(
@@ -69,6 +92,8 @@ def audit_auth_event(
         client_ip=trusted_client_ip(request),
         client_kind=client_kind,
     )
+    if action == ACCOUNT_ACTIVATED and user_id and result == "success":
+        _record_account_activated(user_id, client_kind)
 
 
 def audit_login_success(

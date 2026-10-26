@@ -35,12 +35,13 @@ def _handle_error(resp) -> None:
                 "docs/observability.md.",
                 err=True,
             )
-        else:
+            raise typer.Exit(1)
+        if resp.status_code == 401:
             typer.echo(
                 "[err] authentication required — run `agnes auth login` or import a PAT",
                 err=True,
             )
-        raise typer.Exit(1)
+            raise typer.Exit(1)
     if resp.status_code == 501:
         typer.echo(
             "[err] conversation export needs the Postgres app-state backend "
@@ -66,8 +67,9 @@ def export_conversations(
     out: Path | None = typer.Option(None, "--out", help="Write to file; else stdout."),
     as_json: bool = typer.Option(False, "--json", help="Write one JSON array instead of newline-delimited JSON."),
 ):
-    """Pull the evaluation-corpus export, following the server's cursor
-    until exhausted.
+    """Pull the conversation corpus export for evaluation.
+
+    Follows the server's cursor until exhausted.
 
     Content leaves the instance only under the content-export policy
     (`observability.content_export` in `config/instance.yaml`) — a disabled

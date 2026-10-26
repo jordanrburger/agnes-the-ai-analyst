@@ -11,6 +11,11 @@ templates) or when an agent (via the `library_list`/`library_show`/
 `library_add`/`library_remove` MCP tools) needs to answer "what can I draw
 on" without knowing which of four registries a row lives in.
 
+`build_library_model` is the single derivation behind the `/library` page,
+`GET /api/library*` and `agnes library list|show|add|remove|upload`, so a
+row's name, owner, sharing and access state cannot disagree between surfaces.
+Design: [desktop-web IA parity §5.1–§5.2](superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md).
+
 ## `agnes library list`
 
 ```
@@ -86,6 +91,9 @@ none.
 Prints the row's name, description, owner, sharing and access state, plus
 its kind-specific detail fields (a plugin's version and inner skills/agents,
 a data package's tables and sync state, a hosted app's URL, and so on).
+For a data package (`data_package`) it lists each table by the name the
+catalog shows, with its id when the two differ (for example a table made from
+an uploaded file) and its sync state. In `--json` that name is each table's `display_name`.
 For an app table (`data_app_table`, a table a hosted app declares and fills; the id is its catalog view name `app_<slug>_<table>`) it lists the columns with their types and the detail carries an example `agnes query`; the row is visible only to the app's owner, collaborators and admins, and `add`/`remove` answer `unsupported_kind`.
 For a connection (`mcp_source`) it lists every tool by name, marked
 `read-only` or `changes data` (with `not allowed for your groups` when an
@@ -140,7 +148,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 agnes library upload <path> [--as NAME] [--json]
 ```
 
-The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
+The CLI leg of the web's Library "Add → Upload files" dialog — distinct
 from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
 file into one conversation's workspace instead of your own searchable
 Library. Uploads `path` as a file in your Library, where your agents can

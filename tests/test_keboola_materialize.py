@@ -1435,6 +1435,9 @@ class TestEveryBucketSourceTableCompositionIsNormalized:
         "app/api/query.py": "BigQuery fqn composition (bq_fqn), same reason",
         "app/api/v2_scan.py": "BigQuery fqn composition (parse_bq_fqn), same reason",
         "connectors/keboola/storage_api.py": "the helper's own docstring, quoting the shape it fixes",
+        "scripts/ci/test_results_upload.py": "CI uploader composing ids of its own tables in a fixed bucket, not a registry row",
+        "scripts/ci/test_data.py": "CI reader of the same tables in that fixed bucket, not a registry row",
+        "src/ops_export/runner.py": "destination Storage table id of the ops export (its own bucket), not a Keboola source_table",
     }
 
     # Two shapes, because the first version of this ratchet only knew the

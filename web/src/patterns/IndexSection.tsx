@@ -23,6 +23,7 @@ export interface IndexSectionProps<T> {
       (e.g. `adp-section`). */
   className?: string
   title: ReactNode
+  headless?: boolean
   /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
   /** Links or buttons in the section head (`.apg-sechead__end`). */
@@ -74,6 +75,7 @@ export function IndexSection<T>({
   sectionId,
   className,
   title,
+  headless = false,
   meta,
   actions,
   query,
@@ -166,8 +168,9 @@ export function IndexSection<T>({
       className={['index-section', shared && 'index-section--grouped', className]
         .filter(Boolean)
         .join(' ')}
+      aria-label={headless && typeof title === 'string' ? title : undefined}
     >
-      {shared ? null : (
+      {shared || headless ? null : (
         <div className="apg-sechead">
           <h2 className="apg-sechead__title">{title}</h2>
           {meta && !loading && <span className="apg-sechead__count">{meta}</span>}

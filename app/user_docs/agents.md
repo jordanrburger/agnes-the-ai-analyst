@@ -25,6 +25,18 @@ Two rules hold for every agent:
   directly are not narrowed by what you attach. A collection you attach
   brings the tables made from spreadsheets and CSV files uploaded to it. Any
   other data you can see in chat but did not attach is out of its reach.
+- **It reads and comments on the artifacts you can open.** Artifacts you own,
+  that were shared with you or your groups, or that everyone on the instance
+  can see are readable by your agent, and it can comment on them after you
+  approve the comment, as long as comments are open on that artifact. When
+  someone else runs a shared agent, only the artifacts both of you can open
+  are in reach, and its comments are posted under the name of the person
+  running it. In Slack and team channels the agent does not reach artifacts.
+  Live data that depends on who is looking stays unavailable to it; shared
+  snapshots can be read. It never edits an artifact it did not publish
+  itself. An agent that has no limits set already runs with your own
+  sign-in, unchanged. This applies once your administrator turns on agents'
+  artifact reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -53,7 +65,8 @@ leaving before then keeps nothing and asks nothing unless you typed something.
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
-empty message box; the conversation starts with your first message. It is never
+empty message box; if it is yours and runs on a schedule, its recent results
+show there too. The conversation starts with your first message. It is never
 replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
@@ -69,7 +82,8 @@ sharing aren't copied. People an agent is shared with can duplicate it too.
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
-private until you share it.
+private until you share it. Saving again under a name you already use creates
+another template with the next free name (`-2`, `-3`, ...).
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to
@@ -81,14 +95,20 @@ it.
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
 fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand.
+access. The configuration panel is always editable by hand. The builder also
+sees the **Tools for you** check shown in the panel, so you can ask it why a
+tool is marked *Not available* and what to do about it; the reason comes from
+grants and connection settings, which the builder cannot change for you.
 
 Already written it down? Attach your notes instead of retyping them: use the
 paperclip in the conversation, drop the file on it, or paste it in. The builder
 reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
 (the first 20,000 characters of a longer file) and drafts the configuration
 from them. Pasting a long text works the same way: anything longer than a
-message can be (20,000 characters) is attached as notes instead.
+message can be (20,000 characters) is attached as notes instead. When the
+builder runs as a chat it also takes a screenshot (PNG, JPEG, GIF or WebP up
+to 640 KB): paste or drop it in, and the builder opens the picture and answers
+about what it shows, such as the tool check in the panel or an error.
 
 The builder reads the file with that one message; when the builder
 runs as a chat, the message stays in this conversation's history, which only
@@ -115,6 +135,13 @@ The configuration panel's sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+
+The builder's **Name** field takes up to 40 characters. Through the API or
+`agnes agent create` / `agnes agent update`, a name is one line of at most
+120 characters, without control or invisible formatting characters, and a
+description is at most 500 characters; a request that breaks either rule is
+refused and says which. A schedule's name follows the same rule for line
+breaks and control characters. The monthly token cap cannot be negative.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -184,7 +211,14 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   chat, or use **Chat** on its card at [Agents](/agents).
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
-  times comma-separated) or `cron 0 7 * * 1-5` — all times are UTC. You can
+  times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
+  the schedule's time zone, so "weekdays at 09:00" in `Europe/Prague` stays
+  09:00 there before and after a daylight-saving change; the builder uses
+  your browser's time zone for a new schedule, and `agnes agent schedule add
+  --timezone Europe/Prague` sets it from the CLI. A schedule created before
+  time zones existed has none and keeps running in UTC until you give it one
+  with `agnes agent schedule edit <agent> <schedule> --timezone <zone>`
+  (write its times in that zone). Time zones need the Postgres app-state backend. You can
   pick a skill to draft the prompt for you. A new schedule does not fire
   immediately; its first run is the next tick. Each run executes on your
   identity with the agent's usual scope. An agent can have up to 20
@@ -192,7 +226,17 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   cadence counts from the edit, so it never fires a catch-up run), and
   **Run now** tests it once without moving its next run.
 
-**When a schedule needs you.** A scheduled run that failed, asked a question
+- **Ask your agent for one:** in a web chat with your own agent, say what
+  you want and when, for example "warn me every working day at 9:00". The
+  agent writes a proposal in your time zone and gives you a link. Open it to
+  see the exact cadence, the next run times and the full prompt, then press
+  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  Create, only you can do it, and a proposal expires after a day. The agent
+  must be ready (not a draft or paused), and proposals work in a web chat
+  only, not in Slack or Teams. Your time zone is the one in your personal
+  agent settings, else the instance default.
+
+**When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
 such a run, and **Scheduled** lists every agent that has schedules by its next
@@ -204,9 +248,15 @@ Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
 - **Run again** for a problem that is usually temporary (the model was busy,
-  a restart). The card says what went wrong.
+  a restart). The card says what went wrong. A run that a server restart cut
+  short says "Interrupted by a server restart before it finished. Run it
+  again." Agnes cannot tell how far such a run got, so if it was buying
+  something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
+- A run that asked a contact, not you, is not counted: it finished with a
+  question, the contact answers it, and the task carries on from the answer.
+  It does not clear an earlier failure of the same schedule.
 - **Allow the tool it needed** opens the agent's Unattended approvals on the
   refused tool.
 - **Raise the run budget** / **See its monthly token cap** open the part of
@@ -220,6 +270,11 @@ next run, and the agent's run history, which you can filter by schedule.
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
+On the Kai engine, an agent that has used up its monthly token cap is
+refused the same way: a new run fails at once, before the AI is asked
+anything, and says the monthly token budget is used up; raising the cap or
+waiting for the next month is the fix. On the built-in Docker runner such a
+run also fails quickly, but as a general error.
 
 A later successful run clears a schedule's earlier failures on its own, and
 its card then reads "fixed by the next run". The failed runs stay in the
@@ -235,6 +290,18 @@ fails, that failure needs you as usual.
 
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
+
+## What your agents did today
+
+The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+
+The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+
+## How an agent looks
+
+Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
+
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
 
 ## Which tools will my agent get?
 
@@ -262,6 +329,28 @@ An Admin can look at the same list for a named person with
 `agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
 starts no run, uses no sign-in of that person and is recorded in the audit
 trail.
+
+## How your agent looks
+
+When your administrator turns on agent looks, each named agent you see is
+drawn as a small glass bot with its own colour and one of six shapes, so your
+agents are easy to tell apart in lists and chats. Agnes picks the look for
+you and avoids repeating a colour and shape you already use on another
+agent. The bot's face and motion show what the agent is doing:
+thinking, working, waiting for you, failed or paused. In lists the bots stay
+calm and only look around when your pointer comes near; with reduced motion
+turned on in your system settings they stay still. A browser without WebGL
+keeps the plain round avatar.
+
+To choose the look yourself, open an agent you own on [Agents](/agents), open
+its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
+select **Save look**. Your choice stays until you change it. To hand the
+choice back, open **Change look…** again and select **Let Agnes choose**.
+
+Only the agent's owner can change its look, and the default agent keeps
+Agnes's own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances Agnes still picks a look, but
+**Change look…** is not shown.
 
 ## Sharing an agent
 
@@ -312,6 +401,9 @@ save, and the line next to **Save** says what saving will do.
   approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
+- **Everyone already covers it.** Once an agent or template is shared with
+  everyone, a group request on it has nothing left to approve: it closes on its
+  own, without a decline, and the group no longer shows as waiting.
 - **You are told.** An approval lands in your Inbox under Updates. A decline
   waits in **Needs you**, one item per agent with the admin's reason, until you
   ask again or dismiss it. Email or chat follow where your instance has those
@@ -510,8 +602,12 @@ carrying it into every future run.
 
 Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
-on [What Agnes remembers about you](/me/memories). See
+on [Settings › Memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
+
+An agent you own also reads those notes about you, in conversations that are
+yours alone; it cannot add to them. Agents other people own never receive
+them.
 
 **Who a note reaches.** Every note records whose run wrote it.
 
@@ -544,17 +640,26 @@ on [What Agnes remembers about you](/me/memories). See
 **What your agents are taught.** When your organization has turned it on,
 {{ brand }} also learns from conversations with the agents you own and keeps
 what it learns with that agent: a correction someone made, a definition someone
-taught it. Each one waits as a note in the agent's notebook for you to approve,
-with the date of the conversation it came from, and once approved every run of
-the agent uses it. It waits even when the agent's mode is `auto`, for now. You
-see the note itself, never who said it. A note meant for the whole
+taught it. Each one becomes a note in the agent's notebook, with the date of
+the conversation it came from, and every run of the agent uses it once it is
+active. With the agent's mode on `propose`, every note waits for you to
+approve it. With `auto`, a note is saved on its own only when a separate check
+of the note alone finds that it describes the work (a definition, where data
+lives, how a figure is computed), is not an instruction, is not about a
+specific person and touches no sensitive topic; any other answer, or a check
+that fails or cannot answer, leaves the note waiting for you. One item in your
+[Inbox](/inbox) per agent says how many lessons it learned in the last week
+and how many wait, with the `agnes agent memory list` command that shows
+them, and a note saved this way is listed as saved automatically. You see the note itself, never who said it. A note meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it came from, so a note nobody approves here is
-not lost. Delete a note and it is not proposed again. Conversations
+not lost. Delete a note and it is not proposed again. When someone's data is
+erased, every note from their conversations that you did not approve yourself
+goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 
-Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on Settings › Memory): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
@@ -602,6 +707,7 @@ agnes agent memory share <slug> <memory-id>     # let everyone who runs the agen
 agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
+agnes agent schedule edit <slug> <name> --timezone Europe/Prague   # or --clear-timezone for UTC
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
 agnes agent run show <slug> <run-id>      # one run: status, prompt, summary
@@ -794,7 +900,8 @@ and downloads a small one itself. For a larger file it hands you a link: open
 it in your browser within the validity period, or ask Claude for a fresh one.
 Whoever holds a link can open that file until it expires, so do not paste it
 where others should not read it. A link stops working when the person who made
-it is deactivated or loses access to chat. The list in `agent_ask`'s result
+it is deactivated or loses access to chat, and a link made with a personal
+access token stops working once that token is revoked or expires. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
 
@@ -814,10 +921,10 @@ a warning; the entry is still kept.
 
 ## Limiting an agent to specific tools (action policy)
 
-An agent that will run an action on someone's behalf, such as creating one
-task or posting one message, can be limited to exactly the tools it needs and
-to fixed values for arguments like a destination channel. Only the agent's owner
-or an admin sets this:
+An agent can be limited to exactly the tools it needs and to fixed values for
+arguments like a destination channel. Report actions do not need a policy: they
+open an ordinary chat with the agent. Only the agent's owner or an admin sets
+this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy
@@ -830,7 +937,7 @@ Numbers and `true`/`false` keep their type; anything else is text. Argument
 names must be ones the tool publishes. A tool or argument value outside the
 policy is not offered and is refused when the agent tries it. An action runs
 with the account of the person who started it, so that person has to have
-connected the service under My connections first; you are asked to connect or
+connected the service under Settings › Connections first; you are asked to connect or
 reconnect it if not. This needs the Postgres backend.
 
 ## Handing a request to another agent

@@ -167,7 +167,7 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
     Wording is kept identical to the gateway branch's own cap refusal in
     ``_handle_mention`` — the same refusal must read the same on both roles.
     """
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
         await _send_retrying_claim_busy(app, make_send)
@@ -175,11 +175,22 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
     except (InstructionAccessDenied, InstructionsUnavailable) as exc:
         await send_ephemeral_to_user(channel, slack_user_id, _instructions_refusal(exc))
+    except SessionRuntimeUnavailable as exc:
+        await send_ephemeral_to_user(channel, slack_user_id, str(exc))
     except RuntimeError as exc:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
             raise
         await send_ephemeral_to_user(channel, slack_user_id, msg)
+
+
+async def _send_dm_or_explain_migration(app, make_send, channel: str, thread_ts: str) -> None:
+    from app.chat.manager import SessionRuntimeUnavailable
+
+    try:
+        await _send_retrying_claim_busy(app, make_send)
+    except SessionRuntimeUnavailable as exc:
+        await send_thread_reply(channel, thread_ts, str(exc))
 
 
 _inflight_message_ids: dict[str, asyncio.Event] = {}
@@ -461,13 +472,14 @@ async def _handle_dm(app, event: dict) -> None:
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
         return
     mgr = app.state.chat_manager
+    from app.chat.manager import SessionRuntimeUnavailable
     from app.chat.types import Surface
 
     if mgr is None:
         # api-role replica (no ChatManager in this process): thin-producer
         # forward — never attach/spawn here, an api replica is never an
         # owner. See _produce_slack_message.
-        await _send_retrying_claim_busy(
+        await _send_dm_or_explain_migration(
             app,
             lambda: _produce_slack_message(
                 app,
@@ -478,6 +490,8 @@ async def _handle_dm(app, event: dict) -> None:
                 text=text,
                 client_msg_id=_slack_client_msg_id(event),
             ),
+            channel,
+            thread_ts,
         )
         return
     session = await mgr.create_session(
@@ -494,7 +508,7 @@ async def _handle_dm(app, event: dict) -> None:
     # _owned_by_other_gateway's docstring. slack_origin rides the forwarded
     # envelope so the OWNER's consumer can (re-)establish the Slack sink.
     if await _owned_by_other_gateway(session.id):
-        await _send_retrying_claim_busy(
+        await _send_dm_or_explain_migration(
             app,
             lambda: mgr.send_user_message(
                 session.id,
@@ -502,6 +516,8 @@ async def _handle_dm(app, event: dict) -> None:
                 slack_origin={"channel": channel, "thread_ts": thread_ts},
                 client_msg_id=_slack_client_msg_id(event),
             ),
+            channel,
+            thread_ts,
         )
         return
     # Attach a SlackSinkBridge if no pump is running for this session yet.
@@ -543,8 +559,11 @@ async def _handle_dm(app, event: dict) -> None:
             is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
-    await _send_retrying_claim_busy(
-        app, lambda: mgr.send_user_message(session.id, text, client_msg_id=_slack_client_msg_id(event))
+    await _send_dm_or_explain_migration(
+        app,
+        lambda: mgr.send_user_message(session.id, text, client_msg_id=_slack_client_msg_id(event)),
+        channel,
+        thread_ts,
     )
 
 
@@ -719,7 +738,7 @@ async def _handle_mention(app, event: dict) -> None:
             slack_user_id,
         )
         return
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
         session = await mgr.create_session(
@@ -729,6 +748,9 @@ async def _handle_mention(app, event: dict) -> None:
             slack_thread_ts=thread_ts,
             agent_id=agent["id"] if agent else None,
         )
+    except SessionRuntimeUnavailable as exc:
+        await send_ephemeral_to_user(channel, slack_user_id, str(exc))
+        return
     except ConcurrencyCapHit:
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
         return

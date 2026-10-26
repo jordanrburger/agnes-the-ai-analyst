@@ -41,6 +41,9 @@ _CHALLENGE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _VERIFIER_RE = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
+IOS_REDIRECT = "ios"
+IOS_REDIRECT_URI = "com.keboola.agnes.ios:/auth/callback"
+
 
 def _plain_code_key(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
@@ -175,12 +178,31 @@ def _validate_loopback(port: int, state: str) -> None:
     """
     if port < 1024 or port > 65535:
         raise HTTPException(status_code=400, detail="invalid loopback port")
+    _validate_state(state)
+
+
+def _validate_state(state: str) -> None:
     if not state or len(state) < 16 or len(state) > 256 or not state.isascii():
         raise HTTPException(status_code=400, detail="invalid state")
 
 
+def _validate_destination(port: int | None, redirect: str | None, state: str) -> str:
+    if port is not None and redirect is not None:
+        raise HTTPException(status_code=400, detail="exactly one of port or redirect is required")
+    if redirect is not None:
+        if redirect != IOS_REDIRECT:
+            raise HTTPException(status_code=400, detail="invalid redirect")
+        _validate_state(state)
+        return IOS_REDIRECT_URI
+    if port is None:
+        raise HTTPException(status_code=400, detail="exactly one of port or redirect is required")
+    _validate_loopback(port, state)
+    return f"http://127.0.0.1:{port}/callback"
+
+
 class AuthorizeLoopbackRequest(BaseModel):
-    port: int
+    port: int | None = None
+    redirect: str | None = None
     state: str
     code_challenge: str | None = None
     code_challenge_method: str | None = None
@@ -197,8 +219,12 @@ def confirm(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AuthorizeLoopbackResponse:
-    """Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it."""
-    _validate_loopback(payload.port, payload.state)
+    """Mint a single-use code bound to a PKCE challenge and return the callback URL that carries it.
+
+    Exactly one of ``port`` (CLI loopback on 127.0.0.1) or ``redirect=ios``
+    (the Agnes iPhone app's registered URL scheme) selects the destination.
+    """
+    callback = _validate_destination(payload.port, payload.redirect, payload.state)
     challenge = payload.code_challenge
     if payload.code_challenge_method != "S256" or not challenge or not _CHALLENGE_RE.fullmatch(challenge):
         raise HTTPException(status_code=400, detail="a PKCE S256 code_challenge is required")
@@ -209,10 +235,10 @@ def confirm(
         user_id=user["id"],
         action="cli_auth.code_issued",
         resource="cli_auth",
-        params={"port": payload.port, "pkce": True},
+        params={"port": payload.port, "redirect": payload.redirect, "pkce": True},
     )
     query = urlencode({"code": raw_code, "state": payload.state, "iss": _issuer(request)})
-    return AuthorizeLoopbackResponse(redirect_url=f"http://127.0.0.1:{payload.port}/callback?{query}")
+    return AuthorizeLoopbackResponse(redirect_url=f"{callback}?{query}")
 
 
 class ExchangeRequest(BaseModel):
@@ -225,6 +251,7 @@ class ExchangeResponse(BaseModel):
     token: str
     email: str
     expires_at: str | None
+    token_id: str
 
 
 @router.post("/exchange", response_model=ExchangeResponse)
@@ -301,6 +328,7 @@ async def exchange(
         token=jwt_token,
         email=email,
         expires_at=str(expires_at),
+        token_id=token_id,
     )
 
 

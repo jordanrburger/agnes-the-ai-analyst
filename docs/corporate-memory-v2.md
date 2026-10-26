@@ -79,6 +79,13 @@ corporate_memory_v2:
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
+  `auto` never widens an item: an `update` or `resolve_conflict` whose scope
+  would reach more people than the item it revises (a `group:` item proposed
+  for `all`, or for another group) always waits for a person. The improvement
+  agent proposes an update in the scope its item already has, so a widening is
+  only ever a reviewer's edit, and only an admin may approve one
+  (`403 widening_needs_admin`); a curator approves the same proposal with the
+  item's own scope. The decision's audit row records `widened_from`.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -146,7 +153,7 @@ used elsewhere in the API.
 
 ## CLI surface
 
-`agnes admin memory proposals list|show|approve|reject` and
+`agnes admin memory proposals list|show|approve|reject|edit` and
 `agnes admin memory items list|show|retire` — a thin client over the REST
 surface above, with the same person-credential and curation rules applied
 server-side.
@@ -270,9 +277,11 @@ domain's curators as reviewers. The model is shown, for each domain, the groups
 it is shared with (`everyone` for an everyone-scoped grant), and, for the
 signal, the non-system groups of the person who taught it. It is told to
 choose by who will ask the questions the knowledge answers, and to name one
-domain: the one shared with everyone when people across most teams will ask
-them (revenue, customers, headline metrics), or the team's domain when the
-knowledge is about one team's own data, codes or procedures, and a second only
+domain: the team's domain when the knowledge is one team's own procedure,
+approval rule, code or internal measure, even when it mentions data the whole
+organisation uses; the one shared with everyone only when people across most
+teams will ask what it answers (what a headline figure such as revenue means
+or how it is counted); and a second only
 when two specific teams will ask and nobody else should receive it. Domain
 descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
@@ -293,6 +302,23 @@ proposal has been decided in the meantime, the attach is refused and the lesson
 goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
+
+With the `memory_proposal_merge` switch on, a lesson the model decides to
+`create` is first offered to the nearest open `create` proposals with exactly
+the same domains and scope (at most three of the candidates the model already
+saw; one with running checks, a conflict, a reopened rejection or upstream
+approval is left out). One more model call
+(`src/corporate_memory/proposal_combine.py`, purpose
+`memory_improvement_combine`) decides whether the lesson is about the same task
+or subject, for example a caveat to a recipe, and writes one statement that
+keeps every fact of both, three sentences and 70 words at most; a reply that
+names no shown proposal or would need a longer statement opens a new proposal
+as before. A combination rewrites the open proposal's statement, adds the
+lesson's evidence and entities, retires the checks drafted for the old
+statement and requeues it, and the run counts it as `combined`. Reviewers
+merge two waiting proposals of one domain and scope with
+`POST /api/memory/proposals/{id}/merge`: the other proposal closes with status
+`merged` and `merged_into`, so it never reaches an approval or delivery.
 
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
 migration `0243_memory_signal_consumption`). Any new capture of the same
@@ -441,7 +467,7 @@ offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
 transaction writes the signal with `confirmed_by_user = true`, `capture_id` =
 the note id and the note's own session and turn, and moves the note to the
 status `suggested` (`archived_at` set). `suggested` is a code-only value:
-`status` has no CHECK constraint, `/me/memories` shows only `pending`,
+`status` has no CHECK constraint, `/settings/memory` shows only `pending`,
 `active` and `archived`, and materialisation reads only `active`, so a
 suggested note leaves the person's own notebook and is used nowhere until a
 reviewer approves the proposal. A second suggest for the same note answers
@@ -664,12 +690,26 @@ below).
 | `GET /api/sync/manifest` → `memory_domains[].md5` | The md5 of exactly the per-domain body above |
 | `knowledge_search` | Every selected item, ranked lexically (no embeddings needed) |
 
-**The core set.** The core set is chosen within the existing 6,000-token
-bundle budget, estimated over each item's title and statement. Items are ranked by the number of distinct people whose
+**The core set.** Items are ranked by the number of distinct people whose
 conversations support them, then by how many conversations retrieved them
-through `knowledge_search` in the last 30 days, then by recency; anything that does not fit stays reachable
-through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
-their own budget; one allocator across both is separate work (spec §8.3).
+through `knowledge_search` in the last 30 days, then by recency, and the core
+set is what fits the memory budget, estimated at four characters a token over
+each item's title, identity line and statement. Anything that does not fit
+stays reachable through `knowledge_search`.
+
+**One memory budget.** A chat session's memory is one selection cut by one
+budget (`app/chat/session_memory.py`, `src/corporate_memory/allocation.py`):
+the organisation's items, the person's own notes (`agnes_memory.md`) and the
+agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
+(default 15,000), split by `memory.rules_share_organisation`,
+`memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
+0.4, 0.2). A share a part leaves unused goes to the parts that still have
+items, in proportion to their shares; within a part, notes are taken newest
+first. Every key is read per call and editable in `/admin/server-config`; a
+mistyped value is clamped, never trusted. Paths with only organisation items
+(`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
+check runs) receive the whole budget. The company decisions file keeps its
+own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
@@ -763,8 +803,8 @@ A check has a question and an expectation block with these keys:
 | Key | Matched how |
 |---|---|
 | `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
-| `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
-| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. A hit fails the attempt whatever the judge says. |
+| `must_contain` | When the check has no `must_state`, its phrases, joined, are the claim the judge reads, so an answer passes when it says the same thing in other words ("don't name them" for "anonymous"). Next to a `must_state` they decide nothing. Either way, whether each phrase appears word for word (case-insensitive over NFKC-normalised text with whitespace collapsed) is recorded on the attempt as a literal match, never as the verdict. |
+| `must_not_contain` | A phrase only a wrong answer would assert. When it appears word for word, the judge decides whether the answer asserts it; only then does it fail the attempt, so "not when it is sold" passes a check that forbids "when it is sold". A phrase that does not appear costs no judge call and fails nothing. |
 | `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
@@ -784,8 +824,20 @@ the job drafted for it carries no `must_state` (it was drafted before the
 judge existed), new ones are drafted and replace them, so re-queuing an older
 proposal tests it with a judged claim; a redraft that yields no check keeps the
 old ones. An item's adopted checks and
-checks a person wrote keep their `must_contain` phrases and are graded
-literally, as before.
+checks a person wrote keep their `must_contain` phrases, which the judge now
+reads as the claim; a literal match alone never decides an attempt.
+
+Each attempt records the answer it graded (contact details redacted, at most
+4,000 characters) and its literal matches. The Checks panel on a proposal and
+an item shows, for each check, the question, what a right answer says, what a
+wrong answer says, a one-sentence verdict, and the latest answers with and
+without the change; an arm whose attempts all failed says what failed (the
+assistant timed out, the chat engine failed, the budget ran out) instead of a
+count of zero. When the proposal's latest evaluation did not finish (still
+running, stopped by a decision, or `unverified` for any reason other than
+`no_lift` or `regression`), the verdict says so and why, the same reason the
+summary gives, and never says whether the change helps; answers from that
+evaluation are marked partial, and answers from an earlier evaluation say so.
 
 ### The lifecycle
 
@@ -842,25 +894,39 @@ Drafting and attempts record their calls in the `llm_calls` ledger under the
 workload `corporate_memory` with purpose `memory_check_draft`,
 `memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
 corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
-check with a `must_state`, and its calls are booked to the attempt's session,
-so an attempt's and an evaluation's cost include them. The judge reads the
+check with a `must_state` or `must_contain`, and once more for each
+`must_not_contain` phrase that appears word for word in the answer; its calls are booked to the attempt's session,
+so an attempt's and an evaluation's cost include them. The broker writes
+ledger rows in batches (up to 30 seconds late), so the cost an attempt stores
+when it finishes can be short; every check tick re-reads the ledger for
+what finished between 90 seconds and 7 days ago. An attempt stores its
+session's ledger total, a run of a finished evaluation the sum of its
+attempts, and a finished evaluation the sum of its attempts plus the drafting
+rows booked to its proposal between its start and its finish. A tick that
+finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
-over-count, never under-count. The runner is also bound by the chat per-sender
-cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
-check budget above that cap has no effect until the chat cap is raised too.
+over-count, never under-count. The check budget is the only spend cap on the
+runner: the chat per-sender cap (`chat.daily_anthropic_spend_usd`) is for
+people and does not apply to `memory-check-runner@system.local`, so a person's
+cap never stops a check and the check budget alone decides how much checks
+spend.
 
-The check budget is checked before each attempt starts and the chat cap before
-each proposal is claimed, so attempts already running when a cap is reached
-finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
-by up to `check_parallel_attempts` attempts, since that many can pass the check
-together before any of their costs are recorded.
+The check budget is checked before each attempt starts. An attempt that starts
+holds back one attempt's estimate until it finishes and for 90 seconds after,
+until its cost is in the ledger, so parallel attempts never pass the budget
+together. When only those held-back estimates stand in the way, the next
+attempt waits for them to clear and the evaluation goes on; an attempt that
+failed in the engine and spent nothing never makes the budget look spent.
+Attempts already running when the budget is spent finish and are counted.
 
-When either cap is reached the job claims no new proposals; they stay
-`drafted` for the next day. The evaluation running when a cap is reached ends
-`unverified` with `budget_exhausted`, and the run stops there rather than
-moving on to the next proposal.
+When the day's recorded spend leaves no room for another attempt, the job
+claims no new proposals; they stay `drafted` for the next day. The evaluation
+running then is scored from the attempts it finished when every arm already
+has the completed attempts a result needs (two of three); otherwise it ends
+`unverified` with `budget_exhausted`. Either way the run stops there rather
+than moving on to the next proposal.
 
 ### The runner
 
@@ -884,9 +950,24 @@ An evaluation's attempts run in parallel on the chat loop, on up to
 time. Each position runs at most one live attempt (a unique index
 on the run and ordinal), and the lease is renewed before every attempt. When
 one position has to stop the evaluation (its lease was taken, the proposal was
-decided, the budget ran out, two errors at one position, or the tick's time ran
-out), no new attempt starts anywhere; the attempts already running finish and
-are recorded, and only then is the evaluation paused or closed, once. A
+decided, the budget ran out, or the tick's time ran out), no new attempt starts
+anywhere; the attempts already running finish and are recorded, and only then
+is the evaluation paused or closed, once.
+
+A failed attempt (the engine turn failed or timed out, or its rules were not
+materialised) is retried in a fresh session; a position that errors twice is
+lost. Lost positions do not stop the others while the evaluation can still be
+scored: a proposal is scored from the attempts that completed when each check's
+arm completed at least two thirds of its `check_runs_per_arm` runs, rounded up
+(all of one or two, two of three, three of four). Once an arm has lost more
+positions than that allows, the evaluation stops and ends `unverified` with
+reason `error`. A proposal whose first evaluation ended `error` is checked
+again on the next tick; after a second it waits in Review, never applied. An
+attempt's error names its cause: `turn_failed` (with the engine's error kind
+when it reported one, as in `turn_failed:engine_error`), `timeout`,
+`concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
+message length, the conversation's token budget or the sender's rate), never
+`budget_exhausted`, which only the check budget sets. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel
@@ -926,6 +1007,7 @@ is M6's scheduled re-check.
 | `GET` | `/api/memory/checks` | List checks, filtered by `proposal_id`, `item_id` and `status` |
 | `GET` | `/api/memory/checks/{check_id}` | One check with its latest runs |
 | `POST` | `/api/memory/proposals/{proposal_id}/evaluations` | Re-queue the proposal's evaluation |
+| `PUT` | `/api/memory/proposals/{proposal_id}/statement` | Rewrite a waiting proposal's statement; its drafted checks are retired and run again on the new text |
 
 Proposal detail carries a `verification` block. The CLI is
 `agnes admin memory checks list|show|run`. The read audit action is
@@ -976,13 +1058,13 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Tab | Path | Who | What |
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
-| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
 | Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
-| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and chat conversations that used an item beside comparable ones. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
@@ -1079,8 +1161,8 @@ A memory item's adopted checks are run again, so an item that stopped being
 true, or stopped changing the answer, reaches a reviewer. A **Memory
 Re-check** runs only the baseline arm: the check runner's chat session
 receives the delivered bundle, which already contains the item, and no
-overlay. It shares M4's runner identity, `CHECK_RUN_LOCK`, daily budget and
-chat cap, so re-checks and proposal checks never run at the same time and
+overlay. It shares M4's runner identity, `CHECK_RUN_LOCK` and daily budget,
+so re-checks and proposal checks never run at the same time and
 never spend more than `check_daily_budget_usd` between them.
 
 **When an item is due.** An active item with at least one active check is
@@ -1114,7 +1196,7 @@ with `trigger = 'recheck'`, `item_id` and `item_revision` (no
 | every check passed every run | `verified` / `recheck_passed` | `verified` | not due until the interval passes again |
 | a check never passed | `unverified` / `recheck_failed` | `failing` | one `update` proposal, unless one is already open for the item |
 | a check passed some runs | `unverified` / `recheck_flaky` | unchanged | not due until the interval passes again |
-| an attempt errored, the budget or chat cap ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
+| an attempt errored, the budget ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
 
 The `update` proposal carries the item's current statement unchanged, the
 reason "its memory check stopped passing: <question>", and one `recheck`
@@ -1183,13 +1265,16 @@ never applies `retire`, so a person decides each one.
 [--json]`) and the *Impact* tab give criterion 7's numbers: proposals
 created in the window, the share approved (applied ÷ decided), the share
 verified (verified ÷ checked by their memory checks), items delivered, and
-the chat conversations that used an item with their success rate (session
-analysis's `task_succeeded`). Beside them is the success rate of comparable
-conversations that used no item: those in the same topics when topic
-clustering has an active run (`basis: same_topics`), otherwise all chat
-conversations (`basis: all_conversations`), labelled on the page. Only chat
-conversations are attributed: analyst sessions have no record of which items
-they used yet. Both routes are admin only; on the DuckDB app-state backend
+the chat and analyst conversations that used an item with their success
+rate (session analysis's `task_succeeded`). Beside them is the success rate
+of comparable conversations that used no item: those in the same
+Conversation Topics when topic clustering has an active run (`basis:
+same_topics`), otherwise all conversations (`basis: all_conversations`),
+labelled on the page. The comparison is listed per Topic and rolled up to
+Category and Theme, by durable taxonomy node, so it holds across refits
+(`docs/session-analysis.md` → *Impact per node*). An analyst corpus with no
+recorded usage in the window is shown as not attributable yet and left out
+of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
 ## Enabling corporate memory on an instance
@@ -1222,7 +1307,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
-| `chat.daily_anthropic_spend_usd` | — | ≥ `check_daily_budget_usd` (default `20` is fine) | The check runner is bound by it too (spec row 34). |
 
 ### Operator steps after the settings
 

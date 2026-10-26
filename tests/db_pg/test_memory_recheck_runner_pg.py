@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._memory_check_util import CONFIG, RecordedTurnExecutor, check_world, grant_everyone
+from tests.db_pg._memory_check_util import CONFIG, DraftingExtractor, RecordedTurnExecutor, check_world, grant_everyone
 
 pytestmark = pytest.mark.pg
 
@@ -69,7 +69,9 @@ def _executor(**kwargs):
 def _run(executor, deadline=None):
     from src.corporate_memory.recheck_runner import run_rechecks
 
-    return run_rechecks(executor=executor, deadline=deadline or time.monotonic() + 3600)
+    return run_rechecks(
+        executor=executor, deadline=deadline or time.monotonic() + 3600, extractor=DraftingExtractor()
+    )
 
 
 def _open(item_id, action=None):

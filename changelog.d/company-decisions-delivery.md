@@ -1,4 +1,0 @@
-### Added
-- **Agents now receive the company's binding decisions.** When company decisions are switched on, `agnes pull` writes the active decisions in your memory domains to `.claude/rules/km_decisions.md`, and web chat sessions and the Kai engine get the same file. Full entries come first, then an index of the rest, within a token budget that an admin sets with `company_decisions.bundle_token_budget` in `/admin/server-config` (default 4000). Pending, rejected, superseded and retired decisions are never delivered.
-- **`knowledge_search` and global search return decisions.** An active decision that matches a question comes back as a `decision` result, marked binding, and the web global search lists it. New `GET /api/decisions/bundle` serves what `agnes pull` writes.
-- **Delivery and retrieval of each decision are counted** in a new `company_decision_usage` table, which also orders the file so decisions agents look up often stay in it.

@@ -58,7 +58,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, TagCounts> = {
   'src/features/linked-apps/ServerSection.tsx': { a: 2 },
   'src/features/login/EmailLoginPage.tsx': { a: 1 },
   'src/features/login/LoginPage.tsx': { a: 1 },
-  'src/features/login/PasswordLoginPage.tsx': { a: 2 },
+  'src/features/login/PasswordLoginPage.tsx': { a: 1 },
   'src/features/marketplace-guide/guides.tsx': { a: 1 },
   'src/features/marketplaces/columns.tsx': { a: 1 },
   'src/features/marketplaces/DetailsSheet.tsx': { a: 1 },

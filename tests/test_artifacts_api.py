@@ -274,7 +274,12 @@ class FakeArtifactsRepo:
         content_system_digest=None,
         writing_style_ref=None,
         writing_style_digest=None,
+        publish_token=None,
+        inherit_keywords=False,
     ) -> None:
+        if inherit_keywords and keywords is None:
+            head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
+            keywords = list(head.get("keywords") or []) if head else None
         self._versions[(artifact_id, number)] = {
             "summary": summary,
             "keywords": keywords,
@@ -317,6 +322,7 @@ class FakeArtifactsRepo:
         html_sha256,
         cover_key=None,
         cover_sha256=None,
+        inherit_keywords=False,
     ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
@@ -908,6 +914,32 @@ def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     assert r.status_code == 201, r.text
     v = r.json()
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
+
+
+def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):
+    pub = client.post(
+        "/api/artifacts", json={"markdown": "# Tagged", "keywords": ["Alpha", "beta"]}, headers=auth_headers
+    ).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    def tags_of(number: int) -> list[str]:
+        return client.get(f"{base}/versions/{number}", headers=auth_headers).json()["keywords"]
+
+    v2 = client.post(f"{base}/versions", json={"markdown": "# v2", "base_version": 1}, headers=auth_headers)
+    assert v2.status_code == 201, v2.text
+    assert tags_of(2) == ["alpha", "beta"]
+
+    edit = client.patch(f"{base}/versions/2/summary", json={"keywords": ["gamma"]}, headers=auth_headers)
+    assert edit.status_code == 200, edit.text
+    v3 = client.post(f"{base}/versions", json={"markdown": "# v3", "base_version": 1}, headers=auth_headers)
+    assert v3.status_code == 201, v3.text
+    assert tags_of(3) == ["gamma"]
+
+    v4 = client.post(
+        f"{base}/versions", json={"markdown": "# v4", "base_version": 3, "keywords": []}, headers=auth_headers
+    )
+    assert v4.status_code == 201, v4.text
+    assert tags_of(4) == []
 
 
 def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):

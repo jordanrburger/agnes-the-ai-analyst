@@ -116,6 +116,18 @@ def _evaluate(proposal_id, check_id):
         run = checks.ensure_run(
             evaluation_id=evaluation["id"], check_id=check_id, arm=arm, role="proposal", overlay=None
         )
+        session_id = f"{evaluation['id']}-{arm}"
+        checks.add_attempt(
+            session_id=session_id,
+            run_id=run["id"],
+            evaluation_id=evaluation["id"],
+            check_id=check_id,
+            arm=arm,
+            ordinal=0,
+            proposal_ids=[],
+        )
+        status = "passed" if passes else "failed"
+        checks.finish_attempt(session_id, status=status, detail={"answer": f"{arm} answer"}, cost_usd=0.01)
         checks.close_run(
             run["id"],
             verdict=verdict,
@@ -197,6 +209,8 @@ def test_an_admin_lists_a_proposals_checks(client, admin_headers, proposal_with_
         "title",
         "question",
         "expectations",
+        "expected_answer",
+        "must_not_say",
         "origin",
         "proposal_id",
         "item_id",
@@ -259,6 +273,9 @@ def test_check_detail_shows_runs_per_arm(client, admin_headers, evaluated_propos
         assert run["evaluation_id"] == evaluated_proposal["evaluation_id"]
         assert run["detail"] == {"arm": run["arm"]}
         assert run["created_at"]
+    assert body["expected_answer"] == "is_bench"
+    assert body["latest"]["evaluation_id"] == evaluated_proposal["evaluation_id"]
+    assert {a["answer"] for a in body["latest"]["answers"]} == {"baseline answer", "candidate answer"}
     missing = client.get("/api/memory/checks/mchk_missing", headers=admin_headers)
     assert missing.status_code == 404
     assert missing.json()["detail"] == {"error": "check_not_found"}
@@ -329,10 +346,69 @@ def test_the_proposal_shows_its_latest_verification(client, admin_headers, evalu
     assert (verification["runs_per_arm"], verification["margin"]) == (3, pytest.approx(0.2))
     assert verification["cost_usd"] == pytest.approx(0.1)
     assert verification["started_at"] and verification["finished_at"]
+    counts = [verification[k] for k in ("baseline_passes", "baseline_attempts", "candidate_passes", "candidate_attempts")]
+    assert counts == [0, 3, 3, 3]
+    assert verification["worse_checks"] == []
     fresh = _propose(statement="Never checked.")
     unchecked = client.get(f"/api/memory/proposals/{fresh['id']}", headers=admin_headers)
     assert unchecked.status_code == 200
     assert unchecked.json()["verification"] is None
+
+
+@pytest.mark.pg_only
+def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_partial(client, admin_headers):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposal = _propose()
+    check = _check(proposal_id=proposal["id"])
+    _to_status(proposal["id"], "evaluating")
+    checks = memory_checks_repo()
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal["id"], trigger="proposal", runs_per_arm=3, margin=0.2, leased_by="w", lease_seconds=600
+    )
+    for arm, statuses in (("candidate", ["passed"]), ("baseline", ["failed", "failed"])):
+        run = checks.ensure_run(
+            evaluation_id=evaluation["id"], check_id=check["id"], arm=arm, role="proposal", overlay=None
+        )
+        for ordinal, status in enumerate(statuses):
+            session_id = f"{evaluation['id']}-{arm}-{ordinal}"
+            checks.add_attempt(
+                session_id=session_id,
+                run_id=run["id"],
+                evaluation_id=evaluation["id"],
+                check_id=check["id"],
+                arm=arm,
+                ordinal=ordinal,
+                proposal_ids=[],
+            )
+            checks.finish_attempt(session_id, status=status, detail={"answer": f"{arm} answer"}, cost_usd=0.01)
+    checks.close_evaluation(
+        evaluation["id"],
+        status="unverified",
+        reason="budget_exhausted",
+        baseline_rate=None,
+        candidate_rate=None,
+        cost_usd=0.03,
+    )
+    improvement_proposals_repo().finish_evaluation(proposal["id"], status="unverified")
+
+    from src.corporate_memory.check_summary import (
+        ANSWERS_PARTIAL,
+        partial_outcome_text,
+        summarise_run,
+        unfinished_verdict,
+        verdict_text,
+    )
+
+    summary = client.get(f"/api/memory/proposals/{proposal['id']}", headers=admin_headers).json()["verification"]
+    assert (summary["status"], summary["reason"]) == ("unverified", "budget_exhausted")
+    latest = client.get(f"/api/memory/checks/{check['id']}", headers=admin_headers).json()["latest"]
+    stored = checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    assert latest["verdict"] == unfinished_verdict(stored, answers=ANSWERS_PARTIAL)
+    runs = checks.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    arms = {r["arm"]: summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())) for r in runs}
+    assert latest["verdict"] != verdict_text("proposal", arms["candidate"], arms["baseline"], margin=0.2)
+    assert {a["outcome"] for a in latest["answers"]} == {partial_outcome_text(s) for s in arms.values()}
 
 
 def test_duckdb_answers_501(client_duckdb, admin_headers):

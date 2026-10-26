@@ -31,6 +31,7 @@ PATTERNS = ("test_*.py", "*_test.py")
 
 SPLIT_FRACTION = 0.25
 CHUNK_SEPARATOR = "#"
+ID_SEPARATOR = "::"
 
 
 def discover(roots: list[str], ignore: list[str], base: Path = Path()) -> list[str]:
@@ -56,6 +57,45 @@ def file_weights(files: list[str], durations: dict[str, float]) -> dict[str, flo
     known = [measured[f] for f in files if f in measured]
     fallback = statistics.median(known) if known else 1.0
     return {f: measured.get(f, fallback) for f in files}
+
+
+def node_base(node_id: str) -> str:
+    return node_id.split("[", 1)[0].split("|", 1)[0]
+
+
+def is_test_id(entry: str) -> bool:
+    return ID_SEPARATOR in entry
+
+
+def id_weights(ids: Iterable[str], durations: dict[str, float]) -> dict[str, float]:
+    by_id: dict[str, float] = defaultdict(float)
+    per_file: dict[str, list[float]] = defaultdict(list)
+    for node_id, seconds in durations.items():
+        by_id[node_base(node_id)] += seconds
+        per_file[node_id.split(ID_SEPARATOR, 1)[0]].append(seconds)
+    every = [seconds for values in per_file.values() for seconds in values]
+    overall = statistics.median(every) if every else 1.0
+    weights: dict[str, float] = {}
+    for entry in ids:
+        if entry in by_id:
+            weights[entry] = by_id[entry]
+            continue
+        siblings = per_file.get(entry.split(ID_SEPARATOR, 1)[0])
+        weights[entry] = statistics.median(siblings) if siblings else overall
+    return weights
+
+
+def select_units(weights: dict[str, float], entries: Iterable[str], durations: dict[str, float]) -> dict[str, float]:
+    entries = set(entries)
+    files = restrict(weights, (entry for entry in entries if not is_test_id(entry)))
+    ids = [
+        entry
+        for entry in entries
+        if is_test_id(entry)
+        and entry.split(ID_SEPARATOR, 1)[0] in weights
+        and entry.split(ID_SEPARATOR, 1)[0] not in files
+    ]
+    return {**files, **id_weights(ids, durations)}
 
 
 def weights_for(
@@ -120,8 +160,12 @@ def split_units(
     budget = sum(weights.values()) / splits
     units: dict[str, float] = {}
     for path, weight in weights.items():
+        wanted = chunk_count(weight, budget, fraction)
+        if wanted <= 1:
+            units[path] = weight
+            continue
         node_weights = file_node_weights(path, durations)
-        chunks = min(chunk_count(weight, budget, fraction), len(node_weights))
+        chunks = min(wanted, len(node_weights))
         if chunks <= 1:
             units[path] = weight
             continue
@@ -159,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     durations = json.loads(Path(args.durations).read_text())
     weights = weights_for(args.roots, args.ignore, durations)
     if args.only is not None:
-        weights = restrict(weights, Path(args.only).read_text().split())
+        weights = select_units(weights, Path(args.only).read_text().split(), durations)
     shard = pack(split_units(weights, durations, args.splits), args.splits)[args.group - 1]
     sys.stdout.write("".join(f"{path}\n" for path in shard))
     return 0

@@ -120,7 +120,13 @@ def _run(scenario: str, *, swap: bool = False) -> dict:
         _function(js, "async function newChat("),
     ]
     if swap:
-        functions += [_function(js, "function _readyUploadIds("), _function(js, "async function ensureWsReady(")]
+        functions += [
+            "const _sessionReadOnlyNotices = new Map();",
+            _function(js, "function _sessionReadOnlyNotice("),
+            _function(js, "function _requireResumableSession("),
+            _function(js, "function _readyUploadIds("),
+            _function(js, "async function ensureWsReady("),
+        ]
     return _node(
         SERVER
         + NEW_CHAT_SHIMS

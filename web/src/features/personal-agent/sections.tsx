@@ -34,7 +34,8 @@ export function agentHeader(
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
   return {
-    eyebrow: 'Your account',
+    eyebrow: 'Settings',
+    back: { href: '/settings/notifications', label: 'Back to Settings' },
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
     primaryAction: conversationAgentId ? (
@@ -58,10 +59,14 @@ export function agentNotes(status: AgentStatus) {
   if (status.pause_reason !== 'budget') return null
   return (
     <Note tone="warn">
-      Your agent has used this month’s budget and wakes again next month. Nothing is lost: changes
+      Your agent has used this month’s budget and starts again next month. Nothing is lost: changes
       wait for it.
     </Note>
   )
+}
+
+function usd(amount: number): string {
+  return amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`
 }
 
 function statusFacts(status: AgentStatus): Fact[] {
@@ -69,11 +74,11 @@ function statusFacts(status: AgentStatus): Fact[] {
   return [
     { label: 'Agent', value: agentState(status) },
     {
-      label: `Spend ${spend.period}`,
-      value: `$${spend.settled_usd.toFixed(4)} of $${spend.cap_usd.toFixed(2)}`,
+      label: 'Spent this month',
+      value: `${usd(spend.settled_usd)} of ${usd(spend.cap_usd)}`,
     },
-    { label: 'Parked for the next digest', value: String(status.pending_digest_items) },
-    { label: 'Changes you reported as missed', value: String(status.missed_reports) },
+    { label: 'Waiting for digest', value: String(status.pending_digest_items) },
+    { label: 'Reported missed', value: String(status.missed_reports) },
   ]
 }
 
@@ -92,7 +97,7 @@ function settingsSection(
   const inheritedTime = settings.digest_local_time_source === 'instance_default'
   return {
     id: 'agent-settings',
-    title: 'Settings',
+    title: 'Following and digest',
     fields: [
       {
         kind: 'toggle',
@@ -168,17 +173,21 @@ function rulesBody(
       {proposed.length > 0 && (
         <>
           <p>Your agent proposed these changes. Nothing changes until you confirm.</p>
-          <FactList facts={proposalFacts(proposed, deciding, onConfirm, onReject)} />
+          <FactList
+            facts={proposalFacts(proposed, deciding, onConfirm, onReject)}
+            layout="columns"
+          />
         </>
       )}
       {live.length === 0 ? (
-        <p>
-          No standing rules. Ask your agent in a chat to propose one, for example “tell me when the
-          pricing artifact changes”.
-        </p>
+        <StateView
+          state="empty"
+          message="No standing rules. Ask your agent in a chat to propose one, for example “tell me when the pricing artifact changes”."
+        />
       ) : (
         <>
           <FactList
+            layout="columns"
             facts={live.map((rule) => ({
               label: `Rule ${rule.version}`,
               value: rule.text,
@@ -193,9 +202,10 @@ function rulesBody(
 }
 
 function wakesBody(status: AgentStatus) {
-  if (status.batches.length === 0) return <p>No wakes yet.</p>
+  if (status.batches.length === 0) return <StateView state="empty" message="No checks yet." />
   return (
     <FactList
+      layout="columns"
       facts={status.batches.map((wake) => ({
         label: wakeStateText(wake),
         value: (
@@ -253,7 +263,7 @@ function filteredFacts(facts: Fact[], noun: { one: string; other: string }) {
         state === 'nothing_found' ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
-          <FactList facts={visible} />
+          <FactList facts={visible} layout="columns" />
         )
       }
     </LongList>
@@ -313,7 +323,12 @@ function digestsBody(
   if (digests.isPending || digests.data === undefined)
     return <StateView state="loading" message="Loading digests…" />
   if (digests.data.length === 0)
-    return <p>No digests yet. One arrives on a day your agent has something to report.</p>
+    return (
+      <StateView
+        state="empty"
+        message="No digests yet. One arrives on a day your agent has something to report."
+      />
+    )
   return (
     <LongList
       rows={digests.data}
@@ -380,12 +395,16 @@ export function agentSections({
   standing?: ReactNode
 }): DetailSection[] {
   const sections: DetailSection[] = [
-    { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
+    {
+      id: 'status',
+      title: 'Status',
+      body: <FactList facts={statusFacts(status)} layout="columns" />,
+    },
   ]
   if (settings) {
     sections.push({
       id: 'settings',
-      title: 'Settings',
+      title: 'Following and digest',
       body: form.body(
         settingsSection(settings, onSaveSettings),
         JSON.stringify(settingsValues(settings)),
@@ -407,7 +426,7 @@ export function agentSections({
           body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
         }
       : { id: 'standing-instructions', title: 'Standing instructions', body: standing },
-    { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
+    { id: 'wakes', title: 'Recent checks', body: wakesBody(status) },
     { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
   )
   return sections

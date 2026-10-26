@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import RedirectHardStop, api_patch, api_post, error_detail
+from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -64,9 +64,9 @@ def _manual_token_hint() -> None:
     server = get_server_url().rstrip("/")
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
-        f"  1. Open {server}/me/profile#tokens\n"
+        f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token --token <paste-token>",
+        "  3. agnes auth import-token  (paste the token when asked)",
         err=True,
     )
 
@@ -128,10 +128,17 @@ def _login_with_password() -> None:
         detail = resp.json().get("detail", resp.text)
     except Exception:
         detail = resp.text
-    if resp.status_code == 401 and "external authentication" in str(detail).lower():
+    if resp.status_code == 401 and detail == "Invalid email or password":
         typer.echo(
-            "This account has no password — it signs in via Google / magic link. "
-            "Run `agnes auth login` (without --password) to use the browser flow.",
+            "Login failed: invalid email or password. "
+            "If this account signs in via Google, SSO or magic link, it has no password: "
+            "run `agnes auth login` (without --password) to use the browser flow.",
+            err=True,
+        )
+    elif resp.status_code == 403 and detail == "password_change_required":
+        typer.echo(
+            "An administrator set this password, so you must choose your own first. "
+            "Sign in once in the browser to set it, then run `agnes auth login --password` again.",
             err=True,
         )
     else:
@@ -847,6 +854,36 @@ def set_name(
         typer.echo(f"Display name set to: {saved}")
 
 
+@auth_app.command("sharepoint-refresh")
+def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Refresh which SharePoint documents you can read, now.
+
+    Your access to SharePoint documents follows your groups in Microsoft Entra ID.
+    After you are added to or removed from a group, run this instead of waiting for
+    the next scheduled update. Works once a minute.
+    """
+    resp = api_post("/api/me/sharepoint-access/membership-refresh")
+    if resp.status_code != 202:
+        detail = error_detail_object(resp)
+        code = detail.get("error") if isinstance(detail, dict) else None
+        if resp.status_code == 429 and isinstance(detail, dict):
+            message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
+        elif code == "no_linked_entra_identity":
+            message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
+        elif code == "document_read_model_off":
+            message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        else:
+            message = f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+        raise typer.Exit(1)
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps(resp.json()))
+    else:
+        typer.echo("Refresh started. Your SharePoint documents follow your groups within a minute.")
+
+
 @auth_app.command("import-token")
 def import_token(
     token: str = typer.Option(
@@ -881,7 +918,6 @@ def import_token(
     Example:
 
         agnes auth import-token --server https://agnes.example.com
-        agnes auth import-token --token "$AGNES_PAT"
     """
     import os
 

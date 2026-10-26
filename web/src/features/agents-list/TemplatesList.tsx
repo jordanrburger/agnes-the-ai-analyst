@@ -2,6 +2,8 @@ import { Button } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { AppLink, StateView, type FacetSelection } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
+import { ResourceName } from '../../patterns/ResourceName'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { ShareMark } from './AgentRow'
 import type { Facet } from '../../patterns/facets'
@@ -82,6 +84,7 @@ export function TemplatesList({
   onOpen: (template: AgentTemplateItem) => void
   onClearSearch: () => void
 }) {
+  const lookNext = useLookNext()
   if (state === 'loading') return <StateView state="loading" message="Loading templates…" />
   if (state === 'failed')
     return (
@@ -134,6 +137,7 @@ export function TemplatesList({
                 tabIndex={t.id === focusId ? 0 : -1}
                 data-agent-row={t.id}
                 data-template-row={t.id}
+                data-two-line={t.description ? true : undefined}
                 title={t.description ?? undefined}
                 onClick={(e) => {
                   if (!plainClick(e)) return
@@ -141,8 +145,10 @@ export function TemplatesList({
                   onOpen(t)
                 }}
               >
-                <AgentAvatar seed={t.id} size={24} flat />
-                <span className="agents-row__name">{t.name}</span>
+                <AgentAvatar seed={t.id} size={lookNext ? 40 : 28} flat look={t.avatar} />
+                <span className="agents-row__text">
+                  <ResourceName title={t.name} meta={t.description ?? undefined} />
+                </span>
                 {share ? <ShareMark share={share} /> : null}
                 {section.key === 'mine' ? (
                   <span className="agents-row__end agents-template__access">

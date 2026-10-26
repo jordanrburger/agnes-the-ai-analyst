@@ -133,7 +133,7 @@ default connection's project, or its own `bq_fqn`.
 Three things have no table to decide from, so they turn on as soon as any
 BigQuery connection or table is `passthrough`, including a passthrough
 connection with no tables yet: the BigQuery data scope in the Google sign-in
-consent, the BigQuery card on [My connections](/me/connections), and the
+consent, the BigQuery card on [My connections](/settings/connections), and the
 user guide's page on connecting a BigQuery account.
 
 ## Turning passthrough on
@@ -532,7 +532,7 @@ never loops.
 
 Anyone reconnecting, or who skipped that step, uses the explicit connect flow:
 
-- **Web:** [My connections](/me/connections) → the BigQuery card →
+- **Web:** [My connections](/settings/connections) → the BigQuery card →
   **Connect Google account**. The card shows *Connected*, *Expired* or *Not
   connected*, the connected account, and a **Disconnect** button.
 - **CLI:** `agnes sources connect bigquery` prints the connect URL and, in a
@@ -856,8 +856,9 @@ Related guards:
 A read under a person's delegated credential is allowed outside any chat
 session for a caller who is that person (`/api/query`, `agnes query`, MCP
 `query` outside chat, `/api/v2/sample`), and inside a chat session only when
-the session is **private**: only its starter can read it, drive it or receive
-its results. One `UPDATE … RETURNING` marks the session private
+the session is **private**: no other person can join it, drive it or receive
+its results (an administrator still reads its transcript in the admin session
+viewer, audited; see the table below). One `UPDATE … RETURNING` marks the session private
 (`chat_sessions.private_since`) once the credential's token is in hand and
 before any BigQuery job starts, so before any result exists, and the mark is
 never removed. A read refused before that point (no credential, an expired
@@ -908,6 +909,7 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
+| Admin session viewer (`GET /api/admin/sessions/{user}/{file}/transcript`, `/download`, `/api/admin/sessions/search`, `/api/admin/users/{id}/sessions/…`) | an admin | readable, as any other chat transcript; each read is audited (`session.transcript_view`, `session_download`, `admin.sessions_search`, `session_bulk_download`) |
 
 A web co-drive participant's turn marks the session `foreign_driver`, as the
 API drive path does, so a delegated read in it is refused from then on; the
@@ -917,6 +919,55 @@ drive that races the first delegated read either marks the session first (and
 the read is refused `session_not_private`) or finds it private and is refused
 `403 session_private` (the WebSocket closes `4403 session_private`) before its
 turn is delivered.
+
+### Personal Knowledge Repository reads
+
+A read of a person's own Personal Knowledge Repository inside a chat session
+(`knowledge_repository_search`, `knowledge_repository_read`,
+`knowledge_repository_links`, and their REST routes under
+`/api/me/knowledge-repository/`) claims the session private with the same
+statement and the same six conditions, with two differences that keep the
+repository's boundary from moving when the passthrough rules move:
+
+- Condition 2 uses the repository's own fixed origin list,
+  `REPOSITORY_ORIGINS = {session, user_pat, schedule, slack_dm}` in
+  `src/source_access/session_audience.py`, not the passthrough list above. An
+  origin added to the passthrough list later does not reach the repository
+  unless this list changes too. A Slack direct message (legacy `slack` rows on
+  a DM included) reads **non-private notes only**: its answer is posted in
+  Slack, which private notes never reach, so search, read and links there
+  leave out every note whose effective visibility is private, at the reader
+  (`RepositoryReader.normal_notes_only`). Only `session`, `user_pat` and
+  `schedule` read private notes; a session whose origin cannot be read reads
+  normal notes only.
+- Condition 7: an agent-to-agent origin (`AGENT_TO_AGENT_ORIGINS`, today
+  `cos_thread` and `cos_helper`, and any later origin whose output another
+  person reads) never reads the repository, and neither does a session
+  delegated from one, even when it has one starter and no other participant.
+
+The same claim sets `chat_sessions.knowledge_repository_touched_at` on the
+session (and on the private parent it was delegated from). The audit row is
+`source_access.session_private` with `reason: knowledge_repository`. A refused
+read answers `403 session_not_private` with `connection: knowledge_repository`
+and marks nothing. A marked session:
+
+- exports no prompt or completion content over OTLP (broker completion spans,
+  server-side generation spans and the engine's OTLP relay), whatever
+  `observability.content_export` says; metadata still flows;
+- is withheld from every admin transcript surface: `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and `/download`,
+  `GET /api/admin/users/{user_id}/sessions/{session_file}/download` and
+  `/download-all` (left out of the zip), the live tail (`POST
+  /admin/chat/{id}/tail-ticket`, WebSocket `/admin/chat/{id}/tail`), the
+  admin basis of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`, and the
+  run prompt, summary and outcome in the run list and detail for anyone but
+  the person who started it. Those answer `403 transcript_withheld` (the tail
+  closes `4403`); the admin session search matches it by name only. Its chat
+  transcript file is no longer written to the analyst session store, and an
+  earlier copy is removed on the next export.
+
+Only repository-marked sessions are withheld; a session made private by a
+BigQuery passthrough read keeps today's admin behaviour.
 
 ## Refusals
 
@@ -939,7 +990,7 @@ query.
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
 | `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
 | `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
-| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
+| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/settings/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |

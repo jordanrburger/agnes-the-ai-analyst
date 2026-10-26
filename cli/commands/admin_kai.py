@@ -7,8 +7,8 @@ import typer
 from cli.client import api_delete, api_get, api_put, error_detail
 
 admin_kai_app = typer.Typer(help="Admin: the Kai agent engine's settings", no_args_is_help=True)
-e2b_key_app = typer.Typer(help="The engine's E2B API key (write-only, vault-backed)", no_args_is_help=True)
-e2b_domain_app = typer.Typer(help="The engine's E2B domain (kai.e2b_domain)", no_args_is_help=True)
+e2b_key_app = typer.Typer(help="Manage the engine's E2B API key, kept write-only in the vault.", no_args_is_help=True)
+e2b_domain_app = typer.Typer(help="Manage the engine's E2B domain, the kai.e2b_domain setting.", no_args_is_help=True)
 admin_kai_app.add_typer(e2b_key_app, name="e2b-key")
 admin_kai_app.add_typer(e2b_domain_app, name="e2b-domain")
 
@@ -29,7 +29,9 @@ def _read_e2b_key_value() -> str:
 
 @e2b_key_app.command("status")
 def e2b_key_status():
-    """Whether the key is set, and the configured E2B domain. Never the key — `GET /api/admin/kai/e2b-key`.
+    """Show whether the key is set, and the configured E2B domain.
+
+    Never shows the key — `GET /api/admin/kai/e2b-key`.
 
     Server-only: the key lives in the server's secrets vault and the domain in its config overlay, so there is no local copy and no --scope. Output ends with `source: server`.
     """
@@ -45,7 +47,10 @@ def e2b_key_status():
 
 @e2b_key_app.command("set")
 def e2b_key_set():
-    """Store or rotate the key from a hidden prompt or one line of stdin, never argv — `PUT /api/admin/kai/e2b-key`."""
+    """Store or rotate the key from a hidden prompt or stdin, never an argument.
+
+    Reads one line of stdin when piped. Calls `PUT /api/admin/kai/e2b-key`.
+    """
     value = _read_e2b_key_value().strip()
     if not value:
         typer.echo("[err] no E2B key provided", err=True)
@@ -60,7 +65,10 @@ def e2b_key_set():
 
 @e2b_key_app.command("clear")
 def e2b_key_clear():
-    """Remove the key from the vault — `DELETE /api/admin/kai/e2b-key`."""
+    """Remove the key from the vault.
+
+    Calls `DELETE /api/admin/kai/e2b-key`.
+    """
     resp = api_delete(_KEY_API)
     if resp.status_code != 204:
         _fail(resp, "e2b-key clear")
@@ -72,7 +80,10 @@ def e2b_domain_set(
     domain: str = typer.Argument("", help='e2b.dev or e2b-juliett.dev; "" clears'),
     clear: bool = typer.Option(False, "--clear", help="Clear the domain"),
 ):
-    """Set or clear the engine's E2B domain — `PUT /api/admin/kai/e2b-domain`."""
+    """Set or clear the engine's E2B domain.
+
+    Calls `PUT /api/admin/kai/e2b-domain`.
+    """
     if clear and domain:
         typer.echo("[err] pass a domain or --clear, not both", err=True)
         raise typer.Exit(2)

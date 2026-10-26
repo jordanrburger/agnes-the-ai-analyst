@@ -1968,6 +1968,61 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+async def _run_turn(manager: ChatManager, frames: list[dict]):
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    await manager.send_user_message(s.id, "hello")
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    for frame in frames:
+        live.handle.emit(frame)
+    await _wait_until(lambda: not live.turn_in_flight)
+    pump_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await pump_task
+    return [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+
+
+_FAILED = {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"}
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        pytest.param([_FAILED, {"type": "done"}], id="no-answer"),
+        pytest.param([_FAILED, {"type": "assistant_message", "content": ""}, {"type": "done"}], id="blank-answer"),
+    ],
+)
+def test_a_failed_turn_keeps_its_error_for_the_next_visit(manager: ChatManager, frames: list[dict]):
+    async def _run():
+        rows = await _run_turn(manager, frames)
+        assert len(rows) == 1
+        assert rows[0].content == ""
+        marker = rows[0].tool_calls[0]
+        assert marker == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "engine turn failed: 503",
+        }
+
+    asyncio.run(_run())
+
+
+def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager):
+    async def _run():
+        rows = await _run_turn(
+            manager,
+            [
+                {"type": "error", "kind": "engine_error", "message": "late failure"},
+                {"type": "assistant_message", "content": "Half an answer"},
+                {"type": "done"},
+            ],
+        )
+        assert [r.content for r in rows] == ["Half an answer"]
+
+    asyncio.run(_run())
+
+
 def _paused_turn_frames(answer: str) -> list[dict]:
     return [
         {"type": "token", "text": answer},
@@ -1987,7 +2042,7 @@ async def _run_paused_turn(manager: ChatManager, messages: list[str], answer: st
     with patch.object(manager._repo, "append_message", wraps=manager._repo.append_message) as append:
         for frame in _paused_turn_frames(answer):
             live.handle.emit(frame)
-        await _wait_until(lambda: not live.turn_in_flight and live.turn_error_kind == "turn_paused")
+        await _wait_until(lambda: live.handle.pump_parked)
         await asyncio.sleep(0.05)
     pump_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
@@ -2372,6 +2427,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
         workdir_mgr=workdir_mgr,
         repo=repo,
         config=ChatConfig(
+            provider="docker",
             enabled=True,
             concurrency_per_user=5,
             on_detach="pause",
@@ -2393,6 +2449,7 @@ def _make_kill_manager(tmp_path):
         workdir_mgr=workdir_mgr,
         repo=repo,
         config=ChatConfig(
+            provider="docker",
             enabled=True,
             concurrency_per_user=5,
             on_detach="kill",
@@ -3163,7 +3220,8 @@ def test_broadcast_dead_sink_sweep_triggers_detach_policy(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch):
+@pytest.mark.parametrize("current_protocol", [False, True])
+def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch, current_protocol):
     """Cold-start resume of a co-session must rebuild the ephemeral
     grant-intersection workspace (SR-6), not a personal one.
 
@@ -3185,24 +3243,90 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-co", runner_pid=42)
         # set_sandbox_ref stamps relay_protocol_version=current (Tier 1) — null
         # it back out to simulate a genuinely legacy/unknown row for this test.
-        manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
+        if not current_protocol:
+            manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
 
+        bundled = manager._workdir_mgr._bundled_template_dir / ".claude" / "skills"
+        for name in ("fixture/old", "fixture/current"):
+            (bundled / name).mkdir(parents=True)
+            (bundled / name / "SKILL.md").write_text(name)
+        prepare = manager._workdir_mgr.prepare_ephemeral_session_dir
+        existing = prepare(s.id, ["owner@x", "peer@x"], {"marketplace_plugin": frozenset({"fixture/old"})})
+        original_inode = existing.stat().st_ino
+        output = existing / "work" / "saved.csv"
+        output.write_text("value\n42\n")
+        (existing / ".claude" / "skills" / "fixture" / "local").mkdir()
+        (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").write_text("session skill")
+        (existing / ".claude" / "rules").mkdir()
+        (existing / ".claude" / "rules" / "local.md").write_text("session rule")
+        (existing / "memory" / "note.md").write_text("shared note")
+        (existing / "CLAUDE.md").write_text("stale context")
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
+        refreshed = []
+
+        async def resume(**kwargs):
+            assert refreshed == [s.id]
+            assert existing.stat().st_ino == original_inode
+            assert output.read_text() == "value\n42\n"
+            return handle
+
+        manager._provider.resume = AsyncMock(side_effect=resume)
         monkeypatch.setattr(
             "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn: {},
+            lambda emails, conn=None: {"marketplace_plugin": frozenset({"fixture/current"})},
         )
-        eph = MagicMock(return_value=Path("/tmp/eph-dir"))
+        monkeypatch.setattr(
+            "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1"})
+        )
+        monkeypatch.setattr("src.repositories.chat_session_participants_repo", lambda: manager._repo)
+
+        def export(identity, destination):
+            from app.auth.session_principal import SessionPrincipal
+
+            assert isinstance(identity, SessionPrincipal)
+            assert sorted(identity.participant_emails) == ["owner@x", "peer@x"]
+            assert identity.intersection == {"marketplace_plugin": frozenset({"fixture/current"})}
+            destination.mkdir(parents=True)
+            (destination / "scoped.txt").write_text("current")
+            return ["current"]
+
+        manager._workdir_mgr._export_marketplace = export
+        publish = manager._workdir_mgr.refresh_session_marketplace
+
+        def refresh_marketplace(session, directory):
+            publish(session, directory)
+            assert (directory / ".claude" / "agnes-marketplace" / "scoped.txt").read_text() == "current"
+            refreshed.append(session.id)
+
+        eph = MagicMock(wraps=prepare)
         personal = MagicMock()
         monkeypatch.setattr(manager._workdir_mgr, "prepare_ephemeral_session_dir", eph)
         monkeypatch.setattr(manager._workdir_mgr, "prepare_session_dir", personal)
+        refresh = MagicMock(side_effect=refresh_marketplace)
+        monkeypatch.setattr(manager._workdir_mgr, "refresh_session_marketplace", refresh)
 
         session = manager._repo.get_session(s.id)
         live = await manager._resume_from_row(session)
         assert live is not None
         eph.assert_called_once()
         personal.assert_not_called()
+        refresh.assert_called_once_with(session, existing)
+        assert (existing / ".claude" / "skills" / "fixture" / "current" / "SKILL.md").read_text() == "fixture/current"
+        assert not (existing / ".claude" / "skills" / "fixture" / "old").exists()
+        assert (existing / "CLAUDE.md").read_text().startswith("# Co-drive session\n")
+        if current_protocol:
+            assert eph.call_args.kwargs == {"reuse": True}
+            assert existing.stat().st_ino == original_inode
+            assert output.read_text() == "value\n42\n"
+            assert (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").read_text() == "session skill"
+            assert (existing / ".claude" / "rules" / "local.md").read_text() == "session rule"
+            assert (existing / "memory" / "note.md").read_text() == "shared note"
+            manager._provider.resume.assert_awaited_once()
+        else:
+            assert eph.call_args.kwargs == {"reuse": True}
+            assert output.read_text() == "value\n42\n"
+            manager._provider.resume.assert_not_awaited()
         assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
         await manager.kill(s.id, reason="test_done")
 
@@ -4811,6 +4935,9 @@ class TestRestoreContext:
             assert "owner question" in ctx
             assert "guest secret question" not in ctx, "departed participant's turn leaked into restored context"
             assert "shared answer" in ctx
+            archive = manager.engine_history_archive(s.id)
+            assert archive and "owner question" in archive and "shared answer" in archive
+            assert "guest secret question" not in archive
 
         asyncio.run(_run())
 
@@ -4852,6 +4979,63 @@ class TestRestoreContext:
 
             await manager.kill(s.id, reason="test_done")
             handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
+    def test_crash_mid_turn_keeps_the_crashed_lifetime_and_tells_the_respawn_what_ran(
+        self, manager: ChatManager, monkeypatch
+    ):
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            handles = [FakeHandle(), FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            await manager.send_user_message(s.id, "research one target")
+            turn_id = manager._live[s.id].turn_id
+            handles[0].emit(
+                {"type": "tool_call", "tool": "Bash", "tool_use_id": "t1", "args": {"command": "pip install duckdb"}}
+            )
+            handles[0].emit({"type": "tool_result", "tool_use_id": "t1", "result": "ok"})
+            handles[0].emit({"type": "token", "text": "Installed."})
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: _stdin_user_texts(handles[1]))
+
+            rows = manager._repo.list_messages(s.id)
+            assert [r.role for r in rows] == ["user", "assistant"]
+            crashed = rows[1]
+            assert {"interrupted": True, "reason": "subprocess_crashed"} in crashed.tool_calls
+            assert [p["tool"] for p in crashed.parts if p.get("type") == "tool"] == ["Bash"]
+            assert crashed.content == "Installed."
+
+            redelivered = _stdin_user_texts(handles[1])
+            assert len(redelivered) == 1
+            assert "restarted once" in redelivered[0]
+            assert "- Bash (finished): pip install duckdb" in redelivered[0]
+            assert redelivered[0].endswith("Request:\nresearch one target")
+            assert manager._live[s.id].turn_sandbox_restarts == {turn_id: 1}
+
+            handles[1].emit_eof()
+            handles[1].killed = True
+            await _wait_until(lambda: _stdin_user_texts(handles[2]))
+            assert [r.role for r in manager._repo.list_messages(s.id)] == ["user", "assistant", "assistant"]
+            assert "restarted 2 times" in _stdin_user_texts(handles[2])[0]
+            assert "- Bash (finished): pip install duckdb" in _stdin_user_texts(handles[2])[0]
+            assert sum(manager._live[s.id].turn_sandbox_restarts.values()) == 2
+
+            await manager.kill(s.id, reason="test_done")
+            handles[2].emit_eof()
             await attach_task
 
         asyncio.run(_run())
@@ -7447,86 +7631,6 @@ def test_a_queued_turns_span_is_not_stolen_by_a_later_delivery(manager: ChatMana
     asyncio.run(_run())
 
 
-def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
-        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
-        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
-    from tests.chat_fakes import FakeWS
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
-    provider = MagicMock()
-    provider.spawn = AsyncMock()
-    cfg = ChatConfig(
-        enabled=True,
-        concurrency_per_user=5,
-        daily_anthropic_spend_usd=1.0,
-        max_session_tokens=10**9,
-        rate_messages_per_hour=10**6,
-    )
-    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
-
-    async def _run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
-        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
-        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
 def test_a_running_only_cancel_leaves_an_idle_session_untouched(manager: ChatManager):
     async def _run():
         from app.chat.manager import CANCEL_DELIVERED, CANCEL_NOT_RUNNING
@@ -7754,6 +7858,198 @@ def test_forwarded_message_and_agent_inputs_share_live_character_limit(manager, 
         assert model(input="é" * 6).input == "é" * 6
 
 
+@pytest.mark.parametrize("code", ["run_budget_exhausted", "budget_exhausted"])
+def test_broker_budget_refusal_done_returns_session_to_idle(manager: ChatManager, code: str):
+    async def run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
+        await manager.send_user_message(session.id, "Work")
+        assert live.turn_in_flight
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit({"type": "error", "kind": code, "message": "Budget exhausted"})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: live.last_published_status == ("idle", "error"))
+            assert not live.turn_in_flight
+            assert not live.turns_undone
+            assert live.turn_error_kind == code
+        finally:
+            pump.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump
+
+    asyncio.run(run())
+
+
+def test_release_allocated_sandbox_does_not_respawn_a_running_session(tmp_path):
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class DestroyObservingProvider(FakeProvider):
+            async def destroy(self, *, sandbox_id):
+                waiter = mgr._live[session.id].current_wait
+                await super().destroy(sandbox_id=sandbox_id)
+                assert await _wait_until(lambda: waiter.done() or len(self.spawned) > 1)
+
+            async def verify_terminated(self, *, sandbox_id):
+                return all(h.killed for h in self.spawned if h.sandbox_id == sandbox_id)
+
+        provider = DestroyObservingProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        await mgr.attach(session.id, FakeWS())
+        live = mgr._live[session.id]
+        try:
+            assert await mgr.release_allocated_sandbox(session.id) is True
+            mgr._repo.archive_session(session.id)
+            assert len(provider.spawned) == 1
+            assert all(h.killed for h in provider.spawned)
+            assert session.id not in mgr._live
+            assert mgr._repo.get_session(session.id).sandbox_id is None
+            assert live.current_wait.done()
+        finally:
+            for handle in provider.spawned:
+                await handle.kill()
+                handle.emit_eof()
+            for task in [*live.tasks, live.inbound_task]:
+                if task is not None:
+                    task.cancel()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("state", ["active", "paused", "unattached"])
+def test_release_allocated_sandbox_preserves_refs_until_termination_is_verified(tmp_path, state):
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class VerifyingProvider(FakeProvider):
+            fail_destroy = True
+
+            async def destroy(self, *, sandbox_id):
+                if self.fail_destroy:
+                    raise ConnectionError("sandbox service unavailable")
+                await super().destroy(sandbox_id=sandbox_id)
+
+            async def verify_terminated(self, *, sandbox_id):
+                return sandbox_id in self.destroyed
+
+        provider = VerifyingProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="preserved")
+        live = None
+        if state == "unattached":
+            mgr._repo.set_sandbox_ref(session.id, sandbox_id="parked-sandbox", runner_pid=123)
+        else:
+            await mgr.attach(session.id, FakeWS())
+            live = mgr._live[session.id]
+            if state == "paused":
+                await mgr._pause_live(live)
+        before = mgr._repo.get_session(session.id)
+        try:
+            assert await mgr.release_allocated_sandbox(session.id) is False
+            refused = mgr._repo.get_session(session.id)
+            assert refused.sandbox_id == before.sandbox_id
+            assert refused.archived is False
+            provider.fail_destroy = False
+            assert await mgr.release_allocated_sandbox(session.id) is True
+            assert mgr._repo.get_session(session.id).sandbox_id is None
+            assert session.id not in mgr._live
+            assert mgr._repo.list_messages(session.id)[0].content == "preserved"
+            assert len(provider.spawned) == (0 if state == "unattached" else 1)
+        finally:
+            for handle in provider.spawned:
+                await handle.kill()
+                handle.emit_eof()
+            if live is not None:
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+
+    asyncio.run(run())
+
+
+def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
+        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
+        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
+    from tests.chat_fakes import FakeWS
+
+    conn = migrated_system_db()
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    cfg = ChatConfig(
+        enabled=True,
+        concurrency_per_user=5,
+        daily_anthropic_spend_usd=1.0,
+        max_session_tokens=10**9,
+        rate_messages_per_hour=10**6,
+    )
+    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
+        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
 def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
     from app import instance_config
     from tests.chat_fakes import FakeWS
@@ -7772,3 +8068,580 @@ def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypat
         await pump
 
     asyncio.run(_run())
+
+
+class _EngineShapedProvider(FakeProvider):
+    """The kai-agent provider's capability shape: it owns its credentials,
+    cannot verify termination (the engine owns the sandbox lifetime) and
+    says so explicitly."""
+
+    provides_own_credentials = True
+    verifies_termination = False
+
+    async def verify_terminated(self, *, sandbox_id):
+        return None
+
+    async def resume(self, *, sandbox_id, runner_pid, env):
+        if self.fail_resume:
+            raise RuntimeError(f"engine unreachable for {sandbox_id}")
+        handle = FakeHandle()
+        handle.sandbox_id = sandbox_id
+        self.spawned.append(handle)
+        return handle
+
+
+def test_release_allocated_sandbox_releases_an_engine_sandbox_that_cannot_be_verified(tmp_path):
+    """A permanent delete on a kai-agent instance must still succeed: the
+    engine provider cannot verify that its sandbox is gone, so the release
+    behaves as it did before verified termination existed — destroy, clear
+    the ref, report released."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = _EngineShapedProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+
+        assert await mgr.release_allocated_sandbox(session.id) is True
+        assert mgr._repo.get_session(session.id).sandbox_id is None
+        assert f"kai-engine:{session.id}" in provider.destroyed
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_on_an_engine_provider_does_not_resolve_a_native_persona(tmp_path, monkeypatch):
+    """The engine renders its own persona from the workspace tarball; the
+    native persona/override resolution on resume is docker-only."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+
+        def _never(*args, **kwargs):
+            raise AssertionError("native persona resolution must not run for an engine provider")
+
+        monkeypatch.setattr(mgr, "_resolve_native_persona", _never)
+        session = await mgr.create_session(user_email="persona@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_after_resume(tmp_path, monkeypatch):
+    """main's order for the engine provider: the ephemeral co-session dir is
+    rebuilt fresh AFTER a successful resume, and a failed resume prepares
+    nothing. The reuse-before-resume refresh is a docker-only behaviour."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = _EngineShapedProvider()
+        mgr._provider = provider
+        monkeypatch.setattr(
+            "src.grant_intersection.compute_grant_intersection",
+            lambda emails, conn=None: {"marketplace_plugin": frozenset()},
+        )
+        s = await mgr.create_session(user_email="owner@x", surface=Surface.WEB)
+        mgr._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
+        mgr._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
+        mgr._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
+        prepared: list[dict] = []
+        real_prepare = mgr._workdir_mgr.prepare_ephemeral_session_dir
+
+        def prepare(chat_id, emails, inter, **kwargs):
+            prepared.append(dict(kwargs))
+            return real_prepare(chat_id, emails, inter)
+
+        monkeypatch.setattr(mgr._workdir_mgr, "prepare_ephemeral_session_dir", prepare)
+
+        provider.fail_resume = True
+        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
+        assert prepared == []
+
+        provider.fail_resume = False
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
+        live = await mgr._resume_from_row(mgr._repo.get_session(s.id))
+        assert live is not None
+        assert prepared == [{}]
+        await mgr.kill(s.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_release_allocated_sandbox_releases_an_engine_sandbox_even_when_its_close_fails(tmp_path):
+    """main's contract for the engine provider: a permanent delete must not
+    be blocked by an engine that is unreachable. The destroy is attempted,
+    its failure logged, the ref cleared and the release reported — the
+    engine owns that sandbox's lifetime (its own TTL), nothing dangles on
+    the Agnes side."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class FailingEngineProvider(_EngineShapedProvider):
+            async def destroy(self, *, sandbox_id):
+                raise ConnectionError("engine unreachable")
+
+        mgr._provider = FailingEngineProvider()
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+
+        assert await mgr.release_allocated_sandbox(session.id) is True
+        assert mgr._repo.get_session(session.id).sandbox_id is None
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime(tmp_path, monkeypatch):
+    """A session whose ref names the OTHER runtime is never resumed through
+    the current provider (it cannot speak that ref). The handoff harvests
+    what the old engine sandbox still exposes, spawns fresh on the current
+    runtime, restores the harvested outputs into the new workspace and
+    records the new ref — same chat id, history intact."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = mgr._provider
+        session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="answered on the engine")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        provider.resume = AsyncMock(side_effect=AssertionError("a foreign ref must not be resumed"))
+        harvested: list[str] = []
+
+        async def fake_harvest(sess):
+            harvested.append(sess.id)
+            return 2
+
+        monkeypatch.setattr(mgr, "_harvest_from_engine_before_handoff", fake_harvest)
+        restored: list[tuple[str, Path]] = []
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append((sess.id, session_dir)) or True
+        )
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        assert harvested == [session.id]
+        assert restored and restored[0][0] == session.id and restored[0][1] == live.session_dir
+        assert len(provider.spawned) == 1
+        assert mgr._repo.get_session(session.id).sandbox_id == provider.spawned[0].sandbox_id
+        assert mgr._repo.list_messages(session.id)[0].content == "answered on the engine"
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_engine_handoff_requires_verified_local_files_and_preserves_original_ref(tmp_path, monkeypatch):
+    async def run():
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
+        ref = f"kai-engine:{session.id}"
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
+        with pytest.raises(SessionRuntimeUnavailable, match="verified workspace export"):
+            await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert mgr._repo.get_session(session.id).sandbox_id == ref
+        assert not mgr._provider.spawned
+
+    asyncio.run(run())
+
+
+def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates(tmp_path):
+    """The system-prompt excerpt stays bounded; a conversation longer than
+    the excerpt also gets its complete transcript staged as a file the agent
+    can read, so a handoff never silently drops the older turns."""
+
+    async def run():
+        from app.chat.sandbox_staging import SANDBOX_CONTEXT_HISTORY, SANDBOX_CONTEXT_RESTORE
+
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="long@example.test", surface=Surface.WEB)
+        for i in range(12):
+            mgr._repo.append_message(session_id=session.id, role="user", content=f"q{i} " + "x" * 3000)
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"a{i} " + "y" * 3000)
+        staged: dict[str, str] = {}
+
+        async def stage(path, data):
+            staged[path] = data if isinstance(data, str) else data.decode()
+
+        monkeypatch_stager = lambda handle: stage
+        mgr._file_stager = monkeypatch_stager
+        await mgr._stage_boot_files(FakeHandle(), mgr._repo.get_session(session.id))
+
+        assert SANDBOX_CONTEXT_RESTORE in staged and SANDBOX_CONTEXT_HISTORY in staged
+        assert SANDBOX_CONTEXT_HISTORY in staged[SANDBOX_CONTEXT_RESTORE]
+        assert "q0 " in staged[SANDBOX_CONTEXT_HISTORY] and "q0 " not in staged[SANDBOX_CONTEXT_RESTORE]
+
+    asyncio.run(run())
+
+
+def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_history_seed(tmp_path, monkeypatch):
+    """The other direction: an instance moved to the kai-agent engine finds a
+    conversation whose ref names a docker container. The container is
+    released best-effort, and the persisted transcript is queued as the
+    engine's first-turn history seed (consumed once) — the engine has no
+    transcript of its own for this chat yet."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="back@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="what did we conclude?")
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-deadbeef", runner_pid=0)
+        released: list[str] = []
+
+        async def fake_release(sess):
+            released.append(sess.sandbox_id)
+
+        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        assert released == [f"agnes-chatsbx-{session.id[:8]}-deadbeef"]
+        seed = mgr.engine_history_seed(session.id)
+        assert seed and "Region A leads with 350." in seed
+        assert mgr.engine_history_seed(session.id) == seed
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_a_channel_seat_moved_to_the_engine_releases_its_docker_sandbox_before_respawning(tmp_path, monkeypatch):
+    async def run():
+        import dataclasses
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="seat@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-cafef00d", runner_pid=0)
+        released: list[str] = []
+        destroyed: list[str] = []
+
+        async def fake_release(sess):
+            released.append(sess.sandbox_id)
+
+        async def fake_destroy(sess):
+            destroyed.append(sess.sandbox_id)
+
+        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
+        monkeypatch.setattr(mgr, "_destroy_old_sandbox", fake_destroy)
+        monkeypatch.setattr(
+            mgr,
+            "_prepare_channel_session_dir",
+            lambda sess: mgr._workdir_mgr.prepare_session_dir(sess.user_email, sess.id),
+        )
+        row = dataclasses.replace(mgr._repo.get_session(session.id), channel_thread_id="thread-1")
+
+        live = await mgr._resume_from_row(row)
+        assert live is not None
+        assert released == [f"agnes-chatsbx-{session.id[:8]}-cafef00d"]
+        assert destroyed == []
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(tmp_path, monkeypatch):
+    """A plain docker spawn never writes into the sandbox-owned session dir
+    from the host; only the spawn that follows an engine→docker handoff
+    does, once."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        restored: list[str] = []
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id) or True
+        )
+        plain = mgr._repo.create_session(user_email="plain@example.test", surface=Surface.WEB)
+        await mgr.attach(plain.id, FakeWS())
+        assert restored == []
+        await mgr.kill(plain.id, reason="test_done")
+
+        moved = mgr._repo.create_session(user_email="moved@example.test", surface=Surface.WEB)
+        from app.chat.runtime_workspace import revision, save_workspace
+
+        save_workspace(moved.id, {}, revision=revision(mgr._repo, moved))
+        mgr._repo.set_sandbox_ref(moved.id, sandbox_id=f"kai-engine:{moved.id}", runner_pid=0)
+        live = await mgr._resume_from_row(mgr._repo.get_session(moved.id))
+        assert live is not None
+        assert restored == [moved.id]
+        await mgr.kill(moved.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(tmp_path, monkeypatch):
+    """A docker-born conversation whose docker ref was already reaped (NULL
+    ref) never passes through the handoff, yet the engine still has no
+    transcript for it. The seed therefore follows durable facts — a
+    non-uuid id, persisted messages, no engine answer yet — and stops once
+    the manager has persisted the engine's first assistant turn."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        from app.chat import runtime_handoff
+
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="reaped@example.test", surface=Surface.WEB)
+        assert session.id.startswith("chat_")
+        mgr._repo.append_message(session_id=session.id, role="user", content="q " + "x" * 5000)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
+        assert mgr._repo.get_session(session.id).sandbox_id is None
+
+        seed = mgr.engine_history_seed(session.id)
+        assert seed and "Region A leads with 350." in seed
+        assert "/tmp/agnes-history.md" not in seed
+
+        runtime_handoff.mark(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+        assert mgr.engine_history_seed(session.id) is None
+
+        engine_born = mgr._repo.create_session(
+            user_email="reaped@example.test", surface=Surface.WEB, session_id="0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
+        )
+        mgr._repo.append_message(session_id=engine_born.id, role="assistant", content="engine's own")
+        assert mgr.engine_history_seed(engine_born.id) is None
+        runtime_handoff.note_native_runtime_entry(engine_born.id)
+        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
+        mgr._note_engine_answer(engine_born.id)
+        assert mgr.engine_history_seed(engine_born.id) is None
+        runtime_handoff.note_native_runtime_entry(engine_born.id)
+        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
+
+    asyncio.run(run())
+
+
+def test_persisting_the_engines_first_answer_marks_the_seed_consumed(tmp_path, monkeypatch):
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        from app.chat import runtime_handoff
+
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="first@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="hello")
+        assert mgr.engine_history_seed(session.id)
+        mgr._note_engine_answer(session.id)
+        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+        assert mgr.engine_history_seed(session.id) is None
+
+    asyncio.run(run())
+
+
+def test_outputs_restore_is_decided_from_durable_state(tmp_path, monkeypatch):
+    """An engine-born conversation (uuid id) whose engine ref was reaped
+    before the switch still gets its harvested outputs restored on its
+    first docker spawn — once — because the decision reads the id shape and
+    a durable marker, not a per-process set."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        restored: list[str] = []
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id) or True
+        )
+        engine_born = mgr._repo.create_session(
+            user_email="born@example.test", surface=Surface.WEB, session_id="1b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6b"
+        )
+        await mgr.attach(engine_born.id, FakeWS())
+        assert restored == [engine_born.id]
+        await mgr.kill(engine_born.id, reason="first")
+        await mgr.attach(engine_born.id, FakeWS())
+        assert restored == [engine_born.id]
+        await mgr.kill(engine_born.id, reason="second")
+
+    asyncio.run(run())
+
+
+def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middle_turn(tmp_path):
+    """The excerpt is the newest contiguous tail: once a turn does not fit,
+    nothing older is added either, so an answer never appears without the
+    question it answered. The complete transcript still carries everything."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="tail@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="OLD-QUESTION short")
+        for i in range(2100):
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"MIDDLE-{i} " + "m" * 1200)
+        mgr._repo.append_message(session_id=session.id, role="user", content="NEW-QUESTION short")
+        mgr._repo.append_message(
+            session_id=session.id,
+            role="assistant",
+            content="",
+            parts=[{"type": "tool", "result": "retained tool result"}],
+        )
+        excerpt, full = mgr._build_restore_bundle(mgr._repo.get_session(session.id))
+        assert excerpt and "NEW-QUESTION" in excerpt
+        assert "OLD-QUESTION" not in excerpt
+        assert full and "OLD-QUESTION" in full and "NEW-QUESTION" in full
+        assert "retained tool result" in full
+        assert len(full) > 2 * 1024 * 1024
+
+    asyncio.run(run())
+
+
+def test_a_durably_finalized_engine_answer_also_marks_the_seed_consumed(tmp_path, monkeypatch):
+    async def run():
+        from app.chat import runtime_handoff
+        from app.chat.durable_turns import FINALIZE_APPLIED
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="durable@example.test", surface=Surface.WEB)
+        live = LiveSession(
+            chat_id=session.id,
+            user_email=session.user_email,
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+        )
+        monkeypatch.setattr(mgr._durable, "tracks", lambda live, turn_id: True)
+        monkeypatch.setattr(mgr._durable, "finalize", AsyncMock(return_value=SimpleNamespace(status=FINALIZE_APPLIED)))
+
+        assert await mgr._append_assistant(live, content="answered", turn_id="turn-1") is True
+        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+
+    asyncio.run(run())
+
+
+def test_a_failed_outputs_restore_is_retried_on_the_next_spawn(tmp_path, monkeypatch):
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        outcomes = iter([False, True, True])
+        attempts: list[str] = []
+
+        def restore(sess, session_dir):
+            attempts.append(sess.id)
+            return next(outcomes)
+
+        monkeypatch.setattr(mgr, "_restore_harvested_outputs", restore)
+        engine_born = mgr._repo.create_session(
+            user_email="retry@example.test", surface=Surface.WEB, session_id="2b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6c"
+        )
+        for reason in ("first", "second", "third"):
+            await mgr.attach(engine_born.id, FakeWS())
+            await mgr.kill(engine_born.id, reason=reason)
+        assert attempts == [engine_born.id, engine_born.id]
+
+    asyncio.run(run())
+
+
+def test_repeated_handoff_restores_new_files_without_contacting_kai(tmp_path, monkeypatch):
+    async def run():
+        from app.chat import runtime_handoff
+        from app.chat.runtime_workspace import revision, save_workspace
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = mgr._repo.create_session(user_email="repeat@example.test", surface=Surface.WEB)
+        for index in (1, 2):
+            if index == 2:
+                runtime_handoff.note_engine_runtime_entry(session.id)
+                runtime_handoff.note_engine_answer(session.id)
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"engine round {index}")
+            current = mgr._repo.get_session(session.id)
+            save_workspace(session.id, {"work/result.csv": str(index).encode()}, revision=revision(mgr._repo, current))
+            mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+            live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+            assert (live.session_dir / "work/result.csv").read_text() == str(index)
+            assert f"engine round {index}" in mgr._build_restore_context(current)
+            assert runtime_handoff.runtime_state(session.id)["runtime"] == "docker"
+            await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_shared_workspace_survives_fresh_preparation_across_runtimes(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    mgr = _make_pause_manager(tmp_path)
+    from dataclasses import replace
+
+    session = replace(mgr._repo.create_session(user_email="co@example.test", surface=Surface.WEB), is_co_session=True)
+    root = mgr._prepare_co_session_dir(session, [session.user_email], {})
+    (root / "work/result.csv").write_text("preserved")
+    runtime_handoff.note_native_runtime_entry(session.id)
+    mgr._provider.provides_own_credentials = True
+    assert mgr._prepare_co_session_dir(session, [session.user_email], {}) == root
+    assert (root / "work/result.csv").read_text() == "preserved"
+
+
+def test_channel_workspace_refresh_preserves_data_without_following_instruction_link(tmp_path):
+    mgr = _make_pause_manager(tmp_path)
+    workdirs = mgr._workdir_mgr
+    root = workdirs.prepare_channel_session_dir("chat_channeltest", "initial")
+    (root / "work/result.csv").write_bytes(b"42")
+    outside = tmp_path / "private.txt"
+    outside.write_text("untouched")
+    (root / "CLAUDE.md").unlink()
+    (root / "CLAUDE.md").symlink_to(outside)
+    workdirs.prepare_channel_session_dir("chat_channeltest", "updated", reuse=True)
+    assert outside.read_text() == "untouched"
+    assert (root / "CLAUDE.md").read_text() == "updated"
+    assert (root / "work/result.csv").read_bytes() == b"42"
+
+
+def test_failed_history_upload_stops_native_spawn(tmp_path):
+    async def run():
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="history@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="retain this")
+        mgr._provider.stage_file = AsyncMock(side_effect=OSError("disk unavailable"))
+        with pytest.raises(SessionRuntimeUnavailable, match="history could not be restored"):
+            await mgr._spawn_live(session)
+        assert mgr._repo.list_messages(session.id)[0].content == "retain this"
+        assert session.id not in mgr._live
+
+    asyncio.run(run())
+
+
+def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp_path, monkeypatch):
+    async def run():
+        import io
+        import tarfile
+
+        from app.chat import kai_engine_files
+        from app.chat.runtime_workspace import import_workspace_archive
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = mgr._repo.create_session(user_email="queued@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="old answer")
+        archive = tmp_path / "source.tar"
+        with tarfile.open(archive, "w") as tar:
+            entry = tarfile.TarInfo("work/result.csv")
+            entry.size = 2
+            tar.addfile(entry, io.BytesIO(b"42"))
+        import_workspace_archive(session, mgr._repo, archive)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        mgr._repo.append_message(session_id=session.id, role="user", content="queued follow-up")
+        listing = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
+        download = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
+        monkeypatch.setattr(kai_engine_files, "fetch_engine_dir", listing)
+        monkeypatch.setattr(kai_engine_files, "fetch_engine_file_bytes", download)
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert (live.session_dir / "work/result.csv").read_bytes() == b"42"
+        assert [m.content for m in mgr._repo.list_messages(session.id)] == ["old answer", "queued follow-up"]
+        listing.assert_not_called()
+        download.assert_not_called()
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())

@@ -15,6 +15,7 @@ from services.session_processors.usage_lib import (
     iter_turn_usage,
     usage_event_rows,
 )
+from src.product_events.sessions import record_session_summary
 from src.repositories import client_sessions_repo, usage_repo, usage_turns_repo, users_repo
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -90,7 +91,7 @@ def build_projection(
         }
         for turn in iter_turn_usage(turns)
     ]
-    return {"summary": summary, "events": events, "turns": turn_rows, "surface": surface}
+    return {"summary": summary, "events": events, "turns": turn_rows, "surface": surface, "client": session["client"]}
 
 
 def _write(
@@ -111,6 +112,7 @@ def _write(
         usage = usage_repo()
         usage.replace_events_in(conn, session_file, projection["events"], processor_version=USAGE_PROCESSOR_VERSION)
         usage.upsert_summary_in(conn, summary, processor_version=USAGE_PROCESSOR_VERSION)
+        record_session_summary(summary, client_name=projection["client"], conn=conn)
         store.mark_projected_in(conn, session_id, revision)
     return written
 

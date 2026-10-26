@@ -2,72 +2,34 @@ name: macOS desktop
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: ["feature/**"]
     paths:
       - "clients/macos/**"
       - "clients/shared/**"
+      - "tests/fixtures/desktop_cli/**"
+      - "tests/fixtures/chat_jsonl/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/ci/stamp_build_version.py"
       - ".github/workflows/macos-desktop.yml"
-      - "cli/commands/chat.py"
-      - "cli/commands/chat_jsonl.py"
-      - "cli/client.py"
-      - "cli/commands/auth.py"
-      - "cli/commands/status.py"
-      - "cli/commands/agent.py"
-      - "cli/commands/artifact.py"
-      - "cli/commands/channel.py"
-      - "cli/commands/library.py"
-      - "cli/commands/notifications.py"
-      - "cli/commands/search.py"
-      - "cli/commands/marketplace.py"
-      - "cli/commands/my_stack.py"
-      - "app/api/me.py"
-      - "app/auth_context.py"
-      - "app/api/agent_sessions.py"
-      - "app/api/agent_sse.py"
-      - "app/api/agent_conversations.py"
-      - "app/api/agent_topics.py"
-      - "app/api/notifications_inbox.py"
-      - "app/api/chat_channels.py"
-      - "app/api/artifacts*.py"
-      - "app/api/marketplace.py"
-      - "app/api/my_stack.py"
   pull_request:
     branches: [main]
     paths:
       - "clients/macos/**"
       - "clients/shared/**"
+      - "tests/fixtures/desktop_cli/**"
+      - "tests/fixtures/chat_jsonl/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/ci/stamp_build_version.py"
       - ".github/workflows/macos-desktop.yml"
-      - "cli/commands/chat.py"
-      - "cli/commands/chat_jsonl.py"
-      - "cli/client.py"
-      - "cli/commands/auth.py"
-      - "cli/commands/status.py"
-      - "cli/commands/agent.py"
-      - "cli/commands/artifact.py"
-      - "cli/commands/channel.py"
-      - "cli/commands/library.py"
-      - "cli/commands/notifications.py"
-      - "cli/commands/search.py"
-      - "cli/commands/marketplace.py"
-      - "cli/commands/my_stack.py"
-      - "app/api/me.py"
-      - "app/auth_context.py"
-      - "app/api/agent_sessions.py"
-      - "app/api/agent_sse.py"
-      - "app/api/agent_conversations.py"
-      - "app/api/agent_topics.py"
-      - "app/api/notifications_inbox.py"
-      - "app/api/chat_channels.py"
-      - "app/api/artifacts*.py"
-      - "app/api/marketplace.py"
-      - "app/api/my_stack.py"
+  schedule:
+    - cron: "30 2 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: macos-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -84,6 +46,9 @@ jobs:
 
       - name: Run Swift tests
         run: swift test
+
+      - name: Build AgnesCore for the iOS Simulator
+        run: xcodebuild -scheme AgnesCore -destination 'generic/platform=iOS Simulator' build
 
       - name: Install uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0

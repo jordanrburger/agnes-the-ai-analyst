@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 public struct ChatSuggestionSource: Decodable, Equatable, Sendable {

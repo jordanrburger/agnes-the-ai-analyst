@@ -1,16 +1,20 @@
-import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { Tooltip, TooltipProvider } from '@keboola/design'
+import { useState, type ReactNode } from 'react'
 import { FactStrip, type StripFact } from './FactStrip'
 import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
+import { useLogoPlate } from './logoPlate'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { usePaneHost } from './PaneHost'
+import { SignInStatus } from './SignInStatus'
+import { StatusMark } from './StatusMark'
+import { type SignInState, type StatusTone } from './statusWords'
 
 export interface PageHeaderMedia {
   name: string
   src?: string | null
   seed?: string
-  shape?: 'cover' | 'avatar'
+  shape?: 'cover' | 'avatar' | 'logo'
   node?: ReactNode
 }
 
@@ -37,20 +41,20 @@ export interface PageHeaderProps {
   menuLabel?: string
 }
 
-export interface PageHeaderStatus {
-  label: string
-  color?: ComponentProps<typeof Badge>['color']
-  hint?: ReactNode
-}
+export type PageHeaderStatus =
+  | { label: string; tone: StatusTone; hint?: ReactNode }
+  | { signIn: SignInState; hint?: ReactNode }
 
 export type PageHeaderFact = StripFact
 
-function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) {
-  const badge = (
-    <Badge variant="pill" color={color}>
-      {label}
-    </Badge>
-  )
+function StatusBadge(status: PageHeaderStatus) {
+  const badge =
+    'signIn' in status ? (
+      <SignInStatus state={status.signIn} />
+    ) : (
+      <StatusMark tone={status.tone} label={status.label} />
+    )
+  const { hint } = status
   if (!hint) return badge
   return (
     <TooltipProvider>
@@ -65,6 +69,7 @@ function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) 
 
 function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia) {
   const [failed, setFailed] = useState(false)
+  const { plate, onLoad } = useLogoPlate(shape === 'logo' ? src : null)
   if (node) {
     return (
       <span className="page-header__media" data-media="node" aria-hidden>
@@ -74,8 +79,14 @@ function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia
   }
   if (src && !failed) {
     return (
-      <span className="page-header__media" data-media="image" data-shape={shape} aria-hidden>
-        <img src={src} alt="" onError={() => setFailed(true)} />
+      <span
+        className="page-header__media"
+        data-media="image"
+        data-shape={shape}
+        data-logo-plate={plate ?? undefined}
+        aria-hidden
+      >
+        <img src={src} alt="" onLoad={onLoad} onError={() => setFailed(true)} />
       </span>
     )
   }

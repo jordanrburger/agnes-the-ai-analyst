@@ -263,3 +263,32 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
 
         clear_provider_limit_conditions("anthropic")
         assert streamed_pass_suppressed_by_provider_limit() is None
+
+    def test_an_answered_scan_ocr_call_clears_only_its_providers_ocr_conditions(self, repo):
+        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+        from src.ingest import scan_ocr
+
+        for reason in ("ocr_http_400", "quota_exceeded"):
+            record_provider_limit_condition(
+                reason=reason,
+                provider="vertex",
+                model="claude-haiku-4-5",
+                region="global",
+                message="Output blocked by content filtering policy",
+                retry_after_s=None,
+            )
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._mark_run_disabled(reason="http_400", message="m", provider="vertex", model="m", region="global")
+        scan_ocr._note_provider_answered("vertex")
+        assert {c["reason"] for c in repo.list_active()} == {"ocr_http_400", "quota_exceeded"}
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._note_provider_answered("anthropic")
+        scan_ocr._note_provider_answered("vertex")
+        assert {c["reason"] for c in repo.list_active()} == {"ocr_http_400", "quota_exceeded"}
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._note_provider_answered("vertex")
+        assert [c["reason"] for c in repo.list_active()] == ["quota_exceeded"]
+        scan_ocr.reset_run_usage()

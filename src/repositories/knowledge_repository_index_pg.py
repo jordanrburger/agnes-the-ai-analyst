@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from src.knowledge_repository.reader import RepositoryReader
+
+_FTS_CONFIG = "simple"
+_MAX_TERMS = 8
+_CANDIDATE_CAP = 2000
+_EMBED_DIM = 384
+
+
+def _terms(query: str) -> list[str]:
+    return list(dict.fromkeys(re.findall(r"[a-z0-9]+", (query or "").lower())))[:_MAX_TERMS]
+
+
+def _like_prefix(prefix: str) -> str:
+    return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _visible(alias: str, reader: RepositoryReader) -> str:
+    return f" AND {alias}.visibility = 'normal'" if reader.normal_notes_only else ""
+
+
+def _json(value: Any) -> Any:
+    return json.loads(value) if isinstance(value, str) else value
+
+
+class KnowledgeRepositoryIndexPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    @contextmanager
+    def index_lock(self, user_id: str) -> Iterator[bool]:
+        key = {"k": f"knowledge-repository-index:{user_id}"}
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    conn.commit()
+
+    def indexed_files(self, *, reader: RepositoryReader) -> dict[str, str]:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT path, blob_sha FROM knowledge_repository_files WHERE user_id = :u"), {"u": user_id}
+            ).all()
+        return {row.path: row.blob_sha for row in rows}
+
+    def replace_file(
+        self,
+        user_id: str,
+        *,
+        file: dict[str, Any],
+        chunks: list[dict[str, Any]],
+        links: list[tuple[str, str]],
+    ) -> None:
+        path = file["path"]
+        for chunk in chunks:
+            embedding = chunk.get("embedding")
+            if embedding is not None and len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        with self._engine.begin() as conn:
+            self._delete_paths(conn, user_id, [path])
+            conn.execute(
+                sa.text(
+                    "INSERT INTO knowledge_repository_files (user_id, path, blob_sha, commit_sha, kind, type, title, "
+                    "visibility, federation_scope, label, frontmatter, size_bytes, updated_at) VALUES "
+                    "(:u, :path, :blob, :commit, :kind, :type, :title, :visibility, :federation_scope, "
+                    "CAST(:label AS jsonb), CAST(:frontmatter AS jsonb), :size, :now)"
+                ),
+                {
+                    "u": user_id,
+                    "path": path,
+                    "blob": file["blob_sha"],
+                    "commit": file["commit_sha"],
+                    "kind": file.get("kind"),
+                    "type": file.get("type"),
+                    "title": file.get("title"),
+                    "visibility": file["visibility"],
+                    "federation_scope": file.get("federation_scope") or "none",
+                    "label": json.dumps(file.get("label") or {}),
+                    "frontmatter": json.dumps(file.get("frontmatter") or {}, default=str),
+                    "size": int(file.get("size_bytes") or 0),
+                    "now": datetime.now(UTC),
+                },
+            )
+            for chunk in chunks:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO knowledge_repository_chunks "
+                        "(user_id, path, ordinal, section_path, text, tsv, embedding) VALUES "
+                        f"(:u, :path, :ordinal, :section, :text, to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding)"
+                    ),
+                    {
+                        "u": user_id,
+                        "path": path,
+                        "ordinal": chunk["ordinal"],
+                        "section": chunk.get("section_path"),
+                        "text": chunk["text"],
+                        "tsv_text": chunk["text"],
+                        "embedding": chunk.get("embedding"),
+                    },
+                )
+            for target, text in dict.fromkeys(links):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO knowledge_repository_links (user_id, from_path, to_path, link_text) "
+                        "VALUES (:u, :f, :t, :x) ON CONFLICT DO NOTHING"
+                    ),
+                    {"u": user_id, "f": path, "t": target, "x": text},
+                )
+
+    def move_file(self, user_id: str, old_path: str, new_path: str, commit_sha: str) -> None:
+        with self._engine.begin() as conn:
+            self._delete_paths(conn, user_id, [new_path])
+            params = {"u": user_id, "old": old_path, "new": new_path}
+            conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_files SET path = :new, commit_sha = :c, updated_at = :now, "
+                    "label = jsonb_set(label, '{path}', to_jsonb(CAST(:new_label AS text))) "
+                    "WHERE user_id = :u AND path = :old"
+                ),
+                {**params, "new_label": new_path, "c": commit_sha, "now": datetime.now(UTC)},
+            )
+            conn.execute(
+                sa.text("UPDATE knowledge_repository_chunks SET path = :new WHERE user_id = :u AND path = :old"),
+                params,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_links SET from_path = :new WHERE user_id = :u AND from_path = :old"
+                ),
+                params,
+            )
+
+    def delete_files(self, user_id: str, paths: list[str]) -> None:
+        if not paths:
+            return
+        with self._engine.begin() as conn:
+            self._delete_paths(conn, user_id, paths)
+
+    def clear(self, user_id: str) -> None:
+        with self._engine.begin() as conn:
+            for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
+                conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+
+    @staticmethod
+    def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
+        params = {"u": user_id, "p": list(paths)}
+        conn.execute(sa.text("DELETE FROM knowledge_repository_chunks WHERE user_id = :u AND path = ANY(:p)"), params)
+        conn.execute(
+            sa.text("DELETE FROM knowledge_repository_links WHERE user_id = :u AND from_path = ANY(:p)"), params
+        )
+        conn.execute(sa.text("DELETE FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p)"), params)
+
+    def search_candidates(
+        self,
+        *,
+        reader: RepositoryReader,
+        query: str,
+        path_prefix: str | None = None,
+        note_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        user_id = reader.require_content()
+        terms = _terms(query)
+        if not terms:
+            return []
+        tsquery = " || ".join(f"plainto_tsquery('{_FTS_CONFIG}', :t{i})" for i in range(len(terms)))
+        params: dict[str, Any] = {"u": user_id, "cap": _CANDIDATE_CAP, **{f"t{i}": t for i, t in enumerate(terms)}}
+        filters = _visible("f", reader)
+        if path_prefix:
+            filters += " AND c.path LIKE :prefix ESCAPE '\\'"
+            params["prefix"] = _like_prefix(path_prefix)
+        if note_type:
+            filters += " AND f.type = :type"
+            params["type"] = note_type
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, c.embedding, "
+                        "f.title, f.type, "
+                        "f.kind, f.visibility, f.commit_sha, f.blob_sha "
+                        "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f "
+                        "ON f.user_id = c.user_id AND f.path = c.path "
+                        f"WHERE c.user_id = :u AND c.tsv @@ ({tsquery}){filters} "
+                        f"ORDER BY ts_rank_cd(c.tsv, {tsquery}) DESC, c.id LIMIT :cap"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def file(self, *, reader: RepositoryReader, path: str) -> dict[str, Any] | None:
+        user_id = reader.require_content()
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT path, blob_sha, commit_sha, kind, type, title, visibility, federation_scope, label, "
+                        "frontmatter, size_bytes, updated_at FROM knowledge_repository_files f "
+                        f"WHERE f.user_id = :u AND f.path = :p{_visible('f', reader)}"
+                    ),
+                    {"u": user_id, "p": path},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        out = dict(row)
+        out["label"] = _json(out["label"])
+        out["frontmatter"] = _json(out["frontmatter"])
+        return out
+
+    def link_rows(self, *, reader: RepositoryReader, path: str, keys: list[str]) -> dict[str, list[dict[str, Any]]]:
+        user_id = reader.require_content()
+        with self._engine.connect() as conn:
+            outgoing = (
+                conn.execute(
+                    sa.text(
+                        "SELECT l.to_path AS target, l.link_text FROM knowledge_repository_links l "
+                        "JOIN knowledge_repository_files f ON f.user_id = l.user_id AND f.path = l.from_path "
+                        f"WHERE l.user_id = :u AND l.from_path = :p{_visible('f', reader)} "
+                        "ORDER BY l.to_path, l.link_text"
+                    ),
+                    {"u": user_id, "p": path},
+                )
+                .mappings()
+                .all()
+            )
+            incoming = (
+                conn.execute(
+                    sa.text(
+                        "SELECT l.from_path, l.to_path AS target, l.link_text, f.title FROM knowledge_repository_links l "
+                        "JOIN knowledge_repository_files f ON f.user_id = l.user_id AND f.path = l.from_path "
+                        f"WHERE l.user_id = :u AND l.to_path = ANY(:k) AND l.from_path <> :p{_visible('f', reader)} "
+                        "ORDER BY l.from_path, l.link_text"
+                    ),
+                    {"u": user_id, "k": keys, "p": path},
+                )
+                .mappings()
+                .all()
+            )
+        return {"outgoing": [dict(r) for r in outgoing], "incoming": [dict(r) for r in incoming]}
+
+    def all_paths(self, *, reader: RepositoryReader) -> list[str]:
+        user_id = reader.require_content()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT f.path FROM knowledge_repository_files f WHERE f.user_id = :u{_visible('f', reader)} "
+                    "ORDER BY f.path"
+                ),
+                {"u": user_id},
+            ).all()
+        return [row.path for row in rows]
+
+    def relabel(self, user_id: str, labels: dict[str, dict[str, Any]], commit_sha: str) -> None:
+        if not labels:
+            return
+        with self._engine.begin() as conn:
+            for path, label in labels.items():
+                conn.execute(
+                    sa.text(
+                        "UPDATE knowledge_repository_files SET visibility = :v, federation_scope = :fs, "
+                        "label = CAST(:label AS jsonb), commit_sha = :c WHERE user_id = :u AND path = :p"
+                    ),
+                    {
+                        "u": user_id,
+                        "p": path,
+                        "v": label["visibility"],
+                        "fs": label["federation_scope"],
+                        "label": json.dumps(label),
+                        "c": commit_sha,
+                    },
+                )

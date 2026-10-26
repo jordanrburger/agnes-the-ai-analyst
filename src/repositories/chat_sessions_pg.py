@@ -64,6 +64,7 @@ def _row_to_session(row) -> ChatSession:
         profile_context=_binding_or_none(row.get("profile_context")),
         origin=row.get("origin"),
         private_since=row.get("private_since"),
+        knowledge_repository_touched_at=row.get("knowledge_repository_touched_at"),
         delegated_from=row.get("delegated_from"),
         agent_thread=row.get("agent_thread"),
         thread_agent_post_seq=int(row.get("thread_agent_post_seq") or 0),
@@ -160,11 +161,12 @@ class ChatSessionPgRepository:
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
                     "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
-                    "delegated_from, private_since) "
+                    "delegated_from, private_since, knowledge_repository_touched_at) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
                     ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
-                    ":delegated_from, :private_since)"
+                    ":delegated_from, :private_since, "
+                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id))"
                 ),
                 {
                     "id": chat_id,
@@ -182,6 +184,7 @@ class ChatSessionPgRepository:
                     "origin": origin,
                     "memory_off": bool(memory_off),
                     "delegated_from": delegated_from,
+                    "parent_id": delegated_from,
                     "private_since": now if private else None,
                 },
             )
@@ -200,6 +203,11 @@ class ChatSessionPgRepository:
                 .first()
             )
         return _row_to_session(row) if row else None
+
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM chat_sessions ORDER BY id")).mappings().all()
+        return [_row_to_session(row) for row in rows]
 
     def list_sessions(
         self,
@@ -453,8 +461,7 @@ class ChatSessionPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
-                    "WHERE id = :id AND agent_thread IS NULL"
+                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = :id AND agent_thread IS NULL"
                 ),
                 {"id": chat_id},
             )
@@ -594,7 +601,7 @@ class ChatSessionPgRepository:
         return private is None
 
     @staticmethod
-    def _private_eligibility(t: str, *, parent_clause: bool = True) -> str:
+    def _private_eligibility(t: str, *, parent_clause: bool = True, refused: bool = False) -> str:
         clause = (
             f"{t}.is_co_session IS NOT TRUE "
             f"AND {t}.surface <> 'slack_thread' "
@@ -609,6 +616,12 @@ class ChatSessionPgRepository:
             f"AND ({t}.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = {t}.agent_id "
             "AND a.owner_user_id = :uid))"
         )
+        if refused:
+            clause += (
+                f" AND ({t}.origin IS NULL OR NOT ({t}.origin = ANY(:refused))) "
+                f"AND ({t}.delegated_from IS NULL OR NOT EXISTS (SELECT 1 FROM chat_sessions rp "
+                f"WHERE rp.id = {t}.delegated_from AND rp.origin = ANY(:refused)))"
+            )
         if not parent_clause:
             return clause
         return (
@@ -625,15 +638,19 @@ class ChatSessionPgRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
+        refused_origins: list[str] | None = None,
+        mark_repository: bool = False,
     ) -> list[str] | None:
+        refused = refused_origins is not None
         params = {
             "id": chat_id,
             "uid": user_id,
             "allowed": allowed_origins,
             "legacy_surfaces": legacy_surfaces,
             "legacy_slack": legacy_slack,
+            **({"refused": refused_origins} if refused else {}),
         }
-        eligible = self._private_eligibility("cs")
+        eligible = self._private_eligibility("cs", refused=refused)
         with self._engine.connect() as conn, conn.begin() as tx:
             newly = [
                 row[0]
@@ -643,9 +660,9 @@ class ChatSessionPgRepository:
                         "WHERE cs.id = (SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = :id) "
                         "AND cs.private_since IS NULL AND cs.delegated_from IS NULL "
                         "AND cs.delegation_depth = 0 AND "
-                        + self._private_eligibility("cs", parent_clause=False)
+                        + self._private_eligibility("cs", parent_clause=False, refused=refused)
                         + " AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = :id AND "
-                        + self._private_eligibility("ch", parent_clause=False)
+                        + self._private_eligibility("ch", parent_clause=False, refused=refused)
                         + ") RETURNING cs.id"
                     ),
                     params,
@@ -659,17 +676,84 @@ class ChatSessionPgRepository:
                 params,
             ).first()
             if claimed is not None:
-                return [*newly, claimed[0]]
-            held = conn.execute(
+                newly = [*newly, claimed[0]]
+            else:
+                held = conn.execute(
+                    sa.text(
+                        f"SELECT cs.id FROM chat_sessions cs WHERE cs.id = :id AND cs.private_since IS NOT NULL AND {eligible}"
+                    ),
+                    params,
+                ).first()
+                if held is None:
+                    tx.rollback()
+                    return None
+            if mark_repository:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_sessions SET knowledge_repository_touched_at = now() "
+                        "WHERE knowledge_repository_touched_at IS NULL AND (id = :id OR delegated_from = :id OR id = "
+                        "(SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = :id))"
+                    ),
+                    {"id": chat_id},
+                )
+            return newly
+
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if not chat_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
                 sa.text(
-                    f"SELECT cs.id FROM chat_sessions cs WHERE cs.id = :id AND cs.private_since IS NOT NULL AND {eligible}"
+                    "UPDATE chat_sessions SET knowledge_repository_touched_at = now() "
+                    "WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NULL"
+                ),
+                {"ids": list(chat_ids)},
+            )
+
+    def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
+        if not chat_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NOT NULL"
+                ),
+                {"ids": list(chat_ids)},
+            ).all()
+        return {row[0] for row in rows}
+
+    def may_claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+        refused_origins: list[str],
+    ) -> bool:
+        params = {
+            "id": chat_id,
+            "uid": user_id,
+            "allowed": allowed_origins,
+            "legacy_surfaces": legacy_surfaces,
+            "legacy_slack": legacy_slack,
+            "refused": refused_origins,
+        }
+        own = self._private_eligibility("cs", refused=True)
+        orphan_parent = self._private_eligibility("par", parent_clause=False, refused=True)
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"SELECT 1 FROM chat_sessions cs WHERE cs.id = :id AND ({own} OR ("
+                    + self._private_eligibility("cs", parent_clause=False, refused=True)
+                    + " AND cs.delegation_depth <> 0 AND EXISTS (SELECT 1 FROM chat_sessions par "
+                    f"WHERE par.id = cs.delegated_from AND par.private_since IS NULL AND par.delegated_from IS NULL "
+                    f"AND par.delegation_depth = 0 AND {orphan_parent})))"
                 ),
                 params,
             ).first()
-            if held is None:
-                tx.rollback()
-                return None
-            return newly
+        return row is not None
 
     def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
         with self._engine.begin() as conn:

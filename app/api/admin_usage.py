@@ -10,6 +10,7 @@ All endpoints admin-only. Export writes one audit_log row per call.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -23,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import reads_transcript_derived
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -44,8 +46,10 @@ from src.repositories import (
 )
 from src.usage_ask import (
     RESPONSE_SCHEMA,
+    TRANSCRIPT_DERIVED_EVENT_COLUMNS,
     build_prompt,
     system_prompt,
+    transcript_column_refusal,
     validate_select_only,
 )
 
@@ -111,12 +115,24 @@ def export_usage(
         logger.exception("audit_log write failed for usage.export; continuing")
 
     cols, rows = repo.export_events(filters)
+    if not reads_transcript_derived(user):
+        rows = list(_without_transcript_columns(cols, rows, user.get("id")))
     if format == "csv":
         return _stream_csv(cols, rows)
     elif format == "json":
         return _stream_ndjson(cols, rows)
     else:
         return _stream_parquet(cols, rows)
+
+
+def _without_transcript_columns(cols, rows, own_id):
+    masked = {index for index, name in enumerate(cols) if name in TRANSCRIPT_DERIVED_EVENT_COLUMNS}
+    owner = cols.index("user_id") if "user_id" in cols else None
+    for row in rows:
+        if not masked or (owner is not None and own_id and row[owner] == own_id):
+            yield row
+        else:
+            yield tuple(None if index in masked else value for index, value in enumerate(row))
 
 
 def _stream_csv(cols, rows):
@@ -194,6 +210,12 @@ def _stream_parquet(cols, rows):
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
+_ASK_ROW_CAP = 1000
+_ASK_TIMEOUT_MS = 30_000
+
+
+def _sql_hash(sql: str) -> str:
+    return hashlib.sha256(sql.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 @router.post("/ask")
@@ -269,18 +291,20 @@ def ask_usage(
     rationale = llm_out.get("rationale") or ""
 
     try:
-        validated_sql = validate_select_only(sql)
+        validated = validate_select_only(sql, dialect)
     except ValueError as e:
         # Return 200 with rejection details so admin sees what the LLM tried.
-        try:
-            audit_repo().log(
-                user_id=user.get("id"),
-                action="usage.ask",
-                params={"question": question, "sql": sql, "rejected": str(e), "llm_ms": llm_ms},
-                result="error.invalid_sql",
-            )
-        except Exception:
-            logger.exception("audit_log write failed for usage.ask rejection")
+        log_safe(
+            user_id=user.get("id"),
+            action="usage.ask",
+            params={
+                "question_chars": len(question),
+                "sql_hash": _sql_hash(sql),
+                "rejected": str(e).split(":", 1)[0],
+                "llm_ms": llm_ms,
+            },
+            result="error.invalid_sql",
+        )
         return {
             "question": question,
             "sql": sql,
@@ -291,49 +315,59 @@ def ask_usage(
             "llm_ms": llm_ms,
         }
 
-    # Execute the validated SQL with a row cap (defense in depth even though prompt asks for LIMIT)
+    refusal = None if reads_transcript_derived(user) else transcript_column_refusal(validated.sql, dialect)
+    if refusal is not None:
+        return {
+            "question": question,
+            "sql": validated.sql,
+            "rationale": rationale,
+            "rejected": refusal,
+            "rows": None,
+            "row_count": 0,
+            "llm_ms": llm_ms,
+        }
+
+    audit_params: dict[str, Any] = {
+        "question_chars": len(question),
+        "sql_hash": _sql_hash(validated.sql),
+        "tables": list(validated.tables),
+        "llm_ms": llm_ms,
+    }
     exec_t0 = time.monotonic()
     try:
-        cols, rows = usage_repo().execute_readonly_select(validated_sql)
-        if len(rows) > 1000:
-            rows = rows[:1000]
-            truncated = True
-        else:
-            truncated = False
-        row_dicts = [{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in zip(cols, r)} for r in rows]
+        cols, rows = usage_repo().execute_readonly_select(
+            validated.sql, max_rows=_ASK_ROW_CAP + 1, timeout_ms=_ASK_TIMEOUT_MS
+        )
     except Exception as e:
         logger.exception("usage.ask SQL execution failed")
-        try:
-            audit_repo().log(
-                user_id=user.get("id"),
-                action="usage.ask",
-                params={"question": question, "sql": validated_sql, "error": str(e), "llm_ms": llm_ms},
-                result="error.exec_failed",
-            )
-        except Exception:
-            pass
-        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
-    exec_ms = int((time.monotonic() - exec_t0) * 1000)
-
-    try:
-        audit_repo().log(
+        timed_out = isinstance(e, TimeoutError)
+        log_safe(
             user_id=user.get("id"),
             action="usage.ask",
-            params={
-                "question": question,
-                "sql": validated_sql,
-                "row_count": len(row_dicts),
-                "llm_ms": llm_ms,
-                "exec_ms": exec_ms,
-            },
-            result="success",
+            params={**audit_params, "error": type(e).__name__, "timed_out": timed_out},
+            result="error.exec_failed",
         )
-    except Exception:
-        logger.exception("audit_log write failed for usage.ask success")
+        if timed_out:
+            raise HTTPException(
+                status_code=400, detail=f"SQL execution timed out after {_ASK_TIMEOUT_MS // 1000} s"
+            ) from None
+        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
+    exec_ms = int((time.monotonic() - exec_t0) * 1000)
+    truncated = len(rows) > _ASK_ROW_CAP
+    row_dicts = [
+        {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in zip(cols, r)} for r in rows[:_ASK_ROW_CAP]
+    ]
+
+    log_safe(
+        user_id=user.get("id"),
+        action="usage.ask",
+        params={**audit_params, "row_count": len(row_dicts), "truncated": truncated, "exec_ms": exec_ms},
+        result="success",
+    )
 
     return {
         "question": question,
-        "sql": validated_sql,
+        "sql": validated.sql,
         "rationale": rationale,
         "columns": cols,
         "rows": row_dicts,
@@ -572,6 +606,10 @@ def chat_cost(
 
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
+PERSONAL_CALLS_NOTE = (
+    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+)
+
 
 def _llm_calls_repo() -> Any:
     """Resolve the Postgres-only ledger repository AS A DEPENDENCY.
@@ -707,7 +745,7 @@ def next_actions(
     offers, o_capped = collect_server_events(
         usage_repo(), "chat.next_action.offer", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
     )
-    return summarise_next_actions(
+    body = summarise_next_actions(
         accepts,
         offers,
         contents,
@@ -715,6 +753,10 @@ def next_actions(
         capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP,
         events_capped=a_capped or o_capped,
     )
+    if not reads_transcript_derived(admin):
+        body["top_accepted"] = [{**row, "text": None} for row in body["top_accepted"]]
+        body["notes"].append("The text of accepted suggestions needs the transcript access right.")
+    return body
 
 
 class LlmCostResponse(BaseModel):
@@ -808,6 +850,9 @@ def llm_calls(
     fetch the next older page via the composite keyset — rows sharing the
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
+
+    Calls made for a person's own memory are listed only to that person;
+    ``llm-cost`` totals include them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -826,11 +871,12 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
+        viewer_user_id=admin.get("id"),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None
 
-    notes = []
+    notes = [PERSONAL_CALLS_NOTE]
     if not rows:
         notes.append("No LLM calls recorded for that id — is this instance Postgres-backed? See docs/observability.md.")
 

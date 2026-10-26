@@ -29,7 +29,12 @@ def _classify(read: Callable[[Any], _T], when_no_postgres: _T) -> _T:
 
 
 def purchased_source_ids() -> frozenset[str]:
-    return _classify(lambda repo: frozenset(repo.purchased_source_ids()), frozenset())
+    from src.request_memo import memoized
+
+    return memoized(
+        ("purchased_source_ids",),
+        lambda: _classify(lambda repo: frozenset(repo.purchased_source_ids()), frozenset()),
+    )
 
 
 def purchased_access_by_source() -> dict[str, str]:

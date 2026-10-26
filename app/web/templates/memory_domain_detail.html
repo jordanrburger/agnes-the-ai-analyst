@@ -13,9 +13,9 @@
     border-radius: 12px; padding: 16px; margin-bottom: 12px; position: relative;
   }
   .memory-item__header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
-  .memory-item__title { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
-  .memory-item__content { font-size: 14px; line-height: 1.6; color: var(--ds-text-primary); white-space: pre-wrap; }
-  .memory-item__footer { margin-top: 12px; font-size: 12px; color: var(--ds-text-secondary); }
+  .memory-item__title { margin: 0; font-size: var(--fs-16, 16px); font-weight: var(--fw-600, 600); flex: 1; }
+  .memory-item__content { font-size: var(--fs-14, 14px); line-height: 1.6; color: var(--ds-text-primary); white-space: pre-wrap; }
+  .memory-item__footer { margin-top: 12px; font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
 </style>
 {% endblock %}
 
@@ -70,6 +70,7 @@
   <div class="memory-item" data-item-id="{{ it.id }}">
     <div class="memory-item__header">
       <h3 class="memory-item__title">{{ it.title or 'Untitled' }}</h3>
+      {% if it.disputed %}{{ detail.status('Disputed', 'warn') }}{% endif %}
     </div>
     <div class="memory-item__content">{{ it.content }}</div>
     {% if it.revision %}<div class="memory-item__footer">Revision {{ it.revision }}</div>{% endif %}
@@ -114,7 +115,7 @@
     {{ detail.side_panel_close() }}
   {% else %}
     {{ detail.side_panel_open('warn') }}
-      {{ detail.status('Not downloaded', 'warn') }}
+      {{ detail.status('Not downloaded', 'warn', mark='draft') }}
       <p class="detail-side__note">
         You already have access to this domain. Keep a local copy so `agnes pull` downloads it too.
       </p>

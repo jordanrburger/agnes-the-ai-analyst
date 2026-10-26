@@ -98,7 +98,7 @@ switches:
     value: false
 settings:
   ai.provider: vertex
-  ai.model: claude-opus-4-8
+  ai.model: claude-opus-5-5
   ai.vertex.region: eu
   ai.vertex.model_regions.claude-haiku-4-5: europe-west1
   chat.llm.provider: vertex

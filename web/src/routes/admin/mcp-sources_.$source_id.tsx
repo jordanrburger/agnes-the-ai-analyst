@@ -36,6 +36,7 @@ import {
   type SaveOutcome,
 } from '../../features/mcp-source-detail/tools'
 import type { MCPToolProposal, MCPToolSummary } from '../../features/mcp-source-detail/types'
+import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
 
 type SourceSearch = { connected?: string; connect_error?: string }
 
@@ -291,7 +292,7 @@ function McpSourceDetailRoute() {
         title: d.name || d.id,
         subtitle: subtitleText(d),
         back: { href: '/admin/mcp-sources', label: 'All MCP sources' },
-        media: { name: d.name || d.id, seed: d.catalog_slug || d.id },
+        media: mcpHeaderMedia(d.catalog_slug, d.catalog_icon_name || d.name || d.id),
         status: headerStatus(d),
         facts: headerFacts(d),
         primaryAction: (

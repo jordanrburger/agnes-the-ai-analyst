@@ -145,7 +145,7 @@ def _err_redirect(
             url=f"{_library_panel_path(source_id)}&connect_error={quote(code)}&retry={quote(source_id, safe='')}",
             status_code=303,
         )
-    url = f"/me/connections?connect_error={quote(code)}"
+    url = f"/settings/connections?connect_error={quote(code)}"
     if retry_source_id:
         url += f"&retry={quote(retry_source_id)}"
     return RedirectResponse(url=url, status_code=303)
@@ -413,7 +413,9 @@ async def oauth_connect_callback(
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     if origin == "library":
         return RedirectResponse(url=f"{_library_panel_path(source_id)}&connected={quote(source_id)}", status_code=303)
-    return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
+    if origin == "home":
+        return RedirectResponse(url="/dashboard", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
 def _login_return_path(state: str | None) -> str:
@@ -421,12 +423,14 @@ def _login_return_path(state: str | None) -> str:
         try:
             peek = verify_connect_state(state)
         except ConnectStateInvalid:
-            return "/me/connections"
+            return "/settings/connections"
         if peek["origin"] == "admin" and peek["source_id"]:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
         if peek["origin"] == "library" and peek["source_id"]:
             return _library_panel_path(peek["source_id"])
-    return "/me/connections"
+        if peek["origin"] == "home":
+            return "/dashboard"
+    return "/settings/connections"
 
 
 def _library_panel_path(source_id: str) -> str:

@@ -20,6 +20,7 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin
@@ -27,6 +28,22 @@ from app.auth.access import require_admin
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/data-sources", tags=["admin"])
+
+
+class SourceTable(BaseModel):
+    name: str
+    table_type: str
+
+
+class SourceSchema(BaseModel):
+    name: str
+    tables: list[SourceTable]
+
+
+class SourceTablesListing(BaseModel):
+    source_type: str
+    database: str
+    schemas: list[SourceSchema]
 
 # Source types whose catalog this endpoint can browse. Keboola is absent on
 # purpose: its listing is per-connection and already served by
@@ -86,7 +103,7 @@ def _classify_snowflake_error(exc: Exception) -> str:
     return _SF_GENERIC_MESSAGE
 
 
-@router.get("/{source_type}/tables")
+@router.get("/{source_type}/tables", response_model=SourceTablesListing)
 async def list_source_tables(
     source_type: str,
     schema: str | None = Query(default=None, description="Narrow the listing to one schema."),

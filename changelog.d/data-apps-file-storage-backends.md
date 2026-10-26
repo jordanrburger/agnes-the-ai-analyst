@@ -1,5 +1,0 @@
-### Added
-- App files (uploads, the Files section and the cover image on an app's page) are available as soon as a file store is configured. The store is chosen by `data_apps.object_store.backend` in Server config (default `s3`, so existing configs keep working): `s3` for an S3-compatible bucket with the key pair in the vault, `gcs` for a Google Cloud Storage bucket reached with the instance's service account (no key), and `local` for a folder on the data disk (default `${DATA_DIR}/data-apps-files`, always inside the data directory). A store that cannot be reached answers `503 data_app_files_unavailable` with `reason: gcs_unavailable` or `reason: local_root_invalid`.
-
-### Fixed
-- Listing an app's files now answers `503 data_app_files_unavailable` when no file store is configured, as the other file routes already did, and the Files section and cover dialog show "File storage is not set up on this instance" instead of an upload form that fails. `agnes app files` and the MCP file tools give the same message.

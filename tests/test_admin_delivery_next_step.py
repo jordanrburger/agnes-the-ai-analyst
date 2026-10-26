@@ -45,7 +45,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 #: Where the Simulate lens lives. Hard-coded here on purpose: this is the
 #: contract the affordance exists to honour, so a silent move of the lens
 #: fails this suite rather than quietly dropping the verify step.
-SIMULATE_HREF = "/admin/access?lens=simulate"
+SIMULATE_HREF = "/admin/users"
 
 
 @pytest.fixture
@@ -226,7 +226,7 @@ class TestEveryStepCarriesTheHonestCheck:
 
     def test_the_verify_link_is_the_preview_not_the_analyst_page(self, seeded_app, source):
         step = _next_step(source["conn_id"])
-        assert "lens=simulate" in step["verify_href"]
+        assert step["verify_href"] == SIMULATE_HREF
         assert not step["verify_href"].startswith("/catalog")
         assert "library" in step["verify_cta"].lower()
 

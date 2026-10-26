@@ -57,6 +57,8 @@ ACCESS_PAGE = "access_page"
 #: from, and a source-less row could only shrug.
 SYSTEM_PLUGIN_MIGRATION = "system_plugin_migration"
 
+SYSTEM_SEED = "system_seed"
+
 GRANT_SOURCES: Dict[str, GrantSource] = {
     ACCESS_PAGE: GrantSource(
         key=ACCESS_PAGE,
@@ -189,6 +191,14 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         href="",
         revocable=True,
         reason="A one-time default so Everyone can use chat. Change it here.",
+    ),
+    SYSTEM_SEED: GrantSource(
+        key=SYSTEM_SEED,
+        label="Seeded by Agnes",
+        surface="Access",
+        href="",
+        revocable=True,
+        reason="Written once when Agnes created this system group. Revoking it here sticks.",
     ),
 }
 

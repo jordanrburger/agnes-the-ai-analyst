@@ -11,6 +11,13 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import ErrorLevel, SqlglotError
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from src.sql_safe import SQL_INTROSPECTION_RE
 
@@ -194,11 +201,336 @@ _FORBIDDEN_FUNCS = re.compile(
 )
 
 
-def validate_select_only(sql: str) -> str:
-    """Validate the SQL is a single SELECT statement; raise ValueError otherwise.
+ASK_TABLES = frozenset(re.findall(r"^TABLE (\w+)$", SCHEMA_DIGEST, re.MULTILINE))
 
-    Returns the trimmed SQL (one trailing semicolon ok).
-    """
+_SQLGLOT_DIALECTS = {"duckdb": "duckdb", "postgresql": "postgres"}
+
+_ALLOWED_FUNCTIONS: frozenset[type[exp.Func]] = frozenset(
+    {
+        exp.And,
+        exp.Or,
+        exp.Xor,
+        exp.Exists,
+        exp.Case,
+        exp.If,
+        exp.Coalesce,
+        exp.Nullif,
+        exp.Greatest,
+        exp.Least,
+        exp.Cast,
+        exp.TryCast,
+        exp.Collate,
+        exp.Count,
+        exp.CountIf,
+        exp.Sum,
+        exp.Avg,
+        exp.Min,
+        exp.Max,
+        exp.ApproxDistinct,
+        exp.ArrayAgg,
+        exp.GroupConcat,
+        exp.List,
+        exp.Median,
+        exp.Mode,
+        exp.PercentileCont,
+        exp.PercentileDisc,
+        exp.Quantile,
+        exp.Stddev,
+        exp.StddevPop,
+        exp.StddevSamp,
+        exp.Variance,
+        exp.VariancePop,
+        exp.LogicalAnd,
+        exp.LogicalOr,
+        exp.AnyValue,
+        exp.ArgMax,
+        exp.ArgMin,
+        exp.First,
+        exp.Last,
+        exp.Corr,
+        exp.CovarPop,
+        exp.CovarSamp,
+        exp.RowNumber,
+        exp.Rank,
+        exp.DenseRank,
+        exp.PercentRank,
+        exp.CumeDist,
+        exp.Ntile,
+        exp.Lag,
+        exp.Lead,
+        exp.FirstValue,
+        exp.LastValue,
+        exp.NthValue,
+        exp.CurrentDate,
+        exp.CurrentTimestamp,
+        exp.CurrentTime,
+        exp.Extract,
+        exp.TimestampTrunc,
+        exp.DateTrunc,
+        exp.Date,
+        exp.DateAdd,
+        exp.DateSub,
+        exp.DateDiff,
+        exp.TimestampAdd,
+        exp.TimestampSub,
+        exp.TimestampDiff,
+        exp.DateFromParts,
+        exp.Year,
+        exp.Quarter,
+        exp.Month,
+        exp.Week,
+        exp.WeekOfYear,
+        exp.Day,
+        exp.DayOfWeek,
+        exp.DayOfMonth,
+        exp.DayOfYear,
+        exp.Hour,
+        exp.Minute,
+        exp.Second,
+        exp.TimeToStr,
+        exp.StrToTime,
+        exp.StrToDate,
+        exp.ToChar,
+        exp.TimeToUnix,
+        exp.UnixToTime,
+        exp.TsOrDsToDate,
+        exp.LastDay,
+        exp.JustifyDays,
+        exp.JustifyHours,
+        exp.JustifyInterval,
+        exp.Lower,
+        exp.Upper,
+        exp.Initcap,
+        exp.Length,
+        exp.Substring,
+        exp.Trim,
+        exp.Replace,
+        exp.Concat,
+        exp.ConcatWs,
+        exp.Left,
+        exp.Right,
+        exp.Reverse,
+        exp.Pad,
+        exp.StrPosition,
+        exp.StartsWith,
+        exp.EndsWith,
+        exp.Split,
+        exp.SplitPart,
+        exp.StringToArray,
+        exp.RegexpLike,
+        exp.RegexpILike,
+        exp.RegexpReplace,
+        exp.RegexpExtract,
+        exp.Abs,
+        exp.Round,
+        exp.Floor,
+        exp.Ceil,
+        exp.Sqrt,
+        exp.Pow,
+        exp.Ln,
+        exp.Log,
+        exp.Exp,
+        exp.Sign,
+        exp.Array,
+        exp.ArraySize,
+        exp.ArrayContains,
+        exp.ArrayToString,
+        exp.Unnest,
+        exp.Explode,
+        exp.GenerateSeries,
+        exp.ExplodingGenerateSeries,
+    }
+)
+
+_ALLOWED_UNTYPED_FUNCTIONS = frozenset(
+    {
+        "age",
+        "array_length",
+        "btrim",
+        "cardinality",
+        "char_length",
+        "date_bin",
+        "date_part",
+        "datepart",
+        "dayname",
+        "epoch",
+        "epoch_ms",
+        "isodow",
+        "isoyear",
+        "lpad",
+        "ltrim",
+        "make_date",
+        "make_interval",
+        "make_timestamp",
+        "monthname",
+        "now",
+        "quantile_cont",
+        "quantile_disc",
+        "range",
+        "regexp_matches",
+        "rpad",
+        "rtrim",
+        "strftime",
+        "strptime",
+        "to_timestamp",
+        "trunc",
+        "width_bucket",
+        "yearweek",
+    }
+)
+
+_T = exp.DataType.Type
+_ALLOWED_TYPES = frozenset(
+    {
+        _T.ARRAY,
+        _T.LIST,
+        _T.BOOLEAN,
+        _T.TINYINT,
+        _T.SMALLINT,
+        _T.INT,
+        _T.BIGINT,
+        _T.INT128,
+        _T.UTINYINT,
+        _T.USMALLINT,
+        _T.UINT,
+        _T.UBIGINT,
+        _T.DECIMAL,
+        _T.FLOAT,
+        _T.DOUBLE,
+        _T.CHAR,
+        _T.NCHAR,
+        _T.BPCHAR,
+        _T.VARCHAR,
+        _T.NVARCHAR,
+        _T.TEXT,
+        _T.DATE,
+        _T.TIME,
+        _T.TIMETZ,
+        _T.TIMESTAMP,
+        _T.TIMESTAMPTZ,
+        _T.TIMESTAMPNTZ,
+        _T.TIMESTAMPLTZ,
+        _T.TIMESTAMP_S,
+        _T.TIMESTAMP_MS,
+        _T.TIMESTAMP_NS,
+        _T.INTERVAL,
+    }
+)
+
+
+@dataclass(frozen=True)
+class AskSelect:
+    sql: str
+    tables: tuple[str, ...]
+
+
+def validate_select_only(sql: str, dialect: str = "duckdb") -> AskSelect:
+    s = _validate_text(sql)
+    read = _SQLGLOT_DIALECTS.get(dialect, "duckdb")
+    try:
+        return _validate_tree(s, read)
+    except RecursionError:
+        raise ValueError("SQL is nested too deeply") from None
+
+
+def _validate_tree(s: str, read: str) -> AskSelect:
+    tree = _parse_single_query(s, read)
+    if any(with_.args.get("recursive") for with_ in tree.find_all(exp.With)):
+        raise ValueError("recursive queries are not allowed")
+    tables = _referenced_tables(normalize_identifiers(tree.copy(), dialect=read))
+    _check_functions(tree)
+    _check_types(tree)
+    try:
+        normalized = tree.sql(dialect=read, comments=False, unsupported_level=ErrorLevel.RAISE)
+    except SqlglotError:
+        raise ValueError("SQL uses syntax that cannot be checked") from None
+    return AskSelect(sql=normalized, tables=tables)
+
+
+TRANSCRIPT_DERIVED_EVENT_COLUMNS = frozenset({"cwd", "friction_tags"})
+TRANSCRIPT_DERIVED_TABLE = "usage_events"
+
+
+def transcript_column_refusal(sql: str, dialect: str = "duckdb") -> str | None:
+    read = _SQLGLOT_DIALECTS.get(dialect, "duckdb")
+    tree = _parse_single_query(sql, read)
+    sources = [t for t in tree.find_all(exp.Table) if t.name.lower() == TRANSCRIPT_DERIVED_TABLE]
+    if not sources:
+        return None
+    names = {t.alias_or_name.lower() for t in sources} | {TRANSCRIPT_DERIVED_TABLE}
+    message = "cwd and friction_tags of usage_events need the transcript access right"
+    for column in tree.find_all(exp.Column):
+        name = column.name.lower()
+        if name in TRANSCRIPT_DERIVED_EVENT_COLUMNS or isinstance(column.this, exp.Star):
+            return message
+        if not column.table and name in names:
+            return message
+    for star in tree.find_all(exp.Star):
+        if not isinstance(star.parent, exp.Count):
+            return message
+    return None
+
+
+def _parse_single_query(sql: str, read: str) -> exp.Expression:
+    try:
+        statements = sqlglot.parse(sql, read=read)
+    except SqlglotError:
+        raise ValueError("SQL could not be parsed") from None
+    if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.SetOperation)):
+        raise ValueError("only a single SELECT query is allowed")
+    tree = statements[0]
+    if tree.find(exp.Into, exp.Lock, exp.DDL, exp.DML):
+        raise ValueError("only a read-only SELECT is allowed")
+    return tree
+
+
+def _referenced_tables(tree: exp.Expression) -> tuple[str, ...]:
+    try:
+        scopes = traverse_scope(tree)
+    except SqlglotError:
+        raise ValueError("SQL could not be analysed") from None
+    cte_references = {
+        id(node)
+        for scope in scopes
+        for node, source in scope.selected_sources.values()
+        if isinstance(node, exp.Table) and isinstance(source, Scope)
+    }
+    names: set[str] = set()
+    for table in tree.find_all(exp.Table):
+        if id(table) in cte_references:
+            continue
+        if table.args.get("db") or table.args.get("catalog"):
+            raise ValueError(f"schema-qualified table not allowed: {table.sql()}")
+        if isinstance(table.this, exp.Func):
+            continue
+        name = table.name.lower() if isinstance(table.this, exp.Identifier) else ""
+        if name not in ASK_TABLES:
+            raise ValueError(
+                f"table not allowed: {name or table.sql()}; only {', '.join(sorted(ASK_TABLES))} can be queried"
+            )
+        names.add(name)
+    return tuple(sorted(names))
+
+
+def _check_functions(tree: exp.Expression) -> None:
+    for func in tree.find_all(exp.Func):
+        if isinstance(func.parent, exp.Dot) and func.arg_key == "expression":
+            raise ValueError("schema-qualified function not allowed")
+        if isinstance(func, exp.Anonymous):
+            name = func.name.lower()
+            if name not in _ALLOWED_UNTYPED_FUNCTIONS:
+                raise ValueError(f"function not allowed: {name}")
+        elif type(func) not in _ALLOWED_FUNCTIONS:
+            raise ValueError(f"function not allowed: {func.sql_name().lower()}")
+
+
+def _check_types(tree: exp.Expression) -> None:
+    for data_type in tree.find_all(exp.DataType):
+        if data_type.this not in _ALLOWED_TYPES:
+            raise ValueError(f"type not allowed: {data_type.sql()}")
+
+
+def _validate_text(sql: str) -> str:
     if not sql or not sql.strip():
         raise ValueError("SQL is empty")
     s = sql.strip()

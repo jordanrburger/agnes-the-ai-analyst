@@ -192,7 +192,7 @@
         return;
       }
       timer = setTimeout(function () {
-        fetch("/api/artifacts?limit=25&q=" + encodeURIComponent(q), { credentials: "same-origin" })
+        fetch("/api/artifacts?include_trashed=false&limit=25&q=" + encodeURIComponent(q), { credentials: "same-origin" })
           .then(function (res) {
             return res.ok ? res.json() : { data: [] };
           })

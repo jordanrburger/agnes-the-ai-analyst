@@ -34,25 +34,25 @@ import {
   type IndexView,
 } from '../../patterns'
 
-const DISABLED_MESSAGE = (
-  <>
-    <p>Apps aren&apos;t enabled on this instance.</p>
-    <p>
-      An admin can turn the feature on by adding a <code>data_apps:</code> block with{' '}
+const DISABLED_MESSAGE = {
+  title: 'Apps aren’t turned on here',
+  message: (
+    <>
+      An admin can turn them on by adding a <code>data_apps:</code> block with{' '}
       <code>enabled: true</code> to <code>config/instance.yaml</code>.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
-const NO_APPS_MESSAGE = (
-  <>
-    <p>No apps yet.</p>
-    <p>
-      Build one with your coding agent or ask Agnes in chat; the{' '}
+const NO_APPS_MESSAGE = {
+  title: 'No apps yet',
+  message: (
+    <>
+      Build one with your coding agent or ask Agnes in chat. The{' '}
       <AppLink href="/documentation/data-apps">Apps guide</AppLink> shows how.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
 export const Route = createFileRoute('/apps/')({
   validateSearch: validateAppsSearch,
@@ -101,7 +101,6 @@ function AppsIndexRoute() {
   const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
   const selection: FacetSelection = {
     state: splitList(search.state),
-    kind: splitList(search.kind),
   }
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
@@ -131,7 +130,7 @@ function AppsIndexRoute() {
   return (
     <IndexPage<DataAppRow>
       header={{
-        title: VIEW_LABELS[view],
+        title: 'Apps',
         subtitle: VIEW_DESCRIPTIONS[view],
       }}
       primaryAction={{
@@ -165,19 +164,16 @@ function AppsIndexRoute() {
         label: 'Filter apps',
         noun: 'app',
         list: [
-          { key: 'state', label: 'State', values: (row: DataAppRow) => [stateLabel(row)] },
           {
-            key: 'kind',
-            label: 'Type',
-            values: (row: DataAppRow) => [row.kind],
-            options: ['hosted', 'linked'],
+            key: 'state',
+            label: 'State',
+            values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
           },
         ],
         selection,
         onChange: (next: FacetSelection) =>
           update({
             state: (next.state ?? []).join(',') || undefined,
-            kind: (next.kind ?? []).join(',') || undefined,
           }),
       }}
       display={

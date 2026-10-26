@@ -176,6 +176,15 @@ export function proseRemarkPlugin(outline: readonly ProseHeading[]) {
   }
 }
 
+export function focusableTablesRemarkPlugin() {
+  return (tree: MdNode) => {
+    visit(tree, (node) => {
+      if (node.type !== 'table') return
+      node.data = { ...node.data, hProperties: { ...node.data?.hProperties, tabIndex: 0 } }
+    })
+  }
+}
+
 function startsSection(node: MdNode): boolean {
   return node.type === 'heading' && (node.depth ?? 0) <= 2
 }

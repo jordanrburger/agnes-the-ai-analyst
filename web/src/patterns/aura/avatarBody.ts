@@ -64,7 +64,7 @@ const LOGO_CENTRE = 236
 const SWEEP = 0.12
 const BASE_L = 0.6
 
-const NUDGE: Record<string, [number, number]> = {
+const NUDGE: Record<string, [dL: number, dH: number, chroma?: number]> = {
   mint: [0.04, -6],
   aqua: [-0.02, 4],
   sky: [0, 0],
@@ -73,24 +73,30 @@ const NUDGE: Record<string, [number, number]> = {
   orchid: [0.04, 0],
   violet: [-0.02, 6],
   amber: [0.02, 0],
+  lime: [0.02, 0],
+  green: [0, 0],
+  teal: [0, 0],
+  pink: [0.02, 0],
+  peach: [0.06, 0, 0.75],
+  slate: [0.04, 0, 0.3],
 }
 const tinted = new Map<string, BodyPalette>()
 
 export function bodyPalette(name: string, main: string): BodyPalette {
   let p = tinted.get(name)
   if (!p) {
-    const [dL, dH] = NUDGE[name] ?? [0, 0]
-    p = tintTo(main, dL, dH)
+    const [dL, dH, chroma] = NUDGE[name] ?? [0, 0]
+    p = tintTo(main, dL, dH, chroma)
     tinted.set(name, p)
   }
   return p
 }
 
-export function tintTo(main: string, dL = 0, dH = 0): BodyPalette {
+export function tintTo(main: string, dL = 0, dH = 0, chromaScale?: number): BodyPalette {
   const [Lm, am, bm] = hexToOklab(main)
   const target = hueOf(main) + dH
   const shift = Lm + dL - BASE_L
-  const chroma = Math.min(1.1, Math.max(0.7, Math.hypot(am, bm) / 0.16))
+  const chroma = chromaScale ?? Math.min(1.1, Math.max(0.7, Math.hypot(am, bm) / 0.16))
   const out = {} as BodyPalette
   for (const [role, hex] of Object.entries(LOGO) as [keyof typeof LOGO, string][]) {
     const [L, a, b] = hexToOklab(hex)

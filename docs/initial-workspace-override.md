@@ -352,17 +352,32 @@ entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
   self-upgrade + template + Agnes-owned hooks/commands + marketplace +
-  content-export policy + pull; it never uploads session content), plus a synchronous `agnes statusline --session-start`
+  content-export policy + pull; it never uploads session content, and a CLI it
+  upgrades takes effect in the next session), plus a synchronous `agnes statusline --session-start`
   that tells Claude when the previous update run failed, so it tells the user.
 - **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
   sessions; Codex runs these hooks too and uploads its own sessions from its
-  own SessionEnd hook).
+  own SessionEnd hook). What it uploads is governed by the workspace policy in
+  `.claude/agnes/content-export.json`: `agnes init` writes it on, `agnes update`
+  records it on once for an older workspace, and `false` makes every
+  `agnes push` a no-op for content.
 - **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
   the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on
   Agnes CLI commands (your own allow/deny/ask entries are preserved).
+
+Every Agnes hook command ends in `; true` and the update and the push run
+detached (`( nohup … & )`), so a server outage or a slow sync never blocks or
+fails a session. The hooks are written to the workspace's
+`.claude/settings.json`, not the user's home, so they fire only when Claude
+Code opens that analyst workspace. `agnes update` is also the manual command
+to repair a broken install or pick up a release; it holds a single-instance
+lock (`~/.config/agnes/update.lock`), so a second run exits immediately.
+Engineers who want skills and data in every repository can enable the
+user-scope layer with `agnes global enable` — see
+[global-distribution.md](global-distribution.md).
 
 Your repo's `workspace/.claude/settings.json` therefore only needs the parts
 YOU control (`model`, `permissions`, any third-party hooks). The block below
@@ -624,7 +639,6 @@ not flag these as regressions.
 For implementation details, see:
 - `app/api/initial_workspace.py` — admin + analyst endpoints (`_do_sync` shared by the manual `/sync` route and the nightly `/sync-if-configured` wrapper)
 - `app/web/router.py` — `/admin/prompts` page route (`/admin/initial-workspace` is a 308 redirect to `/admin/prompts?tab=repo`)
-- `app/web/templates/_admin_prompts_repo_pane.html` (included by `admin_prompts.html`) — the admin pane (register / sync / delete + prompt-bindings provenance)
 - `services/scheduler/__main__.py` — `_iw_sync_schedule()` + the `initial-workspace` nightly job tuple
 - `src/scheduler.py` — `is_valid_schedule()` cadence validator + grammar
 - `src/initial_workspace.py` — clone/validate/zip

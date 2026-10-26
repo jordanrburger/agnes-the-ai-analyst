@@ -1,7 +1,7 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { Fragment, useState } from 'react'
-import { Divider, LoginSplit } from './LoginSplit'
-import { NativeForm } from './NativeForm'
+import { Button } from '@keboola/design'
+import { Fragment } from 'react'
+import { Divider, FeaturesSubtitle, FeaturesTitle, LoginHeading, LoginSplit } from './LoginSplit'
+import { requiredText, useNativeForm } from './useNativeForm'
 
 export interface EmailLoginPageProps {
   instanceName: string
@@ -10,48 +10,50 @@ export interface EmailLoginPageProps {
 }
 
 export function EmailLoginPage({ instanceName, next, allowedDomains }: EmailLoginPageProps) {
-  const [email, setEmail] = useState('')
+  const { form, formProps } = useNativeForm({
+    action: '/auth/email/send-link/web',
+    label: 'Send sign-in link',
+    defaultValues: { email: '' },
+    values: { next },
+  })
   return (
     <LoginSplit
       features={
         <>
-          <h1 className="features-title">{instanceName}</h1>
-          <p className="features-subtitle">
+          <FeaturesTitle>{instanceName}</FeaturesTitle>
+          <FeaturesSubtitle>
             Enter your email address and we'll send you a sign-in link.
-          </p>
+          </FeaturesSubtitle>
         </>
       }
     >
-      <h2>Sign In with Email</h2>
-      <p className="login-description">
-        We'll send a magic link to your email. Click it to sign in — no password needed.
-      </p>
-      <NativeForm
-        action="/auth/email/send-link/web"
-        label="Send sign-in link"
-        values={{ next }}
-        style={{ width: '100%', maxWidth: 320 }}
-      >
-        <FormGroup>
-          <Label htmlFor="email">Email Address</Label>
-          <TextInput
-            id="email"
+      <LoginHeading
+        title="Sign In with Email"
+        description="We'll send a magic link to your email. Click it to sign in — no password needed."
+      />
+      <form.AppForm>
+        <form.FormBody {...formProps}>
+          <form.AppField
             name="email"
-            type="email"
-            value={email}
-            onValueChange={setEmail}
-            placeholder={`you@${allowedDomains[0] ?? 'company.com'}`}
-            required
-            autoComplete="username"
-            autoFocus
-          />
-        </FormGroup>
-        <Button type="submit" variant="primary" className="btn-block">
-          Send Sign-In Link
-        </Button>
-      </NativeForm>
+            validators={{ onSubmit: requiredText('Enter your email address') }}
+          >
+            {(field) => (
+              <field.TextField
+                label="Email Address"
+                type="email"
+                placeholder={`you@${allowedDomains[0] ?? 'company.com'}`}
+                autoComplete="username"
+                autoFocus
+              />
+            )}
+          </form.AppField>
+          <Button type="submit" variant="primary" block>
+            Send Sign-In Link
+          </Button>
+        </form.FormBody>
+      </form.AppForm>
       {allowedDomains.length ? (
-        <p className="login-note">
+        <p className="tw:text-sm tw:text-muted-foreground">
           For{' '}
           {allowedDomains.map((domain, index) => (
             <Fragment key={domain}>
@@ -63,7 +65,7 @@ export function EmailLoginPage({ instanceName, next, allowedDomains }: EmailLogi
         </p>
       ) : null}
       <Divider />
-      <Button asChild variant="secondary" className="btn-block login-provider-btn">
+      <Button asChild block variant="secondary">
         <a href="/login">Back to Login</a>
       </Button>
     </LoginSplit>

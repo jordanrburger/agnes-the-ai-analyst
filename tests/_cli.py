@@ -4,6 +4,7 @@ import builtins
 import contextlib
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 import typer.testing
@@ -44,6 +45,16 @@ class CliRunner(typer.testing.CliRunner):
 _OWN_PACKAGE_ROOTS = frozenset({"cli", "src", "app", "connectors", "services"})
 
 
+_TESTS_DIR = Path(__file__).resolve().parent
+
+
+def _is_tests_dir(entry: str) -> bool:
+    try:
+        return Path(entry or ".").resolve() == _TESTS_DIR
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def app_edition_exclusions_blocked(*, only_current_thread: bool = False, fresh_modules: bool = False):
     from cli.edition import OMITTED_PACKAGE_ROOTS
@@ -68,15 +79,18 @@ def app_edition_exclusions_blocked(*, only_current_thread: bool = False, fresh_m
         return real_import(name, globals, locals, fromlist, level)
 
     saved = {}
+    saved_path = list(sys.path)
     if fresh_modules:
         saved = {name: mod for name, mod in sys.modules.items() if name.split(".", 1)[0] in _OWN_PACKAGE_ROOTS}
         for name in saved:
             del sys.modules[name]
+        sys.path[:] = [entry for entry in sys.path if not _is_tests_dir(entry)]
     builtins.__import__ = guarded
     try:
         yield attempts
     finally:
         builtins.__import__ = real_import
+        sys.path[:] = saved_path
         if fresh_modules:
             for name in [n for n in sys.modules if n.split(".", 1)[0] in _OWN_PACKAGE_ROOTS]:
                 del sys.modules[name]

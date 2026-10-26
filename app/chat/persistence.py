@@ -28,6 +28,7 @@ from app.chat.types import (
     RELAY_PROTOCOL_VERSION,
     ChatMessage,
     ChatSession,
+    ConversationHead,
     SessionParticipant,
     Surface,
     UserWorkdir,
@@ -291,6 +292,12 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_runtime_migration_sessions()
+        rows = self._conn.execute(_SESSION_SELECT + _SESSION_GROUP + " ORDER BY s.id").fetchall()
+        return [_row_to_session(row) for row in rows]
+
     def list_sessions(
         self,
         user_email: str,
@@ -551,6 +558,8 @@ class ChatRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
+        refused_origins: list[str] | None = None,
+        mark_repository: bool = False,
     ) -> list[str] | None:
         if self._sessions_pg is None:
             from src.repository_errors import RequiresPostgresBackend
@@ -562,6 +571,38 @@ class ChatRepository:
             allowed_origins=allowed_origins,
             legacy_surfaces=legacy_surfaces,
             legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
+            mark_repository=mark_repository,
+        )
+
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.mark_repository_touched(chat_ids)
+
+    def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.repository_touched_ids(chat_ids)
+
+    def may_claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+        refused_origins: list[str],
+    ) -> bool:
+        if self._sessions_pg is None:
+            return False
+        return self._sessions_pg.may_claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
         )
 
     def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
@@ -1179,6 +1220,42 @@ class ChatRepository:
         if self._messages_pg is not None:
             return self._messages_pg.turn_has_message(session_id, turn_id, message_id)
         return False
+
+    def latest_message_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, str]:
+        if self._messages_pg is not None:
+            return self._messages_pg.latest_message_heads(session_ids, chars=chars)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "SELECT session_id, substr(content, 1, ?) FROM chat_messages "
+            "WHERE session_id = ANY(?) AND role IN ('user', 'assistant') "
+            "AND trim(coalesce(content, '')) <> '' "
+            "QUALIFY row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) = 1",
+            [int(chars), list(session_ids)],
+        ).fetchall()
+        return {r[0]: r[1] or "" for r in rows}
+
+    def conversation_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, ConversationHead]:
+        if self._messages_pg is not None:
+            return self._messages_pg.conversation_heads(session_ids, chars=chars)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "WITH m AS (SELECT session_id, role, content, "
+            "row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) AS from_end, "
+            "row_number() OVER (PARTITION BY session_id, role ORDER BY created_at, id) AS nth "
+            "FROM chat_messages WHERE session_id = ANY(?) AND role IN ('user', 'assistant') "
+            "AND trim(coalesce(content, '')) <> '') "
+            "SELECT session_id, "
+            "max(substr(content, 1, ?)) FILTER (WHERE role = 'user' AND nth = 1), "
+            "count(*) FILTER (WHERE role = 'user' AND nth <= 2), "
+            "max(role) FILTER (WHERE from_end = 1) "
+            "FROM m GROUP BY session_id",
+            [list(session_ids), int(chars)],
+        ).fetchall()
+        return {
+            r[0]: ConversationHead(first_question=r[1] or "", questions=int(r[2] or 0), last_speaker=r[3]) for r in rows
+        }
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --

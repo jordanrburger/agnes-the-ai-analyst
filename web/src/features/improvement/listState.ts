@@ -45,3 +45,6 @@ export function useListState(search: ListSearch, update: (patch: ListSearch) => 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
   return path + defaultStringifySearch({ ...search, view })
 }
+
+export const openHref = <S extends ListSearch>(path: string, search: S, id: string): string =>
+  path + defaultStringifySearch({ ...search, open: id })

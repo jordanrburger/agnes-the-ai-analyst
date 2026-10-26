@@ -2,7 +2,9 @@ import { Button } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { KindTile } from './KindTile'
 import { ListRow } from './ListRow'
+import { OverflowMenu } from './OverflowMenu'
 import { StatusMark } from './StatusMark'
 
 const meta = {
@@ -78,6 +80,56 @@ export const Selected: Story = {
   ),
 }
 
+export const Large: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A list of resources or messages (the Inbox, Your day on Home) uses `size="large"`: the 32px kind tile or a 40px avatar, a 14px semibold title and a 14px second line, centred like the Library and Agents rows. `muted` lets a read item go quiet.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ maxWidth: 440, padding: '0 12px' }}>
+      <ListRow
+        size="large"
+        mark={<KindTile kind="doc" tone="library" />}
+        title="Data warehouse cost breakdown"
+        sub="Wants access · Nora Lind"
+        meta="6 days ago"
+      />
+      <ListRow
+        size="large"
+        selected
+        mark={<KindTile kind="plugins" />}
+        title="Campaign ROI readout"
+        sub="Review couldn’t run · Olga Petrova"
+        meta="5 days ago"
+        trailing={<StatusMark tone="needs-you" compact />}
+      />
+      <ListRow
+        size="large"
+        muted
+        mark={<KindTile kind="agent" dimmed />}
+        title="EMEA revenue reconciliation"
+        sub="Approved"
+        meta="Oct 13"
+      />
+      <ListRow
+        size="large"
+        mark={<KindTile kind="table" />}
+        title="Connect Linear"
+        sub="See your open tasks here."
+        action={
+          <Button variant="secondary" size="small">
+            Connect
+          </Button>
+        }
+      />
+    </div>
+  ),
+}
+
 export const Static: Story = {
   parameters: {
     docs: {
@@ -148,6 +200,38 @@ export const WithAction: Story = {
           </Button>
         }
       />
+    </Column>
+  ),
+}
+
+export const ActionOnHover: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A dense list whose rows each carry a menu: `actionReveal="hover"` keeps the ⋯ out of sight until the row is hovered or focused, and always shows it on touch screens.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      {['Q3 cost spikes', 'Vendor invoices'].map((title, i) => (
+        <ListRow
+          key={title}
+          href="#"
+          clamp={1}
+          selected={i === 0}
+          title={title}
+          actionReveal="hover"
+          action={
+            <OverflowMenu
+              label={`More actions for ${title}`}
+              variant="invisible"
+              items={[{ label: 'Rename…' }, { label: 'Mark done' }]}
+            />
+          }
+        />
+      ))}
     </Column>
   ),
 }

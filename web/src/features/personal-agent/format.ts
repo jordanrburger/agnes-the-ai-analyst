@@ -9,21 +9,30 @@ export function dispositionText(counts: Record<string, number>): string {
   return parts.length > 0 ? parts.join(', ') : 'no events'
 }
 
+const WAKE_STATE: Record<string, string> = {
+  done: 'Checked',
+  deferred: 'Waiting',
+  running: 'Checking',
+  queued: 'Queued',
+  failed: 'Failed',
+}
+
 export function wakeStateText(wake: Wake): string {
-  return wake.defer_reason ? `${wake.state} (${wake.defer_reason})` : wake.state
+  const state = WAKE_STATE[wake.state] ?? wake.state
+  return wake.defer_reason ? `${state} (${wake.defer_reason.replace(/_/g, ' ')})` : state
 }
 
 export function agentState(status: AgentStatus): string {
   if (!status.provisioned) return 'Starts once you follow an artifact'
   if (status.pause_reason === 'budget') return 'Paused: this month’s budget is used'
   if (status.pause_reason) return 'Paused'
-  return 'Waking on your events'
+  return 'Checking your artifacts for changes'
 }
 
 export function digestLabel(digest: Digest): string {
-  const parked = plural(digest.items.length, 'item', 'items')
+  const items = plural(digest.items.length, 'change', 'changes')
   const skipped = plural(digest.skipped.length, 'skipped change', 'skipped changes')
-  return `${digest.local_date} — ${parked} parked, ${skipped}`
+  return `${digest.local_date} — ${items}, ${skipped}`
 }
 
 export function failureText(error: unknown): string {

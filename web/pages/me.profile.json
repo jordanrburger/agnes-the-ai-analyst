@@ -1,63 +1,9 @@
 {
   "path": "/me/profile",
-  "status": {
-    "state": "flipped"
-  },
-  "route": {
-    "spa": true,
-    "title": "Profile",
-    "chrome": "app",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/me/profile",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/profile.html",
-        "app/web/templates/_profile_tokens.html",
-        "app/web/templates/_profile_troubleshooting.html",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/section_card.css",
-        "app/web/static/css/table_policy.css"
-      ],
-      "react": [
-        "web/src/routes/me/profile.tsx",
-        "web/src/features/me-profile/"
-      ]
-    },
-    "shared": [
-      {
-        "path": "app/web/static/js/components/table_policy.js",
-        "note": "the Jinja head's per-table policy read-out; web/src/features/me-profile/tablePolicy.ts renders the same verdicts and summary for the React head, so a wording or rule change goes into both"
-      }
-    ]
-  },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".page-header__status",
-      ".page-header__badges",
-      "details.dsec",
-      ".pf-aside",
-      "#admin-mode",
-      "#groups",
-      "#access",
-      "#policy",
-      "#notifications",
-      "#tokens",
-      "#phone",
-      "#troubleshooting",
-      "#glance",
-      "#elsewhere",
-      ".detail-page__aside",
-      ".pf-kicker",
-      ".page-header__actions",
-      ".pf-edit-icon"
-    ],
-    "reason": "The profile is redesigned in React: every section is an open card (closed details on the twin), effective access is a searchable table, the table policy and notification channels are listed in place, and the aside holds the activity and stack links. The twin's collapsed sections expose only their summaries, so the two heads cannot be compared record by record."
+    "masks": [],
+    "skip": "Redirects to /settings/profile; no page of its own. /settings/profile is gated directly.",
+    "redirectOnly": true
   }
 }

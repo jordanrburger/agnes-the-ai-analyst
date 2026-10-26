@@ -21,32 +21,52 @@ const OPTIONS: ReadonlyArray<{ mode: WriteMode; label: string; description: stri
   },
 ]
 
-export interface MemoryControlsProps {
+export function MemoryModeChoice({
+  mode,
+  saving,
+  onModeChange,
+}: {
   mode: WriteMode
-  savingSetting: boolean
+  saving: boolean
   onModeChange: (mode: WriteMode) => void
-  adding: boolean
-  onAdd: (content: string) => Promise<unknown>
+}) {
+  return (
+    <RadioGroup<WriteMode>
+      variant="radio-block"
+      orientation="vertical"
+      aria-label="Remember things about me"
+      value={mode}
+      disabled={saving}
+      onValueChange={(next) => {
+        if (next !== mode) onModeChange(next)
+      }}
+    >
+      {OPTIONS.map((option) => (
+        <RadioGroup.Item key={option.mode} value={option.mode} description={option.description}>
+          {option.label}
+        </RadioGroup.Item>
+      ))}
+    </RadioGroup>
+  )
 }
 
-export function MemoryControls({
-  mode,
-  savingSetting,
-  onModeChange,
+export function AddNoteForm({
   adding,
   onAdd,
-}: MemoryControlsProps) {
-  const choiceId = useId()
+}: {
+  adding: boolean
+  onAdd: (content: string) => Promise<unknown>
+}) {
   const noteId = useId()
   const [draft, setDraft] = useState('')
   const text = draft.trim()
 
-  const choose = (next: WriteMode) => {
-    if (next !== mode) onModeChange(next)
-  }
-
   const submit = () => {
-    if (text === '' || adding) return
+    if (text === '') {
+      document.getElementById(noteId)?.focus()
+      return
+    }
+    if (adding) return
     const submitted = text
     onAdd(submitted).then(
       () => setDraft((current) => (current.trim() === submitted ? '' : current)),
@@ -55,45 +75,20 @@ export function MemoryControls({
   }
 
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4 tw:mb-6">
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <Label id={choiceId}>Remember things about me</Label>
-        <RadioGroup<WriteMode>
-          variant="radio-block"
-          orientation="vertical"
-          aria-labelledby={choiceId}
-          value={mode}
-          disabled={savingSetting}
-          onValueChange={choose}
-        >
-          {OPTIONS.map((option) => (
-            <RadioGroup.Item key={option.mode} value={option.mode} description={option.description}>
-              {option.label}
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup>
-      </div>
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <Label htmlFor={noteId}>Add a note</Label>
-        <Textarea
-          id={noteId}
-          value={draft}
-          onValueChange={setDraft}
-          minRows={2}
-          maxRows={6}
-          placeholder="Something Agnes should know about you, for example: I report in CZK."
-        />
-        <div>
-          <Button
-            type="button"
-            variant="primary"
-            size="small"
-            disabled={text === '' || adding}
-            onClick={submit}
-          >
-            Add
-          </Button>
-        </div>
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <Label htmlFor={noteId}>Add a note</Label>
+      <Textarea
+        id={noteId}
+        value={draft}
+        onValueChange={setDraft}
+        minRows={2}
+        maxRows={6}
+        placeholder="Something Agnes should know about you, for example: I report in CZK."
+      />
+      <div>
+        <Button type="button" variant="primary" size="small" disabled={adding} onClick={submit}>
+          {adding ? 'Adding…' : 'Add'}
+        </Button>
       </div>
     </div>
   )

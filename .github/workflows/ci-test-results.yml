@@ -1,0 +1,130 @@
+name: CI test results
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-test-results-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  store:
+    if: >-
+      github.event.workflow_run.event == 'merge_group' ||
+      github.event.workflow_run.event == 'schedule' ||
+      github.event.workflow_run.event == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Collect the shard reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: ci-results-*
+          path: ci-results
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Find the run's base commit
+        id: base
+        continue-on-error: true
+        env:
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          if [ "$RUN_EVENT" = merge_group ]; then
+            git fetch --quiet --filter=blob:none --depth=2 origin "$RUN_HEAD_SHA"
+            echo "base_sha=$(git rev-parse "$RUN_HEAD_SHA^1")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: List the tests each shard collected
+        continue-on-error: true
+        run: python3 scripts/ci/test_results_upload.py ci-results --collected-out collected-tests
+
+      - name: Keep the collected-test lists
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collected-tests-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: collected-tests
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Store the results in Keboola
+        timeout-minutes: 12
+        continue-on-error: true
+        run: python3 scripts/ci/test_results_upload.py ci-results
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: CI
+          EVENT_NAME: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+
+  backup:
+    needs: store
+    if: ${{ !cancelled() && needs.store.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Fetch the collected-test lists
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: collected-tests-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: collected-tests
+
+      - name: Keep the collected-test lists in Keboola Files
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          KEEP_FILES: "1500"
+        run: |
+          if ! compgen -G "collected-tests/*" > /dev/null; then
+            echo "::notice::No collected-test lists to keep"
+            exit 0
+          fi
+          tar -czf "collected-tests-$RUN_ID.tar.gz" -C collected-tests .
+          once=()
+          case "$RUN_EVENT" in
+            schedule|workflow_dispatch) ;;
+            *)
+              if [ "$RUN_CONCLUSION" = success ]; then
+                once=(--once-tag "daily-sample-$(date -u +%F)")
+              fi
+              ;;
+          esac
+          python3 scripts/ci/keboola_files.py upload --path "collected-tests-$RUN_ID.tar.gz" \
+            --tag agnes-ci --tag collected-tests --tag "run-$RUN_ID" --tag "event-$RUN_EVENT" \
+            --permanent "${once[@]}"
+          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag collected-tests --keep "$KEEP_FILES" \
+            --unique-tag-prefix daily-sample-

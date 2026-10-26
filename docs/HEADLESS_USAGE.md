@@ -6,7 +6,7 @@ For unattended clients (CI, cron, Claude Code), authenticate with a Personal Acc
 
 ## Create a PAT
 
-**Via UI:** sign in, open `/me/profile`, create a token. Copy the raw value — it is shown exactly once.
+**Via UI:** sign in, open `/settings/api`, create a token. Copy the raw value — it is shown exactly once.
 
 **Via CLI (requires an interactive session):**
 
@@ -52,8 +52,8 @@ agnes query "SELECT 1"
 `AGNES_LOCAL_DIR`, for pipelines that sync more than one workspace.
 
 Without either, `agnes pull` exits 1 with
-`No workspace found — run 'agnes init' first, or pass --workspace <dir> /
-set AGNES_LOCAL_DIR`. That is deliberate: an analyst standing in an
+`Error: not in an Agnes workspace. Run 'agnes init' first, or pass
+--workspace <dir> / set AGNES_LOCAL_DIR`. That is deliberate: an analyst standing in an
 unrelated repository should not have a `server/parquet` + `user/duckdb`
 tree scaffolded into it. CI is the case that wants the scaffold, so CI
 says where.
@@ -65,7 +65,7 @@ agnes auth token list
 agnes auth token revoke <id|prefix|name>
 ```
 
-Or from `/me/profile` → Revoke.
+Or from `/settings/api` → Revoke.
 
 ## Renewal (interactive analysts)
 

@@ -128,6 +128,7 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
@@ -169,6 +170,7 @@ _CONFLICT_STATUS = 409
 _RATE_LIMITED_STATUS = 429
 _RATE_LIMIT_REFUSAL = "rate_limit"
 _RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_MONTHLY_BUDGET_REFUSAL = "budget_exhausted"
 _FINISH_REASON_TO_STOP_REASON = {
     "stop": "end_turn",
     "length": "max_tokens",
@@ -180,6 +182,14 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_MONTHLY_BUDGET_MESSAGE = (
+    "This agent has used up its monthly token budget, so it cannot answer until the next month. "
+    "The agent's owner can raise the monthly token cap in the agent's boundaries settings."
+)
+_BUDGET_REFUSAL_MESSAGES = {
+    _RUN_BUDGET_REFUSAL: _RUN_BUDGET_MESSAGE,
+    _MONTHLY_BUDGET_REFUSAL: _MONTHLY_BUDGET_MESSAGE,
+}
 _PAUSED_REASON_TURN_BUDGET = "turn-budget"
 TURN_PAUSED_KIND = "turn_paused"
 TURN_PAUSED_MESSAGE = (
@@ -252,6 +262,7 @@ _POSTING_TOOLS = frozenset(
         "agent_task_list",
         "ask_contact",
         "remember_standing_instruction",
+        "agent_schedule_propose",
     )
 )
 
@@ -338,6 +349,24 @@ def _default_profile_fingerprint(session_id: str) -> str:
     from app.api.kai import sandbox_profile_fingerprint
 
     return sandbox_profile_fingerprint(session_id)
+
+
+def _budget_refusal(session_id: str, ttl_s: int) -> str | None:
+    from app.api.broker_agent_policy import session_budget_refusal
+
+    return session_budget_refusal(session_id, ttl_s)
+
+
+def _run_budget_sets_fuse(session_id: str) -> bool:
+    from app.agent_execution_policy import ENGINE_TURN_SPEND_FUSE_USD, load_effective_profile
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return False
+    budget = (load_effective_profile(agent_id) or {}).get("run_budget_usd")
+    return budget is not None and float(budget) <= ENGINE_TURN_SPEND_FUSE_USD
 
 
 class _FrameReader(_StreamReaderAdapter):
@@ -456,8 +485,10 @@ class _TurnState:
         self.local_cause: str | None = None
         self.compactions = 0
         self.compaction_open = False
+        self.compaction_prompt_tokens: list[int | None] = []
         self.engine_ended = False
         self.paused_for_spend = False
+        self.run_budget_spent = False
 
     def note_cause(self, cause: str) -> None:
         if self.local_cause is None:
@@ -547,6 +578,9 @@ class KaiEngineHandle:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
         self._chat_id = chat_id
+        from app.chat.runtime_handoff import engine_chat_key
+
+        self._engine_key = engine_chat_key(chat_id)
         self._user_email = user_email
         self._base_url = base_url.rstrip("/")
         self._mint = mint
@@ -1063,7 +1097,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json=body,
             )
@@ -1119,7 +1153,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={
                     "toolUseId": request_id,
@@ -1151,7 +1185,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={
                     "toolUseId": request_id,
@@ -1244,7 +1278,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/stop",
+                f"{self._base_url}/api/chat/{self._engine_key}/stop",
                 headers={"Authorization": f"Bearer {token}"},
             )
             # `raise_for_status` as the approval post does: without it a 4xx/5xx
@@ -1364,7 +1398,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={"toolUseId": request_id, "approved": approved},
             )
@@ -1629,11 +1663,17 @@ class KaiEngineHandle:
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
-            await self._forget_stale_run_budget_refusal()
+            await self._forget_stale_budget_refusal()
+            spent = await self._spent_budget()
+            if spent is not None:
+                self._emit_turn_failure(
+                    state, _BUDGET_REFUSAL_MESSAGES[spent], kind=spent, completion=COMPLETION_NOT_SUBMITTED
+                )
+                return
             while True:
                 token = await self._bearer()
                 body = {
-                    "id": self._chat_id,
+                    "id": self._engine_key,
                     "message": {
                         "id": str(uuid.uuid4()),
                         "role": "user",
@@ -1762,7 +1802,19 @@ class KaiEngineHandle:
             await self._stop_within_budget("failed-turn")
             self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
-        self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
+        completion = COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED
+        if (
+            state.paused_for_spend
+            and not state.failed
+            and not self._stop_requested
+            and state.local_cause is None
+            and await self._paused_by_run_budget()
+        ):
+            state.run_budget_spent = True
+            await self._stop_within_budget("run-budget")
+            self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=completion)
+            return
+        self._finish_turn(state, completion=completion)
 
     async def _with_history_seed(self, text: str) -> str:
         seed_for = self._history_seed
@@ -1772,15 +1824,35 @@ class KaiEngineHandle:
             seed = await asyncio.to_thread(seed_for, self._chat_id)
         except Exception:
             logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
+            from app.chat.runtime_handoff import engine_seed_pending
+
+            if engine_seed_pending(self._chat_id):
+                raise
             return text
         if not seed:
             return text
         return f"{seed}\n\n{text}"
 
-    async def _forget_stale_run_budget_refusal(self) -> None:
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+    async def _forget_stale_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_budget_refusal
 
-        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+        await asyncio.to_thread(consume_budget_refusal, self._chat_id)
+
+    async def _spent_budget(self) -> str | None:
+        ttl_s = self._chat_config.agent_api_budget_cache_ttl_s
+        try:
+            refusal = await asyncio.to_thread(_budget_refusal, self._chat_id, ttl_s)
+        except Exception:
+            logger.warning("kai engine: budget check before the turn failed for %s", self._chat_id, exc_info=True)
+            return None
+        return refusal if refusal in _BUDGET_REFUSAL_MESSAGES else None
+
+    async def _paused_by_run_budget(self) -> bool:
+        try:
+            return await asyncio.to_thread(_run_budget_sets_fuse, self._chat_id)
+        except Exception:
+            logger.warning("kai engine: run budget lookup after a pause failed for %s", self._chat_id, exc_info=True)
+            return False
 
     @staticmethod
     def _engine_error_message(resp: httpx.Response) -> str:
@@ -1811,8 +1883,8 @@ class KaiEngineHandle:
         completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
         state.failed = True
-        if kind == _RUN_BUDGET_REFUSAL:
-            state.note_cause("run_budget_exhausted")
+        if kind in _BUDGET_REFUSAL_MESSAGES:
+            state.note_cause(kind)
         elif cause:
             state.note_cause(cause)
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
@@ -1825,12 +1897,16 @@ class KaiEngineHandle:
         except ValueError:
             body = None
         names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
-        if _RUN_BUDGET_REFUSAL in names:
-            from app.api.broker_agent_policy import consume_run_budget_refusal
+        budget_refusal = next((name for name in _BUDGET_REFUSAL_MESSAGES if name in names), None)
+        if budget_refusal is not None:
+            from app.api.broker_agent_policy import consume_budget_refusal
 
-            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+            await asyncio.to_thread(consume_budget_refusal, self._chat_id)
             self._emit_turn_failure(
-                state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=COMPLETION_NOT_SUBMITTED
+                state,
+                _BUDGET_REFUSAL_MESSAGES[budget_refusal],
+                kind=budget_refusal,
+                completion=COMPLETION_NOT_SUBMITTED,
             )
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
@@ -1847,12 +1923,13 @@ class KaiEngineHandle:
     async def _emit_engine_error(self, state: _TurnState, text: str) -> None:
         if self._stop_requested:
             return
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+        from app.api.broker_agent_policy import consume_budget_refusal
 
         state.failed = True
-        if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
-            state.note_cause("run_budget_exhausted")
-            self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
+        refused = await asyncio.to_thread(consume_budget_refusal, self._chat_id)
+        if refused is not None:
+            state.note_cause(refused)
+            self.stdout.feed_frame({"type": "error", "kind": refused, "message": _BUDGET_REFUSAL_MESSAGES[refused]})
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 
@@ -1906,7 +1983,10 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if state.paused_for_spend:
+        paused = (
+            state.paused_for_spend and not state.run_budget_spent and state.local_cause not in _BUDGET_REFUSAL_MESSAGES
+        )
+        if paused:
             self.stdout.feed_frame(
                 {
                     "type": "assistant_message",
@@ -1933,7 +2013,7 @@ class KaiEngineHandle:
             # drains only on an `assistant_message` frame reaching the
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
-        if state.paused_for_spend:
+        if paused:
             self.stdout.feed_frame(
                 {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
             )
@@ -1946,6 +2026,7 @@ class KaiEngineHandle:
                     "seq": 1,
                     "final": True,
                     "compactions": state.compactions,
+                    "compaction_prompt_tokens": state.compaction_prompt_tokens,
                     "facts": state.end_facts(stop_requested=self._stop_requested),
                 }
             )
@@ -1993,6 +2074,14 @@ class KaiEngineHandle:
             if delta.strip() == _COMPACTION_STARTED:
                 state.compactions += 1
                 state.compaction_open = True
+                prompt_tokens = last_call_prompt_tokens(self._chat_id)
+                state.compaction_prompt_tokens.append(prompt_tokens)
+                logger.warning(
+                    "kai engine: chat %s compacting (compaction %d of this turn); last completion prompt tokens: %s",
+                    self._chat_id,
+                    state.compactions,
+                    prompt_tokens,
+                )
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
                 state.compaction_open = False
@@ -2243,22 +2332,6 @@ class KaiEngineProvider:
         except ValueError:
             question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: str | None = None
-        try:
-            uuid.UUID(chat_id)
-        except (ValueError, TypeError):
-            # A pre-provider-switch session (`chat_<hex>` id) cannot key an
-            # engine chat — the engine's uuid column rejects it. A DEAD handle
-            # (error frame per message) is the legible surface: raising here
-            # tears the WebSocket down with no user-facing explanation.
-            # Do not assert WHY: the handle sees only the id shape. Before the
-            # forks learned to honour a caller-owned id this also caught
-            # brand-new co-drive sessions, and telling a user their
-            # seconds-old conversation "predates" the provider sent them to
-            # create another dead one.
-            fail_reason = (
-                "This conversation cannot run on the embedded engine — its id "
-                "is not in the engine's format. Start a new conversation."
-            )
         return KaiEngineHandle(
             chat_id=chat_id,
             user_email=user_email,
@@ -2395,14 +2468,8 @@ class KaiEngineProvider:
         """
         if self._prepare_unsupported:
             return False
-        try:
-            uuid.UUID(chat_id)
-        except (ValueError, TypeError):
-            # The engine keys chats by uuid, so a pre-provider-switch
-            # `chat_<hex>` id cannot name one. `_handle` turns that into the
-            # dead handle a user sees; here there is no user waiting on an
-            # answer, so it is simply not a pre-warmable chat.
-            return False
+        from app.chat.runtime_handoff import engine_chat_key
+
         try:
             token = await self._prepare_bearer(chat_id, user_email)
         except Exception:
@@ -2417,7 +2484,7 @@ class KaiEngineProvider:
                 ),
             ) as client:
                 resp = await client.post(
-                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    f"{self._base_url.rstrip('/')}/api/chat/{engine_chat_key(chat_id)}/prepare",
                     headers={"Authorization": f"Bearer {token}"},
                     json={},
                 )
@@ -2492,10 +2559,6 @@ class KaiEngineProvider:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             return
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
-        try:
-            uuid.UUID(chat_id)
-        except ValueError:
-            return
         close = asyncio.ensure_future(self._close_if_api_session(chat_id, token, any_surface))
         self._closing[chat_id] = close
         try:
@@ -2519,8 +2582,10 @@ class KaiEngineProvider:
                 transport=self._transport,
                 timeout=httpx.Timeout(_CLOSE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
             ) as client:
+                from app.chat.runtime_handoff import engine_chat_key
+
                 resp = await client.delete(
-                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/sandbox",
+                    f"{self._base_url.rstrip('/')}/api/chat/{engine_chat_key(chat_id)}/sandbox",
                     headers={"Authorization": f"Bearer {bearer}"},
                 )
         except Exception as exc:

@@ -75,4 +75,5 @@ A skipped scenario is never counted as proven.
 
 A failure that is a real product bug and not fixed in the same change gets an
 entry in [`../known_issues.yaml`](../known_issues.yaml) (it then reports as a
-known issue instead of failing the run) and an issue or PR reference.
+known issue instead of failing the run) naming its open tracker in `issue` and,
+in `match`, the failure it covers.

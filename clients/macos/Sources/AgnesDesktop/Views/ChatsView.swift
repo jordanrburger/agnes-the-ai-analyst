@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The "View all chats" page (spec 3.5): the web's columns (Title, Agent,

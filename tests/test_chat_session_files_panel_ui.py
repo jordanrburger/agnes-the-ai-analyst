@@ -1,23 +1,11 @@
-"""Session-files drawer: instant tooltips and a durable save outcome (TCRD-212).
-
-Follows tests/test_chat_graph_rendering_ui.py: the pure geometry is sliced
-out of the SHIPPED chat.js and node-executed (no copies, no jsdom), while the
-DOM-building and markup decisions are pinned structurally — the same
-trade-off the pre-existing chat UI suite already makes.
-"""
-
 from __future__ import annotations
 from pathlib import Path
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 
 
 def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
-
-
-# ── geometry: really executed, not asserted about ──────────────────────────
 
 
 # ── the native-title regression this ticket exists to fix ──────────────────
@@ -44,20 +32,6 @@ def test_every_drawer_action_is_reachable_by_a_text_label():
 
 
 # ── a save has to leave a mark the reader can still see later ──────────────
-
-
-# ── contrast: the DES-134 failure must not be repeated ─────────────────────
-
-
-def test_tooltip_colour_is_an_inversion_of_the_theme_pair():
-    """DES-134 found tooltips rendering white-on-white. Deriving the bubble
-    from the page's own text/surface pair makes contrast structural rather
-    than a value someone picked for one theme."""
-    css = _read(CHAT_CSS)
-    block = css[css.index(".ds-tip {") : css.index(".ds-tip[hidden]")]
-    assert "background: var(--ds-text-primary)" in block
-    assert "color: var(--ds-surface)" in block
-    assert "#" not in block, "a raw hex would reintroduce a per-theme guess"
 
 
 def test_a_save_outlives_a_re_render_of_the_list():

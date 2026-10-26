@@ -4,41 +4,83 @@ import json
 import re
 import shlex
 import sys
+from enum import StrEnum
 from secrets import token_bytes
 from typing import Any
 from urllib.parse import quote
 
-import click
 import httpx
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, get_client
 
+_SECTION_SETUP = "Setup & controls"
+_SECTION_ALLOWANCES = "Allowances & mandates"
+_SECTION_PURCHASES = "Purchases & merchants"
+_SECTION_REPORTS = "Reports"
+_SECTION_NOTICES = "Notices"
+
+
+class NoticeStatusChoice(StrEnum):
+    open = "open"
+    acknowledged = "acknowledged"
+    resolved = "resolved"
+    unresolved = "unresolved"
+
+
+class NoticeEmailChoice(StrEnum):
+    all = "all"
+    urgent = "urgent"
+    none = "none"
+
+
+class TrendBasisChoice(StrEnum):
+    reservation = "reservation"
+    chain = "chain"
+
+
+class TopDimensionChoice(StrEnum):
+    merchant = "merchant"
+    person = "person"
+    agent = "agent"
+
+
+class AccessUsageGroupChoice(StrEnum):
+    user = "user"
+    agent = "agent"
+    group = "group"
+    access = "access"
+    tool = "tool"
+
+
 admin_wallet_app = typer.Typer(
-    help="Admin: the Agent Wallet finances, controls, operating key and chain RPC URL", no_args_is_help=True
+    help="Manage the Agent Wallet: finances, controls, operating key and chain RPC URL.", no_args_is_help=True
 )
-admin_wallet_key_app = typer.Typer(help="The wallet's operating private key", no_args_is_help=True)
-admin_wallet_rpc_app = typer.Typer(help="The chain RPC URL", no_args_is_help=True)
-admin_wallet_app.add_typer(admin_wallet_key_app, name="key")
+admin_wallet_key_app = typer.Typer(help="Manage the wallet's operating private key.", no_args_is_help=True)
+admin_wallet_rpc_app = typer.Typer(help="Manage the chain RPC URL.", no_args_is_help=True)
+admin_wallet_app.add_typer(admin_wallet_key_app, name="key", rich_help_panel=_SECTION_SETUP)
 admin_wallet_allowance_app = typer.Typer(
-    help="Per-user Spending Allowances. On the web: /wallet/allowances", no_args_is_help=True
+    help="Manage per-user Spending Allowances.\n\nOn the web: /wallet/allowances", no_args_is_help=True
 )
-admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
-admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
-admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)
-admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant")
-admin_wallet_mandate_app = typer.Typer(help="Show or revoke any user's Spending Mandate", no_args_is_help=True)
-admin_wallet_app.add_typer(admin_wallet_mandate_app, name="mandate")
-admin_wallet_notice_app = typer.Typer(help="Read, acknowledge or resolve one Agent Wallet notice", no_args_is_help=True)
-admin_wallet_app.add_typer(admin_wallet_notice_app, name="notice")
+admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc", rich_help_panel=_SECTION_SETUP)
+admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance", rich_help_panel=_SECTION_ALLOWANCES)
+admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant.", no_args_is_help=True)
+admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant", rich_help_panel=_SECTION_PURCHASES)
+admin_wallet_mandate_app = typer.Typer(help="Show or revoke any user's Spending Mandate.", no_args_is_help=True)
+admin_wallet_app.add_typer(admin_wallet_mandate_app, name="mandate", rich_help_panel=_SECTION_ALLOWANCES)
+admin_wallet_notice_app = typer.Typer(
+    help="Read, acknowledge or resolve one Agent Wallet notice.", no_args_is_help=True
+)
+admin_wallet_app.add_typer(admin_wallet_notice_app, name="notice", rich_help_panel=_SECTION_NOTICES)
 admin_wallet_access_app = typer.Typer(
-    help="Purchased Access: review, revoke, narrow, unlock, reprovision, test", no_args_is_help=True
+    help="Review, revoke, narrow, unlock, reprovision or test Purchased Access.", no_args_is_help=True
 )
-admin_wallet_app.add_typer(admin_wallet_access_app, name="access")
+admin_wallet_app.add_typer(admin_wallet_access_app, name="access", rich_help_panel=_SECTION_PURCHASES)
 admin_wallet_catalog_app = typer.Typer(
-    help="The x402 discovery catalog copy that `agnes wallet discover` searches", no_args_is_help=True
+    help="Manage the server's copy of the x402 discovery catalog.\n\nThis is the copy `agnes wallet discover` searches.",
+    no_args_is_help=True,
 )
-admin_wallet_app.add_typer(admin_wallet_catalog_app, name="catalog")
+admin_wallet_app.add_typer(admin_wallet_catalog_app, name="catalog", rich_help_panel=_SECTION_PURCHASES)
 
 _API = "/api/admin/wallet"
 _SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -101,7 +143,9 @@ def rpc_set(
         None, "--network", help="base or base-sepolia; defaults to the configured wallet.network"
     ),
 ):
-    """Store a network's chain RPC URL (hidden prompt; it usually embeds a provider key)."""
+    """Store a network's chain RPC URL.
+
+    Hidden prompt; the URL usually embeds a provider key."""
     url = typer.prompt("Chain RPC URL", hide_input=True)
     payload = {"url": url} if network is None else {"url": url, "network": network}
     resp = api_put(f"{_API}/rpc-url", json=payload)
@@ -111,9 +155,11 @@ def rpc_set(
     typer.echo(f"Chain RPC URL for {target} stored (encrypted in the server vault).")
 
 
-@admin_wallet_app.command("secrets")
+@admin_wallet_app.command("secrets", rich_help_panel=_SECTION_SETUP)
 def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Whether the key and RPC URL are set, and the active wallet address. Never a value."""
+    """Show whether the key and RPC URL are set, and the active wallet address.
+
+    Never prints a value."""
     resp = api_get(f"{_API}/secrets")
     if resp.status_code != 200:
         _fail(resp)
@@ -282,7 +328,9 @@ def allowance_set(
     reason: str | None = typer.Option(None, "--reason", help="Why the user is frozen; required to freeze"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Set a user's Spending Allowance (needs your interactive login or own full-surface PAT)."""
+    """Set a user's Spending Allowance.
+
+    Needs your interactive login or own full-surface personal access token."""
     if reason is not None and not frozen:
         typer.echo("Error: --reason explains a freeze; add --frozen.", err=True)
         raise typer.Exit(2)
@@ -328,7 +376,9 @@ def allowance_freeze(
     reason: str = typer.Option(..., "--reason", help="Why the person is frozen; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Freeze a person's spending without touching their limits (needs your interactive login or own full-surface PAT)."""
+    """Freeze a person's spending without touching their limits.
+
+    Needs your interactive login or own full-surface personal access token."""
     _allowance_freeze(user, {"frozen": True, "reason": reason}, as_json)
 
 
@@ -347,7 +397,9 @@ def allowance_list(
     limit: int | None = typer.Option(None, "--limit", min=1, help="Show at most this many; default all"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every user's Spending Allowance with today's and this month's usage (server-only: wallet state is never pulled locally)."""
+    """List every user's Spending Allowance with today's and this month's usage.
+
+    Runs on the server: wallet state is never pulled locally."""
     everyone = _get_ok(f"{_FINANCE}/allowances")
     rows = everyone if limit is None else everyone[:limit]
     if as_json:
@@ -369,9 +421,11 @@ def allowance_list(
     _source()
 
 
-@admin_wallet_app.command("overview")
+@admin_wallet_app.command("overview", rich_help_panel=_SECTION_REPORTS)
 def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Wallet status, current figures, chain balance, reconciliation and what needs action and recent activity (server-only)."""
+    """Show wallet status, figures, chain balance, reconciliation and open actions.
+
+    Also lists recent activity. Runs on the server."""
     body = _get_ok(f"{_FINANCE}/overview")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -466,7 +520,7 @@ def _purchase_line(row: dict) -> str:
     )
 
 
-@admin_wallet_app.command("purchases")
+@admin_wallet_app.command("purchases", rich_help_panel=_SECTION_PURCHASES)
 def purchases(
     user: str | None = typer.Option(None, "--user", help="Funding User id"),
     agent: str | None = typer.Option(None, "--agent", help="Agent id"),
@@ -485,7 +539,9 @@ def purchases(
     csv_out: bool = typer.Option(False, "--csv", help="Stream the uncapped CSV export to stdout"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List Wallet Purchases across every user, newest first (server-only: wallet records are never pulled locally)."""
+    """List Wallet Purchases across every user, newest first.
+
+    Runs on the server: wallet records are never pulled locally."""
     filters = {
         "user_id": user,
         "agent_id": agent,
@@ -520,12 +576,14 @@ def purchases(
     _source()
 
 
-@admin_wallet_app.command("purchase")
+@admin_wallet_app.command("purchase", rich_help_panel=_SECTION_PURCHASES)
 def purchase(
     purchase_id: str = typer.Argument(..., help="Wallet Purchase id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """One Wallet Purchase with its timeline, settlement and delivery (server-only)."""
+    """Show one Wallet Purchase with its timeline, settlement and delivery.
+
+    Runs on the server."""
     resp = api_get(f"{_FINANCE}/finance/purchases/{quote(purchase_id, safe='')}")
     if resp.status_code != 200:
         _fail_with_hint(resp, "find the id with `agnes admin wallet purchases`.")
@@ -575,7 +633,7 @@ def purchase(
     _source()
 
 
-@admin_wallet_app.command("reconciliation")
+@admin_wallet_app.command("reconciliation", rich_help_panel=_SECTION_REPORTS)
 def reconciliation(
     since: str | None = typer.Option(
         None, "--since", help="Chain-date start, ISO-8601 (UTC when no offset), e.g. 2026-10-01T00:00:00Z"
@@ -583,7 +641,9 @@ def reconciliation(
     until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive; both default to this UTC month"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Period cash by chain date, the reservation bridge and current reconciliation (server-only)."""
+    """Show period cash by chain date, the reservation bridge and reconciliation.
+
+    Runs on the server."""
     params = {k: v for k, v in {"since": since, "until": until}.items() if v is not None}
     body = _get_ok(f"{_FINANCE}/finance/reconciliation", params)
     if as_json:
@@ -647,7 +707,7 @@ def reconciliation(
     _source()
 
 
-@admin_wallet_app.command("ledger")
+@admin_wallet_app.command("ledger", rich_help_panel=_SECTION_REPORTS)
 def ledger(
     since: str | None = typer.Option(None, "--since", help="Chain-date start, ISO-8601 (UTC when no offset)"),
     until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive"),
@@ -658,7 +718,9 @@ def ledger(
     csv_out: bool = typer.Option(False, "--csv", help="Stream the uncapped CSV export to stdout"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Wallet ledger entries by chain date, newest first (server-only)."""
+    """List wallet ledger entries by chain date, newest first.
+
+    Runs on the server."""
     params: dict = {k: v for k, v in {"since": since, "until": until, "kind": kind}.items() if v is not None}
     path = f"{_FINANCE}/finance/ledger"
     if csv_out:
@@ -685,13 +747,15 @@ def ledger(
     _source()
 
 
-@admin_wallet_app.command("exposure")
+@admin_wallet_app.command("exposure", rich_help_panel=_SECTION_REPORTS)
 def exposure(
     scope: str = typer.Option(..., "--scope", help="wallet, user, mandate or merchant"),
     entity_id: str | None = typer.Option(None, "--id", help="The scope's id; defaults to the live wallet for wallet"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Remaining Exposure of a wallet, user, mandate or merchant (server-only)."""
+    """Show the Remaining Exposure of a wallet, user, mandate or merchant.
+
+    Runs on the server."""
     params = {"scope": scope} if entity_id is None else {"scope": scope, "id": entity_id}
     resp = api_get(f"{_FINANCE}/finance/exposure", params=params)
     if resp.status_code != 200:
@@ -720,7 +784,7 @@ def _mandate_line(row: dict) -> str:
     )
 
 
-@admin_wallet_app.command("mandates")
+@admin_wallet_app.command("mandates", rich_help_panel=_SECTION_ALLOWANCES)
 def mandates(
     status: str | None = typer.Option(None, "--status", help="active, revoked or expired"),
     user: str | None = typer.Option(None, "--user", help="Funding User id"),
@@ -731,7 +795,9 @@ def mandates(
     follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Every user's Spending Mandates with usage and effective limits (server-only)."""
+    """List every user's Spending Mandates with usage and effective limits.
+
+    Runs on the server."""
     params: dict = {
         k: v
         for k, v in {"status": status, "user_id": user, "agent_id": agent, "mandate_id": mandate}.items()
@@ -759,7 +825,9 @@ def mandate_show(
     mandate_id: str = typer.Argument(..., help="Spending Mandate id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """One Spending Mandate with its usage window, effective limits and revocation (server-only; the task is untrusted text)."""
+    """Show one Spending Mandate with its usage window, limits and revocation.
+
+    Runs on the server; the task is untrusted text."""
     resp = api_get(f"{_FINANCE}/finance/mandates/{quote(mandate_id, safe='')}")
     if resp.status_code != 200:
         _fail_with_hint(resp, "find the id with `agnes admin wallet mandates`.")
@@ -803,7 +871,9 @@ def mandate_revoke(
     reason: str = typer.Option(..., "--reason", help="Why the mandate is revoked; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Revoke any user's Spending Mandate (needs your interactive login or own full-surface PAT)."""
+    """Revoke any user's Spending Mandate.
+
+    Needs your interactive login or own full-surface personal access token."""
     resp = api_put(f"{_FINANCE}/finance/mandates/{quote(mandate_id, safe='')}/revocation", json={"reason": reason})
     if resp.status_code != 200:
         _fail_with_hint(resp, "find the id with `agnes admin wallet mandates`.")
@@ -829,23 +899,27 @@ def _people(path: str, q: str, limit: int, as_json: bool) -> None:
     _source()
 
 
-@admin_wallet_app.command("funding-users")
+@admin_wallet_app.command("funding-users", rich_help_panel=_SECTION_REPORTS)
 def funding_users(
     q: str = typer.Argument(..., help="Name or email fragment, at least 2 characters"),
     limit: int = typer.Option(10, "--limit", min=1, max=10, help="Maximum people"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """People who hold an allowance or funded a purchase, for filtering records (server-only)."""
+    """List people who hold an allowance or funded a purchase.
+
+    For filtering records. Runs on the server."""
     _people(f"{_FINANCE}/finance/funding-users", q, limit, as_json)
 
 
-@admin_wallet_app.command("people")
+@admin_wallet_app.command("people", rich_help_panel=_SECTION_ALLOWANCES)
 def people(
     q: str = typer.Argument(..., help="Name or email fragment, at least 2 characters"),
     limit: int = typer.Option(10, "--limit", min=1, max=10, help="Maximum people"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Active people you can give a Spending Allowance (server-only)."""
+    """List active people you can give a Spending Allowance.
+
+    Runs on the server."""
     _people(f"{_FINANCE}/people", q, limit, as_json)
 
 
@@ -854,9 +928,11 @@ def _merchant_line(row: dict) -> str:
     return f"{row['id']}  {_plain(row['origin'])}  {row['status']}{limits}"
 
 
-@admin_wallet_app.command("merchants")
+@admin_wallet_app.command("merchants", rich_help_panel=_SECTION_PURCHASES)
 def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """List every Merchant with its status (server-only)."""
+    """List every Merchant with its status.
+
+    Runs on the server."""
     rows = _get_ok(f"{_FINANCE}/merchants")
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
@@ -868,15 +944,10 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
     _source()
 
 
-@admin_wallet_app.command("notices")
+@admin_wallet_app.command("notices", rich_help_panel=_SECTION_NOTICES)
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
-    status: str | None = typer.Option(
-        None,
-        "--status",
-        click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]),
-        help="Only this status",
-    ),
+    status: NoticeStatusChoice | None = typer.Option(None, "--status", help="Only this status"),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
     before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
@@ -930,7 +1001,9 @@ def notice_show(
     notice_id: str = typer.Argument(..., help="Notice id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """One Agent Wallet notice with its workflow state and payload (server-only; title, message, note and payload are untrusted text)."""
+    """Show one Agent Wallet notice with its workflow state and payload.
+
+    Runs on the server; title, message, note and payload are untrusted text."""
     resp = api_get(_notice_path(notice_id))
     if resp.status_code != 200:
         _fail_with_hint(resp, "find the id with `agnes admin wallet notices`.")
@@ -970,7 +1043,9 @@ def notice_ack(
     notice_id: str = typer.Argument(..., help="Notice id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Acknowledge a notice: record that you saw it. The condition it reports stays until it ends (needs your interactive login or own full-surface PAT)."""
+    """Acknowledge a notice to record that you saw it.
+
+    The condition it reports stays until it ends. Needs your interactive login or own full-surface personal access token."""
     _notice_change(api_put(_notice_path(notice_id, "/acknowledgement")), as_json)
 
 
@@ -980,16 +1055,17 @@ def notice_resolve(
     note: str = typer.Option(..., "--note", help="What was done, 1-1000 characters; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Resolve a notice with a note; other notices and live conditions stay (needs your interactive login or own full-surface PAT)."""
+    """Resolve a notice with a note; other notices and live conditions stay.
+
+    Needs your interactive login or own full-surface personal access token."""
     _notice_change(api_put(_notice_path(notice_id, "/resolution"), json={"note": note}), as_json)
 
 
-@admin_wallet_app.command("notice-settings")
+@admin_wallet_app.command("notice-settings", rich_help_panel=_SECTION_NOTICES)
 def notice_settings(
-    email: str | None = typer.Option(
+    email: NoticeEmailChoice | None = typer.Option(
         None,
         "--email",
-        click_type=click.Choice(["all", "urgent", "none"]),
         help="Set which of your notices are also emailed; omit to only read",
     ),
     mute: list[str] = typer.Option(
@@ -998,7 +1074,9 @@ def notice_settings(
     unmute: list[str] = typer.Option([], "--unmute", help="Show a hidden notice kind again (repeatable)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Your own Agent Wallet email preference, hidden notice kinds, which notices you receive, and whether email works."""
+    """Show your own Agent Wallet email preference and which notices you receive.
+
+    Also shows hidden notice kinds and whether email works."""
     path = f"{_FINANCE}/notice-settings"
     payload: dict[str, Any] = {}
     if email is not None:
@@ -1030,19 +1108,20 @@ def _change_text(change_pct: str | None) -> str:
     return f"{change_pct}%" if change_pct.startswith("-") else f"+{change_pct}%"
 
 
-@admin_wallet_app.command("trend")
+@admin_wallet_app.command("trend", rich_help_panel=_SECTION_REPORTS)
 def trend(
     since: str | None = typer.Option(None, "--since", help="First UTC day, YYYY-MM-DD (inclusive)"),
     until: str | None = typer.Option(None, "--until", help="UTC day the period ends before, YYYY-MM-DD (exclusive)"),
-    basis: str | None = typer.Option(
+    basis: TrendBasisChoice | None = typer.Option(
         None,
         "--basis",
-        click_type=click.Choice(["reservation", "chain"]),
         help="reservation (when purchases were made, default) or chain (when cash moved)",
     ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Daily Agent Wallet spend with the previous period for comparison (server-only, UTC days)."""
+    """Show daily Agent Wallet spend next to the previous period.
+
+    Runs on the server; days are UTC."""
     params = {k: v for k, v in {"since": since, "until": until, "basis": basis}.items() if v is not None}
     body = _get_ok(f"{_FINANCE}/finance/trend", params)
     if as_json:
@@ -1079,17 +1158,17 @@ def _top_label(dimension: str, row: dict) -> str:
     return _plain(ref.get("display_name") or ref.get("origin") or ref["id"])
 
 
-@admin_wallet_app.command("top")
+@admin_wallet_app.command("top", rich_help_panel=_SECTION_REPORTS)
 def top(
-    by: str = typer.Option(
-        ..., "--by", click_type=click.Choice(["merchant", "person", "agent"]), help="Rank by this dimension"
-    ),
+    by: TopDimensionChoice = typer.Option(..., "--by", help="Rank by this dimension"),
     since: str | None = typer.Option(None, "--since", help="First UTC day, YYYY-MM-DD (inclusive)"),
     until: str | None = typer.Option(None, "--until", help="UTC day the period ends before, YYYY-MM-DD (exclusive)"),
     limit: int | None = typer.Option(None, "--limit", min=1, max=20, help="Rows (server default 5)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Top Agent Wallet spend by merchant, person or agent, by reservation date (server-only, UTC days)."""
+    """Show top Agent Wallet spend by merchant, person or agent.
+
+    Grouped by reservation date. Runs on the server; days are UTC."""
     params: dict = {"dimension": by}
     params.update({k: v for k, v in {"since": since, "until": until, "limit": limit}.items() if v is not None})
     body = _get_ok(f"{_FINANCE}/finance/top", params)
@@ -1109,13 +1188,15 @@ def top(
     _source()
 
 
-@admin_wallet_app.command("agents")
+@admin_wallet_app.command("agents", rich_help_panel=_SECTION_REPORTS)
 def agents(
     q: str = typer.Argument("", help="Name fragment; empty lists every agent"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Maximum agents"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Agents that made Wallet Purchases or hold Spending Mandates, for filtering records (server-only)."""
+    """List agents that made Wallet Purchases or hold Spending Mandates.
+
+    For filtering records. Runs on the server."""
     rows = _get_ok(f"{_FINANCE}/finance/agents", {"q": q, "limit": limit})
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
@@ -1147,7 +1228,9 @@ def merchant_block(
     reason: str = typer.Option(..., "--reason", help="Why the Merchant is blocked"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Refuse every future Wallet Purchase from a Merchant (needs your interactive login or own full-surface PAT)."""
+    """Refuse every future Wallet Purchase from a Merchant.
+
+    Needs your interactive login or own full-surface personal access token."""
     _patch_merchant(merchant_id, {"status": "blocked", "reason": reason}, as_json)
 
 
@@ -1204,16 +1287,18 @@ def _with_reason(payload: dict, reason: str | None) -> dict:
     return payload if reason is None else {**payload, "reason": reason}
 
 
-@admin_wallet_app.command("freeze")
+@admin_wallet_app.command("freeze", rich_help_panel=_SECTION_SETUP)
 def freeze(
     reason: str = typer.Option(..., "--reason", help="Why the wallet is frozen; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Freeze the wallet: every new Wallet Purchase is refused (needs your interactive login or own full-surface PAT)."""
+    """Freeze the wallet so every new Wallet Purchase is refused.
+
+    Needs your interactive login or own full-surface personal access token."""
     _wallet_control("freeze", {"reason": reason}, as_json)
 
 
-@admin_wallet_app.command("unfreeze")
+@admin_wallet_app.command("unfreeze", rich_help_panel=_SECTION_SETUP)
 def unfreeze(
     reason: str | None = typer.Option(None, "--reason", help="Why; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -1222,14 +1307,16 @@ def unfreeze(
     _wallet_control("unfreeze", _with_reason({}, reason), as_json)
 
 
-@admin_wallet_app.command("resume-scan")
+@admin_wallet_app.command("resume-scan", rich_help_panel=_SECTION_SETUP)
 def resume_scan(
     wallet_id: str | None = typer.Option(None, "--wallet-id", help="A retired wallet's id; default the live wallet"),
     reason: str = typer.Option(..., "--reason", help="What you checked on the chain; kept in the audit"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Resume halted reconciliation after you checked the chain (needs your interactive login or own full-surface PAT)."""
+    """Resume halted reconciliation after you checked the chain.
+
+    Needs your interactive login or own full-surface personal access token."""
     if not yes:
         typer.confirm(
             "Resume reconciliation? Do this only after checking the chain; the next run re-validates it.", abort=True
@@ -1315,7 +1402,9 @@ def access_list(
     offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every Purchased Access with its usage, generations and finance lock, newest first."""
+    """List every Purchased Access with usage, generations and finance lock.
+
+    Newest first."""
     filters = {"status": status, "adapter": adapter, "funding_user_id": user}
     params: dict = {k: v for k, v in filters.items() if v is not None}
     params.update({"limit": limit, "offset": offset})
@@ -1339,10 +1428,9 @@ def access_list(
 
 @admin_wallet_access_app.command("usage")
 def access_usage(
-    group_by: str = typer.Option(
-        "user",
+    group_by: AccessUsageGroupChoice = typer.Option(
+        AccessUsageGroupChoice.user,
         "--group-by",
-        click_type=click.Choice(["user", "agent", "group", "access", "tool"]),
         help="Group calls by user, agent, group, access or tool",
     ),
     since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
@@ -1388,7 +1476,9 @@ def access_revoke(
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Revoke a Purchased Access for good (needs your interactive login or own full-surface PAT)."""
+    """Revoke a Purchased Access for good.
+
+    Needs your interactive login or own full-surface personal access token."""
     if not yes:
         typer.confirm("Revoke this access for good? Nobody can call it again and it cannot be undone.", abort=True)
     resp = api_put(_access_path(access_id, "revocation"), json={"reason": reason})
@@ -1438,7 +1528,9 @@ def access_reprovision(
     reason: str = typer.Option(..., "--reason", help="Why provisioning is re-run; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Re-run provisioning of a paid access whose newest generation failed; moves no money."""
+    """Re-run provisioning of a paid access whose newest generation failed.
+
+    Moves no money."""
     resp = api_post(_access_path(access_id, "provisioning"), json={"reason": reason})
     if resp.status_code != 200:
         _access_fail(resp)
@@ -1452,7 +1544,9 @@ def access_test(
     args: str = typer.Option("{}", "--args", help="Tool arguments as a JSON object"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Make a test call to a read-only Purchased Access tool as finance; recorded as Access Usage."""
+    """Make a test call to a read-only Purchased Access tool as finance.
+
+    Recorded as Access Usage."""
     try:
         arguments = json.loads(args)
     except ValueError:

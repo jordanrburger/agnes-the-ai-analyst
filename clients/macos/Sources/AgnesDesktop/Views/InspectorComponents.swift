@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// Inspector building blocks shared by the one-shot runs screen and the chat

@@ -13,11 +13,23 @@ from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
 def curated_domain_ids(user: dict) -> set[str] | None:
     if is_admin_session(user):
         return None
+    return explicit_curated_domain_ids(user)
+
+
+def explicit_curated_domain_ids(user: dict) -> set[str]:
     return set(
         resource_grants_repo().list_resource_ids_for_user(
             user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
         )
     )
+
+
+def metric_owner_scope(user: dict) -> frozenset[str]:
+    if is_admin_session(user):
+        return frozenset()
+    from src.semantic.metric_owner_routes import owned_metric_ids
+
+    return owned_metric_ids(user.get("id"))
 
 
 def memory_reviewer_visible(user: dict) -> bool:

@@ -438,6 +438,7 @@ def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
     import app.services.support_sender as sender
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
     calls = _stub(monkeypatch)
 

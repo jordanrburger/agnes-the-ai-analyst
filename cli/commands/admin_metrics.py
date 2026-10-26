@@ -13,7 +13,7 @@ from cli.client import api_delete, api_get, api_post, api_put, error_detail, err
 from cli.config import get_token, resolve_server_url
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 
-admin_metrics_app = typer.Typer(help="Admin: metric definition management")
+admin_metrics_app = typer.Typer(help="Manage metric definitions.")
 
 
 IMPORT_SCOPES = ("auto", "local", "server")
@@ -65,7 +65,7 @@ def import_metrics(
         ),
     ),
 ):
-    """Import metric definitions from YAML, through the API or straight into the database.
+    """Import metric definitions from YAML, through the API or into the database.
 
     Reads `<dir>/<category>/<name>.yml` (one level deep); a metric with no
     `category:` of its own takes its directory name. Files outside that shape
@@ -323,7 +323,10 @@ def metric_owner(
     owner: str | None = typer.Argument(None, help="Owner email or user id"),
     remove: bool = typer.Option(False, "--remove", help="Remove the owner instead of assigning one"),
 ):
-    """Assign (or with --remove, clear) the owner of a metric. The owner can approve it."""
+    """Assign or clear the owner of a metric.
+
+    Clear it with --remove. The owner can approve the metric.
+    """
     if remove == (owner is not None):
         typer.echo("Error: give an owner email, or --remove without one.", err=True)
         raise typer.Exit(2)
@@ -349,16 +352,39 @@ def metric_approval_preview(
         "--time-column-cast",
         help="DATE or TIMESTAMP: convert a text time column; rows that cannot be converted are counted in the preview",
     ),
+    draft_file: Path | None = typer.Option(
+        None,
+        "--draft",
+        help="JSON file with the contract draft to check (time_column, time_column_cast, required_predicates, dimensions, grains) instead of the metric's stored values",
+    ),
 ):
     """Show the contract prefilled from the metric and the hash to approve against.
 
     The time column must be a DATE or TIMESTAMP column, or a text column approved with a
     time_column_cast of DATE or TIMESTAMP in the contract.
     """
-    resp = api_get(
-        f"/api/metric-approvals/{metric_id}/preview",
-        params={"time_column_cast": time_column_cast} if time_column_cast else None,
-    )
+    if draft_file is not None:
+        try:
+            loaded = json_lib.loads(draft_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            typer.echo(f"Error: cannot read the draft file: {e}", err=True)
+            raise typer.Exit(2)
+        if not isinstance(loaded, dict):
+            typer.echo("Error: the draft file must hold a JSON object.", err=True)
+            raise typer.Exit(2)
+        draft = {
+            key: loaded[key]
+            for key in ("time_column", "time_column_cast", "required_predicates", "dimensions", "grains")
+            if key in loaded
+        }
+        if time_column_cast:
+            draft["time_column_cast"] = time_column_cast
+        resp = api_post(f"/api/metric-approvals/{metric_id}/preview", json=draft)
+    else:
+        resp = api_get(
+            f"/api/metric-approvals/{metric_id}/preview",
+            params={"time_column_cast": time_column_cast} if time_column_cast else None,
+        )
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()
@@ -485,7 +511,10 @@ def metric_policy(
         help="Let readers narrow the time range of a report entry",
     ),
 ):
-    """Set the live execution policy of a metric (metric owner or admin): refresh on open, reader filters, reader time range."""
+    """Set the live execution policy of a metric.
+
+    Metric owner or admin: refresh on open, reader filters, reader time range.
+    """
     body: dict = {}
     if refresh_on_open is not None:
         body["refresh_on_open"] = refresh_on_open

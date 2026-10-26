@@ -217,3 +217,91 @@ def test_a_backfill_gap_falls_back_instead_of_underpricing(usage_both, state_bac
     assert result["tokens_source"] == "summaries"
     assert result["input"] == EXPECTED["input"] + CLI_TOKENS["input"]
     assert sum(r["cost_usd"] for r in result["by_model"]) == pytest.approx(result["cost_usd"], abs=USD)
+
+
+def _spanning_session(started_days_ago: int, turn_days_ago: list[int], summary_input: int | None = None) -> dict:
+    now = datetime.now(timezone.utc) - timedelta(seconds=5)
+    session_file = f"{ANALYST_ID}/span.jsonl"
+    turns = [
+        {
+            **_turn(
+                session_file,
+                ANALYST_ID,
+                "claude_code",
+                {"input": 10 * (i + 1), "output": 0, "cache_read": 0, "cache_creation": 0},
+            ),
+            "occurred_at": now - timedelta(days=days_ago),
+        }
+        for i, days_ago in enumerate(turn_days_ago)
+    ]
+    summary = _summary(
+        session_file,
+        "s-span",
+        ANALYST_ID,
+        ANALYST_EMAIL,
+        {
+            "input": summary_input or sum(t["input_tokens"] for t in turns),
+            "output": 0,
+            "cache_read": 0,
+            "cache_creation": 0,
+        },
+    )
+    summary["started_at"] = now - timedelta(days=started_days_ago)
+    summary["ended_at"] = now
+    usage_repo().upsert_summary(summary, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [
+            *turns,
+            {**_turn("chat-unexported.jsonl", ANALYST_ID, "web", CHAT_TOKENS), "occurred_at": now - timedelta(days=1)},
+        ]
+    )
+    return {
+        "in_window_tokens": sum(t["input_tokens"] for t in turns if t["occurred_at"] >= now - timedelta(days=28)),
+        "turn_days": sorted({t["occurred_at"].date().isoformat() for t in turns}),
+    }
+
+
+def _activity(app: dict, days: int) -> dict:
+    resp = app["client"].get(f"/api/me/stats/summary?days={days}", headers=_auth(app["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.pg_only
+def test_a_session_counts_on_each_day_it_has_a_turn(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    seeded = _spanning_session(20, [20, 10, 0])
+
+    body = _activity(seeded_app_both, 30)
+    strip = body["strip"]
+    assert (strip["active_days"], strip["sessions"]) == (3, 1)
+    assert [d["day"] for d in strip["daily"] if d["sessions"]] == seeded["turn_days"]
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert (mine["active_days"], mine["tokens"]) == (3, 60)
+
+
+@pytest.mark.pg_only
+def test_a_merge_that_moves_the_start_out_of_the_window_keeps_the_in_window_tokens(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    seeded = _spanning_session(100, [100, 5, 2])
+
+    body = _activity(seeded_app_both, 90)
+    strip = body["strip"]
+    assert (strip["active_days"], strip["sessions"]) == (2, 1)
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert (mine["active_days"], mine["tokens"]) == (2, seeded["in_window_tokens"])
+
+    headers = _auth(seeded_app_both["analyst_token"])
+    sessions = seeded_app_both["client"].get("/api/me/stats/sessions?days=90", headers=headers).json()
+    assert [r["session_id"] for r in sessions["rows"]] == ["s-span"]
+
+
+@pytest.mark.pg_only
+def test_a_session_whose_turns_are_partly_recorded_counts_from_its_summary(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    _spanning_session(2, [1], summary_input=100)
+
+    body = _activity(seeded_app_both, 7)
+    assert (body["strip"]["active_days"], body["strip"]["sessions"]) == (3, 1)
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert mine["tokens"] == 100

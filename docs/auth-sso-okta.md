@@ -222,7 +222,7 @@ sources-and-oidc-design.md`). An account signed in through Okta counts as a
 ## Captured identities, lifecycle, lockout protection
 
 Identical to the Entra preset: `GET /api/me/external-identity`, the *Linked
-identity* line on `/me/profile` and in `agnes whoami` (which names the
+identity* line on `/settings/profile` and in `agnes whoami` (which names the
 issuer instead of a tenant), `agnes admin sso identities`, `agnes admin sso
 unlink`, the last-login-door guard on disable / clear-secret / delete, and
 identity rows surviving a config delete. See

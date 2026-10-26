@@ -2030,6 +2030,7 @@ _system_db_path: str | None = None
 _analytics_db_lock = threading.Lock()
 _analytics_db_conn: duckdb.DuckDBPyConnection | None = None
 _analytics_db_path: str | None = None
+_analytics_reader_ready_path: Path | None = None
 
 # DuckDB per-connection memory budgets.
 #
@@ -3517,6 +3518,18 @@ def _open_private_reader(db_path: Path) -> duckdb.DuckDBPyConnection:
     return conn
 
 
+@contextlib.contextmanager
+def _analytics_materialization_lock(db_path: Path):
+    global _analytics_reader_ready_path
+    if db_path.exists() and _analytics_reader_ready_path == db_path:
+        yield False
+        return
+    with _analytics_db_lock:
+        _analytics_reader_ready_path = None
+        yield True
+        _analytics_reader_ready_path = db_path
+
+
 def get_analytics_db_readonly(*, attach_remote: bool = True) -> duckdb.DuckDBPyConnection:
     """Read-only connection to analytics DB. Blocks writes and external access.
 
@@ -3554,26 +3567,8 @@ def get_analytics_db_readonly(*, attach_remote: bool = True) -> duckdb.DuckDBPyC
         return get_ducklake_read()
 
     db_path = _get_data_dir() / "analytics" / "server.duckdb"
-    # Serialize the existence-check + materialization + the following
-    # read-only open under the same lock the singleton accessors use
-    # (`get_analytics_db()` / `close_singleton_connections()` above).
-    #
-    # Without this, two threads racing the very first call on a fresh
-    # install can interleave: thread A sees the file missing and opens it
-    # read-write to materialize it (closing that handle right after), while
-    # thread B — having observed the file already exists — reaches the
-    # read-only open below *before* A's read-write handle is closed.
-    # DuckDB refuses to open a file read-only while a read-write connection
-    # to it is alive in the same process ("Can't open a connection to same
-    # database file with a different configuration than existing
-    # connections"), so B's request 500s. Holding the lock across both the
-    # materialization and the read-only open guarantees every thread's
-    # open happens strictly after any other thread's transient read-write
-    # handle has been closed. Once the file exists permanently (after the
-    # very first successful call), this section is a cheap exists() check
-    # plus a normal read-only open — no meaningful serialization cost.
-    with _analytics_db_lock:
-        if not db_path.exists():
+    with _analytics_materialization_lock(db_path) as materializing:
+        if materializing and not db_path.exists():
             # Fresh instance: materialize an empty database file so the
             # read-only open below has something to attach to, then drop the
             # read-write handle IMMEDIATELY.
@@ -3597,7 +3592,7 @@ def get_analytics_db_readonly(*, attach_remote: bool = True) -> duckdb.DuckDBPyC
                 _open_duckdb(str(db_path), read_only=False).close()
             except Exception:
                 logger.exception("Failed to initialize empty analytics DB at %s", db_path)
-        conn = _open_private_reader(db_path)
+    conn = _open_private_reader(db_path)
     # Memory cap (see get_analytics_db rationale). Read-only conns can
     # still buffer significant memory for analyst queries that hit
     # ``CREATE TEMP TABLE`` over read_parquet — capping keeps a single
@@ -3978,12 +3973,14 @@ _LEGACY_ROLE_TO_CORE_KEY = {
 
 SYSTEM_ADMIN_GROUP = "Admin"
 SYSTEM_EVERYONE_GROUP = "Everyone"
+SYSTEM_SUPER_ADMIN_GROUP = "Super Admin"
+SYSTEM_ADMIN_GROUP_DESCRIPTION = "System: full access to all data and admin actions"
 
 # Seed copy for the two hardcoded system groups. Names are referenced from
 # app.auth.access (admin short-circuit) and the OAuth callback (default
 # Everyone membership for new users); changing them is a breaking change.
 _SYSTEM_GROUPS_SEED = [
-    (SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions"),
+    (SYSTEM_ADMIN_GROUP, SYSTEM_ADMIN_GROUP_DESCRIPTION),
     (SYSTEM_EVERYONE_GROUP, "System: default group every user is implicitly a member of"),
 ]
 

@@ -13,11 +13,15 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
+_SECTION_USAGE = "Usage & cost"
+_SECTION_TRACES = "Trace export"
+_SECTION_SESSIONS = "Session telemetry"
+_SECTION_MAINTENANCE = "Maintenance"
 
 
 def _handle_error(resp, context: str) -> None:
     """Print a clean error and exit non-zero for non-2xx responses."""
-    if resp.status_code in (401, 403):
+    if resp.status_code == 401:
         typer.echo(
             "[err] authentication required — run `agnes auth login` or import a PAT",
             err=True,
@@ -52,7 +56,7 @@ def _handle_llm_error(resp, context: str) -> None:
     _handle_error(resp, context)
 
 
-@app.command()
+@app.command(rich_help_panel=_SECTION_USAGE)
 def export(
     format: str = typer.Option("csv", "--format", help="csv|json|parquet"),
     since: Optional[str] = typer.Option(
@@ -81,7 +85,7 @@ def export(
     try:
         with get_client(timeout=120.0) as client:
             with client.stream("GET", "/api/admin/telemetry/export", params=params) as resp:
-                if resp.status_code in (401, 403):
+                if resp.status_code == 401:
                     typer.echo(
                         "[err] authentication required — run `agnes auth login` or import a PAT",
                         err=True,
@@ -108,13 +112,13 @@ def export(
         raise typer.Exit(1)
 
 
-@app.command()
+@app.command(rich_help_panel=_SECTION_USAGE)
 def summary(
     window: str = typer.Option("7d", "--window", help="7d|30d|all"),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
     limit: int = typer.Option(10, "--limit", help="Max tables to show."),
 ):
-    """Query telemetry: top tables, scan bytes, and remote/local split (#410).
+    """Query telemetry: top tables, scan bytes, and remote/local split.
 
     Aggregates the query.remote / query.local / snapshot.create audit rows over
     the selected window — which tables are queried, how often, and (for remote
@@ -179,7 +183,7 @@ def _ms(value) -> str:
     return f"{value / 1000:.1f}s"
 
 
-@app.command("chat-cost")
+@app.command("chat-cost", rich_help_panel=_SECTION_USAGE)
 def chat_cost(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
     user: str = typer.Option(None, "--user", help="Restrict to one session owner's email."),
@@ -268,7 +272,7 @@ def chat_cost(
         typer.echo(f"  note: {note}")
 
 
-@app.command("next-actions")
+@app.command("next-actions", rich_help_panel=_SECTION_USAGE)
 def next_actions(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
@@ -313,14 +317,14 @@ def next_actions(
         for row in top:
             typer.echo(
                 f"  {row.get('users', 0):>5} {row.get('count', 0):>5}  "
-                f"{str(row.get('source', ''))[:7]:<7} {row.get('text', '')}"
+                f"{str(row.get('source', ''))[:7]:<7} {row.get('text') or '(withheld)'}"
             )
     for note in data.get("notes") or []:
         typer.echo("")
         typer.echo(f"  note: {note}")
 
 
-@app.command("llm-cost")
+@app.command("llm-cost", rich_help_panel=_SECTION_USAGE)
 def llm_cost(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
     by: str = typer.Option("workload", "--by", help="workload|agent|user|model|purpose"),
@@ -384,12 +388,14 @@ def llm_cost(
         typer.echo(f"  note: {note}")
 
 
-@app.command("web-journeys")
+@app.command("web-journeys", rich_help_panel=_SECTION_USAGE)
 def web_journeys(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d"),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
 ):
-    """Client-measured web-chat journey timings (#2951 phase 1): p50/p75/p95
+    """Show web-chat journey timings measured in the browser.
+
+    Client-measured web-chat journey timings: p50/p75/p95
     duration plus long-task and layout-shift figures per journey
     (chat_load/chat_new/chat_open/chat_first_token). Postgres-backed
     instances only (typed 501 otherwise — see docs/migrations.md).
@@ -439,7 +445,7 @@ def web_journeys(
         typer.echo(f"  note: {note}")
 
 
-@app.command("llm-calls")
+@app.command("llm-calls", rich_help_panel=_SECTION_USAGE)
 def llm_calls(
     session_id: Optional[str] = typer.Option(None, "--session-id"),
     turn_id: Optional[str] = typer.Option(None, "--turn-id"),
@@ -517,14 +523,16 @@ def llm_calls(
         typer.echo(f"  note: {note}")
 
 
-@app.command("feedback")
+@app.command("feedback", rich_help_panel=_SECTION_USAGE)
 def feedback(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
     verdict: Optional[str] = typer.Option(None, "--verdict", help="up|down"),
     limit: int = typer.Option(50, "--limit", help="Max rows to show."),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
 ):
-    """Chat-turn thumbs feedback — never prints the comment text in the
+    """Show chat-turn thumbs feedback; the table hides comment text.
+
+    Chat-turn thumbs feedback — never prints the comment text in the
     table (use --json for that); the table shows only its length."""
     if window not in ("1d", "7d", "30d", "all"):
         typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
@@ -569,7 +577,7 @@ def feedback(
         )
 
 
-@app.command()
+@app.command(rich_help_panel=_SECTION_MAINTENANCE)
 def reprocess():
     """Force re-extraction of all sessions for the usage processor."""
     client = get_client(timeout=60)
@@ -593,7 +601,7 @@ def reprocess():
         typer.echo(f"  deleted {k}: {v}")
 
 
-@app.command()
+@app.command(rich_help_panel=_SECTION_MAINTENANCE)
 def prune(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
@@ -649,11 +657,13 @@ def _read_otlp_headers_value() -> str:
     return sys.stdin.readline().rstrip("\n")
 
 
-@app.command("otlp-headers")
+@app.command("otlp-headers", rich_help_panel=_SECTION_TRACES)
 def otlp_headers(
     action: str = typer.Argument(..., help="set | clear | status"),
 ):
-    """The OTLP trace collector's auth headers, a write-only vault secret —
+    """Set, clear or check the trace collector's auth headers.
+
+    The OTLP trace collector's auth headers, a write-only vault secret —
     `PUT`/`DELETE`/`GET /api/admin/observability/otlp-headers`. The endpoint
     itself is `observability.otlp.endpoint` in /admin/server-config."""
     if action == "set":
@@ -677,11 +687,13 @@ def otlp_headers(
         raise typer.Exit(2)
 
 
-@app.command("otlp-test")
+@app.command("otlp-test", rich_help_panel=_SECTION_TRACES)
 def otlp_test(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Send one synthetic span to the OTLP trace collector now, with the vault
+    """Send one test span to the trace collector now.
+
+    Send one synthetic span to the OTLP trace collector now, with the vault
     headers — `POST /api/admin/observability/otlp-test`. Exits 1 when the
     collector did not accept it."""
     resp = api_post("/api/admin/observability/otlp-test")
@@ -701,11 +713,13 @@ def otlp_test(
         raise typer.Exit(1)
 
 
-@app.command("otlp-status")
+@app.command("otlp-status", rich_help_panel=_SECTION_TRACES)
 def otlp_status(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Where OTLP trace export goes and the effective content-export policy
+    """Show where trace export goes and the effective content-export policy.
+
+    Where OTLP trace export goes and the effective content-export policy
     (read-only; it changes in instance.yaml) — `GET /api/admin/observability/otlp-status`."""
     resp = api_get("/api/admin/observability/otlp-status")
     _handle_error(resp, "otlp-status")
@@ -764,11 +778,14 @@ def _identity_error(resp, context: str) -> None:
     _handle_llm_error(resp, context)
 
 
-@app.command("ingest-status")
+@app.command("ingest-status", rich_help_panel=_SECTION_SESSIONS)
 def ingest_status(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities."""
+    """Show the state of session telemetry ingest.
+
+    Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities.
+    """
     resp = api_get("/api/admin/telemetry/ingest")
     _identity_error(resp, "telemetry ingest-status")
     data = resp.json()
@@ -783,14 +800,17 @@ def ingest_status(
     typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
 
 
-@app.command("required")
+@app.command("required", rich_help_panel=_SECTION_SESSIONS)
 def required(
     stale_after_days: int = typer.Option(
         7, "--stale-after-days", min=1, max=365, help="A member whose last session is older than this is stale."
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Who must send session telemetry (session_telemetry.required_for_groups) and whose last session is stale."""
+    """Show who must send session telemetry and whose last session is stale.
+
+    Who must send session telemetry (session_telemetry.required_for_groups) and whose last session is stale.
+    """
     resp = api_get("/api/admin/telemetry/required", params={"stale_after_days": stale_after_days})
     _handle_error(resp, "telemetry required")
     data = resp.json()
@@ -812,7 +832,35 @@ def required(
         typer.echo(f"{mark} {member['email']:<40} last session {member['last_telemetry_at'] or 'never'}  {token}")
 
 
-@app.command("identities")
+@app.command("quiet", rich_help_panel=_SECTION_SESSIONS)
+def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list.")):
+    """Show whose sessions arrive but whose session telemetry stopped arriving.
+
+    People with a telemetry token who had a Claude Code or Codex session uploaded
+    within the quiet window while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
+    """
+    resp = api_get("/api/admin/telemetry/quiet")
+    if resp.status_code == 404:
+        typer.echo("[err] quiet telemetry is not switched on on this server", err=True)
+        raise typer.Exit(1)
+    _handle_error(resp, "telemetry quiet")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    hours = data["quiet_after_hours"]
+    typer.echo(
+        f"telemetry token holders: {data['token_holders']}, gone quiet (sessions uploaded, no telemetry in {hours} h): "
+        f"{len(data['members'])}"
+    )
+    for member in data["members"]:
+        active = member["last_upload_at"] or "unknown"
+        typer.echo(
+            f"! {member['email']:<40} last received {member['last_received_at'] or 'none retained'}  last session uploaded {active}"
+        )
+
+
+@app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
@@ -832,7 +880,7 @@ def identities(
         )
 
 
-@app.command("assign")
+@app.command("assign", rich_help_panel=_SECTION_SESSIONS)
 def assign(
     identity_id: str = typer.Argument(..., help="Identity id from `identities`"),
     user: str = typer.Argument(..., help="Account e-mail or user id"),
@@ -843,7 +891,7 @@ def assign(
     typer.echo(f"assigned; {resp.json()['reowned_sessions']} sessions moved")
 
 
-@app.command("unassign")
+@app.command("unassign", rich_help_panel=_SECTION_SESSIONS)
 def unassign(identity_id: str = typer.Argument(..., help="Identity id from `identities`")):
     """Remove a client identity's assignment."""
     resp = api_delete(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}")

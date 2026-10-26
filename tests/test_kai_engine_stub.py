@@ -26,7 +26,9 @@ import uuid
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 
+from app.chat.frames import ServerFrame
 from app.chat.kai_engine_provider import KaiEngineProvider
 
 _SECRET = "test-stub-secret"
@@ -106,6 +108,10 @@ def stub_env():
         server.should_exit = True
         thread.join(timeout=10)
         env.undo()
+
+
+_MANAGER_ONLY_FRAMES = {"run_progress", "run_end", "continue_attachment_delivery"}
+server_frames = TypeAdapter(ServerFrame)
 
 
 def _provider(stub_api) -> KaiEngineProvider:
@@ -191,17 +197,21 @@ def test_stub_rejects_a_token_it_cannot_verify(stub_env):
     assert "401" in err["message"], f"expected an auth refusal, got {err['message']!r}"
 
 
-def test_every_non_blocking_scenario_completes_a_turn(stub_env):
+def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
     """A scenario that desyncs from the provider (unknown event type, missing
     id) would strand a turn. Cheap insurance that the catalogue stays live.
     `approval` is excluded by construction — it is SUPPOSED to block until a
     decision arrives, which the test above supplies."""
+    monkeypatch.setattr(stub_env, "_APPROVAL_TIMEOUT_SECONDS", 0.0)
     for keyword in sorted(stub_env.SCENARIOS):
         if keyword == "approval":
             continue
         probe = "something with no script" if keyword == "default" else keyword
         frames = asyncio.run(_turn(stub_env, probe))
         assert frames and frames[-1]["type"] == "done", f"scenario {keyword!r} never finished"
+        for frame in frames:
+            if frame["type"] not in _MANAGER_ONLY_FRAMES:
+                server_frames.validate_python(frame)
 
 
 def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):

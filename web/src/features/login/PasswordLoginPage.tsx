@@ -1,129 +1,164 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Alert, AuthLayout, Button, Link } from '@keboola/design'
 import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
 import { GoogleIcon } from './GoogleIcon'
-import { Divider } from './LoginSplit'
-import { NativeForm } from './NativeForm'
+import { Divider, LoginCard, LoginHeading } from './LoginSplit'
+import { requiredText, useNativeForm } from './useNativeForm'
 
 export interface PasswordLoginPageProps {
   instanceName: string
   next: string
   googleUrl: string | null
+  error: string | null
 }
 
-export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLoginPageProps) {
+type EmailProps = { email: string; onEmailChange: (email: string) => void }
+
+export function PasswordLoginPage({
+  instanceName,
+  next,
+  googleUrl,
+  error,
+}: PasswordLoginPageProps) {
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
   return (
-    <div className="login-container">
-      <div className="login-card">
-        {googleUrl ? (
-          <>
-            <h2>External User Access</h2>
-            <p className="login-description">For partners, investors, and other external users.</p>
-          </>
-        ) : (
-          <>
-            <h2>Sign In</h2>
-            <p className="login-description">Sign in to {instanceName || 'your workspace'}.</p>
-          </>
-        )}
-        <UrlTabs
-          label="Sign in or sign up"
-          source={{ param: 'tab' }}
-          defaultTab="signin"
-          tabs={[
-            {
-              id: 'signin',
-              title: 'Sign In',
-              content: (
-                <>
-                  <NativeForm action="/auth/password/login/web" label="Sign in" values={{ next }}>
-                    <FormGroup>
-                      <Label htmlFor="email-signin">Email Address</Label>
-                      <TextInput
-                        id="email-signin"
-                        name="email"
-                        type="email"
-                        value={email}
-                        onValueChange={setEmail}
-                        placeholder="your@email.com"
-                        required
-                        autoComplete="username"
-                        autoFocus
-                      />
-                    </FormGroup>
-                    <FormGroup>
-                      <Label htmlFor="password">Password</Label>
-                      <TextInput
-                        id="password"
-                        name="password"
-                        type="password"
-                        value={password}
-                        onValueChange={setPassword}
-                        placeholder="Enter your password"
-                        autoComplete="current-password"
-                      />
-                    </FormGroup>
-                    <Button type="submit" variant="primary" className="btn-block">
-                      Sign In
-                    </Button>
-                  </NativeForm>
-                  <div className="login-links">
-                    <Button asChild variant="invisible" className="btn-link">
-                      <a href="/auth/password/reset">Forgot Password?</a>
-                    </Button>
-                  </div>
-                </>
-              ),
-            },
-            {
-              id: 'signup',
-              title: 'First Time? Sign Up',
-              content: (
-                <>
-                  <p className="tab-description">
-                    Enter your email to receive a setup link. You must be pre-approved by an
-                    administrator.
-                  </p>
-                  <NativeForm action="/auth/password/setup/request" label="Request access">
-                    <FormGroup>
-                      <Label htmlFor="email-signup">Email Address</Label>
-                      <TextInput
-                        id="email-signup"
-                        name="email"
-                        type="email"
-                        value={email}
-                        onValueChange={setEmail}
-                        placeholder="your@email.com"
-                        required
-                        autoComplete="username"
-                      />
-                    </FormGroup>
-                    <Button type="submit" variant="primary" className="btn-block">
-                      Request Access
-                    </Button>
-                  </NativeForm>
-                  <p className="signup-note">
-                    We'll send you an email with instructions to set up your password.
-                  </p>
-                </>
-              ),
-            },
-          ]}
-        />
-        {googleUrl ? (
-          <>
-            <Divider />
-            <Button asChild variant="secondary" className="btn-block">
-              <a href={googleUrl}>
-                <GoogleIcon />
-                Internal user? Sign in with Google
-              </a>
-            </Button>
-          </>
-        ) : null}
-      </div>
+    <AuthLayout>
+      <AuthLayout.Content>
+        <LoginCard>
+          {googleUrl ? (
+            <LoginHeading
+              title="External User Access"
+              description="For partners, investors, and other external users."
+            />
+          ) : (
+            <LoginHeading
+              title="Sign In"
+              description={`Sign in to ${instanceName || 'your workspace'}.`}
+            />
+          )}
+          {error ? (
+            <Alert variant="error" role="alert" className="tw:text-left">
+              {error}
+            </Alert>
+          ) : null}
+          <UrlTabs
+            label="Sign in or sign up"
+            source={{ param: 'tab' }}
+            defaultTab="signin"
+            resetParams={['error']}
+            tabs={[
+              {
+                id: 'signin',
+                title: 'Sign In',
+                content: <SignInForm next={next} email={email} onEmailChange={setEmail} />,
+              },
+              {
+                id: 'signup',
+                title: 'First Time? Sign Up',
+                content: <SignUpForm email={email} onEmailChange={setEmail} />,
+              },
+            ]}
+          />
+          {googleUrl ? (
+            <>
+              <Divider />
+              <Button asChild block variant="secondary">
+                <a href={googleUrl}>
+                  <GoogleIcon />
+                  Internal user? Sign in with Google
+                </a>
+              </Button>
+            </>
+          ) : null}
+        </LoginCard>
+      </AuthLayout.Content>
+    </AuthLayout>
+  )
+}
+
+function SignInForm({ next, email, onEmailChange }: EmailProps & { next: string }) {
+  const { form, formProps } = useNativeForm({
+    action: '/auth/password/login/web',
+    label: 'Sign in',
+    defaultValues: { email, password: '' },
+    values: { next },
+  })
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <form.AppForm>
+        <form.FormBody {...formProps}>
+          <form.AppField
+            name="email"
+            validators={{ onSubmit: requiredText('Enter your email address') }}
+            listeners={{ onChange: ({ value }) => onEmailChange(value) }}
+          >
+            {(field) => (
+              <field.TextField
+                label="Email Address"
+                type="email"
+                placeholder="your@email.com"
+                autoComplete="username"
+                autoFocus
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="password">
+            {(field) => (
+              <field.TextField
+                label="Password"
+                type="password"
+                placeholder="Enter your password"
+                autoComplete="current-password"
+              />
+            )}
+          </form.AppField>
+          <Button type="submit" variant="primary" block>
+            Sign In
+          </Button>
+        </form.FormBody>
+      </form.AppForm>
+      <Link href="/auth/password/reset" target="_self" className="tw:self-center">
+        Forgot Password?
+      </Link>
+    </div>
+  )
+}
+
+function SignUpForm({ email, onEmailChange }: EmailProps) {
+  const { form, formProps } = useNativeForm({
+    action: '/auth/password/setup/request',
+    label: 'Request access',
+    defaultValues: { email },
+  })
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Enter your email to receive a setup link. You must be pre-approved by an administrator.
+      </p>
+      <form.AppForm>
+        <form.FormBody {...formProps}>
+          <form.AppField
+            name="email"
+            validators={{ onSubmit: requiredText('Enter your email address') }}
+            listeners={{ onChange: ({ value }) => onEmailChange(value) }}
+          >
+            {(field) => (
+              <field.TextField
+                label="Email Address"
+                type="email"
+                placeholder="your@email.com"
+                autoComplete="username"
+              />
+            )}
+          </form.AppField>
+          <Button type="submit" variant="primary" block>
+            Request Access
+          </Button>
+        </form.FormBody>
+      </form.AppForm>
+      <p className="tw:text-sm tw:text-muted-foreground">
+        We'll send you an email with instructions to set up your password.
+      </p>
     </div>
   )
 }

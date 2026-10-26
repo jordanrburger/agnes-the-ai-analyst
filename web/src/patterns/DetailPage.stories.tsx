@@ -8,6 +8,7 @@ import {
   IndexBody,
   PageHeader,
   Note,
+  SideNav,
   StateView,
   type Column,
   type DetailSection,
@@ -24,6 +25,12 @@ import {
   type PackageDetail,
   type PackageTable,
 } from './fixtures/archetypes'
+
+const SIBLINGS = [
+  { id: 'overview', label: 'Overview', href: '#' },
+  { id: 'tables', label: 'Tables', href: '#' },
+  { id: 'access', label: 'Access', href: '#', separated: true },
+]
 
 const TABLE_COLUMNS: Column<PackageTable>[] = [
   { id: 'name', header: 'Table', cell: (t) => <code>{t.name}</code> },
@@ -100,6 +107,7 @@ interface PackageDetailPageProps {
   factsOnly?: boolean
   withProse?: boolean
   framedAside?: boolean
+  inSideNav?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -109,11 +117,13 @@ function PackageDetailPage({
   factsOnly = false,
   withProse = false,
   framedAside = false,
+  inSideNav = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
   return (
     <DetailPage<PackageDetail>
+      nav={inSideNav ? <SideNav title="Package" items={SIBLINGS} current="overview" /> : undefined}
       query={query}
       header={(pkg) => ({
         eyebrow: 'Data package',
@@ -121,7 +131,7 @@ function PackageDetailPage({
         subtitle: pkg.description,
         back: { href: '#', label: 'All data packages' },
         kind: 'data',
-        status: pkg.status === 'draft' ? { label: 'Draft' } : undefined,
+        status: pkg.status === 'draft' ? { label: 'Draft', tone: 'draft' } : undefined,
         facts: [
           { label: 'Tables', value: String(pkg.tables.length) },
           { label: 'Owner', value: pkg.owner },
@@ -309,7 +319,11 @@ function DetailPageRules() {
         eyebrow="Data package"
         title="CRM"
         kind="data"
-        status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
+        status={{
+          label: 'Not downloaded',
+          tone: 'draft',
+          hint: 'Download it to query it on your laptop.',
+        }}
         subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
         secondaryAction={<Button variant="secondary">Ask Agnes</Button>}
         primaryAction={<Button>Download locally</Button>}
@@ -372,6 +386,10 @@ export const FramedAside: Story = {
 
 export const SingleColumn: Story = {
   args: { factsOnly: true },
+}
+
+export const InSideNav: Story = {
+  args: { inSideNav: true },
 }
 
 export const Loading: Story = {

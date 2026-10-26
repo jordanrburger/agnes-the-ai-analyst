@@ -72,7 +72,7 @@ pin, rename, archive and delete them.
 
 **Let the chat remember your preferences** · Admin turns on [chat_user_memory] — The chat may
 propose a note such as "answer in Czech"; nothing is kept until you press
-**Save**, and **What Agnes remembers** lists every note.
+**Save**, and **Settings › Memory** lists every note.
 
 **Ask from Slack** · Admin turns on — Once the Agnes app is installed in Slack,
 link your account and ask in a direct message, with `/agnes` or by mentioning

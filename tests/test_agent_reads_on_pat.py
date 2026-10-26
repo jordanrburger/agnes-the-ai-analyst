@@ -115,12 +115,9 @@ def _mint_mcp_oauth_shaped_token(user: dict) -> str:
     """Same shape as an MCP-OAuth connector access token
     (app/auth/mcp_oauth.py): `typ="session"`, `scope="mcp-oauth"` — also
     stashed `credential_surface="stack"` by the resolver."""
-    return create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        typ="session",
-        extra_claims={"scope": "mcp-oauth"},
-    )
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return mint_mcp_oauth_token(user["id"], user["email"])
 
 
 def _auth(token: str) -> dict:

@@ -322,16 +322,16 @@ def active_notes(monkeypatch):
 
 
 def test_the_note_count_is_what_fits_the_budget(active_notes):
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+    from src.corporate_memory.allocation import PERSONAL, RulesBudget, quota
 
-    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    size = quota(RulesBudget.default(), PERSONAL) * 4 // 2 - 50
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("u1") == 2
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 2
 
 
 def test_every_note_counts_when_all_fit(active_notes):
     active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("u1") == 3
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 3
 
 
 def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):

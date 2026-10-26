@@ -186,11 +186,11 @@ def test_a_failed_render_records_no_materialisation(world, monkeypatch):
 
 
 def test_the_engine_tarball_carries_the_same_overlay(world):
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
     proposal, check, evaluation = _evaluating_update(world)
     _attempt("s-engine", proposal, check, evaluation, "candidate")
-    members = _memory_rule_members(_session("s-engine"), None, None)
+    members = _session_memory_members(_session("s-engine"), None, None)
     assert all(name.startswith(".claude/rules/") for name in members)
     text = b"\n".join(members.values()).decode()
     assert "BENCH-NEW" in text and "BENCH-OLD" not in text

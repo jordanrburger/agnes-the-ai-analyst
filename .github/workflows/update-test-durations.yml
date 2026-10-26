@@ -150,10 +150,17 @@ jobs:
             echo "the recorded scale moved: retune \`DEFAULT_LANE_BUDGET_MS\` in \`conftest.py\` in"
             echo "this PR rather than closing it. That ratchet exists to make a scale shift visible."
           } > "$RUNNER_TEMP/pr-body.md"
-          gh pr create \
+          new_pr=$(gh pr create \
             --title "chore(ci): regenerate .test_durations" \
             --body-file "$RUNNER_TEMP/pr-body.md" \
             --base main \
-            --head "$BRANCH"
+            --head "$BRANCH")
+          gh pr list --state open --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("ci/update-test-durations-")) | "\(.number) \(.headRefName)"' |
+            while read -r number head; do
+              if [ "$head" != "$BRANCH" ]; then
+                gh pr close "$number" --delete-branch --comment "Superseded by $new_pr, measured on a newer main."
+              fi
+            done
         env:
           GH_TOKEN: ${{ github.token }}

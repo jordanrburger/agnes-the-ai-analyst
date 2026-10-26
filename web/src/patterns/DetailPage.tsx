@@ -6,6 +6,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
 export interface DetailSection {
@@ -13,6 +14,7 @@ export interface DetailSection {
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   body: ReactNode
   footer?: ReactNode
@@ -22,7 +24,7 @@ export interface DetailSection {
   tone?: 'danger'
 }
 
-export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
+export type DetailHeader = PageHeaderProps
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>
@@ -37,6 +39,7 @@ export interface DetailPageProps<T> {
   stickyAside?: boolean
   sectionsBar?: boolean
   variant?: 'default' | 'showcase'
+  nav?: ReactNode
   children?: ReactNode
 }
 
@@ -96,6 +99,9 @@ function Section({
           {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
         </div>
         {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
+        {section.description && (
+          <p className="pattern-section__description">{section.description}</p>
+        )}
         <div className="detail-page__open-body">{section.body}</div>
         {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
       </section>
@@ -107,6 +113,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.meta}
+      description={section.description}
       actions={section.actions}
       collapsible={section.collapsible}
       icon={section.icon}
@@ -140,6 +147,7 @@ export function DetailPage<T>({
   stickyAside = false,
   sectionsBar = false,
   variant = 'default',
+  nav,
   children,
 }: DetailPageProps<T>) {
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
@@ -154,10 +162,10 @@ export function DetailPage<T>({
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   useScrollToHash(query.data !== undefined)
-  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
+  if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
-    if (isNotFound(query.error)) return <>{notFound}</>
-    return failed !== undefined ? <>{failed}</> : null
+    if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
+    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
   }
   const entity = query.data as T
   const mainSections = sections(entity)
@@ -168,7 +176,8 @@ export function DetailPage<T>({
     openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
   const setAll = (open: boolean) =>
     setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
-  return (
+  return withSideNav(
+    nav,
     <>
       <div className="detail-page" data-variant={variant}>
         <PageHeader {...header(entity)} />
@@ -204,12 +213,8 @@ export function DetailPage<T>({
               <Section
                 key={s.id}
                 section={s}
-                open={sectionsBar && s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={
-                  sectionsBar
-                    ? (next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))
-                    : undefined
-                }
+                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
               />
             ))}
           </div>
@@ -231,6 +236,6 @@ export function DetailPage<T>({
         </div>
       </div>
       {children}
-    </>
+    </>,
   )
 }

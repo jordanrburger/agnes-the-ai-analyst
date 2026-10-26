@@ -65,7 +65,7 @@ class TestCredentialRefusalCodes:
     def test_stack_surface_prints_remedy_with_instance_link(self):
         out = self._render("stack_surface_credential", "needs full-surface")
         assert "needs full-surface" in out
-        assert "https://agnes.example/me/profile" in out
+        assert "https://agnes.example/settings/api" in out
         assert "agnes auth import-token" in out
 
     def test_agent_pat_never_suggests_a_stronger_token(self):

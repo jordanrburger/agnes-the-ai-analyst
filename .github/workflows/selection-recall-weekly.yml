@@ -1,0 +1,103 @@
+name: Selection recall weekly
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selection-recall-weekly
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+      KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+      KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+      GH_TOKEN: ${{ github.token }}
+      RECALL_COVERAGE_MAX_DEFECT_RUNS: "200"
+      RECALL_COVERAGE_GREEN_SAMPLE: "60"
+      RECALL_SLACK_GREEN: "#2EB67D"
+      RECALL_SLACK_RED: "#E01E5A"
+      RECALL_SLACK_MAX_MISSES: "8"
+      RECALL_SLACK_MAX_FLAKY: "5"
+      RECALL_SLACK_GATE_RUNS: "30"
+      RECALL_SLACK_TIMEOUT_S: "30"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Score the flaky tests
+        run: python3 scripts/ci/flakiness_score.py --json flakiness-report.json --markdown flakiness-report.md
+
+      - name: Fetch the newest coverage map
+        run: |
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir coverage-map-download; then
+            echo "using the coverage map of run $run_id"
+          else
+            echo "::notice::no coverage map artifact yet, the coverage selector is evaluated with its rule layer only"
+          fi
+
+      - name: Replay the selectors over the recorded runs
+        run: |
+          map_args=()
+          if [ -f coverage-map-download/coverage-map.json.gz ]; then
+            map_args=(--coverage-map coverage-map-download/coverage-map.json.gz)
+          fi
+          python3 scripts/ci/shadow_recall.py --flaky-report flakiness-report.json --jobs "$(nproc)" --coverage-select --coverage-max-defect-runs "$RECALL_COVERAGE_MAX_DEFECT_RUNS" --coverage-green-sample "$RECALL_COVERAGE_GREEN_SAMPLE" "${map_args[@]}" --json shadow-recall.json --markdown shadow-recall.md
+
+      - name: Keep the reports
+        if: ${{ hashFiles('shadow-recall.md') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: selection-recall-reports
+          path: |
+            flakiness-report.json
+            flakiness-report.md
+            shadow-recall.json
+            shadow-recall.md
+          retention-days: 30
+
+      - name: Build the Slack message
+        run: >-
+          python3 -m scripts.ci.recall_slack --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --recall shadow-recall.json --flaky flakiness-report.json --slack-out "$RUNNER_TEMP/recall-slack.json"
+          --green "$RECALL_SLACK_GREEN" --red "$RECALL_SLACK_RED" --max-misses "$RECALL_SLACK_MAX_MISSES"
+          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS"
+
+      - name: Check the message for secrets
+        id: scan
+        continue-on-error: true
+        run: python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/recall-slack.json"
+
+      - name: Rebuild the message without test names
+        if: steps.scan.outcome == 'failure'
+        run: >-
+          python3 -m scripts.ci.recall_slack --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --recall shadow-recall.json --flaky flakiness-report.json --slack-out "$RUNNER_TEMP/recall-slack.json"
+          --green "$RECALL_SLACK_GREEN" --red "$RECALL_SLACK_RED" --max-misses "$RECALL_SLACK_MAX_MISSES"
+          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS" --withhold-details
+          && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/recall-slack.json"
+
+      - name: Send the message to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload "$RUNNER_TEMP/recall-slack.json"
+          --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$RECALL_SLACK_TIMEOUT_S"

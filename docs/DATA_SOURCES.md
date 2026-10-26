@@ -328,7 +328,7 @@ identity BigQuery sees for that table:
 - **`service`** (default): every read runs as the service account above, and
   Agnes's groups, grants and table access policies decide who sees what.
 - **`passthrough`**: every read runs as the person asking, under the Google
-  account they connected on [My connections](/me/connections) (`agnes sources
+  account they connected on [My connections](/settings/connections) (`agnes sources
   connect bigquery`). BigQuery's own IAM, policy tags, masking and row access
   policies apply per person, and Agnes can only narrow them. Passthrough keeps
   no shared or materialized copy: `materialized` BigQuery rows, snapshots and

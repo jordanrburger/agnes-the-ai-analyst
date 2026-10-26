@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemoryOpenQuestion
+from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup
 from src.corporate_memory.scope import MemoryReader
 
 QUESTION_ANSWERED = "answered"
@@ -35,11 +35,6 @@ _UNCONSIDERED = (
     "EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND s.created_at > q.decided_at AND NOT "
     "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id)))"
 )
-_OPEN_COUNT = sa.text(
-    f"WITH s AS ({_SIGNALS}), g AS (SELECT DISTINCT k FROM s) "
-    "SELECT count(*) FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k "
-    f"WHERE q.question_key IS NULL OR {_UNCONSIDERED}"
-)
 _GROUPS = sa.text(
     f"WITH s AS ({_SIGNALS}), "
     "g AS (SELECT k, left(encode(sha256(convert_to(k, 'UTF8')), 'hex'), 16) AS question_id, "
@@ -47,36 +42,19 @@ _GROUPS = sa.text(
     "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
     "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
     "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
-    "q.decision_id, "
+    "q.decision_id, coalesce(q.considered_threads, '[]'::jsonb) AS considered_threads, "
     f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
     "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
     "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
     "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples, "
     "(SELECT coalesce(jsonb_object_agg(v.prompt_version, v.n), '{}'::jsonb) FROM (SELECT s.prompt_version, "
     "count(*) AS n FROM s WHERE s.k = d.k GROUP BY s.prompt_version) v) AS versions "
-    "FROM d WHERE (:include_decided OR d.decided_status IS NULL OR d.reopened) "
-    "AND (CAST(:question_id AS text) IS NULL OR d.question_id = :question_id) "
-    "ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id LIMIT :limit"
+    "FROM d ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id"
 )
-_THREADS = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT DISTINCT source || '/' || thread_id AS thread FROM s WHERE k = :k ORDER BY 1"
-)
-_TOPICS = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT s.k, p.topic_id, p.topic_name, "
-    "count(DISTINCT (s.source, s.thread_id)) AS conversations FROM s "
-    "JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
-    "WHERE p.topic_id IS NOT NULL AND s.k = ANY(:keys) GROUP BY s.k, p.topic_id, p.topic_name "
-    "ORDER BY s.k, conversations DESC, p.topic_id"
-)
-_DOMINANT = sa.text(
-    f"WITH s AS ({_SIGNALS}), "
-    "t AS (SELECT s.k, p.topic_id, count(DISTINCT (s.source, s.thread_id)) AS n FROM s "
-    "JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
-    "WHERE p.topic_id IS NOT NULL GROUP BY s.k, p.topic_id), "
-    "d AS (SELECT DISTINCT ON (k) k, topic_id FROM t ORDER BY k, n DESC, topic_id), "
-    "sub AS (SELECT k, (array_agg(subject ORDER BY created_at DESC))[1] AS subject FROM s GROUP BY k) "
-    "SELECT d.k, d.topic_id, sub.subject, left(encode(sha256(convert_to(d.k, 'UTF8')), 'hex'), 16) AS question_id "
-    "FROM d JOIN sub ON sub.k = d.k WHERE d.topic_id = ANY(:topics) ORDER BY d.topic_id, d.k"
+_MEMBERSHIP = sa.text(
+    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.source || '/' || s.thread_id AS thread, s.created_at, "
+    "p.topic_id, p.topic_name FROM s "
+    "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id"
 )
 _CONVERSATIONS = sa.text(
     f"WITH s AS ({_SIGNALS}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
@@ -90,25 +68,22 @@ class MemoryOpenQuestionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._table = MemoryOpenQuestion.__table__
+        self._groups = MemoryOpenQuestionGroup.__table__
 
-    def groups(
-        self,
-        *,
-        prompt_version: int,
-        include_decided: bool,
-        limit: int,
-        question_id: str | None = None,
-        reader: MemoryReader,
-    ) -> list[dict[str, Any]]:
-        reader.require_organisation()
-        params = {"pv": prompt_version, "include_decided": include_decided, "limit": limit, "question_id": question_id}
-        with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_GROUPS, params)]
-
-    def count_open(self, prompt_version: int, *, reader: MemoryReader) -> int:
+    def questions(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return int(conn.execute(_OPEN_COUNT, {"pv": prompt_version}).scalar() or 0)
+            return [dict(r._mapping) for r in conn.execute(_GROUPS, {"pv": prompt_version})]
+
+    def membership(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(_MEMBERSHIP, {"pv": prompt_version})]
+
+    def placements(self, *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            return {r.question_key: dict(r._mapping) for r in conn.execute(sa.select(self._groups))}
 
     def conversations(
         self, question_keys: Sequence[str], *, prompt_version: int, reader: MemoryReader
@@ -119,29 +94,6 @@ class MemoryOpenQuestionsPgRepository:
         params = {"pv": prompt_version, "keys": list(question_keys)}
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_CONVERSATIONS, params)]
-
-    def topics(self, question_keys: Sequence[str], *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
-        reader.require_organisation()
-        if not question_keys:
-            return []
-        params = {"pv": prompt_version, "keys": list(question_keys)}
-        with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_TOPICS, params)]
-
-    def dominant_topics(
-        self, topic_ids: Sequence[str], *, prompt_version: int, reader: MemoryReader
-    ) -> list[dict[str, Any]]:
-        reader.require_organisation()
-        if not topic_ids:
-            return []
-        params = {"pv": prompt_version, "topics": list(topic_ids)}
-        with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_DOMINANT, params)]
-
-    def threads(self, question_key: str, *, prompt_version: int, reader: MemoryReader) -> list[str]:
-        reader.require_organisation()
-        with self._engine.connect() as conn:
-            return [r[0] for r in conn.execute(_THREADS, {"pv": prompt_version, "k": question_key})]
 
     def decide(
         self,
@@ -200,7 +152,46 @@ class MemoryOpenQuestionsPgRepository:
         with self._engine.begin() as own:
             yield own
 
-    def delete(self, question_key: str) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(sa.delete(self._table).where(self._table.c.question_key == question_key))
-            return result.rowcount == 1
+    def delete(self, question_keys: Sequence[str], *, conn: Connection | None = None) -> int:
+        if not question_keys:
+            return 0
+        with self._conn(conn) as c:
+            stmt = sa.delete(self._table).where(self._table.c.question_key.in_(list(question_keys)))
+            return c.execute(stmt).rowcount or 0
+
+    def pin(
+        self, question_keys: Sequence[str], group_id: str, *, updated_by: str | None, conn: Connection | None = None
+    ) -> None:
+        self._place(question_keys, {"group_id": group_id, "split": False}, updated_by, conn)
+
+    def set_split(
+        self, question_key: str, split: bool, *, updated_by: str | None, conn: Connection | None = None
+    ) -> None:
+        self._place([question_key], {"group_id": None, "split": split}, updated_by, conn)
+
+    def set_domain(
+        self,
+        question_keys: Sequence[str],
+        domain_id: str | None,
+        *,
+        updated_by: str | None,
+        conn: Connection | None = None,
+    ) -> None:
+        self._place(question_keys, {"domain_id": domain_id}, updated_by, conn)
+
+    def _place(
+        self, question_keys: Sequence[str], values: dict[str, Any], updated_by: str | None, conn: Connection | None
+    ) -> None:
+        keys = sorted(set(question_keys))
+        if not keys:
+            return
+        stamped = {**values, "updated_by": updated_by, "updated_at": sa.func.now()}
+        stmt = pg_insert(self._groups).values([{"question_key": key, **stamped} for key in keys])
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[self._groups.c.question_key], set_={name: stmt.excluded[name] for name in stamped}
+        )
+        with self._conn(conn) as c:
+            c.execute(stmt)
+
+    def transaction(self) -> Any:
+        return self._engine.begin()

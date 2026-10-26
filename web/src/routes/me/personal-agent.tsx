@@ -74,6 +74,7 @@ function PersonalAgentRoute() {
 
   return (
     <DetailPage
+      wide
       query={status}
       loading="Loading your artifact agent…"
       failed="Your artifact agent could not be loaded. Reload to try again."

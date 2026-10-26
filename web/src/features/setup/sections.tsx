@@ -132,8 +132,8 @@ function tokenSection(): DetailSection {
           token for CI, or a shell-scoped one for the commands below.
         </p>
         <p>
-          <a href="/me/profile#tokens">
-            Open /me/profile#tokens <span aria-hidden="true">→</span>
+          <a href="/settings/api">
+            Open Settings › API &amp; CLI <span aria-hidden="true">→</span>
           </a>
         </p>
         <div className={LABEL}>After generating your token</div>
@@ -218,7 +218,7 @@ function headlessSection(setup: SetupInstall): DetailSection {
     body: (
       <p>
         Running in CI or a headless environment? Skip the browser sign-in: create a personal access
-        token on <a href="/me/profile">your profile</a>, then set{' '}
+        token in <a href="/settings/api">Settings › API &amp; CLI</a>, then set{' '}
         <code>AGNES_SERVER={setup.server_url}</code> and <code>AGNES_TOKEN</code> in the job's
         environment. On a fresh runner also set <code>AGNES_LOCAL_DIR</code> so{' '}
         <code>agnes pull</code> has a workspace to download into.

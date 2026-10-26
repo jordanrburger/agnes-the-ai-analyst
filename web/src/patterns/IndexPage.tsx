@@ -1,6 +1,7 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -13,6 +14,8 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
 import type { CardContext, Column, IndexBodyProps, IndexResultsProps, IndexView } from './IndexBody'
 import type { IndexDisplay } from './indexDisplay'
+import { useLookNext } from './look'
+import type { IndexAsk } from './AskSearch'
 import { IndexLayoutContext } from './indexLayout'
 import { computeSingle, isServerSearch, SingleList } from './indexSingle'
 import {
@@ -26,6 +29,7 @@ import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SidePanel, type SidePanelBar } from './SidePanel'
+import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
@@ -78,12 +82,13 @@ export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[
 export type IndexServerSearch = IndexSearchServer
 
 export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
-  title?: string
+  title: string
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string } & (
-  { onClick: () => void } | { href: string }
+export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
+  | { onClick: () => void }
+  | { href: string }
 )
 
 export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
@@ -135,6 +140,7 @@ export interface IndexPageBase {
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
   aside?: IndexAside | IndexAsideLegacy
+  nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
@@ -153,6 +159,7 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
+  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {
@@ -193,6 +200,7 @@ export interface IndexPageSingle<T> {
   renderStep?: number
   chrome?: 'full' | 'none'
   beforeBody?: ReactNode
+  ask?: IndexAsk
   body: IndexListBody<T> | IndexResultsBody<T>
   sections?: never
   sharedToolbar?: never
@@ -238,7 +246,18 @@ function ActionButton({
   )
 }
 
+function menuRuns(menu: readonly PageAction[]) {
+  const runs: { group?: string; items: { item: PageAction; i: number }[] }[] = []
+  menu.forEach((item, i) => {
+    const last = runs[runs.length - 1]
+    if (last && last.group === item.group) last.items.push({ item, i })
+    else runs.push({ group: item.group, items: [{ item, i }] })
+  })
+  return runs
+}
+
 export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  const menuId = useId()
   if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
   return (
     <DropdownMenu>
@@ -248,20 +267,55 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
           <ChevronDown aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {action.menu.map((item) =>
-          'href' in item ? (
-            <DropdownMenu.Item key={item.label} asChild>
-              <a href={item.href} title={item.hint}>
-                {item.label}
-              </a>
-            </DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item key={item.label} title={item.hint} onSelect={item.onClick}>
-              {item.label}
-            </DropdownMenu.Item>
-          ),
-        )}
+      <DropdownMenu.Content align="end" className="page-action-menu">
+        {menuRuns(action.menu).map((run, r) => {
+          const items = run.items.map(({ item, i }) => {
+            const hintId = item.hint ? `${menuId}-hint-${i}` : undefined
+            const body = (
+              <>
+                {item.icon}
+                <span className="page-action-menu__text">
+                  <span>{item.label}</span>
+                  {item.hint && (
+                    <span className="page-action-menu__hint" aria-hidden id={hintId}>
+                      {item.hint}
+                    </span>
+                  )}
+                </span>
+              </>
+            )
+            return 'href' in item ? (
+              <DropdownMenu.Item
+                key={item.label}
+                asChild
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+              >
+                <a href={item.href}>{body}</a>
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Item
+                key={item.label}
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+                onSelect={item.onClick}
+              >
+                {body}
+              </DropdownMenu.Item>
+            )
+          })
+          if (run.group === undefined) return <Fragment key={`run-${r}`}>{items}</Fragment>
+          const labelId = `${menuId}-group-${r}`
+          return (
+            <Fragment key={`run-${r}`}>
+              {r > 0 && <DropdownMenu.Separator />}
+              <DropdownMenu.Group aria-labelledby={labelId}>
+                <DropdownMenu.Label id={labelId}>{run.group}</DropdownMenu.Label>
+                {items}
+              </DropdownMenu.Group>
+            </Fragment>
+          )
+        })}
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -270,6 +324,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
+  const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
@@ -285,7 +340,6 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {search && (
           <SearchInput
             type="search"
-            sizing="medium"
             className="index-toolbar__search"
             placeholder={search.placeholder}
             aria-label={search.label}
@@ -307,7 +361,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {flat && <FlatDisplay flat={flat} />}
         {display}
       </div>
-      {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
+      {shared &&
+        (lookNext ? (
+          <AppliedFilters
+            chips={<FacetChipRow facets={shared} menu={menu} />}
+            hasChips={appliedCount(selection) > 0}
+          />
+        ) : (
+          appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />
+        ))}
     </>
   )
 }
@@ -329,9 +391,11 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     intro,
     notice,
     aside,
+    nav,
     children,
   } = props
   const host = usePaneHost()
+  const lookNext = useLookNext()
   const narrow = useNarrow(narrowQuery)
   const menu = useFacetMenu()
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -345,9 +409,10 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     onDockedChange?.(docked)
   }, [docked, onDockedChange])
   const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
+  const slicesInToolbar = lookNext && Boolean(single) && Boolean(viewsModel || views)
   const model = single ? computeSingle(single) : undefined
   const heading = viewsModel ? viewsHeading(viewsModel) : undefined
-  const title = header.title ?? heading?.title ?? ''
+  const title = header.title
   const lede = heading?.lede
   const sectionsSearchRef = 'sections' in props ? (props as IndexPageSections).searchRef : undefined
   const shortcuts = Boolean(
@@ -390,7 +455,11 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         }
       />
       {tabs}
-      {viewsModel ? <IndexViewTabs model={viewsModel} setEditor={setEditor} /> : views}
+      {slicesInToolbar ? null : viewsModel ? (
+        <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+      ) : (
+        views
+      )}
       {host ? null : intro}
       {notice}
       {single ? (
@@ -406,6 +475,15 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           }}
           menu={menu}
           searchRef={shortcuts ? searchRef : undefined}
+          slices={
+            slicesInToolbar ? (
+              viewsModel ? (
+                <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+              ) : (
+                views
+              )
+            ) : undefined
+          }
           pagePrimary={
             header.primaryAction ??
             (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
@@ -436,15 +514,17 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     </SidePanel>
   )
   if (!aside)
-    return (
+    return withSideNav(
+      nav,
       <TooltipProvider>
         <IndexLayoutContext.Provider value={layout}>
           {list}
           {children}
         </IndexLayoutContext.Provider>
-      </TooltipProvider>
+      </TooltipProvider>,
     )
-  return (
+  return withSideNav(
+    nav,
     <TooltipProvider>
       <IndexLayoutContext.Provider value={layout}>
         <div ref={setFrame} className={docked ? 'index-page-frame is-docked' : 'index-page-frame'}>
@@ -463,7 +543,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {!docked && aside.open && (legacy ? legacy.panel : panel)}
         {children}
       </IndexLayoutContext.Provider>
-    </TooltipProvider>
+    </TooltipProvider>,
   )
 }
 

@@ -1,15 +1,32 @@
 import os
+import sys
 
 import pytest
 
 _PYTEST_OWNED_ENV = frozenset({"PYTEST_CURRENT_TEST"})
+_IMPORT_TIME_LIBRARY_ENV = frozenset(
+    {
+        "KMP_DUPLICATE_LIB_OK",
+        "KMP_INIT_AT_FORK",
+        "LD_LIBRARY_PATH",
+        "QT_QPA_FONTDIR",
+        "QT_QPA_PLATFORM_PLUGIN_PATH",
+        "TORCHINDUCTOR_CACHE_DIR",
+    }
+)
+_HEAVY_LIBRARY_ROOTS = frozenset({"torch", "cv2", "rapidocr", "docling"})
 
 
-def _fail_on_leak(env_before: dict[str, str], cwd_before: str, scope: str) -> None:
+def _heavy_library_imports() -> frozenset[str]:
+    return frozenset(root for root in _HEAVY_LIBRARY_ROOTS if root in sys.modules)
+
+
+def _fail_on_leak(env_before: dict[str, str], cwd_before: str, scope: str, heavy_before: frozenset[str]) -> None:
+    tolerated = _PYTEST_OWNED_ENV
+    if _heavy_library_imports() != heavy_before:
+        tolerated = tolerated | _IMPORT_TIME_LIBRARY_ENV
     env_after = dict(os.environ)
-    changed = sorted(
-        k for k in (set(env_before) | set(env_after)) - _PYTEST_OWNED_ENV if env_before.get(k) != env_after.get(k)
-    )
+    changed = sorted(k for k in (set(env_before) | set(env_after)) - tolerated if env_before.get(k) != env_after.get(k))
     cwd_after = os.getcwd()
     for name in changed:
         if name in env_before:
@@ -38,13 +55,15 @@ def _fail_on_leak(env_before: dict[str, str], cwd_before: str, scope: str) -> No
 def _guard_module_env_and_cwd():
     env_before = dict(os.environ)
     cwd_before = os.getcwd()
+    heavy_before = _heavy_library_imports()
     yield
-    _fail_on_leak(env_before, cwd_before, "test module")
+    _fail_on_leak(env_before, cwd_before, "test module", heavy_before)
 
 
 @pytest.fixture(autouse=True)
 def _guard_process_env_and_cwd():
     env_before = dict(os.environ)
     cwd_before = os.getcwd()
+    heavy_before = _heavy_library_imports()
     yield
-    _fail_on_leak(env_before, cwd_before, "test")
+    _fail_on_leak(env_before, cwd_before, "test", heavy_before)

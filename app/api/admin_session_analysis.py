@@ -39,7 +39,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -85,13 +88,27 @@ class DailyTrendRow(BaseModel):
     succeeded: int
 
 
-class CategoryRow(BaseModel):
-    task_category: str | None
+class Breakdown(BaseModel):
     total: int
     succeeded: int
     tokens: int
     cost: float
     tool_errors: int
+
+
+class ThemeRow(Breakdown):
+    theme_id: str | None
+    theme_name: str | None
+
+
+class CategoryRow(ThemeRow):
+    category_id: str | None
+    category_name: str | None
+
+
+class TaxonomyAvailability(BaseModel):
+    available: bool
+    reason: str | None
 
 
 class FailureTypeRow(BaseModel):
@@ -119,13 +136,15 @@ class SessionAnalysisSummary(BaseModel):
     technical_failures: int
     behavioral_failures: int
     probes: int
+    taxonomy: TaxonomyAvailability
+    by_theme: list[ThemeRow]
     by_category: list[CategoryRow]
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
     by_source: list[SourceRow]
 
 
-FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabelled"]
+FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
 
 
 class FacetRow(BaseModel):
@@ -153,7 +172,13 @@ class FacetRow(BaseModel):
     is_probe: bool = False
     task_summary: str | None = None
     task_label: str | None = None
-    task_category: str | None = None
+    placement: str | None = None
+    topic_id: str | None = None
+    topic_name: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    theme_id: str | None = None
+    theme_name: str | None = None
     outcome_type: str | None = None
     improvement_suggestion: str | None = None
     conversation_completed: bool = False
@@ -194,11 +219,12 @@ class SessionAnalysisAudit(BaseModel):
     total: int
     low_confidence: int
     contradictions: int
-    uncategorised: int
+    unplaced: int
     unlabelled: int
     verdict_only: int
     flagged: int
     low_confidence_below: float
+    taxonomy: TaxonomyAvailability
 
 
 class ToolUsageRow(BaseModel):
@@ -235,6 +261,7 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
+    hierarchy: bool = False
 
 
 class RunCorpusDetail(BaseModel):
@@ -342,7 +369,6 @@ class TopicConversation(BaseModel):
     assigned_by: str | None = None
     task_label: str | None = None
     task_summary: str | None = None
-    task_category: str | None = None
     task_succeeded: bool | None = None
     conversation_start: datetime | None = None
 
@@ -556,11 +582,21 @@ def _repo() -> Any:
     return session_facets_repo()
 
 
+def _taxonomy(repo: Any) -> dict:
+    if repo.taxonomy_live():
+        return {"available": True, "reason": None}
+    _cfg, reason = _clustering_availability(needs_embedder=False)
+    return {
+        "available": False,
+        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+    }
+
+
 @router.get("/summary", response_model=SessionAnalysisSummary)
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Aggregates for the admin page.
 
@@ -586,13 +622,17 @@ def summary(
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
+    return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
 
 
 @router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
-    category: str | None = Query(default=None),
+    category: str | None = Query(
+        default=None,
+        description="Conversation Category, matched by id or name; `__unplaced__` selects analysed "
+        "conversations with none.",
+    ),
     succeeded: bool | None = Query(default=None),
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
@@ -610,12 +650,30 @@ def facets(
     ),
     flag: str | None = Query(
         default=None,
-        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
         description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
     ),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Text search over `task_label` and `task_summary`: case-insensitive, every "
+        "whitespace-separated word must appear in one of the two (the first 8 words count). Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    theme: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations whose path reaches this Conversation Theme id. Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    topic: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One page of analysed conversations, newest first.
 
@@ -623,6 +681,8 @@ def facets(
     20 of 137" — without it the page cannot tell a full last page from a
     truncated one, and cannot page at all.
     """
+    q = q.strip() if q else None
+    refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
     since = _since(days) if days else None
     repo = _repo()
     filters = {
@@ -635,6 +695,9 @@ def facets(
         "flag": flag,
         "thread_id": thread_id,
         "agent_id": agent_id,
+        "q": q or None,
+        "theme": theme,
+        "topic": topic,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -649,7 +712,7 @@ def facets(
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
 ) -> dict:
     """Stage-1 quality checks: can these numbers be trusted?
 
@@ -666,6 +729,7 @@ def audit(
     cfg = get_session_analysis_config()
     repo = _repo()
     result = repo.audit(since=_since(days), source=source)
+    result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
     return result
@@ -676,14 +740,14 @@ def tools(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
     limit: int = Query(default=12, ge=1, le=50),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
 @router.get("/status", response_model=SessionAnalysisStatus)
-def status(_user: dict = Depends(require_admin)) -> dict:
+def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
 
     Deliberately separate from ``/summary``: that answers "what are the
@@ -722,6 +786,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
+        "hierarchy": hierarchy_enabled(),
     }
 
 
@@ -733,6 +798,7 @@ def run_now(
         description="Which corpus to process now.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Process a batch now, without waiting for (or restarting) the scheduler.
 
@@ -845,6 +911,7 @@ def backfill_estimate(
         "Omit to get the per-conversation rate without a fabricated total.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Report what a backfill would cost per conversation. Spends nothing.
 
@@ -874,7 +941,7 @@ def backfill_estimate(
 
 
 @router.get("/prompt-disclosure", response_model=PromptDisclosure)
-def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     """What actually produced these numbers: the live system prompt and the
     four closed vocabularies the model chooses from (design TEAG-37).
 
@@ -1059,7 +1126,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1117,6 +1184,7 @@ def reextract(
     source: str,
     thread_id: str,
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
 
@@ -1273,7 +1341,7 @@ def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
 
 
 @router.get("/topics", response_model=TopicsOverview)
-def get_topics(_user: dict = Depends(require_admin)) -> dict:
+def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
 
     Answers with ``available: false`` and zeroed fields rather than an error
@@ -1343,7 +1411,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
 def get_topic_conversations(
     topic_id: int,
     limit: int = Query(default=50, ge=1, le=200),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Members of one topic, most representative (nearest centroid) first."""
     _cfg, reason = _clustering_availability()
@@ -1373,6 +1441,7 @@ def get_topic_conversations(
 def refit_topics(
     cold: bool = Query(default=False),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
 

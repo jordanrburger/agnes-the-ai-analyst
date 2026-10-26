@@ -301,6 +301,29 @@ def test_listing_engine_unavailable_with_only_an_upload_still_502s(
     assert resp.json()["detail"]["kind"] == "engine_files_unavailable"
 
 
+def test_an_instance_without_an_engine_still_lists_the_uploads(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_session_files as mod
+    from app.api import kai
+
+    def _not_configured(user_email: str, session_id: str) -> tuple[str, int]:
+        raise HTTPException(status_code=503, detail="kai_integration_not_configured")
+
+    monkeypatch.setattr(kai, "mint_engine_session_token", _not_configured)
+    monkeypatch.setattr(
+        mod,
+        "_chat_upload_entries",
+        lambda email, chat_id: [{"path": "uploads/input.csv", "name": "input.csv", "size_bytes": 3}],
+    )
+    client = _make_client(data_dir, monkeypatch, lambda request: httpx.Response(500))
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["supported"] is True
+    assert [f["path"] for f in body["files"]] == ["uploads/input.csv"]
+
+
 @pytest.mark.parametrize("status", [500, 502, 503])
 def test_listing_engine_5xx_maps_to_502(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, status: int
@@ -766,3 +789,24 @@ async def test_an_outputs_subfolder_is_never_walked_or_counted_as_truncation() -
     assert [f["path"] for f in files] == ["outputs/summary.docx"]
     assert truncated is False
     assert "outputs/site" not in requested
+
+
+def test_engine_file_routes_use_the_alias_for_a_docker_born_conversation(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """The Files panel of a ``chat_<hex>`` conversation continued on the engine
+    asks the engine under the same uuid alias the turns use."""
+    from app.chat.runtime_handoff import engine_chat_key
+
+    chat_id = "chat_ab12cd34ef56"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return _entries({"name": "outputs", "path": "outputs", "type": "dir"})
+
+    client = _make_client(data_dir, monkeypatch, handler, chat_id=chat_id)
+    r = client.get(f"/api/chat/sessions/{chat_id}/files")
+    assert r.status_code == 200, r.text
+    assert seen and all(p.startswith(f"/api/chat/{engine_chat_key(chat_id)}/sandbox/") for p in seen)
+    assert minted["args"] and all(args[1] == chat_id for args in minted["args"])

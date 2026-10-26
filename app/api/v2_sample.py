@@ -32,6 +32,7 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.result_rows import fetch_records
 from src.source_access import modes
 from src.source_access.refusals import SourceAccessRefusal, refuse_materialized_bigquery
 
@@ -194,11 +195,12 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
     # table or an admin bypass -- never silently for a filtered caller.
     with bq.duckdb_session() as conn:
         try:
-            df = conn.execute(
-                "SELECT * FROM bigquery_query(?, ?)",
-                [bq.projects.billing, bq_sql],
-            ).fetchdf()
-            return df.to_dict(orient="records")
+            return fetch_records(
+                conn.execute(
+                    "SELECT * FROM bigquery_query(?, ?)",
+                    [bq.projects.billing, bq_sql],
+                )
+            )
         except Exception as e:
             raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
 
@@ -344,8 +346,7 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
 
     conn = get_analytics_db_readonly()
     try:
-        df = conn.execute(f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}").fetchdf()
-        return df.to_dict(orient="records")
+        return fetch_records(conn.execute(f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}"))
     except Exception as exc:
         raise TableNotPreviewableError(
             table_id,
@@ -428,34 +429,36 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
-        from app.auth.access import is_user_admin as _is_admin
+        from app.api.query import internal_rows_shared, internal_rows_unscoped, internal_transcript_derived_withheld
         from app.auth.session_principal import PRINCIPAL_TYPES
+        from app.auth.super_admin import reads_transcript_derived
         from connectors.internal.access import (
             INTERNAL_TABLES_BY_ID,
             build_filter_clause,
             sample_internal_rows,
+            withhold_transcript_columns,
         )
 
         if table_id not in INTERNAL_TABLES_BY_ID:
             raise FileNotFoundError(table_id)
         internal_def = INTERNAL_TABLES_BY_ID[table_id]
-        # is_user_admin takes (user_id, conn) — earlier draft passed the
-        # whole user dict and crashed with TypeError on first request
-        # (review #278/2). Same fix as app/api/query.py:_run_internal_query.
         # A Principal has no .get("id") — treat co-session / agent-session as non-admin
         # for internal row-level filter. build_filter_clause expects a dict
         # so pass a shim when user is a principal.
-        if isinstance(user, PRINCIPAL_TYPES):
-            is_admin = False
-            user_dict_shim = {"id": "", "email": ""}
-        else:
-            is_admin = _is_admin(user.get("id"), conn) if user.get("id") else False
-            user_dict_shim = user
-        where_clause = build_filter_clause(internal_def, user_dict_shim, is_admin)
+        user_dict_shim = {"id": "", "email": ""} if isinstance(user, PRINCIPAL_TYPES) else user
+        where_clause = build_filter_clause(
+            internal_def,
+            user_dict_shim,
+            internal_rows_unscoped(user, table_id, conn),
+            withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
+            shared=internal_rows_shared(user, table_id, conn),
+        )
         # The source rows live in the active state backend (DuckDB or Postgres);
         # sample_internal_rows dispatches on use_pg() so the preview is correct
         # on either — a raw always-DuckDB read returned nothing on Postgres.
         rows = sample_internal_rows(internal_def, where_clause, n)
+        if not reads_transcript_derived(user, conn):
+            rows = withhold_transcript_columns(internal_def, user_dict_shim, rows)
         return {"table_id": table_id, "rows": _sanitize_for_json(rows), "source": source_type}
 
     # A policied table's sample is caller-scoped the same way an internal
@@ -666,13 +669,14 @@ def build_sample(
                     assert_unique_output_columns(_out_cols, relation.table_id)
                 except PolicyError as exc:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
-                df = c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params).fetchdf()
+                rows = fetch_records(c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params))
             else:
-                df = c.execute(
-                    f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {int(n)}",
-                    [parquet],
-                ).fetchdf()
-            rows = df.to_dict(orient="records")
+                rows = fetch_records(
+                    c.execute(
+                        f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {int(n)}",
+                        [parquet],
+                    )
+                )
         finally:
             c.close()
 

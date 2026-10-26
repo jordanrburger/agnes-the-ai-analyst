@@ -2,9 +2,9 @@
   "version": 1,
   "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
-    "profile": "/me/profile",
+    "profile": "/settings/profile",
     "change_password": "/auth/password/change",
-    "connections": "/me/connections",
+    "connections": "/settings/connections",
     "activity": "/me/activity",
     "news": "/news",
     "how_it_works": "/how-it-works",
@@ -18,7 +18,7 @@
     "apps": "/apps",
     "wallet": "/wallet",
     "agents": "/agents",
-    "memories": "/me/memories",
+    "memories": "/settings/memory",
     "artifact_watches": "/me/artifact-watches",
     "personal_agent": "/me/personal-agent",
     "my_reports": "/me/issues",
@@ -160,31 +160,15 @@
       }
     },
     "menu.profile": {
-      "text": "Profile",
+      "text": "Settings",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/profile']"
-      }
-    },
-    "menu.change_password": {
-      "text": "Change password",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/auth/password/change']"
-      }
-    },
-    "menu.my_connections": {
-      "text": "My connections",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/connections']"
+        "selector": "#userMenu a[href='/settings/profile']"
       }
     },
     "menu.my_activity": {
-      "text": "Activity center",
+      "text": "Your activity",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -297,179 +281,6 @@
         "js": true
       }
     },
-    "library.title": {
-      "text": "Library",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".page-title"
-      }
-    },
-    "library.lede": {
-      "text": "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".page-lede"
-      }
-    },
-    "library.definitions": {
-      "text": "Definitions",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-defs .lib-defs__title"
-      }
-    },
-    "library.browse_definitions": {
-      "text": "Browse definitions \u2192",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-defs__cta"
-      }
-    },
-    "library.search_placeholder": {
-      "text": "Search library\u2026",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-search"
-      }
-    },
-    "library.filter": {
-      "text": "Filter",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-filter-btn"
-      }
-    },
-    "library.filter_not_added": {
-      "text": "Not added yet",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-filter-menu .fbar-menu__opt-text",
-        "js": true
-      }
-    },
-    "library.agents_use_it": {
-      "text": "Agents use it",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-stack-toggle",
-        "js": true
-      }
-    },
-    "library.add_menu": {
-      "text": "+ Add",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-btn"
-      }
-    },
-    "library.upload_file": {
-      "text": "Upload a file",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu [data-new-upload]"
-      }
-    },
-    "library.build_skill": {
-      "text": "Build a skill",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=skill']"
-      }
-    },
-    "library.build_plugin": {
-      "text": "Build a plugin",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=plugin']"
-      }
-    },
-    "library.column_name": {
-      "text": "Name",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='name']"
-      }
-    },
-    "library.column_owner": {
-      "text": "Owner",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='owner']"
-      }
-    },
-    "library.column_sharing": {
-      "text": "Sharing",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='sharing']"
-      }
-    },
-    "library.column_access": {
-      "text": "Access",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-cell-actions .lib-sr"
-      }
-    },
-    "library.access_add": {
-      "text": "Add to my agents",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-addstack .lib-stackpill__rest",
-        "js": true
-      }
-    },
-    "library.access_remove": {
-      "text": "Remove",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-instack .lib-stackpill__alt",
-        "js": true
-      }
-    },
-    "library.access_in_stack": {
-      "text": "Agents can query this",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-instack .lib-stackpill__rest"
-      }
-    },
-    "library.empty": {
-      "text": "Your library is empty",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-empty h3"
-      }
-    },
-    "library.empty_filtered": {
-      "text": "Nothing matches these filters",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-noresults [data-empty-title]",
-        "js": true
-      }
-    },
     "agents.title": {
       "text": "Agents",
       "vars": [],
@@ -523,7 +334,7 @@
       }
     },
     "agents.status_ready": {
-      "text": "\u25cf Ready",
+      "text": "Ready",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -532,7 +343,7 @@
       }
     },
     "agents.status_draft": {
-      "text": "\u25cb Draft",
+      "text": "Draft",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -650,14 +461,6 @@
         "js": true
       }
     },
-    "chats.show_archived": {
-      "text": "Archived",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chats.html",
-        "selector": ".ch-pill--archived"
-      }
-    },
     "chats.pin": {
       "text": "Pin",
       "vars": [],
@@ -712,17 +515,6 @@
         "js": true
       }
     },
-    "chats.delete_permanently_confirmation": {
-      "text": "\"{name}\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list.",
-      "vars": [
-        "name"
-      ],
-      "web": {
-        "file": "app/web/static/js/chats_page.js",
-        "selector": null,
-        "js": true
-      }
-    },
     "search.no_results": {
       "text": "No matches.",
       "vars": [],
@@ -739,86 +531,6 @@
         "file": "app/web/static/js/global_search.js",
         "selector": null,
         "js": true
-      }
-    },
-    "library.sort_recently_added": {
-      "text": "Recently added",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"added_desc\"]"
-      }
-    },
-    "library.sort_oldest_first": {
-      "text": "Oldest first",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"added_asc\"]"
-      }
-    },
-    "library.sort_name_asc": {
-      "text": "Name A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"name_asc\"]"
-      }
-    },
-    "library.sort_name_desc": {
-      "text": "Name Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"name_desc\"]"
-      }
-    },
-    "library.sort_owner_asc": {
-      "text": "Owner A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"owner_asc\"]"
-      }
-    },
-    "library.sort_owner_desc": {
-      "text": "Owner Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"owner_desc\"]"
-      }
-    },
-    "library.sort_sharing_asc": {
-      "text": "Sharing A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"sharing_asc\"]"
-      }
-    },
-    "library.sort_sharing_desc": {
-      "text": "Sharing Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"sharing_desc\"]"
-      }
-    },
-    "library.tab_knowledge": {
-      "text": "Knowledge",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-tabs .fbar-seg__btn[data-own='knowledge'] span"
-      }
-    },
-    "library.tab_capabilities": {
-      "text": "Capabilities",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-tabs .fbar-seg__btn[data-own='capabilities'] span"
       }
     },
     "library.detail_skills": {
@@ -872,16 +584,6 @@
         "file": "web/src/features/catalog-package-detail/sections.tsx",
         "selector": null,
         "js": true
-      }
-    },
-    "chats.default_agent": {
-      "text": "{brand_short}",
-      "vars": [
-        "brand_short"
-      ],
-      "web": {
-        "file": "app/web/templates/chats.html",
-        "selector": ".ch-agent"
       }
     },
     "common.time_just_now": {
@@ -938,16 +640,9 @@
       "text": "Table name (optional, defaults to filename)",
       "vars": [],
       "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cloud-chat-upload-table-name-label"
-      }
-    },
-    "chat.upload_confirm": {
-      "text": "Upload",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#chat-data-submit"
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
       }
     },
     "search.searching": {
@@ -1062,36 +757,12 @@
         "selector": "#nav-wallet .rail-i-label"
       }
     },
-    "menu.what_agnes_remembers": {
-      "text": "What Agnes remembers",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/memories']"
-      }
-    },
-    "menu.my_watches": {
-      "text": "My watches",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/artifact-watches']"
-      }
-    },
-    "menu.your_artifact_agent": {
-      "text": "Your artifact agent",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/personal-agent']"
-      }
-    },
     "menu.my_reports": {
       "text": "My reports",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/issues']"
+        "selector": "#railHelpPanel a[href='/me/issues']"
       }
     },
     "menu.documentation": {
@@ -2021,6 +1692,210 @@
     }
   },
   "desktop_only": {
+    "chat.upload_confirm": {
+      "text": "Upload",
+      "vars": [],
+      "rationale": "The native composer's upload panel confirms a picked file with a button; the web composer attaches a picked file straight away as a chip and has no confirm step."
+    },
+    "library.title": {
+      "text": "Library",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.lede": {
+      "text": "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.definitions": {
+      "text": "Definitions",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.browse_definitions": {
+      "text": "Browse definitions \u2192",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.search_placeholder": {
+      "text": "Search library\u2026",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.filter": {
+      "text": "Filter",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.filter_not_added": {
+      "text": "Not added yet",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.agents_use_it": {
+      "text": "Agents use it",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.add_menu": {
+      "text": "+ Add",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.upload_file": {
+      "text": "Upload a file",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.build_skill": {
+      "text": "Build a skill",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.build_plugin": {
+      "text": "Build a plugin",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_name": {
+      "text": "Name",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_owner": {
+      "text": "Owner",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_sharing": {
+      "text": "Sharing",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_access": {
+      "text": "Access",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_add": {
+      "text": "Add to my agents",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_remove": {
+      "text": "Remove",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_in_stack": {
+      "text": "Agents can query this",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.empty": {
+      "text": "Your library is empty",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.empty_filtered": {
+      "text": "Nothing matches these filters",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_recently_added": {
+      "text": "Recently added",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_oldest_first": {
+      "text": "Oldest first",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_name_asc": {
+      "text": "Name A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_name_desc": {
+      "text": "Name Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_owner_asc": {
+      "text": "Owner A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_owner_desc": {
+      "text": "Owner Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_sharing_asc": {
+      "text": "Sharing A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_sharing_desc": {
+      "text": "Sharing Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.tab_knowledge": {
+      "text": "Knowledge",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.tab_capabilities": {
+      "text": "Capabilities",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.show_archived": {
+      "text": "Archived",
+      "vars": [],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.default_agent": {
+      "text": "{brand_short}",
+      "vars": [
+        "brand_short"
+      ],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.delete_permanently_confirmation": {
+      "text": "\"{name}\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list.",
+      "vars": [
+        "name"
+      ],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "menu.change_password": {
+      "text": "Change password",
+      "vars": [],
+      "rationale": "The web account menu no longer has a Change password item; password accounts change it from the Password row in Settings \u203a Profile. The desktop menu keeps its own entry."
+    },
+    "menu.my_connections": {
+      "text": "My connections",
+      "vars": [],
+      "rationale": "The web account menu folded My connections into Settings \u203a Connections. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.what_agnes_remembers": {
+      "text": "What Agnes remembers",
+      "vars": [],
+      "rationale": "The web account menu folded this into Settings \u203a Memory. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.my_watches": {
+      "text": "My watches",
+      "vars": [],
+      "rationale": "The web account menu no longer lists watches; they are reached from Settings \u203a Notifications. The desktop menu keeps its own entry."
+    },
+    "menu.your_artifact_agent": {
+      "text": "Your artifact agent",
+      "vars": [],
+      "rationale": "The web account menu no longer lists the artifact agent; it is reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
+    },
     "rail.admin_tag": {
       "text": "Admin",
       "vars": [],

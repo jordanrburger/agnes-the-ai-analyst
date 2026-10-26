@@ -1,7 +1,6 @@
-import { Badge, Button, Markdown, PasswordInput } from '@keboola/design'
+import { Button, Markdown, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
 import type { ConnectionSource, MyConnectionsApi } from './api'
 import { formatAbsolute } from '../../patterns/timeFormat'
 
@@ -30,49 +29,65 @@ const CONFIRM = {
 
 const when = (iso: string) => formatAbsolute(iso) || iso
 
-export type ConnectOrigin = 'connections' | 'library'
+export type ConnectOrigin = 'connections' | 'library' | 'home'
 
 export function authorizeHref(id: string, origin: ConnectOrigin = 'connections'): string {
   const href = `/api/mcp/sources/${encodeURIComponent(id)}/oauth/authorize`
   return origin === 'connections' ? href : `${href}?origin=${origin}`
 }
 
-function Pill({ source }: { source: ConnectionSource }) {
-  if (source.has_secret)
-    return (
-      <Badge variant="pill" color="green-inverse">
-        Connected
-      </Badge>
-    )
+export function ConnectLink({
+  href,
+  label,
+  name,
+  variant = 'primary',
+  size,
+}: {
+  href: string
+  label: string
+  name?: string
+  variant?: 'primary' | 'secondary'
+  size?: 'small'
+}) {
   return (
-    <Badge variant="pill" color="amber-inverse">
-      {source.stored ? 'Sign-in expired' : 'Sign in needed'}
-    </Badge>
+    <Button asChild variant={variant} size={size}>
+      <a href={href} aria-label={name ? `${label} ${name}` : undefined}>
+        {label}
+      </a>
+    </Button>
   )
 }
 
+function setupText(source: ConnectionSource): string {
+  return source.has_secret
+    ? 'You are connected, but your administrator has not enabled any actions yet.'
+    : 'Your administrator has not enabled any actions yet.'
+}
+
 function ToolsHint({ source, isAdmin }: { source: ConnectionSource; isAdmin: boolean }) {
-  if (!source.source_has_tools)
+  const setupIncomplete =
+    !source.source_has_tools ||
+    (source.has_tools && source.has_secret && source.access_level === null)
+  if (setupIncomplete)
     return (
       <p className="tw:text-sm tw:text-muted-foreground">
-        No tools are enabled for this source yet
+        {setupText(source)}
         {isAdmin && (
           <>
-            {' — '}
+            {' '}
             <a href={`/admin/mcp-sources/${encodeURIComponent(source.id)}`}>
-              open the admin page
+              Open the admin page
             </a>{' '}
-            to introspect and grant them
+            to enable them.
           </>
         )}
-        .
       </p>
     )
   if (!source.has_tools)
     return (
       <p className="tw:text-sm tw:text-muted-foreground">
-        You no longer have access to this source&apos;s tools. Your stored credential is kept here
-        so you can remove it; ask an admin to restore access.
+        This connection is no longer available to you. Your sign-in is kept here so you can remove
+        it; ask your administrator to restore access.
       </p>
     )
   return null
@@ -85,24 +100,6 @@ export interface ConnectionSignInProps {
   client: MyConnectionsApi
   onChanged: () => Promise<unknown>
   origin?: ConnectOrigin
-}
-
-export function ConnectionCard(props: ConnectionSignInProps) {
-  const { source, brand } = props
-  return (
-    <SectionCard
-      id={`source-${source.id}`}
-      title={source.name}
-      badges={<Pill source={source} />}
-      meta={
-        source.auth_kind === 'oauth'
-          ? `Sign in with your own account — ${brand} calls this source as you`
-          : `Uses your personal token — ${brand} calls this source as you`
-      }
-    >
-      <ConnectionSignIn {...props} />
-    </SectionCard>
-  )
 }
 
 export function ConnectionSignIn({
@@ -185,11 +182,15 @@ export function ConnectionSignIn({
           {oauth ? (
             <>
               {source.can_act && (
-                <Button asChild variant={source.has_secret ? 'secondary' : 'primary'}>
-                  <a href={authorizeHref(source.id, origin)}>
-                    {source.stored ? 'Reconnect' : `Connect with ${source.name}`}
-                  </a>
-                </Button>
+                <ConnectLink
+                  href={authorizeHref(source.id, origin)}
+                  variant={source.has_secret ? 'secondary' : 'primary'}
+                  label={
+                    source.stored
+                      ? 'Reconnect'
+                      : `Connect with ${source.display_name || source.name}`
+                  }
+                />
               )}
               {canTest && (
                 <Button type="button" variant="secondary" disabled={busy} onClick={test}>
@@ -217,7 +218,7 @@ export function ConnectionSignIn({
                       onValueChange={setToken}
                       autoComplete="off"
                       placeholder="Paste your token"
-                      aria-label={`Your token for ${source.name}`}
+                      aria-label={`Your token for ${source.display_name || source.name}`}
                     />
                   </div>
                   <Button

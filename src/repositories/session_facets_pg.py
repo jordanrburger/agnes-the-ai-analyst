@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from src.models.session_facets import SessionFacet
+from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
@@ -34,6 +35,59 @@ MAX_PAGE = 500
 
 
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
+
+UNPLACED = "__unplaced__"
+
+PATH_COLUMNS = ("placement", "topic_id", "topic_name", "category_id", "category_name", "theme_id", "theme_name")
+
+_PATHS = sa.table(
+    "session_conversation_paths", sa.column("source"), sa.column("thread_id"), *map(sa.column, PATH_COLUMNS)
+)
+
+
+def _with_paths(table: sa.Table) -> sa.Join:
+    return table.outerjoin(_PATHS, sa.and_(_PATHS.c.source == table.c.source, _PATHS.c.thread_id == table.c.thread_id))
+
+
+def _taxonomy_live() -> sa.Exists:
+    node = SessionTaxonomyNode.__table__
+    return sa.exists().where(node.c.level == "category", node.c.status == "active")
+
+
+def category_filter_sql(value: str, *, facet: str, param: str) -> tuple[str, dict[str, str]]:
+    keys = f"({facet}.source, {facet}.thread_id) IN (SELECT source, thread_id FROM session_conversation_paths WHERE "
+    if value == UNPLACED:
+        return keys + "category_id IS NULL AND placement <> 'probe')", {}
+    return keys + f"category_id = :{param} OR lower(category_name) = lower(:{param}))", {param: value}
+
+
+MAX_SEARCH_TERMS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def text_search_terms(q: str | None) -> list[str]:
+    return (q or "").split()[:MAX_SEARCH_TERMS]
+
+
+def _path_filter(table: sa.Table, column: str, value: str) -> Any:
+    return sa.tuple_(table.c.source, table.c.thread_id).in_(
+        sa.select(_PATHS.c.source, _PATHS.c.thread_id).where(_PATHS.c[column] == value)
+    )
+
+
+def _breakdown_row(r: Any) -> dict[str, Any]:
+    return {
+        **{key: value for key, value in r._mapping.items() if key.endswith(("_id", "_name"))},
+        "total": int(r.total),
+        "succeeded": int(r.succeeded or 0),
+        "tokens": int(r.tokens or 0),
+        "cost": float(r.cost or 0.0),
+        "tool_errors": int(r.tool_errors or 0),
+    }
+
 
 class SessionFacetsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -292,7 +346,7 @@ class SessionFacetsPgRepository:
         The late-feedback sweep's read. It needs the WHOLE row (the stored
         verdict, its provenance, and the freshness pair to compare-and-set
         on), for a handful of ids the feedback table named — so neither
-        :meth:`get_cache_keys` (keys only, whole corpus) nor
+        :meth:`get_cache_keys` (keys only) nor
         :meth:`list_facets` (no thread filter) answers it.
 
         Scoped by ``source`` because ``thread_id`` alone is not the key: the
@@ -308,12 +362,8 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
-    def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
-        """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
-
-        Read once per driver tick rather than once per conversation — a
-        per-conversation existence check is one round trip per candidate and
-        was the obvious source of a slow tick.
+    def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
+        """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 
         ``prompt_version`` is part of the key, not decoration. Bumping the
         processor's ``version`` makes the session-pipeline framework re-offer
@@ -323,9 +373,11 @@ class SessionFacetsPgRepository:
         change would silently rewrite nothing. Comparing the version too is
         what makes a bump actually reprocess the backlog.
         """
+        if not thread_ids:
+            return {}
         table = SessionFacet.__table__
         stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
-            table.c.source == source
+            table.c.source == source, table.c.thread_id.in_(thread_ids)
         )
         with self._engine.connect() as conn:
             return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
@@ -334,13 +386,9 @@ class SessionFacetsPgRepository:
         """The cache key for ONE conversation, or ``None`` if it has none.
 
         The analyst driver is handed one session at a time by the runner, so
-        it must not call :meth:`get_cache_keys` — that selects every stored
-        key for the corpus, and doing it per candidate makes a tick read the
-        whole corpus once per session (20k rows x a 500-session cap is 10M
-        rows transferred to answer 500 one-row questions). The chat driver
-        walks a page itself and correctly loads the map once; this is the
-        per-session equivalent, served by the (source, conversation_end)
-        index.
+        it must not call :meth:`get_cache_keys` once per candidate — that is
+        one round trip per session. This is the per-session equivalent,
+        served by the (source, conversation_end) index.
         """
         table = SessionFacet.__table__
         stmt = sa.select(table.c.conversation_end, table.c.prompt_version).where(
@@ -403,38 +451,27 @@ class SessionFacetsPgRepository:
             )
         )
 
-        # NULL and an empty string are the same thing to a reader — both
-        # render as one `unclassified` row — so they must be ONE group. Left
-        # separate, they produced two identically-labelled rows that each
-        # drilled through to their union, so neither row's count matched the
-        # list it opened.
-        category_key = sa.func.nullif(sa.func.trim(sa.func.coalesce(table.c.task_category, "")), "")
-
-        by_category_stmt = (
-            _filtered(
-                sa.select(
-                    category_key.label("task_category"),
-                    sa.func.count().label("total"),
-                    succeeded_sum.label("succeeded"),
-                    # Volume, spend and breakage per category, so the page can
-                    # be re-ranked by what a category COSTS or where it breaks
-                    # rather than only by how often it appears.
-                    #
-                    # Tokens and cost are BOTH reported and are not
-                    # interchangeable: model prices differ, so token volume is
-                    # not a stand-in for spend. Both are nullable (the analyst
-                    # corpus records neither per conversation), so they are
-                    # coalesced rather than dropping the row — a zero here
-                    # means "not recorded", which the page says out loud.
-                    sa.func.coalesce(sa.func.sum(table.c.total_tokens), 0).label("tokens"),
-                    sa.func.coalesce(sa.func.sum(table.c.total_cost), 0.0).label("cost"),
-                    sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
+        def _breakdown(*keys: Any) -> Any:
+            return (
+                _filtered(
+                    sa.select(
+                        *keys,
+                        sa.func.count().label("total"),
+                        succeeded_sum.label("succeeded"),
+                        sa.func.coalesce(sa.func.sum(table.c.total_tokens), 0).label("tokens"),
+                        sa.func.coalesce(sa.func.sum(table.c.total_cost), 0.0).label("cost"),
+                        sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
+                    ).select_from(_with_paths(table))
                 )
+                .where(not_probe)
+                .group_by(*keys)
+                .order_by(sa.desc(sa.func.count()), *keys)
             )
-            .where(not_probe)
-            .group_by(category_key)
-            .order_by(sa.desc(sa.func.count()))
+
+        by_category_stmt = _breakdown(
+            _PATHS.c.category_id, _PATHS.c.category_name, _PATHS.c.theme_id, _PATHS.c.theme_name
         )
+        by_theme_stmt = _breakdown(_PATHS.c.theme_id, _PATHS.c.theme_name)
 
         by_failure_stmt = (
             _filtered(sa.select(table.c.failure_type, sa.func.count().label("total")))
@@ -473,17 +510,8 @@ class SessionFacetsPgRepository:
                 "technical_failures": int(totals.technical or 0),
                 "behavioral_failures": int(totals.behavioral or 0),
                 "probes": int(totals.probes or 0),
-                "by_category": [
-                    {
-                        "task_category": r.task_category,
-                        "total": int(r.total),
-                        "succeeded": int(r.succeeded or 0),
-                        "tokens": int(r.tokens or 0),
-                        "cost": float(r.cost or 0.0),
-                        "tool_errors": int(r.tool_errors or 0),
-                    }
-                    for r in conn.execute(by_category_stmt)
-                ],
+                "by_theme": [_breakdown_row(r) for r in conn.execute(by_theme_stmt)],
+                "by_category": [_breakdown_row(r) for r in conn.execute(by_category_stmt)],
                 "by_failure_type": [
                     {"failure_type": r.failure_type, "total": int(r.total)} for r in conn.execute(by_failure_stmt)
                 ],
@@ -550,13 +578,6 @@ class SessionFacetsPgRepository:
     def _multi_turn() -> Any:
         return SessionFacet.__table__.c.turn_count >= MULTI_TURN_MIN_TURNS
 
-    #: Sentinel a caller passes as `category` to mean "the rows with no
-    #: category at all". `task_category` is nullable, so the overview renders
-    #: those as one `unclassified` row; without a sentinel that row's filter
-    #: would be an empty string, which every layer treats as "no filter" and
-    #: which therefore returned the WHOLE corpus.
-    UNCLASSIFIED = "__unclassified__"
-
     @classmethod
     def _flag_conditions(cls) -> dict[str, Any]:
         """Every Stage-1 quality check, defined ONCE.
@@ -571,11 +592,8 @@ class SessionFacetsPgRepository:
         and needs none: every threshold here is a class attribute.
         """
         table = SessionFacet.__table__
-        no_category = sa.or_(
-            table.c.task_category.is_(None),
-            sa.func.trim(table.c.task_category) == "",
-            table.c.task_category == "other",
-        )
+        placed = sa.select(_PATHS.c.source, _PATHS.c.thread_id).where(_PATHS.c.category_id.isnot(None))
+        unplaced = sa.and_(_taxonomy_live(), sa.tuple_(table.c.source, table.c.thread_id).notin_(placed))
         conditions = {
             "low_confidence": sa.and_(
                 table.c.task_success_confidence.isnot(None),
@@ -595,10 +613,7 @@ class SessionFacetsPgRepository:
                     ),
                 ),
             ),
-            # Both "the model picked the catch-all" and "there is no category
-            # at all" mean the taxonomy failed to place the conversation,
-            # which is the question this check exists to answer.
-            "uncategorised": no_category,
+            "unplaced": unplaced,
             "unlabelled": sa.or_(
                 table.c.task_label.is_(None),
                 sa.func.trim(table.c.task_label) == "",
@@ -644,7 +659,7 @@ class SessionFacetsPgRepository:
                 sa.func.count().filter(table.c.is_probe.is_(False)).label("total"),
                 _count(cond["low_confidence"]).label("low_confidence"),
                 _count(cond["contradiction"]).label("contradictions"),
-                _count(cond["uncategorised"]).label("uncategorised"),
+                _count(cond["unplaced"]).label("unplaced"),
                 _count(cond["unlabelled"]).label("unlabelled"),
                 _count(sa.and_(table.c.is_probe.is_(False), verdict_only)).label("verdict_only"),
                 # The union, so the page can say how many ROWS sit behind the
@@ -659,12 +674,16 @@ class SessionFacetsPgRepository:
             "total": total,
             "low_confidence": int(r.low_confidence or 0),
             "contradictions": int(r.contradictions or 0),
-            "uncategorised": int(r.uncategorised or 0),
+            "unplaced": int(r.unplaced or 0),
             "unlabelled": int(r.unlabelled or 0),
             "verdict_only": int(r.verdict_only or 0),
             "flagged": int(r.flagged or 0),
             "low_confidence_below": self.LOW_CONFIDENCE_BELOW,
         }
+
+    def taxonomy_live(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(conn.execute(sa.select(_taxonomy_live())).scalar())
 
     def tool_usage(self, since: datetime | None, source: str | None, limit: int = 12) -> list[dict[str, Any]]:
         """Most-used tools, summed across conversations.
@@ -699,7 +718,6 @@ class SessionFacetsPgRepository:
         "task_succeeded",
         "outcome_type",
         "failure_type",
-        "task_category",
         "task_success_confidence",
         "success_signal_source",
         "task_label",
@@ -721,8 +739,16 @@ class SessionFacetsPgRepository:
         if not wanted:
             return {}
         table = SessionFacet.__table__
-        stmt = sa.select(table.c.source, table.c.thread_id, *(table.c[c] for c in self._OUTCOME_COLUMNS)).where(
-            sa.tuple_(table.c.source, table.c.thread_id).in_(wanted)
+        stmt = (
+            sa.select(
+                table.c.source,
+                table.c.thread_id,
+                _PATHS.c.category_id,
+                _PATHS.c.category_name,
+                *(table.c[c] for c in self._OUTCOME_COLUMNS),
+            )
+            .select_from(_with_paths(table))
+            .where(sa.tuple_(table.c.source, table.c.thread_id).in_(wanted))
         )
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
@@ -731,7 +757,8 @@ class SessionFacetsPgRepository:
                 "succeeded": bool(r["task_succeeded"]),
                 "outcome_type": r["outcome_type"],
                 "failure_type": r["failure_type"],
-                "category": r["task_category"],
+                "category": r["category_name"],
+                "category_id": r["category_id"],
                 "confidence": r["task_success_confidence"],
                 "decided_by": r["success_signal_source"],
                 "label": r["task_label"],
@@ -753,6 +780,9 @@ class SessionFacetsPgRepository:
         flag: str | None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -767,18 +797,21 @@ class SessionFacetsPgRepository:
             terms.append(table.c.agent_id == agent_id)
         if source:
             terms.append(table.c.source == source)
-        if category == self.UNCLASSIFIED:
-            # The overview's `unclassified` row. Without this branch the row's
-            # filter was an empty string, which reads as "no filter" and
-            # returned every conversation instead of the three behind it.
+        if category:
+            sql, params = category_filter_sql(category, facet=table.name, param="category")
+            terms.append(sa.text(sql).bindparams(**params))
+        if theme:
+            terms.append(_path_filter(table, "theme_id", theme))
+        if topic:
+            terms.append(_path_filter(table, "topic_id", topic))
+        for term in text_search_terms(q):
+            pattern = f"%{_escape_like(term)}%"
             terms.append(
                 sa.or_(
-                    table.c.task_category.is_(None),
-                    sa.func.trim(table.c.task_category) == "",
+                    table.c.task_label.ilike(pattern, escape="\\"),
+                    table.c.task_summary.ilike(pattern, escape="\\"),
                 )
             )
-        elif category:
-            terms.append(table.c.task_category == category)
         if succeeded is not None:
             terms.append(table.c.task_succeeded.is_(succeeded))
         if sentiment:
@@ -811,6 +844,9 @@ class SessionFacetsPgRepository:
         flag: str | None = None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -823,7 +859,11 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         cond = self._flag_conditions()
-        stmt = sa.select(table, *(c.label(f"__flag_{name}") for name, c in cond.items()))
+        stmt = sa.select(
+            table,
+            *(_PATHS.c[column] for column in PATH_COLUMNS),
+            *(c.label(f"__flag_{name}") for name, c in cond.items()),
+        ).select_from(_with_paths(table))
         for term in self._facet_filters(
             source=source,
             category=category,
@@ -834,6 +874,9 @@ class SessionFacetsPgRepository:
             flag=flag,
             thread_id=thread_id,
             agent_id=agent_id,
+            q=q,
+            theme=theme,
+            topic=topic,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -865,6 +908,9 @@ class SessionFacetsPgRepository:
         flag: str | None = None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -878,6 +924,9 @@ class SessionFacetsPgRepository:
             flag=flag,
             thread_id=thread_id,
             agent_id=agent_id,
+            q=q,
+            theme=theme,
+            topic=topic,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
@@ -910,11 +959,12 @@ class SessionFacetsPgRepository:
                 SessionFacet.user_id,
                 ended,
                 SessionFacet.failure_type,
-                SessionFacet.task_category,
+                _PATHS.c.topic_id,
                 SessionFacet.tools_used,
                 SessionFacet.tool_error_count,
                 SessionFacet.tool_error_count_by_name,
             )
+            .select_from(_with_paths(SessionFacet.__table__))
             .where(SessionFacet.failure_type.in_(list(failure_types)))
             .where(SessionFacet.task_succeeded.is_(False))
             .where(ended >= since)

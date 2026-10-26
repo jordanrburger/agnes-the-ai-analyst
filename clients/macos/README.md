@@ -100,6 +100,31 @@ The longer product direction is captured in the
 and the earlier
 [Agent Cockpit PRD](../../docs/superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md).
 
+## Architecture
+
+The package has two library-style layers and one executable:
+
+- `Sources/AgnesCore` (library product `AgnesCore`, macOS 14 and iOS 17): the
+  transport-independent chat code, Foundation only and without resources. It
+  holds the AG-UI event decoding (`AGUIEvent`), the transcript model
+  (`TranscriptItem`) and the reducer that applies events to it
+  (`TranscriptReducer`), the markdown parser, interactive cards, tool-step
+  grouping, the agent conversation rows, `JSONValue`, the generated
+  `Vocabulary`, and the platform-neutral colour tokens (`AgnesPalette`). An
+  iPhone app links this and supplies its own transport and views. CI builds it
+  for the iOS Simulator so it cannot grow a macOS-only dependency.
+- `Sources/AgnesDesktop` (the app): everything that spawns or talks to the
+  CLI (`AgnesCLIProviding`, `ChatSessionRunner`, the `--jsonl` records), the
+  view models, and every AppKit and SwiftUI view. `AgnesTheme` bridges
+  `AgnesPalette` to `Color`; fonts, images and `AgnesTheme.resourceURL` stay
+  here, because `AgnesCore` has no resources and `Bundle.module` is banned.
+- `Sources/ChatFakeChild`: a scripted stand-in for the CLI used by tests.
+
+`TranscriptReducer` keeps no reference to a view or a process: the host passes
+the items array to each call, decides when to publish (`flushBufferedText`
+coalesces streamed text), and acts on the returned `TranscriptEffects` (cards
+to time out or retire). `ChatModel` is one such host.
+
 ## Prerequisites
 
 - macOS with Xcode or the Xcode Command Line Tools (Swift 6).
@@ -317,9 +342,9 @@ mutation and no arbitrary CLI execution.
 `scripts/build-app.sh` derives the `.iconset` from `App/AppIcon-1024.png`
 with `sips` and builds `Contents/Resources/AppIcon.icns` with `iconutil`;
 nothing generated is committed. The rail's brand mark is
-`Sources/AgnesDesktop/Resources/AgnesOrb.png`. `Views/AgnesTheme.swift`
-carries the web's paper tokens for light mode and its navy dark palette, each
-colour resolved per appearance; Settings → Appearance picks System (default),
+`Sources/AgnesDesktop/Resources/AgnesOrb.png`. `AgnesPalette` (in `AgnesCore`)
+carries the web's paper tokens for light mode and its navy dark palette, and
+`Views/AgnesTheme.swift` resolves each colour per appearance; Settings → Appearance picks System (default),
 Light or Dark. Type is the system font at the web's sizes.
 
 ### Minimum CLI version
@@ -644,7 +669,7 @@ test suite).
   (`GET /library/facets/*`) — the toolbar's Filter menu stays the v1 subset;
   the web's remaining facets are not offered at all, not even as a
   "more filters on the web" link.
-- Start over onboarding (`PUT /api/chat/journey`).
+- Restart getting started (`PUT /api/chat/journey`).
 
 ## Chat
 
@@ -736,7 +761,7 @@ for it to finish" the next time the desktop tries to send.
 
 Every user-facing string the desktop and the web share lives in
 [`clients/shared/vocabulary.json`](../shared/vocabulary.json), one entry per
-chrome string with the web location it is used at. `Generated/Vocabulary.swift`
+chrome string with the web location it is used at. `Sources/AgnesCore/Generated/Vocabulary.swift`
 is generated from that file by
 [`scripts/gen-vocabulary.sh`](scripts/gen-vocabulary.sh) — do not hand-edit
 the generated file. Run it after any change to the JSON:
@@ -750,7 +775,7 @@ It validates the catalog before writing anything (no duplicate key, no empty
 exits non-zero with the offending key on stderr on any violation, writing
 nothing. `VocabularyTests` fails the suite on any user-facing string literal
 found directly in a `View`, so a new piece of UI copy is added to the JSON
-and regenerated rather than typed inline; `Models/VocabularyAliases.swift`
+and regenerated rather than typed inline; `AgnesCore/Models/VocabularyAliases.swift`
 holds the small set of desktop-specific aliases (e.g. `desktopUpdateCLI` for
 the generator's `desktopUpdateCli`) that keep call sites readable without
 changing the JSON key.

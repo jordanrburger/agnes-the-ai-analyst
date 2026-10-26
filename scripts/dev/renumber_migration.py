@@ -82,7 +82,9 @@ def parse_revision(source: str, path: str) -> Revision | None:
 def _is_identity(node: ast.stmt) -> bool:
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
         return True
-    target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    target = (
+        node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    )
     return isinstance(target, ast.Name) and target.id in IDENTITY_NAMES
 
 
@@ -217,13 +219,24 @@ def _own_remote_refs(repo: Path) -> list[str]:
 
 
 def _carries(repo: Path, ref: str, path: str) -> bool:
-    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+    return (
+        subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+    )
 
 
 def _remote_refs_carrying(repo: Path, move: Move, own_refs: list[str]) -> list[str]:
     refs = [ref for ref in own_refs if _carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}")]
     log = _git(
-        repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
+        repo,
+        "log",
+        "--no-renames",
+        "--diff-merges=first-parent",
+        "--diff-filter=A",
+        "--format=%H",
+        "-1",
+        "HEAD",
+        "--",
+        move.old.path,
     ).split()
     if log:
         refs += _git(repo, "for-each-ref", "--contains", log[0], "--format=%(refname)", "refs/remotes").split()
@@ -355,19 +368,50 @@ def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: 
     return sorted(set(touched))
 
 
-def verify(repo: Path, base: dict[str, Revision]) -> str:
-    from alembic.script import ScriptDirectory
+def _cycle(revisions: dict[str, Revision]) -> list[str]:
+    done: set[str] = set()
+    for start in sorted(revisions):
+        path: list[str] = []
+        on_path: set[str] = set()
+        stack: list[tuple[str, int]] = [(start, 0)]
+        while stack:
+            rid, index = stack.pop()
+            if index == 0:
+                if rid in on_path:
+                    return [*path[path.index(rid) :], rid]
+                if rid in done or rid not in revisions:
+                    continue
+                path.append(rid)
+                on_path.add(rid)
+            parents = revisions[rid].parents
+            if index < len(parents):
+                stack.append((rid, index + 1))
+                stack.append((parents[index], 0))
+            else:
+                path.pop()
+                on_path.discard(rid)
+                done.add(rid)
+    return []
 
+
+def verify(repo: Path, base: dict[str, Revision]) -> str:
     working = working_revisions(repo)
     missing = sorted(set(base) - set(working))
     if missing:
         raise RenumberError(f"revisions of the base branch disappeared: {missing}")
-    heads = ScriptDirectory(str(repo / "migrations")).get_heads()
-    if len(heads) != 1:
-        raise RenumberError(f"alembic still sees {len(heads)} heads: {heads}")
+    unknown_parents = sorted({parent for rev in working.values() for parent in rev.parents} - set(working))
+    if unknown_parents:
+        raise RenumberError(f"revisions name parents this tree lacks: {unknown_parents}")
+    head = single_head(working, "this tree")
+    cycle = _cycle(working)
+    if cycle:
+        raise RenumberError(f"revisions form a cycle: {cycle}")
+    unreachable = sorted(set(working) - _ancestors(working, head))
+    if unreachable:
+        raise RenumberError(f"revisions not reachable from the head {head!r}: {unreachable}")
     recorded = (repo / HEAD_FILE).read_text(encoding="utf-8").strip()
-    if recorded != heads[0]:
-        raise RenumberError(f"{HEAD_FILE} says {recorded!r} but alembic's head is {heads[0]!r}")
+    if recorded != head:
+        raise RenumberError(f"{HEAD_FILE} says {recorded!r} but the chain's head is {head!r}")
     unmarked = sorted(rid for rid in working if not (repo / SHIPPED_DIR / rid).exists())
     if unmarked:
         raise RenumberError(f"revisions without a {SHIPPED_DIR}/ marker: {unmarked}")
@@ -376,7 +420,7 @@ def verify(repo: Path, base: dict[str, Revision]) -> str:
         unknown = [rid for rid in (*repair["apply"], repair["stamp"]) if rid not in working]
         if path.stem in working or unknown:
             raise RenumberError(f"{path.name} keys a live revision or names unknown ones: {unknown}")
-    return heads[0]
+    return head
 
 
 def run(repo: Path, base: str, dry_run: bool) -> int:

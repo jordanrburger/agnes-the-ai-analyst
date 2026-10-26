@@ -195,7 +195,7 @@ class TestEnsureDecisions:
         conn_id = _ready_connection(c, token)
         self._run(conn_id)
 
-        from connectors.sharepoint.subscriptions import _parse_iso
+        from connectors.sharepoint.graph_subscriptions import parse_iso as _parse_iso
 
         requested = _parse_iso(graph.creates[0]["expirationDateTime"])
         delta = requested - datetime.datetime.now(datetime.timezone.utc)

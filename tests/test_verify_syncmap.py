@@ -24,9 +24,11 @@ from scripts.verify_syncmap import (
     WARN,
     _is_changelog_fragment,
     check_changelog,
+    check_cli_click_imports,
     check_entity_scoped_authz,
     check_label_exemptions,
     check_openapi_spa_types,
+    check_product_event_attrs,
     check_remote_attach,
     check_resource_type_registry,
     check_scope_flags,
@@ -592,6 +594,28 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
     )
 
 
+def _bounded_snapshot(**bounds: object) -> str:
+    param = {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0, **bounds}}
+    return json.dumps({"openapi": "3.1.0", "paths": {"/api/thing": {"get": {"parameters": [param]}}}})
+
+
+def test_openapi_bound_only_refresh_needs_no_regeneration():
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _bounded_snapshot(), _bounded_snapshot(minimum=0, maximum=9)
+        )
+        == []
+    )
+
+
+def test_openapi_property_named_like_a_bound_still_blocks():
+    before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
+    after = _snapshot(
+        components={"schemas": {"Range": {"type": "object", "properties": {"maximum": {"type": "integer"}}}}}
+    )
+    assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
+
+
 @pytest.mark.parametrize("section", ["webhooks", "$defs"])
 def test_openapi_section_outside_paths_and_components_still_blocks(section: str):
     """`openapi-typescript` emits a declaration for these too, so a snapshot that
@@ -839,3 +863,59 @@ def test_label_exemptions_only_shrink(base: str, head: str, blocked: bool):
     findings = check_label_exemptions(base, head)
     assert bool(findings) == blocked
     assert all(f.severity == BLOCKING and f.rule == "label-pattern-exemptions-only-shrink" for f in findings)
+
+
+_ATTR_SCHEMA = 'ATTR_KEYS = frozenset({"outcome", "model"})\n'
+
+
+def test_product_event_attrs_rejects_a_key_outside_the_closed_list():
+    src = (
+        "from src.product_events.emit import record\n\n"
+        'record("chat.answer_ended", attrs={"outcome": "x", "prompt": "y"})\n'
+    )
+    findings = check_product_event_attrs(_added_for(src, "app/api/foo.py"), {"app/api/foo.py": src}, _ATTR_SCHEMA)
+    assert [(f.line, f.severity) for f in findings] == [(3, BLOCKING)]
+    assert "prompt" in findings[0].message
+
+
+def test_product_event_attrs_ignores_known_keys_dynamic_dicts_tests_and_untouched_lines():
+    src = textwrap.dedent(
+        """\
+        record("a", attrs={"outcome": "x", "model": None})
+        record("b", attrs=extra)
+        record("c", attrs={**extra})
+        emit.record("d", attrs={"prompt": 1})
+        """
+    )
+    path = "app/api/foo.py"
+    assert check_product_event_attrs({path: [(1, ""), (2, ""), (3, "")]}, {path: src}, _ATTR_SCHEMA) == []
+    assert check_product_event_attrs(_added_for(src, "tests/t.py"), {"tests/t.py": src}, _ATTR_SCHEMA) == []
+    assert len(check_product_event_attrs(_added_for(src, path), {path: src}, _ATTR_SCHEMA)) == 1
+    unreadable = check_product_event_attrs(_added_for(src, path), {path: src}, "ATTR_KEYS = build()\n")
+    assert unreadable and {f.severity for f in unreadable} == {BLOCKING}
+
+
+def test_cli_click_import_is_blocking_in_every_form():
+    src = textwrap.dedent(
+        """\
+        import click
+        import click.exceptions
+        from click import Choice
+        from click.exceptions import Exit
+        import os, click
+        """
+    )
+    findings = check_cli_click_imports(_added_for(src), {"cli/commands/foo.py": src})
+    assert [f.line for f in findings] == [1, 2, 3, 4, 5]
+    assert {f.severity for f in findings} == {BLOCKING}
+    assert "typer.Exit" in findings[0].message
+
+
+def test_cli_click_import_ignores_typer_click_other_paths_and_untouched_lines():
+    src = "from typer import _click\nfrom typer._click import Choice\nimport clicker\n# import click\n"
+    assert check_cli_click_imports(_added_for(src), {"cli/commands/foo.py": src}) == []
+    legacy = "import click\nimport typer\n"
+    path = "cli/commands/foo.py"
+    assert check_cli_click_imports({path: [(2, "import typer")]}, {path: legacy}) == []
+    outside = "scripts/cli_help_lint.py"
+    assert check_cli_click_imports(_added_for(legacy, outside), {outside: legacy}) == []

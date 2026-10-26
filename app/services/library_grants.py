@@ -83,6 +83,7 @@ def granted_plugins(user_id: str) -> List[GrantedItem]:
         return []
 
     from app.api.marketplace import _curated_stack_sets
+    from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
 
     # `conn=None`: the DuckDB fast path is optional, and neither caller holds a
@@ -92,7 +93,7 @@ def granted_plugins(user_id: str) -> List[GrantedItem]:
 
     items: List[GrantedItem] = []
     for row in marketplace_plugins_repo().list_all():
-        if row.get("admin_disabled"):
+        if plugin_hidden_on_this_instance(row):
             continue
         marketplace_id, plugin_name = row.get("marketplace_id"), row.get("name")
         path = f"{marketplace_id}/{plugin_name}"

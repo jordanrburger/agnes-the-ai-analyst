@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 public enum ArtifactView: String, CaseIterable, Identifiable, Sendable {

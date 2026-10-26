@@ -470,8 +470,8 @@ def test_concurrency_cap_reads_an_admin_save_without_a_restart(tmp_path, monkeyp
     # And a later save is picked up on the next call: `load_instance_config`
     # re-checks the overlay's fingerprint, so no reset_cache() here on purpose
     # (that is what makes the knob live in a gateway process nobody bounced).
-    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 9\n")
-    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 9
+    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 12\n")
+    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 12
 
 
 def test_the_check_runner_alone_may_hold_as_many_sessions_as_parallel_check_attempts(tmp_path, monkeypatch):

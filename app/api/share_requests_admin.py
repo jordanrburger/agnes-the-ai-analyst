@@ -29,15 +29,16 @@ build order's admin surfaces.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_decision, notify_shared_with_you
-from app.services.library_sharing import agent_template, release_store_review
+from app.services.library_sharing import agent_template, close_requests_covered_by_everyone, release_store_review
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
@@ -165,7 +166,7 @@ async def list_share_requests(
     resource_type: Optional[str] = None,
     resource_id: Optional[str] = None,
     limit: int = 100,
-    skip: int = 0,
+    skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
@@ -290,6 +291,9 @@ def _decide(
             scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
         release_store_review(row["resource_type"], row["resource_id"], background_tasks)
+        close_requests_covered_by_everyone(
+            row["resource_type"], row["resource_id"], actor_id=user["id"], via="admin_queue"
+        )
 
     _audit(
         user["id"],

@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// `String`-backed, decoded through `rawValue` — not `Decodable` directly —

@@ -452,28 +452,31 @@ class TestASentUploadIsTombstoned:
         row, _cm, up = _outbound(c, tok)
         push = get_engine().connect()
         tx = push.begin()
-        push.execute(
-            sa.text("UPDATE issue_reports SET removed_attachment_ids = ARRAY['26880'] WHERE id = :id"),
-            {"id": row["id"]},
-        )
-        # The push's scan runs now, while the upload still has no id: a miss.
-        assert (
-            push.execute(
-                sa.text(
-                    "SELECT count(*) FROM issue_comment_uploads WHERE id = :id AND external_attachment_id = '26880'"
-                ),
-                {"id": up["id"]},
-            ).scalar()
-            == 0
-        )
         recorder = threading.Thread(
             target=lambda: _repo().mark_upload_external(up["id"], external_attachment_id="26880")
         )
-        recorder.start()
-        recorder.join(timeout=1.0)
-        assert recorder.is_alive(), "the recorder waits on the report's lock"
-        tx.commit()
-        push.close()
+        try:
+            push.execute(
+                sa.text("UPDATE issue_reports SET removed_attachment_ids = ARRAY['26880'] WHERE id = :id"),
+                {"id": row["id"]},
+            )
+            assert (
+                push.execute(
+                    sa.text(
+                        "SELECT count(*) FROM issue_comment_uploads WHERE id = :id AND external_attachment_id = '26880'"
+                    ),
+                    {"id": up["id"]},
+                ).scalar()
+                == 0
+            )
+            recorder.start()
+            recorder.join(timeout=1.0)
+            assert recorder.is_alive(), "the recorder waits on the report's lock"
+            tx.commit()
+        finally:
+            if tx.is_active:
+                tx.rollback()
+            push.close()
         recorder.join(timeout=10)
         assert not recorder.is_alive()
 

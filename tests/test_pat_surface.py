@@ -145,7 +145,12 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
         from app.auth.pat_resolver import resolve_token_to_user
 
         for scope, expect_stack in (("chat", True), ("mcp-oauth", True), ("general", False)):
-            jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
+            if scope == "mcp-oauth":
+                from tests.helpers.auth import mint_mcp_oauth_token
+
+                jwt = mint_mcp_oauth_token("u3", "u3@test")
+            else:
+                jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
             user, reason = resolve_token_to_user(conn, jwt, request=None)
             assert reason is None, scope
             if expect_stack:

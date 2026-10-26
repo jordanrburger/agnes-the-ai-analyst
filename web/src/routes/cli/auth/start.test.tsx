@@ -23,11 +23,13 @@ function json(body: unknown, status = 200) {
 beforeEach(() => {
   assign.mockReset()
   authorize = vi.fn(async (req: Request) => {
-    const body = (await req.json()) as { port: number; state: string }
+    const body = (await req.json()) as { port?: number; redirect?: string; state: string }
     sentBody = body
-    return json({
-      redirect_url: `http://127.0.0.1:${body.port}/callback?code=c&state=${body.state}`,
-    })
+    const base =
+      body.redirect === 'ios'
+        ? 'com.keboola.agnes.ios:/auth/callback'
+        : `http://127.0.0.1:${body.port}/callback`
+    return json({ redirect_url: `${base}?code=c&state=${body.state}` })
   })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
@@ -89,6 +91,8 @@ describe('/cli/auth/start', () => {
       `?port=54321&state=${STATE}&code_challenge=short&code_challenge_method=S256`,
     ],
     ['no parameters', ''],
+    ['both port and redirect', `?port=54321&redirect=ios&state=${STATE}&${PKCE}`],
+    ['an unknown redirect', `?redirect=android&state=${STATE}&${PKCE}`],
   ])('refuses %s without calling the server', async (_case, search) => {
     mount(search)
     expect(await screen.findByText(/This sign-in link is invalid/)).toBeTruthy()
@@ -109,5 +113,17 @@ describe('/cli/auth/start', () => {
     await waitFor(() => expect(authorize).toHaveBeenCalledTimes(1))
     expect(sentBody.code_challenge).toBe(CHALLENGE)
     expect(sentBody.code_challenge_method).toBe('S256')
+  })
+
+  it('hands the iPhone app its code through the server-owned redirect', async () => {
+    mount(`?redirect=ios&state=${STATE}&${PKCE}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Authorize' }))
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        `com.keboola.agnes.ios:/auth/callback?code=c&state=${STATE}`,
+      ),
+    )
+    expect(sentBody.redirect).toBe('ios')
+    expect(sentBody.port).toBeUndefined()
   })
 })

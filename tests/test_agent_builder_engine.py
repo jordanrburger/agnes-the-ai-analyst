@@ -83,9 +83,44 @@ class TestEngineContext:
         )
         assert '"status"' not in text
 
+    def test_the_owners_tool_check_reaches_the_context_with_its_remedies(self, builder, monkeypatch):
+        from app.api.agent_builder import engine_context
+        from src.agent_tool_preflight import toolset_text
+        from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+        tag = builder["agent_id"][:8]
+        source_id = f"src_{tag}"
+        mcp_sources_repo().upsert(
+            id=source_id, name="Mailbox", transport="stdio", command="/bin/true", args=[], scope="shared"
+        )
+        owners = user_groups_repo().create(name=f"mailbox-readers-{tag}", description="")
+        user_group_members_repo().add_member("owner1", owners["id"], source="admin")
+        admins = user_groups_repo().create(name=f"mailbox-admins-{tag}", description="")
+        tools = tool_registry_repo()
+        for name, group in (("get_message", owners), ("create_draft", admins)):
+            tools.upsert(
+                tool_id=f"{source_id}.{name}",
+                source_id=source_id,
+                original_name=name,
+                exposed_name=f"mailbox_{name}_{tag}",
+                mode=PASSTHROUGH,
+            )
+            tools.add_grant(f"{source_id}.{name}", group["id"])
+        scoped = builder["client"].put(
+            f"/api/v1/agents/{builder['agent_id']}", json={"connections": [source_id]}, headers=_auth(builder["owner"])
+        )
+        assert scoped.status_code == 200, scoped.text
+
+        text = engine_context({"agent_id": builder["agent_id"]}, builder["owner_user"])
+        works = next(line for line in text.splitlines() if f"mailbox_get_message_{tag}" in line)
+        broken = next(line for line in text.splitlines() if f"mailbox_create_draft_{tag}" in line)
+        assert works.startswith("Works (Mailbox)")
+        assert "not available" in broken and toolset_text("no_grant", "Mailbox")[1] in broken
+
 
 class TestProfileContextRegistry:
-
     def test_render_delegates_to_the_agent_builder(self, builder):
         from app.chat.profile_context import render_profile_context
 
@@ -173,9 +208,7 @@ class TestRestrictedPrincipals:
         principal = self._principal(builder["agent_id"])
         shared_app.dependency_overrides[get_current_user] = lambda: principal
         try:
-            r = builder["client"].post(
-                f"/api/agents/{builder['agent_id']}/builder/engine-reply", json={"text": "x"}
-            )
+            r = builder["client"].post(f"/api/agents/{builder['agent_id']}/builder/engine-reply", json={"text": "x"})
             assert r.status_code == 403, r.text
             r2 = builder["client"].post(f"/api/agents/{builder['agent_id']}/builder/turn", json={"message": "x"})
             assert r2.status_code == 403, r2.text

@@ -123,7 +123,7 @@ def test_update_test_and_delete_a_channel_with_audit_rows(state_backend, seeded_
     ch = _channel(c, tok)
     upd = c.patch(f"/api/me/artifact-watch-channels/{ch['id']}", json={"digest_minutes": 0}, headers=tok)
     assert upd.status_code == 200 and upd.json()["digest_minutes"] == 0
-    monkeypatch.setattr(w, "post_signed", lambda url, key, body: 200)
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body, extra_headers=None: 200)
     tested = c.post("/api/me/artifact-watch-channels/hook/test", headers=tok)
     assert tested.status_code == 200 and tested.json()["ok"] is True
     assert c.delete("/api/me/artifact-watch-channels/hook", headers=tok).status_code == 204
@@ -164,7 +164,7 @@ def _stub_webhook_io(monkeypatch, sent: list) -> None:
             raise ValueError("resolves to a private address")
         return "203.0.113.9"
 
-    def _send(url, key, body):
+    def _send(url, key, body, extra_headers=None):
         sent.append((url, key, body))
         return 204
 
@@ -253,3 +253,127 @@ def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_
         f"/api/artifacts/{pub['id']}/watches", json={"channel": "mine", "events": ["version", "comment"]}, headers=owner
     )
     assert ok.status_code == 201, ok.text
+
+
+_CREDENTIAL = "Bearer synthetic-test-credential-4722"
+
+
+@pytest.fixture
+def vault_key(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+
+
+@pytest.mark.pg_only
+def test_a_channel_auth_header_is_set_replaced_and_cleared_without_ever_being_returned(
+    state_backend, seeded_app_both, monkeypatch, pg_engine, vault_key, caplog
+):
+    import src.artifacts.watches as w
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    path = "/api/me/artifact-watch-channels"
+    made = c.post(
+        path,
+        json={
+            "name": "hook",
+            "target_kind": "url",
+            "url": "https://example.com/hook",
+            "auth_header": {"name": "Authorization", "value": _CREDENTIAL},
+        },
+        headers=tok,
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["auth_header_name"] == "Authorization" and made.json()["auth_header_set"] is True
+    listed = c.get(path, headers=tok)
+    assert _CREDENTIAL not in made.text + listed.text and "auth_header_value_enc" not in listed.text
+    assert listed.json()["data"][0]["auth_header_set"] is True
+
+    sent: list = []
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body, extra_headers=None: sent.append(extra_headers) or 200)
+    assert c.post(f"{path}/hook/test", headers=tok).json()["ok"] is True
+    assert sent == [{"Authorization": _CREDENTIAL}]
+
+    kept = c.patch(f"{path}/hook", json={"digest_minutes": 5}, headers=tok)
+    assert kept.json()["auth_header_set"] is True
+    replaced = c.patch(
+        f"{path}/hook", json={"auth_header": {"name": "X-Api-Key", "value": "synthetic-replacement-4722"}}, headers=tok
+    )
+    assert replaced.json()["auth_header_name"] == "X-Api-Key"
+    c.post(f"{path}/hook/test", headers=tok)
+    assert sent[-1] == {"X-Api-Key": "synthetic-replacement-4722"}
+    cleared = c.patch(f"{path}/hook", json={"auth_header": None}, headers=tok)
+    assert cleared.json()["auth_header_set"] is False and cleared.json()["auth_header_name"] is None
+    c.post(f"{path}/hook/test", headers=tok)
+    assert sent[-1] is None
+
+    _channel(c, tok, name="other")
+    bad = c.patch(
+        f"{path}/other",
+        json={"is_default": True, "auth_header": {"name": "X-Agnes-Signature", "value": "v"}},
+        headers=tok,
+    )
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == "invalid_auth_header"
+    assert c.get(path, headers=tok).json()["default_channel_id"] == made.json()["id"]
+    assert _CREDENTIAL not in caplog.text
+    with pg_engine.connect() as conn:
+        params = " ".join(str(r[0]) for r in conn.execute(sa.text("SELECT params FROM audit_log")))
+    assert _CREDENTIAL not in params and "synthetic-replacement-4722" not in params
+
+
+@pytest.mark.pg_only
+def test_an_auth_header_is_refused_on_an_agent_channel_and_without_a_vault_key(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    path = "/api/me/artifact-watch-channels"
+    header = {"name": "Authorization", "value": _CREDENTIAL}
+    agent = c.post(
+        path,
+        json={"name": "bot", "target_kind": "agent", "agent": "x", "instruction": "Assess.", "auth_header": header},
+        headers=tok,
+    )
+    assert agent.status_code == 422 and agent.json()["detail"]["error"] == "invalid_auth_header"
+
+    monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+    nokey = c.post(
+        path,
+        json={"name": "hook", "target_kind": "url", "url": "https://example.com/hook", "auth_header": header},
+        headers=tok,
+    )
+    assert nokey.status_code == 409 and nokey.json()["detail"]["error"] == "vault_key_not_configured"
+    assert _CREDENTIAL not in nokey.text
+    assert c.get(path, headers=tok).json()["data"] == []
+
+
+@pytest.mark.pg_only
+def test_a_webhook_auth_header_is_listed_by_name_only(state_backend, seeded_app_both, monkeypatch, vault_key):
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_webhook_url_validator", staticmethod(lambda: lambda url: "203.0.113.9"))
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, owner)
+    path = f"/api/artifacts/{pub['id']}/webhooks"
+
+    made = c.post(
+        path,
+        json={
+            "url": "https://receiver.example.com/hook",
+            "auth_header": {"name": "Authorization", "value": _CREDENTIAL},
+        },
+        headers=owner,
+    )
+    assert made.status_code == 201, made.text
+    listed = c.get(path, headers=owner)
+    assert _CREDENTIAL not in made.text + listed.text
+    row = listed.json()["data"][0]
+    assert row["auth_header_name"] == "Authorization" and row["auth_header_set"] is True
+
+    sent: list = []
+    monkeypatch.setattr(
+        ArtifactsService,
+        "_webhook_sender",
+        staticmethod(lambda: lambda url, key, body, extra_headers=None: sent.append(extra_headers) or 204),
+    )
+    assert c.post(f"{path}/{row['id']}/test", headers=owner).json()["ok"] is True
+    assert sent == [{"Authorization": _CREDENTIAL}]

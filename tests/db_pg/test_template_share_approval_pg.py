@@ -296,3 +296,101 @@ def test_approving_a_template_share_releases_the_store_review(tmp_path, monkeypa
     [request] = _pending(client, admin_token)
     client.patch(f"/api/admin/share-requests/{request['id']}", json={"decision": "approve"}, headers=_auth(admin_token))
     assert store_submissions_repo().latest_for_entity(template_id)["status"] == "pending_llm"
+
+
+def _ask_for(client, env, template_id: str, group_ids: list[str]):
+    r = client.put(
+        f"/api/sharing/store_entity/{template_id}",
+        json={"group_ids": group_ids},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code in (200, 202), r.text
+    return r
+
+
+def _assert_nothing_waits(client, env, admin_token: str, template_id: str) -> None:
+    from app.web.admin_signals import _resolve_agent_share_requests
+    from src.repositories import admin_queue_items_repo
+
+    assert _pending(client, admin_token) == []
+    assert _resolve_agent_share_requests() is None
+    assert admin_queue_items_repo().waiting_items("agent_share_requests", limit=10, exclude_ids=[]) == []
+    state = client.get(f"/api/sharing/store_entity/{template_id}", headers=_auth(env["owner_token"])).json()
+    assert state["pending_group_ids"] == []
+    assert "everyone" in state["group_ids"]
+    own = next(t for t in _sections(client, env["owner_token"])["mine"] if t["id"] == template_id)
+    assert own["waiting_for"] == [] and own["declined_for"] == []
+
+
+def test_approving_everyone_closes_the_group_requests_it_covers(tmp_path, monkeypatch, pg_engine):
+    _inline_threads(monkeypatch)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group(group_name="Finance")
+    template_id = _template(client, env["owner_token"])
+    _ask_for(client, env, template_id, [env["group_id"], "everyone"])
+    waiting = _pending(client, admin_token)
+    assert len(waiting) == 2
+    everyone = next(r for r in waiting if r["is_everyone"])
+    group = next(r for r in waiting if not r["is_everyone"])
+
+    r = client.patch(
+        f"/api/admin/share-requests/{everyone['id']}", json={"decision": "approve"}, headers=_auth(admin_token)
+    )
+    assert r.status_code == 200, r.text
+
+    _assert_nothing_waits(client, env, admin_token, template_id)
+    closed = client.get(
+        f"/api/admin/share-requests?resource_id={template_id}&status=withdrawn", headers=_auth(admin_token)
+    ).json()["data"]
+    assert [c["id"] for c in closed] == [group["id"]]
+    from app.services.library_sharing import closed_as_covered
+
+    assert closed_as_covered(closed[0])
+    assert closed[0]["decided_by"] is None
+    assert not [n for n in _inbox("owner1", "template_share_decision") if "Finance" in (n["body"] or "")]
+
+
+def test_group_requests_close_once_the_store_publishes_the_template(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group(group_name="Sales Ops")
+    template_id = _template(client, env["owner_token"])
+    _ask_for(client, env, template_id, [env["group_id"]])
+    assert len(_pending(client, admin_token)) == 1
+
+    from app.services.admin_queue_notify import run_admin_queue_notifications
+    from src.repositories import store_entities_repo
+
+    store_entities_repo().set_visibility(template_id, "approved")
+    run_admin_queue_notifications()
+
+    _assert_nothing_waits(client, env, admin_token, template_id)
+
+
+def test_asking_for_a_group_on_a_template_everyone_has_queues_nothing(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group(group_name="Finance")
+    template_id = _template(client, env["owner_token"])
+
+    from src.repositories import store_entities_repo
+
+    store_entities_repo().set_visibility(template_id, "approved")
+    r = _ask_for(client, env, template_id, ["everyone", env["group_id"]])
+
+    assert r.status_code == 200
+    _assert_nothing_waits(client, env, admin_token, template_id)
+
+
+def test_a_group_request_stays_while_only_another_group_has_the_template(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group(group_name="Finance")
+    template_id = _template(client, env["owner_token"])
+    _ask_for(client, env, template_id, [env["group_id"]])
+
+    from app.services.admin_queue_notify import run_admin_queue_notifications
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    other = user_groups_repo().create(name="Sales Ops", created_by="admin1")
+    resource_grants_repo().ensure_grant(other["id"], "store_entity", template_id, assigned_by="admin1")
+    run_admin_queue_notifications()
+
+    assert [r["requested_group_id"] for r in _pending(client, admin_token)] == [env["group_id"]]

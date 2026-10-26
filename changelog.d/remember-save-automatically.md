@@ -1,2 +1,0 @@
-### Added
-- **Save what you tell the chat automatically.** The memory page setting now offers **Ask before saving**, **Save automatically** and **Don't remember**. Under **Save automatically**, a note the chat remembers is saved at once and shown under the answer as **Remembered: …** with **Undo** and **Edit**; Undo also brings back a note it replaced. A fact suggested for everyone still waits for review.

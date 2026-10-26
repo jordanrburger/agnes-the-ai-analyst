@@ -1,0 +1,52 @@
+import { Markdown, TooltipProvider } from '@keboola/design'
+import type { ComponentProps, ReactNode } from 'react'
+import './patterns.css'
+import './ProseView.css'
+
+type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>
+
+function Strong({ children }: { children?: ReactNode }) {
+  return (
+    <p>
+      <strong>{children}</strong>
+    </p>
+  )
+}
+
+function AltText({ alt }: { alt?: string }) {
+  return alt ? <>{alt}</> : null
+}
+
+function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href) return <>{children}</>
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  )
+}
+
+const INLINE_COMPONENTS: MarkdownComponents = {
+  h1: Strong,
+  h2: Strong,
+  h3: Strong,
+  h4: Strong,
+  h5: Strong,
+  h6: Strong,
+  img: AltText,
+  a: ExternalLink,
+}
+
+export interface ProseInlineProps {
+  source: string
+}
+
+export function ProseInline({ source }: ProseInlineProps) {
+  return (
+    <TooltipProvider>
+      <div className="prose-view__inline-body">
+        <Markdown components={INLINE_COMPONENTS}>{source}</Markdown>
+      </div>
+    </TooltipProvider>
+  )
+}

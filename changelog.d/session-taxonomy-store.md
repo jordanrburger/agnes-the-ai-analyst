@@ -1,2 +1,0 @@
-### Added
-- Session analysis keeps durable Conversation Topics across clustering runs. Each fit's clusters are matched to the existing Topics by centroid cosine, at 0.95 by default (`session_analysis.taxonomy.match_threshold`). Topics that stop matching go dormant and are retired after two unmatched cold refits (`session_analysis.taxonomy.retire_after_cold_refits`). Every change is recorded as a taxonomy event, and the `session_conversation_paths` view places each conversation under its Topic, or reports it as unplaced or a probe. Postgres-only.

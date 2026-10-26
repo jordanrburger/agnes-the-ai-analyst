@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
 import type { PackageOption, RegistryRow, TablesOverview } from './types'
 
 function packageOption(raw: Record<string, unknown>): PackageOption | null {
@@ -40,6 +41,19 @@ export function adminTablesApi(api: ApiClient) {
           body: { sync_schedule: 'on_change', confirm_widen: false },
         }),
       ),
+    keboolaSources: async () =>
+      (await unwrap(api.GET('/api/admin/data-sources/overview'))).sources.filter(
+        (s) => s.source_type === 'keboola',
+      ),
+    connectionTables: (connection_id: string) =>
+      unwrap(
+        api.GET('/api/admin/source-connections/{connection_id}/tables', {
+          params: { path: { connection_id } },
+        }),
+      ),
+    discoverTables: () => unwrap(api.GET('/api/admin/discover-tables')),
+    register: (body: components['schemas']['RegisterTableRequest']) =>
+      unwrap(api.POST('/api/admin/register-table', { body })),
   }
 }
 

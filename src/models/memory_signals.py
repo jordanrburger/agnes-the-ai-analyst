@@ -58,6 +58,7 @@ class MemorySignal(Base):
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(
@@ -186,4 +187,25 @@ class MemoryOpenQuestion(Base):
 
     __table_args__ = (
         CheckConstraint("status IN ('answered', 'dismissed', 'decided')", name="ck_memory_open_questions_status"),
+    )
+
+
+class MemoryOpenQuestionGroup(Base):
+    __tablename__ = "memory_open_question_groups"
+
+    question_key: Mapped[str] = mapped_column(Text, nullable=False)
+    group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    split: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    domain_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("memory_domains.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("question_key", name="pk_memory_open_question_groups"),
+        CheckConstraint("NOT split OR group_id IS NULL", name="ck_memory_open_question_groups_split"),
+        Index("ix_memory_open_question_groups_group", "group_id"),
     )

@@ -386,9 +386,6 @@ class FacetsProcessor:
         # (conversation_end, prompt_version) — the version half is what makes a
         # deliberate prompt change actually reprocess. Without it a `version`
         # bump re-offers every file and then skips every one of them.
-        # One row, not the whole corpus: the runner calls this once per
-        # session, so `get_cache_keys` here would re-read every stored
-        # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
         if not force and already_extracted(cached, record.conversation_end, self.version):
             refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None

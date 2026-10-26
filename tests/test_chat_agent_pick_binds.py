@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_chat_reconnect_lifecycle import _session_readonly_block
+
 CHAT = Path("app/web/static/js/chat.js")
 
 #: Every function under test, plus the two resolvers they lean on.
@@ -101,6 +103,7 @@ def _run(state: dict, landing: dict | None = None) -> dict:
             "  ws = {readyState: 1, close() {}};",
             "}",
             "async function openSession(id) { calls.openSession.push(id); ws = {readyState: 1, close() {}}; }",
+            _session_readonly_block(),
             *[_slice(src, opener) for opener in _SLICES],
             # Read the hero BEFORE sending: it is what the reader is looking at
             # when they decide to hit send.

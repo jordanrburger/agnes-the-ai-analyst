@@ -1,0 +1,180 @@
+summary-internal agnes auth whoami
+summary-internal agnes catalog
+summary-internal agnes changelog
+summary-internal agnes chat conversation
+summary-internal agnes chat conversation read
+summary-internal agnes chat sessions
+summary-internal agnes chat sessions files download
+summary-internal agnes chat suggestions
+summary-internal agnes chat topic
+summary-internal agnes chat topic new
+summary-internal agnes chat topic read
+summary-internal agnes chat topics
+summary-internal agnes chat upload
+summary-internal agnes config set-server
+summary-internal agnes design-system register
+summary-internal agnes diagnose system
+summary-internal agnes docs api
+summary-internal agnes global disable
+summary-internal agnes global status
+summary-internal agnes graph edges
+summary-internal agnes library
+summary-internal agnes mark-private
+summary-internal agnes marketplace
+summary-internal agnes mcp my-secret
+summary-internal agnes my-stack
+summary-internal agnes personal-agent digests
+summary-internal agnes personal-agent missed
+summary-internal agnes personal-agent runs
+summary-internal agnes profile list
+summary-internal agnes push-devices list
+summary-internal agnes sample
+summary-internal agnes semantic-model feedback
+summary-internal agnes snapshot refresh
+summary-internal agnes stack
+summary-internal agnes statusline
+summary-internal agnes wallet access buy
+summary-internal agnes wallet access share
+summary-internal agnes wallet mandate create
+summary-internal agnes wallet mandate revoke
+summary-internal agnes wallet mandate update
+summary-internal agnes wallet status
+summary-internal agnes whoami
+summary-multiline agnes chat sessions files download
+summary-multiline agnes config set-server
+summary-multiline agnes global disable
+summary-multiline agnes global enable
+summary-multiline agnes global status
+summary-multiline agnes graph edges
+summary-multiline agnes graph type-map
+summary-multiline agnes mcp my-secret clear
+summary-multiline agnes onboarded off
+summary-multiline agnes sample
+summary-multiline agnes semantic-model cache-status
+summary-multiline agnes semantic-model validate-query
+summary-multiline agnes stack browse
+summary-multiline agnes stack collections list
+summary-multiline agnes stack collections remove
+summary-multiline agnes wallet mandate revoke
+summary-period agnes attachment
+summary-period agnes auth
+summary-period agnes auth token
+summary-period agnes catalog
+summary-period agnes certification-request
+summary-period agnes certified-query
+summary-period agnes collections
+summary-period agnes content-system
+summary-period agnes decision
+summary-period agnes decision-request
+summary-period agnes design-system
+summary-period agnes diagnose
+summary-period agnes disk-info
+summary-period agnes doctor
+summary-period agnes explore
+summary-period agnes global
+summary-period agnes glossary
+summary-period agnes graph
+summary-period agnes init
+summary-period agnes issue
+summary-period agnes library
+summary-period agnes marketplace
+summary-period agnes mcp my-secret
+summary-period agnes memory
+summary-period agnes memory items
+summary-period agnes memory notes
+summary-period agnes metrics
+summary-period agnes metrics reports
+summary-period agnes my-stack
+summary-period agnes personal-agent
+summary-period agnes personal-agent rules
+summary-period agnes pull
+summary-period agnes push
+summary-period agnes schema
+summary-period agnes semantic-model
+summary-period agnes semantic-model feedback
+summary-period agnes setup
+summary-period agnes skills
+summary-period agnes snapshot
+summary-period agnes stack
+summary-period agnes stack collections
+summary-period agnes status
+summary-period agnes store
+summary-period agnes update-workspace
+summary-period agnes wallet
+summary-period agnes wallet access
+summary-period agnes wallet mandate
+summary-too-long agnes catalog
+summary-too-long agnes certification-request file
+summary-too-long agnes certification-request suggest
+summary-too-long agnes certified-query update
+summary-too-long agnes changelog
+summary-too-long agnes chat conversation
+summary-too-long agnes chat conversation read
+summary-too-long agnes chat sessions
+summary-too-long agnes chat sessions files download
+summary-too-long agnes chat topic
+summary-too-long agnes chat topic close
+summary-too-long agnes chat topic read
+summary-too-long agnes chat topics
+summary-too-long agnes collections cat
+summary-too-long agnes collections reindex-folder
+summary-too-long agnes collections reingest
+summary-too-long agnes config set-server
+summary-too-long agnes content-system
+summary-too-long agnes content-system check
+summary-too-long agnes content-system import-examples
+summary-too-long agnes content-system publish
+summary-too-long agnes decision-request confirm
+summary-too-long agnes decision-request decide
+summary-too-long agnes decision-request file
+summary-too-long agnes design-system register
+summary-too-long agnes desktop download
+summary-too-long agnes global disable
+summary-too-long agnes global enable
+summary-too-long agnes global status
+summary-too-long agnes graph edges
+summary-too-long agnes graph type-map
+summary-too-long agnes issue report
+summary-too-long agnes library
+summary-too-long agnes library upload
+summary-too-long agnes mark-private
+summary-too-long agnes marketplace
+summary-too-long agnes mcp headers
+summary-too-long agnes mcp my-secret clear
+summary-too-long agnes memory notes add
+summary-too-long agnes memory notes suggest
+summary-too-long agnes my-stack
+summary-too-long agnes notifications count
+summary-too-long agnes onboarded off
+summary-too-long agnes personal-agent digests
+summary-too-long agnes personal-agent missed
+summary-too-long agnes personal-agent rules confirm
+summary-too-long agnes personal-agent rules reject
+summary-too-long agnes personal-agent runs
+summary-too-long agnes profile remove
+summary-too-long agnes push-devices list
+summary-too-long agnes sample
+summary-too-long agnes semantic-model
+summary-too-long agnes semantic-model cache-status
+summary-too-long agnes semantic-model feedback
+summary-too-long agnes semantic-model validate-query
+summary-too-long agnes sources connect
+summary-too-long agnes sources disconnect
+summary-too-long agnes sources status
+summary-too-long agnes stack
+summary-too-long agnes stack browse
+summary-too-long agnes stack collections list
+summary-too-long agnes stack collections remove
+summary-too-long agnes statusline
+summary-too-long agnes wallet access
+summary-too-long agnes wallet access buy
+summary-too-long agnes wallet access call
+summary-too-long agnes wallet access list
+summary-too-long agnes wallet access share
+summary-too-long agnes wallet buy
+summary-too-long agnes wallet funding
+summary-too-long agnes wallet mandate create
+summary-too-long agnes wallet mandate revoke
+summary-too-long agnes wallet mandate update
+summary-too-long agnes wallet purchases
+summary-too-long agnes wallet status

@@ -498,7 +498,7 @@ out.calls = calls;
     assert out["saved"]["collapsed"] is True
     assert out["saved"]["outcome"] == "Saved. Applies from your next conversation."
     assert out["saved"]["buttons"] == ["Undo"]
-    assert out["saved"]["links"] == [["See all notes", "/me/memories"]]
+    assert out["saved"]["links"] == [["See all notes", "/settings/memory"]]
     assert out["undone"]["state"] == "proposal"
     assert [(c["method"], c["body"]) for c in out["calls"]] == [
         ("PATCH", {"action": "approve"}),
@@ -998,8 +998,9 @@ class TestWiring:
     def test_history_render_resets_the_note_index(self):
         js = CHAT_JS.read_text(encoding="utf-8")
         start = js.index("async function loadAndRenderHistory(")
-        head = js[start : start + 1200]
-        assert head.index('$("chat-messages").innerHTML = "";') < head.index("_resetUserNoteIndex();")
+        assert "_resetTranscriptDom();" in js[start : start + 1200]
+        reset = js[js.index("function _resetTranscriptDom() {") : js.index("function _dropProvisionalPaint()")]
+        assert reset.index('host.innerHTML = "";') < reset.index("_resetUserNoteIndex();")
 
     def test_frames_route_through_the_block(self):
         js = CHAT_JS.read_text(encoding="utf-8")
@@ -1068,8 +1069,7 @@ out.snap = snap(el);
 
 def test_the_redraw_flushes_dismissals_before_resetting_the_index():
     js = CHAT_JS.read_text(encoding="utf-8")
-    start = js.index("async function loadAndRenderHistory(")
-    body = js[start : js.index("/** Put the newest message in view.", start)]
+    body = js[js.index("function _resetTranscriptDom() {") : js.index("function _dropProvisionalPaint()")]
     assert body.index("_flushUserNoteDismissals();") < body.index("_resetUserNoteIndex();")
 
 

@@ -16,3 +16,5 @@ chat:
   provider: kai-agent
   kai_agent_url: "http://127.0.0.1:3000"
   agent_memory_writes_per_hour: 1000
+  rate_messages_per_hour: 1000
+  daily_anthropic_spend_usd: 0

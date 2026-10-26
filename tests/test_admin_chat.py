@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import require_super_admin, require_transcript_access
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
@@ -78,6 +79,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
     app.dependency_overrides[require_chat_access] = _granted_user
     if as_admin:
         app.dependency_overrides[require_admin] = lambda: user
+        app.dependency_overrides[require_super_admin] = lambda: user
+        app.dependency_overrides[require_transcript_access] = lambda: user
     # For non-admin case, require_admin is NOT overridden, so it uses the
     # real implementation — but since get_current_user is overridden to return
     # a non-admin user and require_admin calls is_user_admin() against a real
@@ -96,6 +99,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
             raise HTTPException(status_code=403, detail="Admin access required")
 
         app.dependency_overrides[require_admin] = _deny
+        app.dependency_overrides[require_super_admin] = _deny
+        app.dependency_overrides[require_transcript_access] = _deny
 
     return app, repo
 
@@ -323,17 +328,14 @@ def test_admin_debug_reflects_charged_bq_bytes(
     logged_in_admin,
 ):
     """After accumulate_session_bq_bytes runs, the endpoint reports the total."""
-    from app.api.query import _per_session_bq_bytes
+    from app.api.query import accumulate_session_bq_bytes
 
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    _per_session_bq_bytes[c["id"]] = 1_234_567
+    accumulate_session_bq_bytes(c["id"], 1_234_567, limit_bytes=0)
 
-    try:
-        r = api_client.get(f"/admin/chat/{c['id']}/debug")
-        assert r.status_code == 200
-        assert r.json()["bq_bytes"] == 1_234_567
-    finally:
-        _per_session_bq_bytes.pop(c["id"], None)
+    r = api_client.get(f"/admin/chat/{c['id']}/debug")
+    assert r.status_code == 200
+    assert r.json()["bq_bytes"] == 1_234_567
 
 
 def test_admin_debug_forbidden_for_non_admin(

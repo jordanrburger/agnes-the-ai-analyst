@@ -155,7 +155,7 @@ def test_install_script_without_profile(tmp_path):
     assert (
         "Next steps:\n"
         "  1. Sign in to https://agnes.example.com and create a personal access token at "
-        "https://agnes.example.com/me/profile\n"
+        "https://agnes.example.com/settings/api\n"
         "  2. Export it:   export AGNES_TOKEN=<your-token>\n"
         "  3. Verify:      agnes auth whoami\n"
     ) in r.stdout

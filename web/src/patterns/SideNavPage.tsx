@@ -86,7 +86,7 @@ export interface SideNavPageProps {
 export function SideNavPage({ nav, children }: SideNavPageProps) {
   const footerSlot = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const footer = document.querySelector('footer.site-footer')
+    const footer = document.querySelector('footer.site-footer:not(.rail-help-foot)')
     const slot = footerSlot.current
     if (!footer || !slot || slot.contains(footer)) return
     const home = footer.parentNode
@@ -105,4 +105,8 @@ export function SideNavPage({ nav, children }: SideNavPageProps) {
       </div>
     </div>
   )
+}
+
+export function withSideNav(nav: ReactNode, page: ReactNode) {
+  return nav ? <SideNavPage nav={nav}>{page}</SideNavPage> : page
 }

@@ -1,2 +1,0 @@
-### Added
-- The agent panel has an **Instructions** tab where standing instructions are on: your own instructions for the agent (add, edit, remove, undo a change) and the ones its owner shared with you. The owner can share an instruction with everyone who uses the agent, stop sharing it, and see when the shared wording is older than their current one. The tab says these instructions are not used in team channels. The builder's section stays.

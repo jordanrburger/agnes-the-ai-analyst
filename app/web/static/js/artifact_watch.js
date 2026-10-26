@@ -36,7 +36,7 @@
   // for this user. Telegram links on the profile page; Slack is bound from
   // Slack itself (`/agnes link`), so the note says so rather than linking.
   var SURFACE_NOT_LINKED = {
-    telegram: { text: "Connect Telegram in your profile", href: "/me/profile#notifications" },
+    telegram: { text: "Connect Telegram in Settings", href: "/settings/notifications" },
     slack: { text: "Connect Slack: run /agnes link in Slack", href: null },
   };
   var SURFACE_NOT_CONFIGURED = {
@@ -48,6 +48,13 @@
     var n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function mark(tone, color, word) {
+    var n = el("span", "status-mark");
+    n.setAttribute("data-tone", tone);
+    n.setAttribute("data-color", color);
+    n.appendChild(el("span", "status-mark__label", word));
     return n;
   }
   function button(label, variant) {
@@ -87,30 +94,59 @@
     return fallback + " (HTTP " + res.status + ")";
   }
   async function errorOf(res, fallback) { return errorText(await errorBody(res), res, fallback); }
+  function readAuthHeader(scope) {
+    var nameInput = scope ? scope.querySelector("[data-aw-header-name]") : null;
+    var valueInput = scope ? scope.querySelector("[data-aw-header-value]") : null;
+    if (!nameInput || !valueInput) return null;
+    var name = nameInput.value.trim();
+    var value = valueInput.value;
+    if (!name && !value.trim()) return null;
+    if (!name || !value.trim()) throw new Error("Fill in both the auth header name and its value, or leave both empty.");
+    return { name: name, value: value };
+  }
+  function clearAuthHeader(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("[data-aw-header-name], [data-aw-header-value]").forEach(function (i) { i.value = ""; });
+  }
   function showErr(node, msg) { if (node) { node.textContent = msg; node.hidden = !msg; } }
   function confirmed(opts) { return window.confirmModal ? window.confirmModal(opts) : Promise.resolve(true); }
 
   function digestLabel(minutes) {
     return DIGEST_LABELS[minutes || 0] || "every " + minutes + " min";
   }
+  var agentNames = {};
+  function agentLabel(row) {
+    var name = agentNames[row.agent_id];
+    if (name) return name;
+    var slug = String(row.agent_slug || "").replace(/[-_]+/g, " ").trim();
+    return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : "your agent";
+  }
   function describeChannel(c) {
     var target = c.target_kind === "agent"
-      ? "your agent " + (c.agent_slug || "") + " → " + (SURFACE_LABELS[c.deliver_to] || c.deliver_to)
+      ? agentLabel(c) + " → " + (SURFACE_LABELS[c.deliver_to] || c.deliver_to)
       : "a signed POST to " + (c.url || "your URL");
-    return target + ", " + digestLabel(c.digest_minutes);
+    var header = c.auth_header_set && c.auth_header_name ? ", auth header " + c.auth_header_name : "";
+    return target + header + ", " + digestLabel(c.digest_minutes);
   }
   function eventList(events) {
     return (events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ");
   }
+  function ago(iso) {
+    return document.documentElement.dataset.look === "next" && window.AgnesTime && window.AgnesTime.formatRelative ? window.AgnesTime.formatRelative(iso) : new Date(iso).toLocaleString();
+  }
   function statusLine(row) {
     if (!row.last_status) return { text: "Nothing delivered yet", failed: false };
     var when = row.last_delivery_at || row.last_event_at;
-    var text = "Last: " + row.last_status + (when ? " · " + new Date(when).toLocaleString() : "");
+    var text = "Last: " + row.last_status + (when ? " · " + ago(when) : "");
     if (row.last_error) text += " — " + row.last_error;
     return { text: text, failed: row.last_status === "failed" };
   }
 
   async function loadChannels() {
+    try {
+      var agents = await api("GET", "/api/v1/agents");
+      if (agents.ok) ((await agents.json()).data || []).forEach(function (a) { if (a.name) agentNames[a.id] = a.name; });
+    } catch (_) { }
     var res = await api("GET", CHANNELS);
     if (!res.ok) throw new Error(await errorOf(res, "Could not load your channels"));
     return res.json();
@@ -343,6 +379,8 @@
       if (k === "url") {
         payload.url = q("#aw-url").value.trim();
         if (!payload.url) throw new Error("Enter the receiver's URL.");
+        var header = readAuthHeader(urlFields);
+        if (header) payload.auth_header = header;
       } else {
         payload.agent = agentSel.value;
         payload.instruction = q("#aw-instruction").value.trim();
@@ -354,6 +392,7 @@
       var res = await api("POST", CHANNELS, payload);
       if (!res.ok) throw new Error(await errorOf(res, "Could not set it up"));
       var channel = await res.json();
+      clearAuthHeader(urlFields);
       if (channel.secret) await showSecret(channel.secret, "Channel created");
       return channel;
     }
@@ -458,12 +497,13 @@
       var target = el("span");
       target.appendChild(el("span", "aw-kind", "URL"));
       target.appendChild(el("span", "aw-mono", w.url));
+      if (w.auth_header_set && w.auth_header_name) target.appendChild(el("span", "aw-sub", "Auth header: " + w.auth_header_name));
       var result = el("span", "aw-result", "");
       target.appendChild(result);
       tr.appendChild(td(target));
       tr.appendChild(td(eventList(w.events)));
       var status = el("span");
-      status.appendChild(el("span", "badge " + (w.active ? "badge--success" : "badge--danger"), w.active ? "active" : "disabled"));
+      status.appendChild(w.active ? mark("ready", "success", "Active") : mark("stopped", "neutral", "Disabled"));
       if (w.failures) status.appendChild(el("span", "aw-sub", w.failures + " failed deliver" + (w.failures === 1 ? "y" : "ies") + " in a row"));
       tr.appendChild(td(status));
       var actions = td(null, "aw-row-actions");
@@ -491,7 +531,7 @@
       target.appendChild(el("span", "aw-kind", w.target_kind === "agent" ? "My agent" : "My URL"));
       target.appendChild(el("span", "", w.channel_name));
       var detail = w.target_kind === "agent"
-        ? (w.agent_slug || "") + " → " + (SURFACE_LABELS[w.deliver_to] || w.deliver_to || "Agnes") + ", " + digestLabel(w.digest_minutes)
+        ? agentLabel(w) + " → " + (SURFACE_LABELS[w.deliver_to] || w.deliver_to || "Agnes") + ", " + digestLabel(w.digest_minutes)
         : digestLabel(w.digest_minutes);
       target.appendChild(el("span", "aw-sub", detail));
       var result = el("span", "aw-result", "");
@@ -500,7 +540,7 @@
       tr.appendChild(td(eventList(w.events)));
       var st = statusLine(w.last_status ? w : { last_status: w.channel_last_status, last_error: w.channel_last_error, last_delivery_at: w.channel_last_delivery_at });
       var status = el("span");
-      status.appendChild(el("span", "badge " + (w.channel_active === false ? "badge--danger" : "badge--success"), w.channel_active === false ? "paused" : "active"));
+      status.appendChild(w.channel_active === false ? mark("paused", "neutral", "Paused") : mark("ready", "success", "Active"));
       status.appendChild(el("span", "aw-sub" + (st.failed ? " is-failed" : ""), st.text));
       tr.appendChild(td(status));
       var actions = td(null, "aw-row-actions");
@@ -552,7 +592,7 @@
       }
       function syncTarget() {
         urlBox.hidden = target() !== "url";
-        agentBox.hidden = target() !== "agent";
+        if (agentBox) agentBox.hidden = target() !== "agent";
       }
       formBox.querySelectorAll("input[name=pd-webhook-target]").forEach(function (r) { r.addEventListener("change", syncTarget); });
       syncTarget();
@@ -567,11 +607,15 @@
           if (target() === "url") {
             var url = urlInput.value.trim();
             if (!url) throw new Error("Enter the receiver's URL.");
-            var res = await api("POST", hooksUrl, { url: url, events: events });
+            var payload = { url: url, events: events };
+            var header = readAuthHeader(urlBox);
+            if (header) payload.auth_header = header;
+            var res = await api("POST", hooksUrl, payload);
             if (!res.ok) throw new Error(await errorOf(res, "Could not create the webhook"));
             var webhook = await res.json();
             await showSecret(webhook.secret, "Webhook created");
             urlInput.value = "";
+            clearAuthHeader(urlBox);
           } else {
             var channelId = await form.resolveChannel();
             /* A watch carries versions and comments; reads and expiry reach URL webhooks only. */
@@ -657,7 +701,10 @@
       btn.disabled = true;
       out.textContent = "Sending a test delivery…";
       try {
-        var res = await api("POST", btn.getAttribute("data-test-url"), { url: url });
+        var testBody = { url: url };
+        var testHeader = readAuthHeader(input.closest("[data-aw-target-url]"));
+        if (testHeader) testBody.auth_header = testHeader;
+        var res = await api("POST", btn.getAttribute("data-test-url"), testBody);
         if (!res.ok) throw new Error(await errorOf(res, "Could not send the test"));
         var r = await res.json();
         out.classList.add(r.ok ? "is-ok" : "is-failed");
@@ -773,7 +820,7 @@
       var run = c.last_run;
       if (!run) return null;
       var when = run.finished_at || run.started_at;
-      line.textContent = "Last run: " + (RUN_LABELS[run.status] || run.status) + (when ? " · " + new Date(when).toLocaleString() : "");
+      line.textContent = "Last run: " + (RUN_LABELS[run.status] || run.status) + (when ? " · " + ago(when) : "");
       if (run.status === "failed" || run.status === "expired" || run.status === "cancelled") {
         line.className += " is-failed";
         if (run.error_message) line.textContent += " — " + run.error_message;

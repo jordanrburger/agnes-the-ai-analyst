@@ -25,8 +25,12 @@ Two groups exist on every instance and can't be renamed or deleted:
 
 | Group | What it means |
 |---|---|
-| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. |
+| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-two-rights), it is shown as **Content admin** and no longer does everything. |
 | **Everyone** | Every account joins it automatically when the account is created. A grant to Everyone reaches the whole instance. |
+
+With super admin mode on, a third group, **Super admin**, also exists, and
+the two rights described below appear among the things that can be granted.
+Only super admins see that group and those rights on [Access](/admin/access).
 
 Create any other group you need, such as `finance`, `sales-emea` or
 `data-team`. You can create one on [Access](/admin/access), or straight
@@ -63,7 +67,8 @@ labels each member with its source:
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
-To make someone an admin, add them to the **Admin** group.
+To make someone an admin, add them to the **Admin** group. With super admin
+mode on, only a super admin can do that.
 
 An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
 as the admin group on [Instance settings](/admin/server-config). Everyone in
@@ -71,14 +76,20 @@ that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at
 least one admin added by hand, who does not depend on a directory, as a way
-back in.
+back in. With super admin mode on, only a super admin names that group, and a
+directory group never makes anyone a super admin.
 
 ## Grants
 
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
-tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there.
+tools and more. On [Access](/admin/access), groups are listed beside the
+open group: pick one to see its members and what it can use, add people (or
+invite someone who has no account yet), change a grant's tier, revoke it, or
+use **Grant access** to give the group more. To start from
+the resource instead, open [Access by resource](/admin/access/resources): it
+lists everything that can be granted with the groups that hold it. Open one to
+change a group's tier, revoke a grant or share it with more groups.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
@@ -110,17 +121,21 @@ If any of a person's grants is Automatic, Automatic wins.
 
 ## Check before you tell someone: Simulate a person
 
-Open [Access in simulate mode](/admin/access?lens=simulate) and pick a
-person. {{ brand }} walks their groups, the grants those groups hold and
-each tier. It shows exactly what they get and names what is **not** shared
-with them. This is the fastest way to answer "why can't Maria see the
+Open [People](/admin/users) and pick the person. Their page walks their
+groups, the grants those groups hold and each tier (**Effective access** and
+**What their Library shows**). It shows exactly what they get and names what
+is **not** shared with them. This is the fastest way to answer "why can't Maria see the
 revenue package?"
 
 To go one step further, **View a page as them** opens {{ brand }} with that
 person's access, read-only, behind a banner with an exit button. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name. With super
+admin mode on, viewing needs Transcript access (see below), and only a super
+admin can view as a super admin or as someone who holds one of the two rights.
 
 ## Row and column access policies
 
@@ -163,7 +178,104 @@ from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
-described above.
+described above. With super admin mode on, a super admin, or anyone who holds
+Transcript access or Audit log access, can be reset, deleted, deactivated or
+have their tokens revoked only by a super admin.
+
+## Super admins, Content admins and the two rights
+
+Super admin mode is an option your operator can turn on, and it is off unless
+they do. Everything above describes an instance where it is off: members of
+**Admin** can do everything. Nothing changes for anyone else when it is on.
+With it on:
+
+- **Super admin** is a smaller role. Only a super admin decides who is a
+  Content admin or a super admin, grants the two rights below, changes
+  [Instance settings](/admin/server-config) and the system secrets (the AI
+  provider key, sign-in provider secrets, telemetry export, messaging and
+  similar), and manages protected accounts. A super admin can do everything a
+  Content admin can.
+- **Content admin** is what the **Admin** group is called. Its members still
+  reach all data and run the day-to-day work: people who are not protected,
+  other groups, grants, data packages, the catalog, connectors, marketplaces,
+  their own and shared agents, and the usage figures (sessions, tokens, cost,
+  tools, adoption). They still set the credentials of data-source connections,
+  which stay write-only. They cannot change who is an admin, cannot change
+  Instance settings or system secrets, cannot run scripts or register MCP
+  sources that start a command on the server, and do not read other people's
+  conversations or the audit log unless they hold a right.
+- **Other people's private things are a super admin's.** A Content admin opens
+  someone else's artifact, collection, uploaded file, data app, unpublished
+  skill or template, or agent (its instructions, notes and runs) only the way
+  anyone else does: as its owner, through a share, or as a collaborator. They
+  cannot share or grant such a thing to a group, add a table made from it to a
+  data package, transfer it, or grant the curation of a memory domain; a super
+  admin can. Things owned by a service account or the platform stay manageable
+  by every admin.
+- **Transcript access** lets someone read other people's conversations and
+  what is derived from them: [Analyst sessions](/admin/sessions), session
+  analysis, the conversation export, other people's agent runs, the evidence
+  quotes and links in the knowledge review, Open Knowledge Questions, the
+  prompts and answers stored in background jobs, the text of suggested actions
+  people sent, the working folders in telemetry, the names of Conversation
+  Topics in the impact of company knowledge, problem reports filed from those
+  pages, reassigning sessions that arrived without an account, and **View a
+  page as them**. Without it these read *withheld* or are left out.
+- **Audit log access** lets someone read the [Audit log](/admin/activity) of
+  everyone, with its saved views. Everyone still reads their own entries.
+
+A super admin grants a right to a group on [Access](/admin/access), and the
+group need not consist of admins: a compliance group is the expected case. For
+one person, make a group of one. Someone who holds a right but is not an admin
+gets read-only access to exactly the pages of that right and nothing else of the
+admin area; actions on those pages, such as saving a note on a session or
+starting a session analysis, need admin as well as the right. A super admin
+holds both rights without being granted them.
+
+What you see when something is refused is a plain message: *super admin
+required*, *transcript access required* or *audit log access required*. The
+pages and menu entries a Content admin cannot use are hidden. **Report a
+problem** on a transcript or audit log page sends no screenshot, such a report
+is visible only to holders of the matching right, and it leaves {{ brand }} only
+as a "restricted report" notice without its text.
+
+How a super admin is named: the operator lists the first ones, by email, in the
+instance configuration file (`access.super_admins`), and switches the mode on
+there (`access.super_admin_enabled`). Neither can be changed from Instance
+settings or by any admin, so an admin cannot switch the mode on or off, and
+removing an address from that file removes the role at once. A listed person
+becomes a super admin when they sign in as themselves; only a super admin
+creates an account for a listed address. Further super admins are added from
+[Access](/admin/access), by a super admin. If the operator switches the mode on
+without listing anyone, it stays off and `/api/health` reports `misconfigured`;
+it also stays off on an instance that does not keep its state in Postgres.
+
+Sign-in links work differently for a Content admin. A password-reset link or an
+invitation link is never shown to them: {{ brand }} emails it to the person, and
+the [People](/admin/users) page confirms that it was sent instead of showing the
+link. If your instance has no email set up, a Content admin cannot create the
+link at all and sees "Email is not set up on this server, so only a super admin
+can create this link" (`link_needs_super_admin` in the API). A super admin
+always gets the link on screen, as before. Setting another person's password
+directly is for super admins only. Listed super admins and protected accounts
+cannot be invited or reset by a Content admin either; the same "only a super
+admin can do this" message appears. Relinking anyone's sign-in identity, or
+removing their SSO, Okta or Entra link, is for super admins only, because the
+next sign-in would claim the account.
+
+What {{ brand }} does not protect you from, so you can plan around it: anything
+an admin puts on people's own computers (marketplace plugins, the workspace
+template and their hooks and tools); marketplace plugins and the workspace
+prompt that are delivered into chats run on the server; whoever has shell or
+database access to the server; the administrators of your identity provider;
+the memory review, which still shows the short quote behind a proposal to a
+curator of its domain (a Content admin who is not a curator sees only how much
+evidence there is, and only a super admin names curators), while the link to
+the full conversation needs Transcript access; destructive actions such as
+deleting someone's collection or stopping their run, which return nothing of
+it; and scripts or command-line MCP sources that were
+registered before the mode was turned on, which keep running. Your operator
+reviews these when turning the mode on.
 
 ## Doing it from the CLI (technical)
 
@@ -177,11 +289,27 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
+agnes admin super-admin list                      # only with super admin mode on
+agnes admin super-admin add alice@example.com
+agnes admin super-admin remove alice@example.com
+
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
@@ -204,9 +332,13 @@ only through the grants of your other groups.
   on their own.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
-  [Profile](/me/profile) to avoid using admin powers by accident.
+  [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
+- **Keep super admins fewer still, and give the two rights to groups.** If
+  your instance uses super admin mode, name a few super admins and give
+  Transcript access and Audit log access to the small groups that need them,
+  so reading people's conversations stays a decision somebody made.
 - **Simulate before you promise.** Run [Simulate a
-  person](/admin/access?lens=simulate) before you tell anyone they have
+  person](/admin/users) before you tell anyone they have
   access, and again when they report that something is missing.
 - **Give policied tables their own package.** Share it only with the groups
   the policy is written for. Then someone outside those groups is refused

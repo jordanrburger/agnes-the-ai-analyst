@@ -12,7 +12,7 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) return sourceFiles(full)
-    return /\.tsx$/.test(name) && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
+    return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
 }
 
@@ -29,7 +29,7 @@ const offenders = ROOTS.flatMap(sourceFiles)
 const RULES =
   'A clickable row is ListRow, never a Button with row content. See the Rules story at Patterns/ListRow.'
 
-describe('list row guard', () => {
+describe('a-clickable-row-is-a-row: list row guard', () => {
   it('spots a Button whose className names a row, and nothing else', () => {
     expect(buttonRows(`<Button variant="invisible" className="run-index__row" />`)).toBe(true)
     expect(buttonRows(`<Button\n  className="agent-row run"\n/>`)).toBe(true)

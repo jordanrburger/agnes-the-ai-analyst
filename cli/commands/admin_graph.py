@@ -18,7 +18,7 @@ from cli.client import api_post
 from cli.error_render import render_error
 
 admin_graph_app = typer.Typer(help="Node-graph maintenance (TCRD-296 synthesis E.21)")
-stats_app = typer.Typer(help="Collection-stats summary maintenance")
+stats_app = typer.Typer(help="Maintain the collection-stats summary of the Knowledge Graph.")
 admin_graph_app.add_typer(stats_app, name="stats")
 
 
@@ -32,7 +32,7 @@ def stats_rebuild(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Recompute the fact-graph collection-stats summary from `claims`.
+    """Recompute the Knowledge Graph collection-stats summary from claims.
 
     The summary (`graph_collection_stats` / `node_collection_membership` /
     `edge_collection_membership`) is what `agnes graph search`/`type-map`,
@@ -62,7 +62,7 @@ def stats_rebuild(
         typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
-alias_provenance_app = typer.Typer(help="Per-document provenance of fact-graph aliases")
+alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
 admin_graph_app.add_typer(alias_provenance_app, name="alias-provenance")
 
 

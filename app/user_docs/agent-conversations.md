@@ -38,7 +38,10 @@ session each time, as it always has.
 
 `agnes chat conversations` lists your main conversation with each agent, with
 its open topics under it, and marks with a `*` what has something you have not
-read. `agnes chat conversation read <agent> --seq N` marks the conversation read
+read. `agnes chat conversations <agent>` lists your conversation
+with that one agent, marked `*`, with the id `agnes chat conversation-runs
+--session` takes. Where agent conversations are not turned on, it lists every
+web chat you had with that agent instead, newest first. `agnes chat conversation read <agent> --seq N` marks the conversation read
 up to the agent's post number `N`; it never marks a topic. A program that shows
 your conversation takes `N` from `agent_post_seq` in what it displayed, for
 example in `agnes chat transcript <id> --json`, so nothing you have not seen is
@@ -57,14 +60,14 @@ exactly, so say again what matters.
 
 ## In the web
 
-Your agents with a main conversation appear in the **Agents** section of the navigation, separate from your chats. Each agent has one row with its initials, and the section lists only agents: team channels have their own **Channels** section below it. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
+Your agents with a main conversation appear in the **Agents** section of the navigation, separate from your chats. Each agent has one row with its avatar, and the section lists only agents: team channels have their own **Channels** section below it. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats. **View all** at the top of the section opens [Agents](/agents), which lists every agent you can use, including those you have not talked to yet; while you are on that page, it says how many there are.
 
 You can reach a conversation from:
 
 - the Agents section in the navigation;
 - the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
 - a link of the form `/chat?agent=<agent>`;
-- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
+- **Open artifact agent** on Settings › Notifications, or the command palette, when you have an artifact agent; both open its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
 
 Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
 

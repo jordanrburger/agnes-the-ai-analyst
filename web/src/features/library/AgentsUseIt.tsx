@@ -1,13 +1,19 @@
 import { displayName } from './display'
 import { Button, Switch, Tooltip } from '@keboola/design'
 import { Check } from '@keboola/design/icons'
-import { AVAILABLE, IN_STACK, isChild, type Entry } from './types'
+import { SIGN_IN_WORDS, SignInStatus } from '../../patterns'
+import { AVAILABLE, IN_STACK, isChild, signInState, type Entry } from './types'
 
 export type AgentsState =
   | { mode: 'none' }
   | { mode: 'toggle'; on: boolean }
   | { mode: 'locked'; on: boolean; reason: string }
   | { mode: 'always'; label: string; reason: string }
+
+const needsSignIn = (entry: Entry) => {
+  const signIn = signInState(entry)
+  return signIn !== null && signIn !== 'connected'
+}
 
 const ALWAYS_AVAILABLE = new Set(['data_package', 'recipe', 'memory_domain', 'mcp_source'])
 
@@ -36,7 +42,8 @@ function always(entry: Entry): AgentsState {
         label: '',
         reason: 'You can use these tools. An agent uses them once you attach them.',
       }
-    return connection.state === 'connected'
+    const signIn = signInState(entry)
+    return signIn === 'connected'
       ? {
           mode: 'always',
           label: '',
@@ -44,7 +51,7 @@ function always(entry: Entry): AgentsState {
         }
       : {
           mode: 'always',
-          label: 'Sign in needed',
+          label: SIGN_IN_WORDS[signIn ?? 'needed'],
           reason: 'You can use these tools once you sign in.',
         }
   }
@@ -88,7 +95,7 @@ export const isAlwaysUsed = (entry: Entry) => agentsState(entry).mode === 'alway
 function cellValue(entry: Entry): string {
   const state = agentsState(entry)
   if (state.mode === 'toggle') return 'toggle'
-  if (state.mode === 'always') return state.label
+  if (state.mode === 'always') return needsSignIn(entry) ? 'sign-in' : state.label
   if (state.mode === 'locked') return state.on ? 'Always on' : 'Off'
   return ''
 }
@@ -116,12 +123,16 @@ export function AgentsUseIt({ entry, onToggle }: AgentsUseItProps) {
     return (
       <Tooltip tooltip={state.reason} triggerAsChild>
         <span
-          className="tw:whitespace-nowrap tw:text-sm tw:text-muted-foreground"
+          className={
+            needsSignIn(entry)
+              ? 'tw:whitespace-nowrap tw:text-sm'
+              : 'tw:whitespace-nowrap tw:text-sm tw:text-muted-foreground'
+          }
           tabIndex={0}
           aria-label={`${label}: ${state.label}. ${state.reason}`}
           data-row-activate-ignore
         >
-          {state.label}
+          {needsSignIn(entry) ? <SignInStatus state={signInState(entry)!} /> : state.label}
         </span>
       </Tooltip>
     )
@@ -174,7 +185,7 @@ export function CardAction({ entry, onToggle, onDetails }: CardActionProps) {
         </Button>
       </Tooltip>
     )
-  if (state.mode === 'always' && state.label === 'Sign in needed')
+  if (state.mode === 'always' && needsSignIn(entry))
     return (
       <Button
         type="button"

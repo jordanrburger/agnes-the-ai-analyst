@@ -196,8 +196,9 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
     admin = False
     if user_id:
         from app.auth.access import is_user_admin
+        from src.rbac import _credential_surface
 
-        admin = is_user_admin(user_id)
+        admin = is_user_admin(user_id) and _credential_surface(caller) == "all"
 
     for collection_id in collection_ids:
         classes = class_map.get(collection_id)

@@ -1,4 +1,0 @@
-### Added
-
-- Your personal artifact agent now wakes on changes to the artifacts you follow and messages you in the Agnes inbox only when something matters, using a cheap model, only what you can read and no sandbox, within USD 2 per person per month by default. It never writes anything: it can only read, take notes and message you. Behind the existing `personal_artifact_agent` switch; settings under `personal_agent` in `/admin/server-config`.
-- Tell your personal agent what matters to you by chatting with it: standing rules are proposed in the chat and take effect only when you confirm them yourself with `agnes personal-agent rules confirm ID` (an agent session cannot). `agnes personal-agent runs|rules`, `agnes artifact follow settings --pause|--resume`, `GET /api/me/personal-agent` and the `personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set` and `personal_agent_rule_remove` MCP tools.

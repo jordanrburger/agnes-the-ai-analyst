@@ -1,12 +1,12 @@
 # Admin pages
 
 Admin-only (the rail shows the Admin row only to admins). Organized exactly
-like the admin sidebar: Overview, then the three MANAGE sections, then the
-three MAINTAIN sections. When a non-admin needs one of these, tell them to
+like the admin sidebar: Overview, then the MANAGE sections (People, Data, Access,
+Improvement), then the three MAINTAIN sections. When a non-admin needs one of these, tell them to
 ask their admin and name the page. The one exception is the Improvement page
 (`/admin/improvement`): a memory curator who is not an admin opens its
-Review, Corporate memory and Conflicts tabs from the "Review proposals" link on
-`/memory`.
+Review, Corporate memory and Conflicts tabs from the Improvement row in the main menu or the
+"Review proposals" link on `/memory`.
 
 - `/admin` — Overview: the admin dashboard — what needs attention (failing
   syncs, pending submissions, signals), not a menu.
@@ -50,9 +50,13 @@ who receives it:
 
 ### Access
 
+- `/admin/access/resources` — Access by resource: every grantable thing with
+  the groups that hold it; open one to change a group's tier, revoke a grant
+  or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
-  The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
-  exactly does this user see?". Switching to the by-resource lens lists every
+  A person's page (`/admin/users/<id>`) answers "what
+  exactly does this user see?". The by-resource view now lives at
+  `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in
   collections* — each naming its owner and, for a collection, its file count,
   so "what files exist here and whose are they" is answerable without opening
@@ -62,36 +66,12 @@ who receives it:
   one-click exit — every write is refused while it is on, and it never
   confers admin authority (viewing as another admin included).
 
-## Maintain
+### Improvement
 
-### Content
-
-- `/admin/marketplaces` — register/sync the marketplace repositories the
-  instance ingests.
-- `/admin/store` — store moderation: approve or reject published items. Hidden
-  by default (`features.store_moderation_enabled`); redirects home when off.
-- `/admin/store/submissions` — community submissions queue.
-- `/admin/agents` — every agent people have built, whoever owns it: owner,
-  how much of the owner's access it reaches, which groups can use it and
-  whether agent tokens are still live for it. Flags agents whose owner has
-  left; an admin can revoke an agent's tokens or delete it from here.
-  The Requests tab (`/admin/agents/requests`) lists agent share requests
-  waiting for a decision (Approve, or Decline with an optional reason); items
-  leave it once decided. An agent with a waiting request shows a "Share
-  pending" chip that leads there.
-- `/admin/store/lint` — advisory quality findings on published skills (body
-  size, weak trigger phrasing, likely duplicates). Never blocks publication.
-  No sidebar row — reached from the Submissions queue's toolbar.
-- `/admin/issues` — the "Report a problem" queue across every reporter:
-  filter by status, open a report to see its auto-captured context and
-  screenshot, reply, and Resolve with an optional note. Requires the
-  Postgres app-state backend (issue reports are a Postgres-only table
-  pair) — no sidebar row and the page redirects home on a DuckDB-backed
-  instance.
 - `/admin/improvement` — the Improvement page, where reviewers work the
-  Improvement Loop. Memory curators who are not admins can open it too, from
-  the "Review proposals" link on `/memory`. It needs `corporate_memory_v2.enabled`
-  and the Postgres app-state backend; otherwise there is no sidebar row and it
+  Improvement Loop. Memory curators who are not admins get an Improvement row in the main menu
+  (and the "Review proposals" link on `/memory`). It needs `corporate_memory_v2.enabled`
+  and the Postgres app-state backend; otherwise there is no menu row and it
   redirects home. Its tabs:
   - Review (`/admin/improvement`): open, applied and rejected proposals. Each
     row shows what is proposed (the statement), why (the signal kind and how
@@ -126,11 +106,48 @@ who receives it:
     kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
-    success rate of chat conversations that used an item beside comparable
-    ones that did not.
+    success rate of chat and analyst conversations that used an item beside
+    comparable ones that did not, per Conversation Theme, Category and Topic.
+  - Topic Findings (`/admin/improvement/findings`, admins only, while
+    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    Categories a daily check found with low success, recurring missing
+    knowledge or repeated teaching, open ones apart from closed ones. Dismiss
+    one from its row; a finding closes itself once its condition stays clear
+    for a full window. `agnes admin session-analysis findings list|dismiss`
+    does the same from the CLI.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
+## Maintain
+
+### Content
+
+- `/admin/marketplaces` — register/sync the marketplace repositories the
+  instance ingests.
+- `/admin/store` — store moderation: approve or reject published items. Hidden
+  by default (`features.store_moderation_enabled`); redirects home when off.
+- `/admin/store/submissions` — community submissions queue.
+- `/admin/apps` — every app on the instance, whoever owns it, with its state, last
+  use and opens. A row's menu moves the app to another owner (it must then be
+  redeployed) or deletes it, with a choice to delete the tables it collected;
+  Remove unused apps previews and deletes apps nobody has used for a while.
+- `/admin/agents` — every agent people have built, whoever owns it: owner,
+  how much of the owner's access it reaches, which groups can use it and
+  whether agent tokens are still live for it. Flags agents whose owner has
+  left; an admin can revoke an agent's tokens or delete it from here.
+  The Requests tab (`/admin/agents/requests`) lists agent share requests
+  waiting for a decision (Approve, or Decline with an optional reason); items
+  leave it once decided. An agent with a waiting request shows a "Share
+  pending" chip that leads there.
+- `/admin/store/lint` — advisory quality findings on published skills (body
+  size, weak trigger phrasing, likely duplicates). Never blocks publication.
+  No sidebar row — reached from the Submissions queue's toolbar.
+- `/admin/issues` — the "Report a problem" queue across every reporter:
+  filter by status, open a report to see its auto-captured context and
+  screenshot, reply, and Resolve with an optional note. Requires the
+  Postgres app-state backend (issue reports are a Postgres-only table
+  pair) — no sidebar row and the page redirects home on a DuckDB-backed
+  instance.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag

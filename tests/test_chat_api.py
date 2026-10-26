@@ -20,6 +20,7 @@ from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from tests._system_db import migrated_system_db
+from tests._wait import wait_until
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -120,6 +121,26 @@ def test_create_web_session(api_client: TestClient, logged_in_user):
     assert data["ws_ticket"]
 
 
+def test_an_engine_runtime_conversation_continues_after_a_provider_switch(api_client):
+    """A conversation whose sandbox ref was left by the kai-agent engine is
+    an ordinary conversation to a docker-provider instance: its history reads,
+    and preparing it is accepted — the manager hands it over on spawn
+    (app/chat/runtime_handoff.py) instead of refusing it."""
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    repo = api_client.app.state.chat_repo
+    repo.set_sandbox_ref(chat_id, sandbox_id=f"kai-engine:{chat_id}", runner_pid=1)
+    repo.append_message(session_id=chat_id, role="assistant", content="Saved historical answer")
+
+    history = api_client.get(f"/api/chat/sessions/{chat_id}/messages")
+    assert history.status_code == 200
+    assert "Saved historical answer" in history.text
+    prepared = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
+    assert prepared.status_code == 202
+    assert repo.get_session(chat_id).archived is False
+    assert repo.list_messages(chat_id)[0].content == "Saved historical answer"
+
+
 def test_list_sessions(api_client: TestClient, logged_in_user):
     api_client.post("/api/chat/sessions", json={"surface": "web"})
     r = api_client.get("/api/chat/sessions")
@@ -127,6 +148,48 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     arr = r.json()
     assert len(arr) == 1
     assert arr[0]["surface"] == "web"
+
+
+def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    repo = api_client.app.state.chat_repo
+
+    def ask(question: str) -> str:
+        chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+        repo.append_message(session_id=chat_id, role="user", content=question)
+        return chat_id
+
+    older = ask("Summarize a document")
+    newer = ask("Summarize a document")
+    answered = ask("Which region sells more?")
+    repo.append_message(session_id=answered, role="assistant", content="North.")
+
+    classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert {older, newer, answered} <= set(classic)
+    assert "answered" not in classic[answered]
+    assert overview[answered]["last_message_preview"] == ""
+    assert "north" not in overview[answered]["search"]
+
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
+    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert overview[answered]["last_message_preview"] == "North."
+    assert "north" in overview[answered]["search"]
+
+    assert older not in rows
+    assert rows[newer]["answered"] is False
+    assert rows[answered]["answered"] is True
+    assert rows[answered]["title"] == "Which region sells more"
+
+    plain = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+
+    assert {older, newer, answered} <= set(plain)
+    assert plain[answered]["answered"] is True
+    assert plain[answered]["title"] == "Which region sells more"
 
 
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
@@ -516,6 +579,7 @@ def _make_app_with_fake_provider() -> FastAPI:
 
     config = ChatConfig(
         enabled=True,
+        provider="docker",
         concurrency_per_user=3,
         on_detach="pause",
         detach_linger_seconds=0,
@@ -652,6 +716,7 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
         # ws.receive_json()` above would itself have raised
         # WebSocketDisconnect rather than returning this frame.
         ws.send_json({"type": "user_msg", "text": "hello again"})
+        wait_until(lambda: calls["n"] == 2)
     assert calls["n"] == 2
 
 
@@ -1140,8 +1205,11 @@ def test_answer_frames_are_never_sequenced(monkeypatch):
     the answer was swallowed with it (round 5). `stamp_frame` is not even
     consulted."""
     import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
     from app.api import chat as chat_mod
+    from app.chat.manager import SessionPluginsChanged, SessionRuntimeUnavailable
 
     def _never(chat_id, frame):
         raise AssertionError("answer frames must not be stamped")
@@ -1157,6 +1225,34 @@ def test_answer_frames_are_never_sequenced(monkeypatch):
     assert failed["persisted"] is False
     for frame in ws.sent:
         assert "seq" not in frame and "id" not in frame, frame
+    for refusal_type in (SessionPluginsChanged,):
+        for persisted in (False, True):
+            refusal = refusal_type("chat-x")
+            refusal.persisted = persisted
+            refusal.persisted_message_id = "saved-message" if persisted else None
+            manager = SimpleNamespace(send_user_message=AsyncMock(side_effect=refusal))
+            ws.close = AsyncMock()
+            outcome = {}
+            with pytest.raises(SessionRuntimeUnavailable) as caught:
+                asyncio.run(
+                    chat_mod._deliver_user_msg(
+                        ws,
+                        manager,
+                        "chat-x",
+                        "hello",
+                        sender_email="alice@example.com",
+                        client_msg_id="submit-runtime",
+                        outcome=outcome,
+                    )
+                )
+            asyncio.run(chat_mod._close_session_runtime_unavailable(ws, "chat-x", caught.value))
+            frame = ws.sent[-1]
+            assert frame["kind"] == refusal.code
+            assert frame["client_msg_id"] == "submit-runtime"
+            assert frame["persisted"] is persisted
+            assert bool(outcome.get("persisted")) is persisted
+            assert "seq" not in frame and "id" not in frame
+            ws.close.assert_awaited_once_with(code=4409, reason=refusal.code)
 
 
 def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
@@ -2543,13 +2639,11 @@ def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient
 
 def test_the_reload_projection_runs_off_the_event_loop():
     """`_message_rows` runs a verdict pass plus repository lookups per row."""
-    import pathlib
+    import inspect
 
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
-    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
-    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
-        "asyncio.to_thread(\n            _message_rows,", ""
-    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+    from app.api.chat import list_messages
+
+    assert not inspect.iscoroutinefunction(list_messages), "FastAPI runs a sync route in its threadpool"
 
 
 def test_the_strip_window_is_the_newest_slice_like_the_live_path():

@@ -60,6 +60,7 @@ import time
 import uuid
 from typing import Callable, Optional
 
+from app.chat.config import replay_stream_ttl_seconds
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 
@@ -160,7 +161,9 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
     try:
         seq = next_inbound_seq(chat_id)
         entry = {"seq": seq, **payload}
-        coordination().stream_append(stream_key(chat_id), entry, maxlen=STREAM_MAXLEN)
+        coordination().stream_append(
+            stream_key(chat_id), entry, maxlen=STREAM_MAXLEN, ttl_s=replay_stream_ttl_seconds()
+        )
     except CoordinationUnavailable as exc:
         logger.warning("chat-in publish failed for %s; entry not accepted", chat_id)
         raise InboundPublishFailed(f"could not publish inbound entry for {chat_id}") from exc
@@ -181,7 +184,9 @@ async def publish_inbound(
     slack: Optional[dict] = None,
     turn_id: Optional[str] = None,
     message_id: Optional[str] = None,
+    client_msg_id: str | None = None,
     sender: Optional[str] = None,
+    response_format: dict | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -220,6 +225,8 @@ async def publish_inbound(
     id and to treating the sender as unknown, as before.
     """
     payload: dict = {"type": "user_message", "text": text}
+    if response_format is not None:
+        payload["response_format"] = response_format
     if slack:
         origin = {k: v for k, v in slack.items() if v}
         if origin:
@@ -230,6 +237,8 @@ async def publish_inbound(
         payload["turn_id"] = turn_id
     if message_id:
         payload["message_id"] = message_id
+    if client_msg_id:
+        payload["client_msg_id"] = client_msg_id
     return await _publish_entry(chat_id, payload)
 
 

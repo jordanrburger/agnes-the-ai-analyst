@@ -12,4 +12,10 @@ describe('agentColorFor', () => {
       })
     }
   })
+
+  it('gives seeds that name built-in object members a colour like any other seed', () => {
+    for (const seed of ['constructor', 'toString', '__proto__']) {
+      expect(agentColorFor(seed).name).toMatch(/^[a-z]+$/)
+    }
+  })
 })

@@ -24,21 +24,21 @@ except ImportError:
     sync_playwright = None
     PLAYWRIGHT_AVAILABLE = False
 
-PHONE = {"width": 375, "height": 812}
+TABLET = {"width": 768, "height": 1024}
 OVERFLOWING_PAGE = """<!doctype html><html><head><style>
 body{margin:0;padding:0 16px}
 .lib-table{width:933px}
 .scroller{overflow-x:auto}.scroller table{width:1400px}
 .clip{overflow:hidden}.clip div{width:1200px}
 .drawer{position:fixed;top:0;left:100%;width:600px;height:40px}
-.narrow{width:100px}.narrow p{width:500px}
+.narrow{width:100px}.narrow p{width:850px}
 </style></head><body>
 <div class="lib-tablewrap"><table id="lib" class="data-table lib-table"><tr><td>Name</td><td>Rows</td></tr></table></div>
 <div class="scroller"><table class="wide-ok"><tr><td>scrolls inside its wrapper</td></tr></table></div>
 <div class="clip"><div class="clipped">clipped</div></div>
 <div class="drawer">off-canvas drawer</div>
-<section class="outer" style="width:600px"><div class="narrow"><p class="inner">nested</p></div></section>
-<article class="host" style="position:relative;width:420px"><div><span class="far" style="position:absolute;left:0;width:1100px">far</span></div></article>
+<section class="outer" style="width:900px"><div class="narrow"><p class="inner">nested</p></div></section>
+<article class="host" style="position:relative;width:820px"><div><span class="far" style="position:absolute;left:0;width:1100px">far</span></div></article>
 </body></html>"""
 
 UI_ENV = ("AGNES_RC_UI_HSCROLL_TOLERANCE_PX", "AGNES_RC_UI_HSCROLL_OFFENDERS")
@@ -132,7 +132,7 @@ def chromium():
 
 
 def test_the_browser_probe_reports_unclipped_offenders_and_descendants_reaching_further(chromium) -> None:
-    context = chromium.new_context(viewport=PHONE)
+    context = chromium.new_context(viewport=TABLET)
     try:
         page = context.new_page()
         page.set_content(OVERFLOWING_PAGE)
@@ -146,4 +146,4 @@ def test_the_browser_probe_reports_unclipped_offenders_and_descendants_reaching_
         ("span", "", ["far"], "far"),
     ]
     geometry = [(round(r["right"]), round(r["width"])) for r in records]
-    assert geometry == [(949, 933), (616, 600), (436, 420), (1116, 1100)]
+    assert geometry == [(949, 933), (916, 900), (836, 820), (1116, 1100)]

@@ -172,7 +172,7 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
-def test_a_source_gap_lands_on_source_gaps_only_when_it_states_a_rule(store):
+def test_a_source_gap_lands_on_source_gaps_as_knowledge_or_as_a_fix_to_make(store):
     signals, proposals, _ = store
     rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
@@ -187,15 +187,23 @@ def test_a_source_gap_lands_on_source_gaps_only_when_it_states_a_rule(store):
         _create("Fiscal year starts in July."),
     )
     stats = _run(extractor)
-    assert extractor.calls == 4 and stats["source_gaps"] == 1 and stats["held_findings"] == 2
+    assert extractor.calls == 4 and stats["source_gaps"] == 3 and stats["held_findings"] == 0
     assert stats["attached"] == 1 and stats["created"] == 1
     [taught] = proposals.list(reader=MemoryReader.organisation())
     assert proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"][0]["signal_kind"] == "user_taught"
-    [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
-    stored = proposals.get(gap["id"], reader=MemoryReader.organisation())
-    assert stored["status"] == "unverified"
-    assert [e["signal_kind"] for e in stored["evidence"]] == ["source_gap", "source_gap"]
-    assert stored["payload"]["statement"].endswith("is set wrongly.")
+    gaps = [
+        proposals.get(g["id"], reader=MemoryReader.organisation())
+        for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    ]
+    by_kind = {kind: [g for g in gaps if g["payload"]["gap_kind"] == kind] for kind in ("knowledge", "fix")}
+    [knowledge] = by_kind["knowledge"]
+    assert knowledge["status"] == "unverified"
+    assert [e["signal_kind"] for e in knowledge["evidence"]] == ["source_gap", "source_gap"]
+    assert knowledge["payload"]["statement"].endswith("is set wrongly.")
+    assert sorted(g["payload"]["statement"] for g in by_kind["fix"]) == [
+        "Duplicate client.",
+        "The preview reads the wrong table.",
+    ]
     assert _unconsumed(signals) == []
 
 
@@ -655,3 +663,61 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
     assert len([c for c in candidates if c.kind == "proposal"]) == 3
     assert len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3 and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
     assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+
+
+def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
+    signals, proposals, _ = store
+    from src.repositories import metric_repo
+
+    metric_repo().create(id="finance/churn", name="churn", display_name="Churn", category="finance", sql="SELECT 1")
+    metric_repo().create(id="finance/mrr", name="mrr", display_name="MRR", category="finance", sql="SELECT 1")
+    gap = {**_signal(0, kind="source_gap", statement="The churn deck still shows last year's targets."), "entities": ["Churn"]}
+    both = {**_signal(0, kind="source_gap", statement="Two figures disagree on the board deck."), "entities": ["churn", "MRR"]}
+    _capture(signals, "c1", [gap])
+    _capture(signals, "c2", [both])
+    finding = {**_create("Replace the targets."), "statement_kind": "finding"}
+    _run(Scripted(finding, {**finding, "statement": "Reconcile the two figures."}))
+    metric_ids = {
+        proposals.get(g["id"], reader=MemoryReader.organisation())["payload"]["statement"]: proposals.get(
+            g["id"], reader=MemoryReader.organisation()
+        )["payload"]["metric_id"]
+        for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    }
+    assert metric_ids == {"Replace the targets.": "finance/churn", "Reconcile the two figures.": None}
+
+
+def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_the_semantic_layer(store):
+    import hashlib
+    from datetime import UTC, datetime
+
+    import yaml
+
+    from src.repositories import semantic_model_repo
+    from src.semantic.document_validation import SPEC_VERSION
+    from tests.test_semantic_addresses import DOC
+
+    signals, proposals, _ = store
+    text = yaml.safe_dump(DOC, sort_keys=False)
+    semantic_model_repo().upsert(
+        id="git/repo-a/retail",
+        slug="retail",
+        name="retail",
+        description=None,
+        document=text,
+        document_json=DOC,
+        spec_version=SPEC_VERSION,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        source="git",
+        source_ref="repo-a",
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    fix = {**_signal(0, kind="source_gap", statement="The revenue deck shows last year's figure."), "entities": ["revenue"]}
+    rule = {**_signal(0, kind="source_gap", statement="Revenue excludes refunds."), "entities": ["revenue"]}
+    _capture(signals, "c1", [fix])
+    _capture(signals, "c2", [rule])
+    stats = _run(Scripted({**_create("Update the revenue deck."), "statement_kind": "finding"}, _create("Revenue excludes refunds.")))
+    assert stats["held_source_gaps"] == 1
+    [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"

@@ -47,7 +47,7 @@ class TestDataSourcesPageAuth:
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/admin/data-sources", headers=_auth(token))
+        resp = c.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 403
 
     def test_unauthenticated_redirects(self, seeded_app):
@@ -362,14 +362,6 @@ class TestAddDataWizard:
         read it, or the button silently becomes a plain nav link."""
         body = self._page(seeded_app)
         assert 'has("add")' in body
-
-    def test_overview_carries_the_add_data_action(self, seeded_app):
-        c = seeded_app["client"]
-        hub = c.get(
-            "/_legacy/admin",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
-        assert "/admin/data-sources?add=1" in hub
 
 
 class TestAddDataConnectorPicker:
@@ -1461,7 +1453,6 @@ class TestSharePointSourceCard:
         fetched by the card on expand — same DuckDB-only requirement, since
         that route touches only `file_corpora`/`resource_grants` too.
         """
-        import asyncio
         import uuid
 
         from src.repositories import file_corpora_repo, source_connections_repo
@@ -1494,7 +1485,7 @@ class TestSharePointSourceCard:
 
             from app.api.admin_sharepoint import list_scopes
 
-            body = asyncio.run(list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"}))
+            body = list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"})
             assert len(body["items"]) == 1
             row = body["items"][0]
             assert row["source_scope_id"] == "site1-drive1"
@@ -2683,7 +2674,7 @@ class TestSourcePipelinesEndpoint:
         )
         c = seeded_app["client"]
         auth = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        page = c.get("/admin/data-sources", headers=auth).text
+        page = c.get("/_legacy/admin/data-sources", headers=auth).text
         assert f'"{conn_id}"' in page  # the stale snapshot the page froze
 
         tid = f"pipefresh-{uuid.uuid4().hex[:6]}"
@@ -2782,12 +2773,47 @@ class TestDataSourcesOverviewEndpoint:
                 "certificate": {"status": "expired", "thumbprint": "ab"},
                 "last_crawl": {"status": "stalled", "files_done": 3},
                 "identity": {"collections_no_group": 2, "group_names": []},
+                "schedule": {
+                    "text": "built-in crawler",
+                    "in_agnes": {
+                        "extraction_ready": False,
+                        "extraction_unready_reason": "extraction_disabled",
+                        "facts_extraction_ready": False,
+                        "facts_extraction_unready_switch": "graph.enabled",
+                        "next_run_at": "2026-10-22T03:00:00+00:00",
+                        "schedule": "0 3 * * *",
+                    },
+                },
             }
         )
         assert cell.model_dump() == {
             "certificate_status": "expired",
             "crawl_status": "stalled",
             "collections_no_group": 2,
+            "collections_total": 0,
+            "groups_matched": 0,
+            "group_names": [],
+            "document_permissions": False,
+            "extraction_ready": False,
+            "extraction_unready_reason": "extraction_disabled",
+            "facts_extraction_ready": False,
+            "facts_extraction_unready_switch": "graph.enabled",
+            "next_run_at": "2026-10-22T03:00:00+00:00",
+            "certificate": {
+                "origin": None,
+                "env_name": None,
+                "set_at": None,
+                "auth_method": None,
+                "error": None,
+                "thumbprint_x5t": None,
+                "thumbprint_sha1_hex": None,
+                "subject": None,
+                "not_after": None,
+                "expires_in_days": None,
+                "status": "expired",
+                "metadata_reason": None,
+            },
+            "last_run": None,
         }
 
     def test_non_admin_is_refused(self, seeded_app):
@@ -3135,7 +3161,7 @@ class TestSharePointShardPlanControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()
@@ -3195,7 +3221,7 @@ class TestSharePointSplitControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()

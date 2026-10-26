@@ -236,8 +236,6 @@ class _FakeProc:
 
 
 def test_deferred_install_block_fails_fast_with_reason(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_venv_python", lambda: None)
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
     monkeypatch.setattr(h.time, "sleep", lambda s: pytest.fail("must not retry a policy block"))
     calls = []
 
@@ -271,6 +269,8 @@ def test_deferred_run_records_app_control_reason(monkeypatch, tmp_path):
         "_uv_install",
         lambda wheel, **k: (2, h._app_control_reason("python.exe")),
     )
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "tools"))
+    (tmp_path / "tools" / h._TOOL_PKG).mkdir(parents=True)
     cfg = tmp_path / "cfg"
     cfg.mkdir()
 

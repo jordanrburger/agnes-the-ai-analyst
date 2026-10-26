@@ -58,10 +58,10 @@ def usage(as_json: bool = typer.Option(False, "--json")):
         f"instance: {instance.get('artifacts', 0)} artifacts, "
         f"{instance.get('versions', 0)} versions, {instance.get('bytes', 0)} bytes"
     )
-    typer.echo(f"{'OWNER':<28}{'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
+    typer.echo(f"{'OWNER':<36} {'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
     for owner in body.get("owners") or []:
         typer.echo(
-            f"{owner.get('owner_user_id', ''):<28}{owner.get('artifacts', 0):<14}"
+            f"{owner.get('owner_user_id', ''):<36} {owner.get('artifacts', 0):<14}"
             f"{owner.get('versions', 0):<10}{owner.get('bytes', 0)}"
         )
 
@@ -87,8 +87,9 @@ def code_review_decide(
     version: int | None = typer.Option(None, "--version", help="Version number (default: the head)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Approve anyway, or revoke, one version's per-reader live data —
-    `POST /api/admin/artifacts/{id}/code-review`."""
+    """Approve anyway, or revoke, one version's per-reader live data.
+
+    Calls `POST /api/admin/artifacts/{id}/code-review`."""
     if approve == revoke:
         typer.echo("Error: pass exactly one of --approve / --revoke", err=True)
         raise typer.Exit(2)
@@ -113,8 +114,9 @@ def audience(
     clear: bool = typer.Option(False, "--clear", help="Clear the audience — the account backs no shared artifact"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show, set or clear the groups a service account may serve artifact
-    live data to (spec §2.1) — `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience`.
+    """Show or set the groups a service account may serve artifact live data to.
+
+    Calls `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience`.
 
     With neither --groups nor --clear it shows the current audience."""
     path = f"/api/admin/service-accounts/{service_account_id}/artifact-audience"
@@ -137,7 +139,10 @@ def audience(
 
 @admin_artifacts_app.command("gc")
 def gc():
-    """Trigger the artifacts garbage-collection sweep (blob-delete, reserved-expire, reconcile)."""
+    """Run the artifacts garbage-collection sweep now.
+
+    It deletes blobs, expires reservations and reconciles.
+    """
     resp = api_post(f"{_BASE}/gc")
     if resp.status_code != 202:
         _fail(resp)
@@ -174,8 +179,10 @@ def _read_headers_value() -> str:
 def telemetry_headers(
     action: str = typer.Argument(..., help="set | clear | status"),
 ):
-    """Workspace usage-telemetry OTLP auth headers (a write-only vault
-    secret) — `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`.
+    """Manage the OTLP auth headers for workspace usage telemetry.
+
+    The headers are a write-only vault secret —
+    `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`.
 
     `set` never takes the value on the command line — see
     `_read_headers_value`'s docstring."""
@@ -233,8 +240,10 @@ def store_credentials(
     action: str = typer.Argument(..., help="set | clear | status"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """The artifact object store's access key and secret key, a write-only
-    vault secret — `PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`.
+    """Manage the artifact object store's access key and secret key.
+
+    The keys are a write-only vault secret —
+    `PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`.
 
     `set` never takes a key on the command line: it prompts with hidden
     input on a terminal, or reads two lines (access key, then secret key)
@@ -266,8 +275,9 @@ def store_credentials(
 
 @admin_artifacts_app.command("store-probe")
 def store_probe(as_json: bool = typer.Option(False, "--json")):
-    """Test the artifact object store now, write access included: list,
-    then put, read back and delete one probe object —
+    """Test the artifact object store now, write access included.
+
+    It lists, then puts, reads back and deletes one probe object —
     `POST /api/admin/artifacts/store-probe`. Exits 1 when the store fails."""
     resp = api_post(f"{_BASE}/store-probe")
     if resp.status_code != 200:
@@ -287,8 +297,9 @@ def store_probe(as_json: bool = typer.Option(False, "--json")):
 
 @admin_artifacts_app.command("telemetry-test")
 def telemetry_test(as_json: bool = typer.Option(False, "--json")):
-    """Send one synthetic OTLP record to the configured endpoint now —
-    `POST /api/admin/artifacts/usage-telemetry/test`."""
+    """Send one synthetic OTLP record to the configured endpoint now.
+
+    Calls `POST /api/admin/artifacts/usage-telemetry/test`."""
     resp = api_post(f"{_TELEMETRY_BASE}/test")
     if resp.status_code != 200:
         _fail(resp)
@@ -304,8 +315,9 @@ def telemetry_test(as_json: bool = typer.Option(False, "--json")):
 
 @admin_artifacts_app.command("telemetry-status")
 def telemetry_status(as_json: bool = typer.Option(False, "--json")):
-    """Workspace usage-telemetry delivery health —
-    `GET /api/admin/artifacts/usage-telemetry/status`."""
+    """Show the delivery health of workspace usage telemetry.
+
+    Calls `GET /api/admin/artifacts/usage-telemetry/status`."""
     resp = api_get(f"{_TELEMETRY_BASE}/status")
     if resp.status_code != 200:
         _fail(resp)

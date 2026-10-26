@@ -9,13 +9,30 @@ import {
   IndexPage,
   Note,
   OverflowMenu,
+  byUrgency,
   SectionTabs,
   type FacetSelection,
+  type NoteItem,
 } from '../../patterns'
 import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
+import { PolicyPanel } from '../../features/admin-tables/PolicyPanel'
+import { policyApi } from '../../features/admin-tables/policyApi'
+import { useCacheWarmup } from '../../features/admin-tables/CacheWarmup'
+import { EditPanel } from '../../features/admin-tables/EditPanel'
+import { editApi } from '../../features/admin-tables/editApi'
+import { GroupByBucketDialog } from '../../features/admin-tables/GroupByBucketDialog'
+import { packageApi } from '../../features/admin-tables/packageApi'
+import { packageSlug } from '../../features/admin-tables/packageModel'
+import {
+  RegisterPanel,
+  type RegisterForm,
+  type RegisterSource,
+} from '../../features/admin-tables/RegisterPanel'
+import { registerClient } from '../../features/admin-tables/registerApi'
+import { errorText, registerMessage, registerPicked } from '../../features/admin-tables/register'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
@@ -45,6 +62,27 @@ interface TablesSearch {
   unpackaged?: boolean
   assign_to?: string
   edit?: string
+  policy?: string
+  group_by_bucket?: boolean
+  new_package?: boolean
+  edit_package?: string
+}
+
+const REGISTER_SOURCES: { source: RegisterSource; label: string }[] = [
+  { source: 'keboola', label: 'Keboola' },
+  { source: 'bigquery', label: 'BigQuery' },
+  { source: 'databricks', label: 'Databricks' },
+  { source: 'snowflake', label: 'Snowflake' },
+]
+
+const JIRA_DOCS = {
+  label: 'Jira',
+  hint: 'Webhook-driven: see the admin guide',
+  href: '/documentation/admin-guide',
+}
+
+function flag(value: unknown): boolean {
+  return value === true || value === 1 || value === '1'
 }
 
 function list(value: unknown): string[] | undefined {
@@ -60,11 +98,13 @@ function validateSearch(raw: Record<string, unknown>): TablesSearch {
   const result: TablesSearch = {
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(sort && { sort }),
-    ...((raw.unpackaged === true || raw.unpackaged === 1 || raw.unpackaged === '1') && {
-      unpackaged: true,
-    }),
+    ...(flag(raw.unpackaged) && { unpackaged: true }),
+    ...(flag(raw.group_by_bucket) && { group_by_bucket: true }),
+    ...(flag(raw.new_package) && { new_package: true }),
+    ...(text(raw.edit_package) && { edit_package: text(raw.edit_package) }),
     ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
     ...(text(raw.edit) && { edit: text(raw.edit) }),
+    ...(text(raw.policy) && { policy: text(raw.policy) }),
   }
   for (const key of FACET_KEYS) {
     const values = list(raw[key])
@@ -85,10 +125,6 @@ function widenTables(error: unknown): number | null {
   return Array.isArray(detail.tables) ? detail.tables.length : 1
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Request failed.'
-}
-
 function readDismissed(): boolean {
   try {
     return window.sessionStorage.getItem(NUDGE_DISMISSED) === '1'
@@ -100,6 +136,10 @@ function readDismissed(): boolean {
 function AdminTablesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTablesApi(api), [api])
+  const policies = useMemo(() => policyApi(api), [api])
+  const edits = useMemo(() => editApi(api), [api])
+  const registers = useMemo(() => registerClient(api), [api])
+  const packageClient = useMemo(() => packageApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
   const search = Route.useSearch()
@@ -107,10 +147,13 @@ function AdminTablesRoute() {
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [assigning, setAssigning] = useState<TableRow[]>([])
+  const [createdPackage, setCreatedPackage] = useState<string | null>(null)
   const [unregistering, setUnregistering] = useState<TableRow[]>([])
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
   const [busy, setBusy] = useState(false)
+  const [registering, setRegistering] = useState<RegisterSource | null>(null)
+  const [registerBusy, setRegisterBusy] = useState(false)
 
   useEffect(() => {
     document.title = `Tables — ${bootstrap.instance.name}`
@@ -125,6 +168,16 @@ function AdminTablesRoute() {
 
   const registry = useQuery({ queryKey: [...KEY, 'registry'], queryFn: client.registry })
   const overview = useQuery({ queryKey: [...KEY, 'overview'], queryFn: client.overview })
+  const policyRow = search.policy ? registry.data?.find((r) => r.id === search.policy) : undefined
+  const editRow = search.edit ? registry.data?.find((r) => r.id === search.edit) : undefined
+
+  useEffect(() => {
+    if (search.new_package) window.location.replace('/admin/data-packages/new')
+    else if (search.edit_package)
+      window.location.replace(
+        `/admin/data-packages/${encodeURIComponent(search.edit_package)}/edit`,
+      )
+  }, [search.new_package, search.edit_package])
   const packages = useQuery({ queryKey: [...KEY, 'packages'], queryFn: client.packages })
 
   const all = useMemo(
@@ -209,6 +262,17 @@ function AdminTablesRoute() {
     )
   }
 
+  const registerTables = async (form: RegisterForm) => {
+    if (form.tables.length === 0) return
+    setRegisterBusy(true)
+    const outcome = await registerPicked(registers, form)
+    setRegisterBusy(false)
+    void refresh()
+    const { text, tone } = registerMessage(outcome)
+    toast(text, tone)
+    if (outcome.failed.length === 0) setRegistering(null)
+  }
+
   const syncNow = async (targets: TableRow[]) => {
     if (targets.length === 0) return
     setBusy(true)
@@ -244,11 +308,45 @@ function AdminTablesRoute() {
       return
     }
     setAssigning([])
+    setCreatedPackage(null)
     setSelected(new Set())
     toast(
       targets.length === 1
         ? `Added “${targets[0]?.name ?? ''}” to ${name}`
         : `Added ${targets.length} tables to ${name}`,
+      'success',
+    )
+  }
+
+  const createAndAssign = async (name: string) => {
+    const targets = assigning
+    setBusy(true)
+    let created: { id: string }
+    try {
+      created = await packageClient.create(name, packageSlug(name))
+    } catch (error) {
+      setBusy(false)
+      toast(`Could not create the package “${name}”: ${errorText(error)}`, 'error')
+      return
+    }
+    setBusy(false)
+    await queryClient.invalidateQueries({ queryKey: [...KEY, 'packages'] })
+    const { failed, errors } = await settle(targets, (t) =>
+      packageClient.addTable(created.id, t.id),
+    )
+    if (failed.length > 0) {
+      reportFailures(targets, failed.length, 'add', errors[0])
+      setCreatedPackage(created.id)
+      setAssigning(failed)
+      return
+    }
+    setCreatedPackage(null)
+    setAssigning([])
+    setSelected(new Set())
+    toast(
+      targets.length === 1
+        ? `Created ${name} and added “${targets[0]?.name ?? ''}”`
+        : `Created ${name} and added ${targets.length} tables`,
       'success',
     )
   }
@@ -296,83 +394,74 @@ function AdminTablesRoute() {
     setNudgeDismissed(true)
   }
 
+  const cache = useCacheWarmup(api)
   const disconnected = all ? keboolaDisconnected(all, overview.data) : 0
   const drafts = overview.data?.semantic_draft_pending_count ?? 0
 
-  const notice = (
-    <>
-      <Note tone="neutral">
-        Sharing is managed per data package — a table reaches people through the packages that carry
-        it, so grants are set on the package, never on a row here.
-      </Note>
-      {assignTarget ? (
-        <Note
-          tone="neutral"
-          action={{ label: 'Done', onClick: () => setSearch({ assign_to: undefined }) }}
-        >
-          Adding tables to {assignTarget.name} — tick the tables below, then press the bar’s button.
-        </Note>
-      ) : null}
-      {disconnected > 0 ? (
-        <Note
-          tone="warn"
-          action={{ label: 'Connect a project', href: '/admin/data-sources?add=1' }}
-        >
-          Keboola is not connected —{' '}
-          {plural(disconnected, 'registered table points', 'registered tables point')} at it and
-          cannot sync until a project is connected.
-        </Note>
-      ) : null}
-      {nudge.length > 0 && !nudgeDismissed ? (
-        <Note
-          tone="neutral"
-          action={{
-            label: 'Switch to When the data changes',
-            onClick: () => {
-              if (!busy) void switchToOnChange()
-            },
-          }}
-        >
-          {nudge.length === 1
-            ? '1 Keboola table is downloaded on every sync cycle whether or not it changed.'
-            : `${nudge.length} Keboola tables are downloaded on every sync cycle whether or not they changed.`}{' '}
-          <a
-            href="#"
-            onClick={(e) => {
-              e.preventDefault()
-              dismissNudge()
-            }}
-          >
-            Not now
-          </a>
-        </Note>
-      ) : null}
-      {drafts > 0 ? (
-        <Note
-          tone="neutral"
-          action={
-            overview.data?.studio_enabled
-              ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
-              : undefined
-          }
-        >
-          {drafts}
-          {overview.data?.semantic_draft_pending_overflow ? '+' : ''}{' '}
-          {drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model — Agnes
-          drafted one for each table with no semantic-layer coverage, and nothing it drafts is
-          applied until you approve it.
-          {overview.data?.studio_enabled
-            ? ''
-            : ' Reviewing them needs the Studio surface — set studio.enabled.'}
-        </Note>
-      ) : null}
-    </>
-  )
+  const notices: NoteItem[] = []
+  if (assignTarget)
+    notices.push({
+      id: 'assigning',
+      tone: 'neutral',
+      title: `Adding tables to ${assignTarget.name}`,
+      detail: 'Tick the tables below, then press the bar’s button.',
+      action: { label: 'Done', onClick: () => setSearch({ assign_to: undefined }) },
+    })
+  if (disconnected > 0)
+    notices.push({
+      id: 'keboola-disconnected',
+      tone: 'warn',
+      title: 'Keboola is not connected',
+      detail: `${plural(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
+      action: { label: 'Connect a project', href: '/admin/data-sources?add=1' },
+    })
+  if (cache.item) notices.push(cache.item)
+  if (drafts > 0)
+    notices.push({
+      id: 'semantic-drafts',
+      tone: 'neutral',
+      title: `${drafts}${overview.data?.semantic_draft_pending_overflow ? '+' : ''} ${drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model`,
+      detail: overview.data?.studio_enabled
+        ? 'Agnes drafted one for each table with no semantic-layer coverage. Nothing it drafts is applied until you approve it.'
+        : 'Agnes drafted one for each table with no semantic-layer coverage. Reviewing them needs the Studio surface — set studio.enabled.',
+      action: overview.data?.studio_enabled
+        ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
+        : undefined,
+    })
+  if (nudge.length > 0 && !nudgeDismissed)
+    notices.push({
+      id: 'refresh-nudge',
+      tone: 'neutral',
+      title:
+        nudge.length === 1
+          ? '1 Keboola table downloads on every sync, even when nothing changed'
+          : `${nudge.length} Keboola tables download on every sync, even when nothing changed`,
+      action: {
+        label: 'Refresh when the data changes',
+        onClick: () => {
+          if (!busy) void switchToOnChange()
+        },
+      },
+      onDismiss: dismissNudge,
+      dismissLabel: 'Not now',
+    })
+  notices.push({
+    id: 'sharing-per-package',
+    tone: 'neutral',
+    title: 'Sharing is managed per data package',
+    detail:
+      'A table reaches people through the packages that carry it, so grants are set on the package, never on a row here.',
+  })
+  const ordered = byUrgency(notices)
+  const notice = <Note items={ordered} />
 
   const rowMenu = (t: TableRow) => [
     { label: 'Edit table…', href: editHref(t.id) },
     { label: 'Sync now', onSelect: () => void syncNow([t]) },
     { label: 'Add to a data package…', onSelect: () => setAssigning([t]) },
+    ...(t.internal
+      ? []
+      : [{ label: 'Access policy…', onSelect: () => setSearch({ policy: t.id }) }]),
     ...(refreshNudgeRows([t]).length > 0
       ? [{ label: 'Refresh on change', onSelect: () => void switchToOnChange([t]) }]
       : []),
@@ -390,10 +479,21 @@ function AdminTablesRoute() {
         eyebrow: 'Data',
         title: 'Tables',
         subtitle:
-          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches.',
+          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches. People reach a table only through the packages that carry it.',
+        menu: [cache.menuItem],
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
+      primaryAction={{
+        label: 'Register table',
+        menu: [
+          ...REGISTER_SOURCES.map(({ source, label }) => ({
+            label,
+            onClick: () => setRegistering(source),
+          })),
+          JIRA_DOCS,
+        ],
+      }}
       query={{
         data: rows,
         isPending: registry.isPending,
@@ -435,20 +535,16 @@ function AdminTablesRoute() {
         emptyAction: null,
         messages: {
           loading: 'Loading tables…',
-          empty: filtered ? (
-            <>
-              <p>No table matches</p>
-              <p>Try a different search, or clear the filters above.</p>
-            </>
-          ) : (
-            <>
-              <p>No tables registered yet</p>
-              <p>
-                Register one from a connected source, then bundle it into a package so analysts can
-                pull it.
-              </p>
-            </>
-          ),
+          empty: filtered
+            ? {
+                title: 'No table matches',
+                message: 'Try a different search, or clear the filters above.',
+              }
+            : {
+                title: 'No tables registered yet',
+                message:
+                  'Register one from a connected source, then bundle it into a package so analysts can pull it.',
+              },
           nothingFound: 'No table matches this search. Try a shorter search term.',
           failed: registry.error
             ? 'Failed to load tables: ' + errorText(registry.error)
@@ -476,16 +572,22 @@ function AdminTablesRoute() {
           ]}
         />
       ) : null}
+      {cache.dialog}
       {assigning.length > 0 ? (
         <AssignDialog
+          key={createdPackage ?? 'assign'}
           count={assigning.length}
           packages={packages.data ?? []}
           loading={packages.isPending}
           error={packages.error}
-          initialPackage={assignTarget?.id ?? ''}
+          initialPackage={createdPackage ?? assignTarget?.id ?? ''}
           busy={busy}
           onSubmit={(packageId) => void assign(packageId)}
-          onCancel={() => setAssigning([])}
+          onCreate={(name) => void createAndAssign(name)}
+          onCancel={() => {
+            setAssigning([])
+            setCreatedPackage(null)
+          }}
         />
       ) : null}
       <ConfirmAction
@@ -519,6 +621,44 @@ function AdminTablesRoute() {
         tone="danger"
         onCancel={() => setWidening(null)}
         onConfirm={() => widening && void unregister(widening.rows, true)}
+      />
+      {policyRow ? (
+        <PolicyPanel
+          key={policyRow.id}
+          row={policyRow}
+          client={policies}
+          policiesEnabled={overview.data?.access_policies_enabled !== false}
+          onClose={() => setSearch({ policy: undefined })}
+        />
+      ) : null}
+      {editRow ? (
+        <EditPanel
+          key={editRow.id}
+          row={editRow}
+          client={edits}
+          onClose={() => setSearch({ edit: undefined })}
+          onAddToPackage={() => {
+            const target = all?.find((t) => t.id === editRow.id)
+            if (target) setAssigning([target])
+          }}
+        />
+      ) : null}
+      <GroupByBucketDialog
+        open={Boolean(search.group_by_bucket) && Boolean(registry.data)}
+        onClose={() => setSearch({ group_by_bucket: undefined })}
+        rows={registry.data ?? []}
+        api={api}
+        onDone={() => void refresh()}
+      />
+      <RegisterPanel
+        open={registering !== null}
+        onOpenChange={(open) => {
+          if (!open) setRegistering(null)
+        }}
+        source={registering ?? 'keboola'}
+        client={registers}
+        busy={registerBusy}
+        onSubmit={(form) => void registerTables(form)}
       />
     </IndexPage>
   )

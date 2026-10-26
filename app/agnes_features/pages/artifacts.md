@@ -202,7 +202,7 @@ write waits for the user's approval.
 
 **Prerequisites.** Artifacts is on; you are signed in with the CLI
 (`agnes auth login --server https://<your-agnes>`); you have `q3-review.md`;
-to look up a group id, a personal access token created at `/me/profile`
+to look up a group id, a personal access token created at `/settings/api`
 and exported as `AGNES_TOKEN`.
 
 ```bash

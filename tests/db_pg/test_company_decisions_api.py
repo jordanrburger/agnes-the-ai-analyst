@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 import yaml
 
+from tests.helpers.auth import mint_mcp_oauth_token
+
 pytestmark = pytest.mark.pg_only
 
 BASE = "/api/decisions"
@@ -76,7 +78,7 @@ def decision_world(monkeypatch, seeded_app_both):
         "head_agent": create_access_token(
             "head1", "head@example.com", extra_claims={"scope": "chat", "chat_session_id": "c2"}
         ),
-        "head_connector": create_access_token("head1", "head@example.com", extra_claims={"scope": "mcp-oauth"}),
+        "head_connector": mint_mcp_oauth_token("head1", "head@example.com"),
         "admin_agent": create_access_token(
             "admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "c3"}
         ),

@@ -23,15 +23,22 @@ decided by your groups, so a colleague may see a different list.
 
 ## Finding and adding them
 
-Open [Library](/library). It lists everything you can have — data, knowledge
-and files as well as skills and plugins. (Some instances keep skills and
-plugins on a separate Marketplace page instead, reached from the navigation.)
+Open [Plugins](/plugins). It has three tabs: **Skills**, **Plugins** (bundles
+of skills) and **Connections** to your other tools. Each row says what it
+does and has one button: **Add** puts a skill or plugin in your stack, and
+**Added** takes it out again; the row stays where it is either way. Items your
+admin requires say **Always on**. A mark after the name says where it comes
+from: **Verified** (published or checked by your organization), **You**, or
+the person who shared it. Verified ones are listed first. Data,
+files and memory stay in the [Library](/library). (Some instances keep skills and plugins on a
+separate Marketplace page instead, reached from the navigation.)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
-- Open a row to read what it does, its use cases and what it contains.
+- Open a row to read what it does, its use cases and what it contains. A
+  plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
@@ -40,6 +47,12 @@ stack and cannot be removed.
 
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
+
+Admins can open every plugin, but a plugin reaches your agents only when it is
+granted to one of your groups. Adding one that no group of yours holds is
+refused with "grant it to one of your groups first". A plugin you added before
+its grant went away is listed under **Subscribed, not delivered**, with the
+reason, by `agnes my-stack show` and `agnes refresh-marketplace`.
 
 ## Where they apply
 
@@ -62,7 +75,7 @@ Once something is in your stack, it follows you:
 
 ## Connections to other systems
 
-The [Library](/library) also lists the **connections** your agents can use:
+[Plugins](/plugins) also lists the **connections** your agents can use:
 other systems your admins have linked to {{ brand }}, such as a ticket
 tracker or a document store. Each connection brings a set of tools, and
 opening its row shows them and marks the ones that can change data in that
@@ -73,14 +86,18 @@ You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 
 Some connections run on a sign-in shared by your whole workspace. Others run
-on your own: the row says **Sign in needed** until you sign in at
-[My connections](/me/connections), and your agents cannot use that
-connection before you do.
+on your own: the row says **Sign in needed** until you sign in, or
+**Sign-in expired** once your sign-in lapses, and your agents cannot use that
+connection until you sign in again. On the **Connections** tab these come
+first, under **Needs your sign-in**, each with a **Sign in** or **Reconnect**
+button; you can also sign in at
+[Settings › Connections](/settings/connections).
 
 ## Building your own
 
-Open the [Builder](/skills) and pick what you are making — a skill, a plugin
-or an agent template. You can also reach it from the Library's *+ Add* menu.
+Open the [Builder](/skills?type=skill) from [Plugins](/plugins): **Add**,
+then **Build a skill**. To make a
+plugin instead, switch the type from the menu next to the Builder's title.
 
 1. **Describe it.** The builder has a conversation: tell it what the skill
    should do ("how to pull last quarter's revenue by region") or attach a
@@ -93,22 +110,25 @@ or an agent template. You can also reach it from the Library's *+ Add* menu.
    permission for a tool, Preview shows a card to answer, skip, allow or
    deny, the same way [agent Preview](/documentation/agents) does.
 3. **Choose who can use it:**
-   - **Only me** — it lands in your own Library. Admins on this instance can
+   - **Only me** — it lands on the Skills tab in Plugins, already added for
+     you, so your chats can use it right away. Admins on this instance can
      still see it.
    - **These groups** — shared with the groups you pick.
-   - **Everyone in the organization** — published to the Library for
+   - **Everyone in the organization** — published to Plugins for
      everyone, after an automated review.
 4. **Save.** Drafts are kept in your browser while you work. The name
    your item gets in the store has your username appended, and the builder
    shows it before you save.
 
 Publishing widely goes through review: usually an automated check that takes
-under a minute, and on some instances an admin's approval. If the review
+under a minute, and on some instances an admin's approval. Your skill is added
+for you as soon as it is approved; if you take it out later, a new version does
+not add it back. If the review
 does not pass, you are told why — fix the draft and save again. Worked
 examples of good submissions are at [Submission examples](/store/examples).
 
 Changed your mind while an upload is still waiting for review? Open its page
-in the Library and choose **Delete** from the page's menu. That withdraws the
+in Plugins and choose **Delete** from the page's menu. That withdraws the
 upload. Once a review has flagged the upload, Delete stays locked.
 
 Already have a packaged plugin (a `.zip`)? Upload it at
@@ -184,7 +204,7 @@ agnes store mine                         # download a copy of what you have publ
   definitions rather than restating formulas that may drift.
 - **Say what "done" looks like.** The output format, the checks to run
   before answering, and when to stop and ask.
-- **Check for an existing skill first.** Search the Library before writing
+- **Check for an existing skill first.** Search Plugins before writing
   a new one. Improving an existing skill beats publishing a near-copy.
 - **Try it before you publish.** Keep it private, use it in a few real
   chats, then share it with a group or everyone.

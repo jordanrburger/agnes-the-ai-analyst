@@ -4,6 +4,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.api.server_config_layout import setting_label, setting_path
+
 logger = logging.getLogger(__name__)
 
 JOB_KIND = "sharepoint-crawl-watch"
@@ -15,7 +17,9 @@ OVERDUE_HOURS_DEFAULT = 24
 OVERDUE_HOURS_MIN = 1
 OVERDUE_HOURS_MAX = 720
 FLEET_URL = "/admin/extraction"
-SCHEDULE_URL = "/admin/server-config"
+SCHEDULE_SETTING = "extraction.schedule"
+SCHEDULE_URL = setting_path(SCHEDULE_SETTING)
+SCHEDULE_LABEL = setting_label(SCHEDULE_SETTING)
 
 
 def connection_event_key(connection_id: str) -> str:
@@ -99,11 +103,17 @@ def schedule_problem(configured: str, sweep: str, sweep_source: str | None) -> s
     from src.scheduler import is_valid_schedule
 
     if sweep_source and not is_valid_schedule(sweep):
-        return f"{sweep_source} {sweep!r} is not a valid cadence, so the scheduled crawl sweep never runs."
+        return (
+            f"The scheduler's document crawl schedule, set by the server's environment, isn't valid ({sweep!r}). "
+            "Ask whoever runs the server to fix it."
+        )
     if not configured:
-        return "extraction.schedule is empty, so no connection is crawled on a schedule."
+        return f"The {SCHEDULE_LABEL.lower()} is empty, so no SharePoint connection is crawled on its own."
     if not is_valid_schedule(configured):
-        return f"extraction.schedule {configured!r} is not a valid cadence, so no connection is crawled on a schedule."
+        return (
+            f"The {SCHEDULE_LABEL.lower()} {configured!r} isn't a schedule Agnes understands "
+            "(try 'every 6h' or 'daily 03:00'), so no SharePoint connection is crawled on its own."
+        )
     return None
 
 
@@ -115,7 +125,7 @@ def _schedule_alert(body: str) -> dict:
         "url": SCHEDULE_URL,
         "event_key": SCHEDULE_EVENT_KEY,
         "target_type": SCHEDULE_TARGET,
-        "target_id": "extraction.schedule",
+        "target_id": SCHEDULE_SETTING,
     }
 
 

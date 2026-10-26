@@ -13,17 +13,22 @@ from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_jso
 
 channel_app = typer.Typer(
     help=(
-        "Team conversations with one shared agent. A channel holds members, one agent, a fixed data scope and "
+        "Hold team conversations with one shared agent.\n\n"
+        "A channel holds members, one agent, a fixed data scope and "
         "threads; the agent answers only when a member who may run it @mentions it, using only data every member "
-        "may read. Server-only: channels are server app-state. Where channels are off the server answers "
+        "may read. Channels live on the server only. Where channels are off the server answers "
         "`chat_channels_disabled`."
     ),
 )
-member_app = typer.Typer(help="Members of a channel")
-thread_app = typer.Typer(help="Threads of a channel")
+_SECTION_CHANNELS = "Channels"
+_SECTION_MEMBERS = "Members & agents"
+_SECTION_SCOPE = "Data scope"
+_SECTION_THREADS = "Threads & messages"
+member_app = typer.Typer(help="Manage the members of a channel.")
+thread_app = typer.Typer(help="Manage the threads of a channel.")
 admin_channel_app = typer.Typer(help="Every channel on the instance (admin)")
-channel_app.add_typer(member_app, name="member")
-channel_app.add_typer(thread_app, name="thread")
+channel_app.add_typer(member_app, name="member", rich_help_panel=_SECTION_MEMBERS)
+channel_app.add_typer(thread_app, name="thread", rich_help_panel=_SECTION_THREADS)
 
 
 def _show(as_json: bool, call, render) -> None:
@@ -44,7 +49,7 @@ def _channel_line(row: dict) -> str:
     return f"{row.get('id', '')}  {row.get('role') or '':<8}  {row.get('name', '')}  with {agent}{state}"
 
 
-@channel_app.command("list")
+@channel_app.command("list", rich_help_panel=_SECTION_CHANNELS)
 def channel_list(
     archived: bool = typer.Option(False, "--archived", help="Include archived channels"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
@@ -65,12 +70,15 @@ def channel_list(
     _show(as_json, lambda: api_get_json("/api/v1/chat-channels", include_archived=str(archived).lower()), render)
 
 
-@channel_app.command("show")
+@channel_app.command("show", rich_help_panel=_SECTION_CHANNELS)
 def channel_show(
     channel_id: str = typer.Argument(..., help="Channel id"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """One channel with its live status (`open`, `blocked`, `sealed`, `agent_unavailable` or `archived`)."""
+    """Show one channel with its live status.
+
+    The status is `open`, `blocked`, `sealed`, `agent_unavailable` or `archived`.
+    """
 
     def render(body: dict) -> None:
         typer.echo(_channel_line(body))
@@ -84,14 +92,14 @@ def channel_show(
     _show(as_json, lambda: api_get_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}"), render)
 
 
-@channel_app.command("create")
+@channel_app.command("create", rich_help_panel=_SECTION_CHANNELS)
 def channel_create(
     name: str = typer.Argument(..., help="Channel name"),
     agent: str = typer.Option(..., "--agent", help="Slug of the shared agent (its owner must allow channels)"),
     scope: list[str] = typer.Option(
-        ...,
+        [],
         "--scope",
-        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat.",
+        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat; omit it for a channel whose agent uses no data.",
     ),
     description: str = typer.Option("", "--description", help="What the channel is for"),
     as_json: bool = typer.Option(False, "--json"),
@@ -114,7 +122,7 @@ def channel_create(
     )
 
 
-@channel_app.command("rename")
+@channel_app.command("rename", rich_help_panel=_SECTION_CHANNELS)
 def channel_rename(
     channel_id: str = typer.Argument(..., help="Channel id"),
     name: str = typer.Argument(..., help="New name"),
@@ -128,12 +136,15 @@ def channel_rename(
     )
 
 
-@channel_app.command("archive")
+@channel_app.command("archive", rich_help_panel=_SECTION_CHANNELS)
 def channel_archive(
     channel_id: str = typer.Argument(..., help="Channel id"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Archive a channel: it becomes read-only and its running turn is cancelled (owners and managers)."""
+    """Archive a channel so it becomes read-only.
+
+    Its running turn is cancelled. Owners and managers only.
+    """
     _mutate(
         as_json,
         lambda: api_patch_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}", {"archived": True}),
@@ -141,13 +152,16 @@ def channel_archive(
     )
 
 
-@channel_app.command("delete")
+@channel_app.command("delete", rich_help_panel=_SECTION_CHANNELS)
 def channel_delete(
     channel_id: str = typer.Argument(..., help="Channel id"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Erase a channel for good — threads, messages and the agent's seats (owners only)."""
+    """Erase a channel for good, with its threads and messages.
+
+    The agent's seats go too. Owners only.
+    """
     if not yes and not typer.confirm(f"Erase channel {channel_id} and everything in it?"):
         raise typer.Exit(1)
     _mutate(
@@ -157,11 +171,11 @@ def channel_delete(
     )
 
 
-@channel_app.command("rail")
+@channel_app.command("rail", rich_help_panel=_SECTION_CHANNELS)
 def channel_rail(
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
-    """Your channels grouped by their agent, with the unread messages you can read in each."""
+    """List your channels by agent, with the unread messages in each."""
 
     def render(body: dict) -> None:
         groups = body.get("data") or []
@@ -179,11 +193,14 @@ def channel_rail(
     _show(as_json, lambda: api_get_json("/api/v1/chat-channels/rail"), render)
 
 
-@channel_app.command("agents")
+@channel_app.command("agents", rich_help_panel=_SECTION_MEMBERS)
 def channel_agents(
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
-    """The agents you may seat in a new channel: yours or shared with you, and allowed in channels by their owner."""
+    """List the agents you may seat in a new channel.
+
+    These are your agents or agents shared with you that their owner allowed in channels.
+    """
 
     def render(body: dict) -> None:
         rows = body.get("data") or []
@@ -197,12 +214,15 @@ def channel_agents(
     _show(as_json, lambda: api_get_json("/api/v1/chat-channels/agent-options"), render)
 
 
-@channel_app.command("scope-options")
+@channel_app.command("scope-options", rich_help_panel=_SECTION_SCOPE)
 def channel_scope_options(
     agent: str = typer.Argument(..., help="Agent slug or id from `agnes channel agents`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
-    """What you may declare as the scope of a new channel with this agent: data both you and the agent reach."""
+    """List the data you may give a new channel with this agent as its scope.
+
+    That is the data both you and the agent reach.
+    """
 
     def render(body: dict) -> None:
         for package in body.get("data_packages") or []:
@@ -220,7 +240,7 @@ def channel_scope_options(
     )
 
 
-@channel_app.command("read")
+@channel_app.command("read", rich_help_panel=_SECTION_THREADS)
 def channel_read(
     thread_id: str = typer.Argument(..., help="Thread id"),
     seq: int | None = typer.Option(None, "--seq", help="Mark read up to this message number (default: the last one)"),
@@ -240,7 +260,7 @@ def channel_read(
     )
 
 
-@channel_app.command("scope")
+@channel_app.command("scope", rich_help_panel=_SECTION_SCOPE)
 def channel_scope(
     channel_id: str = typer.Argument(..., help="Channel id"),
     as_json: bool = typer.Option(False, "--json"),
@@ -256,13 +276,16 @@ def channel_scope(
     _show(as_json, lambda: api_get_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}/scope"), render)
 
 
-@channel_app.command("allow-agent")
+@channel_app.command("allow-agent", rich_help_panel=_SECTION_MEMBERS)
 def channel_allow_agent(
     agent: str = typer.Argument(..., help="Agent slug (you must own it)"),
     off: bool = typer.Option(False, "--off", help="Stop allowing the agent in channels"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Allow your agent in team channels (shared context, members' budgets), or withdraw that with `--off`."""
+    """Allow your agent in team channels, or withdraw that.
+
+    In a channel the agent works with shared context and the members' budgets. Withdraw with `--off`.
+    """
     _mutate(
         as_json,
         lambda: api_put_json(f"/api/v1/agents/{encode_segment(agent)}/allow-in-channels", {"allowed": not off}),
@@ -295,7 +318,10 @@ def member_add(
     role: str = typer.Option("member", "--role", help="member, manager or owner"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Add a person who holds chat access and reaches every item of the channel's scope."""
+    """Add a person to a channel.
+
+    The person must hold chat access and reach every item of the channel's scope.
+    """
     _mutate(
         as_json,
         lambda: api_post_json(
@@ -374,7 +400,10 @@ def thread_create(
     title: str = typer.Argument(..., help="Thread title"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Open a thread; post into it with `agnes channel post <thread> "<text>"`."""
+    """Open a thread in a channel.
+
+    Post into it with `agnes channel post <thread> "<text>"`.
+    """
     _mutate(
         as_json,
         lambda: api_post_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}/threads", {"title": title}),
@@ -404,14 +433,17 @@ def thread_reopen(
     _mutate(as_json, lambda: _thread_patch(thread_id, {"closed": False}), lambda body: f"Reopened {thread_id}.")
 
 
-@channel_app.command("messages")
+@channel_app.command("messages", rich_help_panel=_SECTION_THREADS)
 def channel_messages(
     thread_id: str = typer.Argument(..., help="Thread id"),
     after_seq: int = typer.Option(0, "--after-seq", help="Only messages after this sequence number"),
     limit: int = typer.Option(100, "--limit", help="Messages per page (1 to 200)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
-    """The thread's messages in order; the agent's answers are the ones authored by the agent."""
+    """List a thread's messages in order.
+
+    The agent's answers are the messages the agent authored.
+    """
 
     def render(body: dict) -> None:
         for row in body.get("data") or []:
@@ -430,7 +462,7 @@ def channel_messages(
     )
 
 
-@channel_app.command("post")
+@channel_app.command("post", rich_help_panel=_SECTION_THREADS)
 def channel_post(
     thread_id: str = typer.Argument(..., help="Thread id"),
     text: str | None = typer.Argument(
@@ -442,7 +474,9 @@ def channel_post(
     ask: bool = typer.Option(False, "--ask", help="Ask the channel's agent even without an @mention in the text"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Post a message into a thread. Asking the agent starts one buffered turn: the answer appears as a later message.
+    """Post a message into a thread.
+
+    Asking the agent starts one buffered turn: the answer appears as a later message.
     A refusal after the message was stored prints the stored message as `message` under --json."""
     if (text is None) == (file is None):
         typer.echo("Error: give the message text or --file, not both and not neither.", err=True)
@@ -486,13 +520,16 @@ def channel_post(
         typer.echo(summary(body))
 
 
-@channel_app.command("turn")
+@channel_app.command("turn", rich_help_panel=_SECTION_THREADS)
 def channel_turn(
     turn_id: str = typer.Argument(..., help="Turn id"),
     stop: bool = typer.Option(False, "--stop", help="Stop the turn instead of reading it"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Read an agent turn's status, or stop it (the person who started it, owners and managers)."""
+    """Read an agent turn's status, or stop it.
+
+    The person who started the turn, owners and managers may stop it.
+    """
     path = f"/api/v1/chat-channel-turns/{encode_segment(turn_id)}"
 
     def render(body: dict) -> None:

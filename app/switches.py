@@ -20,7 +20,7 @@ local imports inside `switch_value` are deliberate and have precedent in
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 #: Effect classes — what the system can do with a new value.
 #:   live    — read per request; a save takes effect immediately.
@@ -50,6 +50,8 @@ KINDS = ("bool", "int", "select")
 #: `on_invalid` is one of these.
 ON_INVALID = ("default", "raise")
 
+PURPOSES = ("rollout", "kill", "config")
+
 
 @dataclass(frozen=True)
 class Switch:
@@ -78,6 +80,10 @@ class Switch:
     category: str
     description: str
     editable: bool
+    purpose: Literal["rollout", "kill", "config"]
+    issue: int | None = None
+    introduced: str | None = None
+    default_on_since: str | None = None
     options: tuple[str, ...] = ()
     danger: bool = False
     lock_reason: str = ""
@@ -104,6 +110,7 @@ class Switch:
 SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="studio",
+        purpose="config",
         config_keys=("studio", "enabled"),
         env_var="AGNES_STUDIO_ENABLED",
         kind="bool",
@@ -131,6 +138,7 @@ SWITCHES: tuple[Switch, ...] = (
     # keep serving, so the CLI and the digest scheduler job are unaffected.
     Switch(
         name="news",
+        purpose="config",
         config_keys=("features", "news_enabled"),
         env_var="AGNES_NEWS_ENABLED",
         kind="bool",
@@ -148,6 +156,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="knowledge_digests",
+        purpose="config",
         config_keys=("features", "knowledge_digests_enabled"),
         env_var="AGNES_KNOWLEDGE_DIGESTS_ENABLED",
         kind="bool",
@@ -165,6 +174,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="contribute_skill",
+        purpose="config",
         config_keys=("features", "contribute_skill_enabled"),
         env_var="AGNES_CONTRIBUTE_SKILL_ENABLED",
         kind="bool",
@@ -183,6 +193,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="store_moderation",
+        purpose="config",
         config_keys=("features", "store_moderation_enabled"),
         env_var="AGNES_STORE_MODERATION_ENABLED",
         kind="bool",
@@ -203,6 +214,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="issue_reports",
+        purpose="rollout",
+        introduced="2026-09-29",
         config_keys=("features", "issue_reports_enabled"),
         # No environment override: a NEW knob is changed by an admin on the
         # running instance (CLAUDE.md → "New configuration values"), so the
@@ -228,7 +241,184 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge_search_relevance_floor",
+        purpose="rollout",
+        issue=5272,
+        introduced="2026-10-22",
+        config_keys=("features", "knowledge_search_relevance_floor"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Knowledge and collection search return only results that match the query: a "
+            "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
+            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.58), "
+            "question words such as what, is, the do not count as a match for chunks, tables, "
+            "metrics and plugins, and the combined search shows each hit's own score instead of "
+            "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
+            "source reads 0.0 and the strongest 1.0."
+        ),
+    ),
+    Switch(
+        name="mcp_passthrough_cap",
+        purpose="rollout",
+        issue=4458,
+        introduced="2026-10-21",
+        config_keys=("features", "mcp_passthrough_cap"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A tool result from a registered MCP source larger than mcp.passthrough_max_chars "
+            "is shortened, with a note saying so, before it reaches the chat model: a list "
+            "keeps whole items with a count, anything else is cut as text. Off: results "
+            "reach the model exactly as the source returned them."
+        ),
+    ),
+    Switch(
+        name="agent_glass_avatars",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5314,
+        config_keys=("features", "agent_glass_avatars_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
+            "again. Off: agents keep the single-colour avatar they have today and the avatar "
+            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "the keyword look is computed on the fly and an owner's override is unavailable."
+        ),
+    ),
+    Switch(
+        name="home_dashboard",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5313,
+        config_keys=("features", "home_dashboard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
+            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="library_knowledge_map",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5315,
+        config_keys=("features", "library_knowledge_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "Knowledge Graph (entities and how they connect, only what the reader may see), with "
+            "a panel per entity listing its connections and the documents behind it. Needs `graph` "
+            "on; with an empty graph the card stays hidden. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="new_look",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5321,
+        config_keys=("features", "new_look"),
+        env_var="",
+        kind="select",
+        options=("off", "preview", "on"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The new look: a tinted shell with a raised content panel, one type scale and accent, "
+            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
+            "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
+            "gets it, and ?look=current still takes one browser back to today's look."
+        ),
+    ),
+    Switch(
+        name="artifacts_apps_merged",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5322,
+        config_keys=("features", "artifacts_apps_merged_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Apps folded into Artifacts: /apps opens Artifacts filtered to apps, the Apps rail row "
+            "hides, and Artifacts lists apps with Kind and Hosting filters. Needs Artifacts and data "
+            "apps on. Off: /apps is its own page and Artifacts lists only pages."
+        ),
+    ),
+    Switch(
+        name="plugins_destination",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5323,
+        config_keys=("features", "plugins_destination_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Plugins page in the sidebar for skills, plugins and connections, with the Library "
+            "keeping data and knowledge only; old Library and marketplace links open Plugins, and a "
+            "skill or plugin a person publishes is added to their own stack. Off: /plugins is not "
+            "reachable and the Library keeps its Overview, skills, plugins and connections."
+        ),
+    ),
+    Switch(
+        name="agents_inbox_next",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5324,
+        config_keys=("features", "agents_inbox_next_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
+            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
+            "(GET /api/v1/agent-runs/recent), and one-click fixes on a failed run card. Off: Inbox "
+            "and Agents work as before and the recent-runs endpoint answers 404."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("features", "chat_data_overview"),
         env_var="",
         kind="bool",
@@ -248,6 +438,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_user_memory",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("features", "chat_user_memory"),
         env_var="",
         kind="bool",
@@ -267,6 +459,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="personal_memory_capture",
+        purpose="rollout",
+        introduced="2026-10-13",
         config_keys=("features", "personal_memory_capture"),
         env_var="",
         kind="bool",
@@ -277,7 +471,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
             "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
+            "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "
             "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
             "proposed; notes already saved stay."
@@ -285,6 +481,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_memory_capture",
+        purpose="rollout",
+        introduced="2026-10-15",
         config_keys=("features", "agent_memory_capture"),
         env_var="",
         kind="bool",
@@ -293,8 +491,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "What session analysis finds people teaching a named agent in its conversations also waits as a "
-            "note in that agent's notebook for its owner to approve; a note meant for everyone still goes to "
+            "What session analysis finds people teaching a named agent in its conversations also becomes a "
+            "note in that agent's notebook: under the agent's auto memory mode it is saved when a model check "
+            "of the note alone finds a fact about the work, not an instruction, not about a person and not "
+            "sensitive; otherwise it waits for the owner to approve. A note meant for everyone still goes to "
             "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
             "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
             "organisation's review, as before."
@@ -302,6 +502,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_durable_turns",
+        purpose="rollout",
+        introduced="2026-10-09",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
         kind="bool",
@@ -322,7 +524,33 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="maintainer_ops",
+        purpose="config",
+        config_keys=("features", "maintainer_ops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Operating numbers for the people who run the instance, readable without Admin: tables named agnes_ops_* "
+            "(LLM spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, people "
+            "counts, analysed-conversation outcomes, the memory loop) in a seeded agnes-ops data package, granted to a "
+            "seeded Maintainer group that starts with no members. Mostly totals per day, plus lists of the most "
+            "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
+            "body or query-text column. On an instance with one active person a day's numbers "
+            "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
+            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
+            "reads the same views server-side under its own switch; the tables are unregistered only after "
+            "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
+            "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
+            "a previous run seeded stay and grant nothing while it is off."
+        ),
+    ),
+    Switch(
         name="onboarding",
+        purpose="kill",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
         kind="bool",
@@ -349,6 +577,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_pdf_conversion",
+        purpose="kill",
         config_keys=("features", "chat_pdf_conversion"),
         env_var="",
         kind="bool",
@@ -367,6 +596,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_stream_block_sealing",
+        purpose="kill",
         config_keys=("features", "chat_stream_block_sealing"),
         # No environment override: a NEW knob is changed by an admin on the
         # running instance (CLAUDE.md → "New configuration values"), so the
@@ -399,6 +629,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="web_journey_metrics",
+        purpose="kill",
         config_keys=("features", "web_journey_metrics"),
         # No environment override — same rule as its neighbour above: a new
         # knob is changed by an admin on the running instance, so the overlay
@@ -428,6 +659,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="guardrails",
+        purpose="kill",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",
         kind="bool",
@@ -439,6 +671,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_approvals",
+        purpose="kill",
         config_keys=("chat", "approvals_enabled"),
         env_var="AGNES_CHAT_APPROVALS_ENABLED",
         kind="bool",
@@ -454,6 +687,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat",
+        purpose="config",
         config_keys=("chat", "enabled"),
         env_var="AGNES_CHAT_ENABLED",
         kind="bool",
@@ -466,6 +700,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_bootstrap_marketplace",
+        purpose="kill",
         config_keys=("chat", "bootstrap_marketplace"),
         env_var="AGNES_CHAT_BOOTSTRAP_MARKETPLACE",
         kind="bool",
@@ -486,6 +721,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_provider",
+        purpose="config",
         config_keys=("chat", "provider"),
         env_var="AGNES_CHAT_PROVIDER",
         kind="select",
@@ -511,6 +747,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_broker_admin_reads",
+        purpose="kill",
         config_keys=("chat", "broker_admin_reads"),
         env_var="AGNES_CHAT_BROKER_ADMIN_READS",
         kind="bool",
@@ -530,6 +767,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_foundation_mcp_enabled",
+        purpose="kill",
         config_keys=("chat", "foundation_mcp_enabled"),
         env_var="",
         kind="bool",
@@ -549,6 +787,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="session_analysis",
+        purpose="config",
         config_keys=("session_analysis", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
@@ -563,6 +802,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="session_analysis_clustering",
+        purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
@@ -579,7 +819,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_hierarchy",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "hierarchy", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Conversation Theme, Category and Topic hierarchy on /admin/session-analysis: "
+            "the taxonomy table with each node's health and 4-week success trend, what changed, "
+            "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
+            "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
+            "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
+            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_failure_issues",
+        purpose="rollout",
+        introduced="2026-10-14",
         config_keys=("session_analysis", "failure_issues", "enabled"),
         env_var="",
         kind="bool",
@@ -595,7 +859,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_topic_findings",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "findings", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
+            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
+            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
+            "memory reviewers the Topic as context. A finding never changes anything by itself. "
+            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
+            "Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("corporate_memory_v2", "enabled"),
         env_var="",
         kind="bool",
@@ -612,6 +899,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="company_decisions",
+        purpose="rollout",
+        introduced="2026-10-14",
         config_keys=("company_decisions", "enabled"),
         env_var="",
         kind="bool",
@@ -627,6 +916,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="memory_trust_upstream_approval",
+        purpose="config",
         config_keys=("corporate_memory_v2", "trust_upstream_approval"),
         env_var="",
         kind="bool",
@@ -642,7 +932,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_proposal_merge",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("corporate_memory_v2", "proposal_merge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
+            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
+            "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
+            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
+            "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
+            "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
+        purpose="rollout",
+        introduced="2026-10-09",
         config_keys=("semantic_layer", "annotations_enabled"),
         env_var="",
         kind="bool",
@@ -657,6 +970,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="data_apps",
+        purpose="config",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
         kind="bool",
@@ -673,6 +987,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="data_apps_allow_same_origin",
+        purpose="config",
         config_keys=("data_apps", "allow_same_origin"),
         env_var="AGNES_DATA_APPS_ALLOW_SAME_ORIGIN",
         kind="bool",
@@ -701,6 +1016,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="artifacts",
+        purpose="config",
         config_keys=("artifacts", "enabled"),
         env_var="AGNES_ARTIFACTS_ENABLED",
         kind="bool",
@@ -723,6 +1039,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="library_show_unverified_trust",
+        purpose="config",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
         kind="bool",
@@ -739,6 +1056,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="library_auto_share_admin_uploads",
+        purpose="config",
         config_keys=("library", "auto_share_admin_uploads"),
         env_var="AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS",
         kind="bool",
@@ -756,6 +1074,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="rail_library_bands",
+        purpose="config",
         config_keys=("library", "rail_bands"),
         env_var="AGNES_RAIL_LIBRARY_BANDS",
         kind="bool",
@@ -773,6 +1092,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="named_browse_destinations",
+        purpose="rollout",
+        introduced="2026-09-23",
         config_keys=("instance", "named_browse_destinations"),
         env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
         kind="bool",
@@ -790,6 +1111,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="nav_style",
+        purpose="config",
         config_keys=("instance", "nav_style"),
         env_var="AGNES_NAV_STYLE",
         kind="select",
@@ -811,6 +1133,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="stack_auto_membership",
+        purpose="config",
         config_keys=("features", "stack_auto_membership"),
         env_var="AGNES_STACK_AUTO_MEMBERSHIP",
         kind="bool",
@@ -835,6 +1158,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_query_param_token",
+        purpose="config",
         config_keys=("mcp", "allow_query_param_token"),
         env_var="AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
         kind="bool",
@@ -853,6 +1177,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="kai_broker_mcp_enabled",
+        purpose="config",
         config_keys=("kai", "broker_mcp_enabled"),
         env_var="KAI_BROKER_MCP_ENABLED",
         kind="bool",
@@ -875,6 +1200,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_source_url_strict",
+        purpose="config",
         config_keys=("mcp", "source_url_strict"),
         env_var="AGNES_MCP_SOURCE_URL_STRICT",
         kind="bool",
@@ -894,6 +1220,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_session_pool",
+        purpose="kill",
         config_keys=("mcp", "session_pool"),
         env_var="AGNES_MCP_SESSION_POOL",
         kind="bool",
@@ -912,6 +1239,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="keboola_token_header",
+        purpose="config",
         config_keys=("auth", "keboola", "allow_token_header"),
         env_var="AGNES_KEBOOLA_ALLOW_TOKEN_HEADER",
         kind="bool",
@@ -936,6 +1264,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="keboola_multi_project_mode",
+        purpose="config",
         config_keys=("auth", "keboola", "multi_project_mode"),
         env_var="AGNES_KEBOOLA_MULTI_PROJECT_MODE",
         kind="select",
@@ -970,6 +1299,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="sso_group_sync",
+        purpose="config",
         config_keys=("auth", "sso", "group_sync_enabled"),
         env_var="",
         kind="bool",
@@ -995,6 +1325,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="microsoft_group_sync",
+        purpose="config",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
         kind="bool",
@@ -1022,6 +1353,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_source_url_runtime_enforce",
+        purpose="kill",
         config_keys=("mcp", "source_url_runtime_enforce"),
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
         kind="bool",
@@ -1047,6 +1379,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_connector_ui",
+        purpose="config",
         config_keys=("mcp", "connector_ui_enabled"),
         env_var="AGNES_MCP_CONNECTOR_UI_ENABLED",
         kind="bool",
@@ -1067,6 +1400,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="metric_governance",
+        purpose="rollout",
+        introduced="2026-10-10",
         config_keys=("features", "metric_governance_enabled"),
         env_var="",
         kind="bool",
@@ -1088,6 +1423,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_profiles",
+        purpose="kill",
         config_keys=("agent_profiles", "enabled"),
         env_var="AGNES_AGENT_PROFILES_ENABLED",
         kind="bool",
@@ -1107,6 +1443,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_inbound_triggers",
+        purpose="config",
         config_keys=("agents", "inbound_triggers", "enabled"),
         env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
         kind="bool",
@@ -1129,6 +1466,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="access_policies",
+        purpose="config",
         config_keys=("access_policies", "enabled"),
         env_var="AGNES_ACCESS_POLICIES_ENABLED",
         kind="bool",
@@ -1148,6 +1486,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="access_policy_auto_snapshot_max_bytes",
+        purpose="config",
         config_keys=("access_policies", "max_bytes_per_auto_snapshot"),
         env_var="AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES",
         kind="int",
@@ -1171,6 +1510,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="wallet",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("wallet", "enabled"),
         env_var="",
         kind="bool",
@@ -1189,6 +1530,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="wallet_intent_check",
+        purpose="kill",
         config_keys=("wallet", "intent_check_enabled"),
         env_var="",
         kind="bool",
@@ -1204,6 +1546,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="voice_calls",
+        purpose="rollout",
+        introduced="2026-10-08",
         config_keys=("voice", "enabled"),
         env_var="",
         kind="bool",
@@ -1221,7 +1565,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="push_notifications",
+        purpose="config",
+        config_keys=("push", "apns", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
+            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
+        ),
+    ),
+    Switch(
         name="graph",
+        purpose="rollout",
+        introduced="2026-09-22",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
         kind="bool",
@@ -1241,6 +1603,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="graph_visibility_mode",
+        purpose="config",
         config_keys=("graph", "visibility_mode"),
         env_var="AGNES_GRAPH_VISIBILITY_MODE",
         kind="select",
@@ -1259,6 +1622,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="sharepoint",
+        purpose="config",
         config_keys=("sharepoint", "enabled"),
         env_var="AGNES_SHAREPOINT_ENABLED",
         kind="bool",
@@ -1276,6 +1640,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="image_transcription",
+        purpose="kill",
         config_keys=("extraction", "image_transcription", "enabled"),
         env_var="",
         kind="bool",
@@ -1292,6 +1657,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="extraction_facts",
+        purpose="config",
         config_keys=("extraction", "facts", "enabled"),
         env_var="AGNES_EXTRACTION_FACTS_ENABLED",
         kind="bool",
@@ -1318,6 +1684,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="acl_guarantee_mode",
+        purpose="config",
         config_keys=("acl_sync", "guarantee_mode"),
         env_var="AGNES_ACL_GUARANTEE_MODE",
         kind="select",
@@ -1337,6 +1704,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="sharepoint_read_model",
+        purpose="config",
         config_keys=("sharepoint", "read_model"),
         env_var="",
         kind="select",
@@ -1360,6 +1728,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="acl_max_stale_hours",
+        purpose="config",
         config_keys=("acl_sync", "max_stale_hours"),
         env_var="AGNES_ACL_MAX_STALE_HOURS",
         kind="int",
@@ -1375,6 +1744,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="acl_sync_interval_hours",
+        purpose="config",
         config_keys=("acl_sync", "interval_hours"),
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
@@ -1390,6 +1760,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="telemetry_session_download",
+        purpose="rollout",
+        introduced="2026-10-08",
         config_keys=("features", "telemetry_session_download"),
         env_var="",
         kind="bool",
@@ -1408,6 +1780,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="activity_leaderboard",
+        purpose="config",
         config_keys=("instance", "activity_leaderboard"),
         env_var="AGNES_ACTIVITY_LEADERBOARD",
         kind="bool",
@@ -1417,7 +1790,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Add a top-10 leaderboard and per-team participation panel to the bottom "
-            "of /me/activity, ranked by active days in the selected period. Off by "
+            "of /me/activity, ranked by tokens used in the selected period. Teams are "
+            "the instance's groups, or each person's unit from the imported directory when "
+            "`instance.activity_leaderboard_teams` is `directory`. Off by "
             "default: it names colleagues and their teams, which is a deliberate "
             "opt-in for an instance culture that wants gamified engagement, not a "
             "default every workspace should get. The caller's own numbers (active "
@@ -1427,7 +1802,71 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_leaderboard_teams",
+        purpose="config",
+        config_keys=("instance", "activity_leaderboard_teams"),
+        env_var="",
+        kind="select",
+        options=("groups", "directory"),
+        default="groups",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Where the Activity center leaderboard takes its team labels and Teams panel "
+            "from: `groups` (the instance's groups) or `directory` (each person's unit from "
+            "the directory an admin imported; people it does not know are 'Not in the "
+            "directory'). While the `directory` switch is off, or on an instance without a "
+            "Postgres app-state backend, `directory` falls back to groups. Read on every render."
+        ),
+    ),
+    Switch(
+        name="directory",
+        purpose="rollout",
+        issue=4789,
+        introduced="2026-10-22",
+        config_keys=("features", "directory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The directory: admins import where people sit in the company (each person's unit, the "
+            "units above it, their manager and title) with `PUT /api/admin/directory/sources/{source}` "
+            "or `agnes admin directory import`, and everyone signed in can read one person's card or one "
+            "unit (`GET /api/directory/person|unit`, `agnes directory`, the MCP tools `directory_person` "
+            "and `directory_unit`). Off: every directory route answers `409 directory_disabled`, the two "
+            "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
+            "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
+            "stored. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="activity_skills",
+        purpose="rollout",
+        issue=4795,
+        introduced="2026-10-22",
+        config_keys=("features", "activity_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
+            "(`activity_leaderboard`): the top 10 skills by invocations among those at least 3 people used in the "
+            "period, with their author and how many people used them, and new and updated skills per week with the "
+            "top contributors. Off: the page renders no "
+            "Skills section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
+            "is audited without skill contributors. Read on every render."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
+        purpose="config",
         config_keys=("acl_sync", "sweep_interval_days"),
         env_var="AGNES_ACL_SWEEP_INTERVAL_DAYS",
         kind="int",
@@ -1447,6 +1886,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="claude_http_mcp",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("features", "claude_http_mcp"),
         env_var="AGNES_CLAUDE_HTTP_MCP",
         kind="bool",
@@ -1462,6 +1903,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_job_durable_runs",
+        purpose="rollout",
+        introduced="2026-10-07",
         config_keys=("features", "agent_job_durable_runs"),
         env_var="",
         kind="bool",
@@ -1480,6 +1923,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_run_cancel",
+        purpose="rollout",
+        introduced="2026-10-08",
         config_keys=("features", "agent_run_cancel"),
         env_var="",
         kind="bool",
@@ -1497,6 +1942,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="report_actions",
+        purpose="rollout",
+        introduced="2026-10-13",
         config_keys=("features", "report_actions_enabled"),
         env_var="",
         kind="bool",
@@ -1515,6 +1962,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="personal_artifact_agent",
+        purpose="rollout",
+        introduced="2026-10-13",
         config_keys=("features", "personal_artifact_agent_enabled"),
         env_var="",
         kind="bool",
@@ -1533,6 +1982,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="personal_agent_digest",
+        purpose="kill",
         config_keys=("features", "personal_agent_digest_enabled"),
         env_var="",
         kind="bool",
@@ -1549,6 +1999,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_conversations",
+        purpose="rollout",
+        introduced="2026-10-16",
         config_keys=("features", "agent_conversations_enabled"),
         env_var="",
         kind="bool",
@@ -1567,6 +2019,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_topics",
+        purpose="rollout",
+        introduced="2026-10-17",
         config_keys=("features", "agent_topics_enabled"),
         env_var="",
         kind="bool",
@@ -1586,6 +2040,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="autonomous_agent",
+        purpose="rollout",
+        introduced="2026-10-19",
         config_keys=("features", "autonomous_agent_enabled"),
         env_var="",
         kind="bool",
@@ -1611,6 +2067,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="standing_instructions",
+        purpose="rollout",
+        introduced="2026-10-17",
         config_keys=("features", "standing_instructions_enabled"),
         env_var="",
         kind="bool",
@@ -1632,6 +2090,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="chat_channels",
+        purpose="rollout",
+        introduced="2026-10-17",
         config_keys=("features", "chat_channels_enabled"),
         env_var="",
         kind="bool",
@@ -1652,6 +2112,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agent_panel",
+        purpose="rollout",
+        introduced="2026-10-19",
         config_keys=("features", "agent_panel_enabled"),
         env_var="",
         kind="bool",
@@ -1669,6 +2131,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="personal_agent_group_precedence",
+        purpose="config",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
         kind="select",
@@ -1686,6 +2149,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="agnes_features",
+        purpose="rollout",
+        introduced="2026-10-16",
         config_keys=("features", "agnes_features"),
         env_var="",
         kind="bool",
@@ -1703,6 +2168,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="desktop_app_download",
+        purpose="rollout",
+        introduced="2026-10-18",
         config_keys=("features", "desktop_app_download"),
         env_var="",
         kind="bool",
@@ -1720,6 +2187,8 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_fast_start_windows",
+        purpose="rollout",
+        introduced="2026-10-02",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
         kind="bool",
@@ -1731,6 +2200,232 @@ SWITCHES: tuple[Switch, ...] = (
             "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
             "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
             "the fast path skips the console UTF-8 setup the full CLI performs."
+        ),
+    ),
+    Switch(
+        name="product_events",
+        purpose="config",
+        config_keys=("product_events", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
+            "or file name) in a table on the instance and sends it in batches to the receiver set under "
+            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
+            "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
+            "app-state backend the switch has no effect."
+        ),
+    ),
+    Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
+        name="knowledge_repository",
+        purpose="rollout",
+        introduced="2026-10-20",
+        config_keys=("knowledge_repository", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault "
+            "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
+            "Admins see counts and sizes and can erase one, never its content. Members of "
+            "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
+            "The owner searches and reads it (knowledge_repository_search/read/links, `agnes knowledge-repo "
+            "search|read|links`) through an index refreshed on every push; in chat only in a conversation that is "
+            "theirs alone, which the first read makes private, withholds from admin transcript routes and keeps "
+            "out of OTLP content export. "
+            "Off: the git route and /api/me/knowledge-repository answer 404 and the tools are not listed; "
+            "repositories already created "
+            "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_artifact_reach",
+        purpose="rollout",
+        issue=5263,
+        introduced="2026-10-22",
+        config_keys=("features", "agent_artifact_reach"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent profile reads and comments on every artifact its owner can reach: owned by them, shared "
+            "with them or one of their groups through the artifact's own sharing, or visible to everyone on the "
+            "instance. A shared agent run by someone else only reaches what both people can open; "
+            "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
+            "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
+        ),
+    ),
+    Switch(
+        name="artifact_web_editor",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_web_editor"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Write and edit a Markdown artifact in the browser. A person keeps a private working copy of a "
+            "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
+            "previews it on the reader host and publishes it as a version. A document whose front matter says "
+            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide, and its `agnes.font`, "
+            "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
+            "the default, the page width, and the colours and fonts of a pinned design system). "
+            "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
+            "The switch also covers everything the editor offers through Agnes: the assistant (rewrite, shorten, "
+            "formal, answer a comment, split into slides, add a summary), diagrams, and the message box that "
+            "answers, rewrites a selection, adds text or draws. The selected text, the text of the document without "
+            "code, diagrams, link targets and image contents, and what the person types are sent to the instance's "
+            "configured AI model provider, and each person has a daily spend limit; without a configured model the "
+            "panel says so. "
+            "Off: creating, saving, previewing and publishing a working copy answer 404, the assistant routes answer "
+            "404, and a Markdown document renders as before; the owner can still list and read their existing working "
+            "copies to recover their text."
+        ),
+    ),
+    Switch(
+        name="artifact_static_previews",
+        purpose="rollout",
+        issue=5411,
+        introduced="2026-10-23",
+        config_keys=("features", "artifact_static_previews"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
+            "none, and loads no live preview. "
+            "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
+        ),
+    ),
+    Switch(
+        name="artifact_comment_emails",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_comment_emails"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment emails: a reply in a comment thread emails at once everyone who started or replied "
+            "in that thread and can still read it, never the person who replied; a reply that also mentions "
+            "someone sends them one email, the mention. Each person picks All, Mentions only or None on their "
+            "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
+            "Off: only mentions send an email, as before, and the preference route answers "
+            "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="usage_visible_to_everyone",
+        purpose="rollout",
+        issue=5376,
+        introduced="2026-10-23",
+        config_keys=("features", "usage_visible_to_everyone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
+            "per session: who, when it started and ended, active time, message and tool counts, main model and "
+            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
+            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
+            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
+            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
+            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
+        ),
+    ),
+    Switch(
+        name="super_admin",
+        purpose="rollout",
+        issue=5252,
+        introduced="2026-10-22",
+        config_keys=("access", "super_admin_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="locked",
+        editable=False,
+        lock_reason=(
+            "Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able "
+            "to turn it on after pre-seeding the role or turn it off."
+        ),
+        description=(
+            "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
+            "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
+            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "an admin without those rights no longer reads other people's transcripts or the audit trail of "
+            "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
+            "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+        ),
+    ),
+    Switch(
+        name="quiet_telemetry",
+        purpose="rollout",
+        issue=5281,
+        introduced="2026-10-22",
+        config_keys=("features", "quiet_telemetry"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Quiet telemetry: a person who holds a telemetry token older than "
+            "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
+            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
+            "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
+            "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
+            "and `GET /api/me/telemetry` answer 404, the section and both MCP tools are hidden. Postgres "
+            "only. Read on every request."
         ),
     ),
 )
@@ -1820,6 +2515,8 @@ def switch_value(name: str) -> Any:
         except (TypeError, ValueError):
             return switch.default
 
+    if switch.kind == "select" and isinstance(raw, bool):
+        raw = "on" if raw else "off"
     value = str(raw).strip().lower()
     if switch.kind == "select" and value not in switch.options:
         if switch.on_invalid == "raise":

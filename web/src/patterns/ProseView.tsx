@@ -14,6 +14,7 @@ import {
   type ProseDocBlock,
 } from './ProseBlocks'
 import {
+  focusableTablesRemarkPlugin,
   outlineOf,
   proseRemarkPlugin,
   sectionsRemarkPlugin,
@@ -24,6 +25,7 @@ import './patterns.css'
 import './ProseView.css'
 
 export { useScrollToHash }
+export { ProseInline, type ProseInlineProps } from './ProseInline'
 export type { ProseDocBlock } from './ProseBlocks'
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>
@@ -238,8 +240,8 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
   const plugins = useMemo(
     () =>
       layout === 'cards'
-        ? [proseRemarkPlugin(outline), sectionsRemarkPlugin()]
-        : [proseRemarkPlugin(outline)],
+        ? [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, sectionsRemarkPlugin()]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin],
     [outline, layout],
   )
   return (

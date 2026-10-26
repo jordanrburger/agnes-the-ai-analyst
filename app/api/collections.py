@@ -48,8 +48,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
@@ -57,12 +58,14 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
-    can_access_collection,
+    can_user_access_collection,
+    is_unrestricted_admin,
     is_user_admin,
     require_collection_access,
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
+from app.cursor import MAX_OFFSET
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
@@ -127,7 +130,7 @@ def _clamp_file_list_offset(offset: int) -> int:
 class CreateCollectionRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
-    description: str | None = None
+    description: str | None = Field(None, max_length=2000)
 
 
 class UpdateCollectionRequest(BaseModel):
@@ -142,7 +145,7 @@ class UpdateCollectionRequest(BaseModel):
 
     name: str | None = Field(None, min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
-    description: str | None = None
+    description: str | None = Field(None, max_length=2000)
 
 
 class CollectionOut(BaseModel):
@@ -187,6 +190,10 @@ class CollectionFileListOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _blank_name(name: str) -> bool:
+    return all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name)
 
 
 def _auto_slug(name: str) -> str:
@@ -367,11 +374,17 @@ async def create_collection(
     # provided or derived from the name. An explicit slug like "my/collection"
     # becomes "my-collection"; a whitespace-only or all-symbol slug collapses to
     # empty and falls back to the name (then _auto_slug's "collection" default).
-    slug = _auto_slug(payload.slug) if (payload.slug or "").strip() else _auto_slug(payload.name)
+    name = payload.name.strip()
+    if _blank_name(name):
+        raise HTTPException(
+            status_code=400,
+            detail="collection_name_empty: a collection needs a name with at least one visible character.",
+        )
+    slug = _auto_slug(payload.slug) if (payload.slug or "").strip() else _auto_slug(name)
     repo = file_corpora_repo()
     try:
         corpus_id = repo.create(
-            name=payload.name,
+            name=name,
             slug=slug,
             description=payload.description,
             created_by=user["id"],
@@ -975,7 +988,7 @@ async def update_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
@@ -987,7 +1000,7 @@ async def update_collection(
 
     if "name" in sent:
         name = (payload.name or "").strip()
-        if not name:
+        if _blank_name(name):
             raise HTTPException(
                 status_code=400,
                 detail="collection_name_empty: a collection must keep a name — omit the field to leave it unchanged.",
@@ -1072,7 +1085,7 @@ async def delete_collection(
     row = file_corpora_repo().get(collection_id)
     if not row:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_user_admin(user["id"]) and row.get("created_by") != user["id"]:
+    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
@@ -2098,7 +2111,7 @@ async def upload_files(
 def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,
-    offset: int = 0,
+    offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     q: str | None = None,
     status: str | None = None,
     order: str = "newest",
@@ -2243,7 +2256,7 @@ async def move_file(
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
-    if not is_user_admin(user["id"]) and not can_access_collection(user["id"], target_id):
+    if not can_user_access_collection(user, target_id):
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")
@@ -2639,7 +2652,7 @@ def _collection_or_grant_file_or_404(collection_id: str, file_id: str, user: dic
             return row
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    if can_access_collection(user["id"], collection_id):
+    if can_user_access_collection(user, collection_id):
         return row
 
     from src.repositories import resource_grants_repo
@@ -2782,7 +2795,7 @@ def _extracted_text(file_id: str) -> str:
 async def preview_file(
     collection_id: str,
     file_id: str,
-    offset: int = 0,
+    offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
     user=Depends(get_current_user),
 ):

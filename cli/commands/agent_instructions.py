@@ -8,7 +8,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.error_render import render_error
 
-instructions_app = typer.Typer(help="Show and manage your standing instructions for an agent")
+instructions_app = typer.Typer(help="Show and manage your standing instructions for an agent.")
 
 
 def _fail(resp, slug: str) -> None:
@@ -43,7 +43,10 @@ def instructions_list(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List your standing instructions for an agent, and the ones its owner shares with everyone."""
+    """List your standing instructions for an agent and the shared ones.
+
+    List your standing instructions for an agent, and the ones its owner shares with everyone.
+    """
     resp = api_get(_path(slug))
     if resp.status_code != 200:
         _fail(resp, slug)
@@ -122,7 +125,10 @@ def instructions_undo(
     revision_id: str = typer.Argument(..., help="Revision id the last change reported"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Undo the latest change to one of your standing instructions, unless a later change exists."""
+    """Undo the latest change to one of your standing instructions.
+
+    Undo the latest change to one of your standing instructions, unless a later change exists.
+    """
     resp = api_post(f"/api/v1/agents/{slug}/standing-instruction-revisions/{revision_id}/undo")
     if resp.status_code != 200:
         _fail(resp, slug)
@@ -135,7 +141,10 @@ def instructions_share(
     slug: str = typer.Argument(..., help="Agent slug"),
     instruction_id: str = typer.Argument(..., help="Your instruction id"),
 ):
-    """Share one of your instructions with everyone who uses the agent (the agent's owner only)."""
+    """Share one of your instructions with everyone who uses the agent.
+
+    Share one of your instructions with everyone who uses the agent (the agent's owner only).
+    """
     resp = api_put(_path(slug, f"/{instruction_id}/sharing"))
     if resp.status_code != 200:
         _fail(resp, slug)

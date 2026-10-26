@@ -28,8 +28,9 @@ A source_gap signal reports what the assistant found wrong or missing in the dat
 Praise or a successful conversation is a reason to keep an item, not to change it.
 Memory domains decide who receives an item: everyone a domain is shared with receives every item in it, so each extra domain sends the knowledge to more people. Choose domain_ids by who will ask the questions the knowledge answers, never by the subjects it mentions; almost every statement names data, so that alone is no reason to choose a domain.
 - Name exactly one domain in almost every case.
-- When people across most teams will ask questions it answers, such as questions about the organisation's revenue, customers, orders or headline metrics, choose the domain shared with everyone, even if one team owns the definition.
-- When mainly one team will ask them, because the knowledge is about that team's own data, codes, procedures, approvals or internal measures, choose the domain shared with that team, even if other teams might find it interesting. That is usually a team the author belongs to.
+- A team's own procedures, approval rules, codes, terms and internal measures go to the domain shared with that team, even when they mention figures or data the whole organisation uses. For example, "A new hire counts in headcount from the contract signature date, not the start date" is the people team's own measure, so it goes to their domain. That is usually a team the author belongs to.
+- Choose the domain shared with everyone only when people across most teams will ask what the knowledge answers: what a headline figure means or how it is counted, such as the organisation's revenue, customers or orders. For example, "Gross margin is revenue minus cost of goods sold, before overheads" goes to everyone, even though finance owns the definition.
+- When both seem to fit, knowledge about how one team does or measures its own work goes to that team; a definition of a headline figure goes to everyone.
 - Name a second domain only when two specific teams will ask and the rest of the organisation should not receive it.
 - For update, retire and resolve_conflict keep the target item's domains unless the signal changes who needs it.
 - Leave the list empty when no listed domain's readers fit."""
@@ -39,6 +40,7 @@ SUPERSEDED_DEFAULT_POLICY_SHA256 = frozenset(
         "f99d77fbfe37c07948ecf2dc3bd387784f3ef94fded3635252a58a5059d60f77",
         "1648d10e6e8ff954d97e9f5d731c4e64277e21779ff3b9e9afc9e92450b8cc46",
         "291d25342b43c89fdd851a161291a01ccea7e7699a7b48c87fc2d64b0cd6d99f",
+        "fe54eb86fa1894e526e6c86aad4462c18516e73cccf998b36ea44177cb170664",
     }
 )
 
