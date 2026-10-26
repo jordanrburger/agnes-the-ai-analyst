@@ -7,9 +7,9 @@
     its size is now approximate (about `profiler.sample_size` rows).
   - Distinct counts and numeric statistics run in batches of 16 columns, with
     one `quantile_cont` call per column.
-  - The DuckDB session has a 1 GB memory limit and spills to a per-run
-    directory under `STATE_DIR/duckdb-tmp`. That directory is removed when the
-    worker exits, including after a timeout.
+  - The DuckDB session spills to a per-run directory under
+    `STATE_DIR/duckdb-tmp`. That directory is removed when the worker exits,
+    including after a timeout.
 - **The profiler now reads the `profiler:` settings from the instance's
   writable `instance.yaml`**, not only from the static `config/instance.yaml`,
   which fleet instances do not have. Until now those instances always used the

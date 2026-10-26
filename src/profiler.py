@@ -83,7 +83,7 @@ def _load_profiler_config():
 
 _cfg = _load_profiler_config()
 
-_PROFILER_MEMORY_LIMIT = "1GB"
+_PROFILER_MEMORY_LIMIT = "2GB"
 _PROFILER_BATCH_COLUMNS = 16
 
 SAMPLE_SIZE = _cfg["sample_size"]
