@@ -4,6 +4,7 @@ import builtins
 import json
 import re
 import secrets
+import unicodedata
 from datetime import datetime
 from typing import Any
 
@@ -67,6 +68,11 @@ class ResolutionRefused(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", str(text or ""))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
 
 
 def normalise_key(text: str) -> str:
@@ -242,25 +248,24 @@ class CantAnswerReportsPgRepository:
             "closed": f" AND p.status NOT IN {OPEN_SQL}",
             "all": "",
         }[state]
-        terms = q.split()
-        params: dict[str, Any] = {"limit": limit + 1, "offset": offset}
-        for n, term in enumerate(terms):
-            clause += f" AND p.subject ILIKE :term{n} ESCAPE '\\'"
-            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params[f"term{n}"] = f"%{escaped}%"
+        terms = _fold(q).split()
+        params: dict[str, Any] = {} if terms else {"limit": limit + 1, "offset": offset}
+        page = "" if terms else " LIMIT :limit OFFSET :offset"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         f"{_REQUEST_SELECT}{clause} "
                         f"ORDER BY (p.status IN {OPEN_SQL}) DESC, p.support_distinct_users DESC, "
-                        "p.created_at ASC, p.id ASC LIMIT :limit OFFSET :offset"
+                        f"p.created_at ASC, p.id ASC{page}"
                     ),
                     params,
                 )
                 .mappings()
                 .all()
             )
+        if terms:
+            rows = [row for row in rows if all(term in _fold(row["subject"]) for term in terms)][offset:]
         items = [_request_view(row) for row in rows[:limit]]
         return items, len(rows) > limit
 

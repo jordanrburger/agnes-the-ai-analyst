@@ -154,3 +154,11 @@ def test_a_conversation_files_each_question_once_and_at_most_three(env):
         assert _report(client, analyst, question=f"Question {n}?", **session).status_code == 201
     refused = _report(client, analyst, question="Question 4?", **session)
     assert refused.status_code == 429 and refused.json()["detail"]["code"] == "cant_answer_rate_limited"
+
+
+def test_search_ignores_case_and_accents(env):
+    client, admin_token, analyst, _analyst2 = env
+    _report(client, analyst, what="Café sales by day")
+    found = client.get(QUEUE, params={"q": "CAFE day"}, headers=_h(admin_token)).json()["items"]
+    assert [r["what"] for r in found] == ["Café sales by day"]
+    assert client.get(QUEUE, params={"q": "tea"}, headers=_h(admin_token)).json()["items"] == []

@@ -70,6 +70,10 @@ function DataRequestsRoute() {
     queryFn: async () => (await client.dataRequests({ state: 'open', q: openTerms })).items,
     placeholderData: keepPreviousData,
   })
+  const candidates = useQuery({
+    queryKey: ['improvement', 'data-requests', 'open', ''],
+    queryFn: async () => (await client.dataRequests({ state: 'open' })).items,
+  })
   const closed = useQuery({
     queryKey: ['improvement', 'data-requests', 'closed', closedTerms],
     queryFn: async () => (await client.dataRequests({ state: 'closed', q: closedTerms })).items,
@@ -203,7 +207,7 @@ function DataRequestsRoute() {
     >
       <DataRequestResolveDialog
         request={resolving}
-        others={open.data ?? []}
+        others={candidates.data ?? []}
         busy={resolve.isPending}
         onCancel={() => setResolving(null)}
         onResolve={(body) => resolving && resolve.mutate({ id: resolving.id, body })}

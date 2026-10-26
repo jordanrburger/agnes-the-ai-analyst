@@ -6415,7 +6415,7 @@ typed `501 requires_postgres_backend`.
   nothing was logged.
 - `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
   returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
-  whose `what` holds every word, ignoring case. Each item carries `what`,
+  whose `what` holds every word, ignoring case and accents. Each item carries `what`,
   `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
   report's reporter, surface, question, detail and tables.

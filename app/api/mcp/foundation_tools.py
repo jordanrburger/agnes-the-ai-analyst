@@ -3112,7 +3112,7 @@ def register_foundation_tools(
             state: ``open`` (default), ``closed`` or ``all``.
             limit: Page size, 1-200 (default 50).
             offset: Rows to skip.
-            q: Words that must all appear in ``what``, ignoring case.
+            q: Words that must all appear in ``what``, ignoring case and accents.
 
         Mirrors ``GET /api/admin/data-requests`` and ``agnes admin data-request list``.
         """
