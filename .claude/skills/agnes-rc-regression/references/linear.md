@@ -102,7 +102,13 @@ every evidence zip with `scripts/rc/scan_secrets.py` and stops on a hit; it
 renders the bodies again from the run's files, so fix a hit in the source
 finding, plain text or evidence, never in the rendered body; for a pending
 attachment also delete its `<finding>-evidence.zip` so it is rebuilt. Issue
-titles are scanned too. A finding triage marked
+titles are scanned too, and a hit is never printed. Every selected finding
+needs a line in `linear_map.jsonl` (relation null when nothing matches);
+`--apply` refuses to run without it. Evidence paths may be relative to the
+charter directory or absolute inside it; a listed file that is missing is
+reported and left out of the zip and the body. An attachment upload that
+times out after Linear stored it is uploaded again on the next run, which
+leaves a second copy of the same zip on the issue. A finding triage marked
 `status: duplicate` is filed only as a comment on its mapped issue, and counts
 as confirmed for `--confirmed-only` when it was reproduced twice. A merge
 group missing plain text blocks `--apply` only when the run selects it. Each child carries: a header naming the

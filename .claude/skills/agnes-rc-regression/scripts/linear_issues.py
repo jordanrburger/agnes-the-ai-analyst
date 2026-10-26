@@ -89,6 +89,11 @@ def evidence_paths(run: Path, finding: dict) -> list[str]:
         return []
     paths = []
     for raw in finding.get("evidence") or []:
+        if Path(raw).is_absolute():
+            if not Path(raw).resolve().is_relative_to(root):
+                print(f"{finding['id']}: evidence path outside {charter}/ ignored: {raw}", file=sys.stderr)
+                continue
+            raw = str(Path(raw).resolve().relative_to(run.resolve()))
         rel = raw if raw.startswith(f"{charter}/") else f"{charter}/{raw}"
         candidate = run / rel
         if candidate.is_symlink() or not candidate.resolve().is_relative_to(root):
@@ -100,6 +105,9 @@ def evidence_paths(run: Path, finding: dict) -> list[str]:
 
 def build_zip(run: Path, out: Path, name: str, rel_paths: list[str]) -> Path | None:
     existing = [p for p in rel_paths if (run / p).is_file()]
+    missing = [p for p in rel_paths if p not in existing]
+    if missing:
+        print(f"{name}: evidence files missing, not attached: {missing}", file=sys.stderr)
     if not existing:
         return None
     target = out / f"{name}-evidence.zip"
@@ -183,7 +191,7 @@ def issue_body(
     else:
         lines.append("Paths relative to the run directory on the operator's machine:")
     lines.append("")
-    lines += [f"* `{p}`" for p in rel_paths] or ["* none recorded"]
+    lines += [f"* `{p}`" for p in rel_paths if (Path(meta["run_dir"]) / p).is_file()] or ["* none recorded"]
     lines += [
         "",
         (
@@ -229,7 +237,7 @@ def eligible(fid: str, finding: dict | None, plain: dict | None, args, match: di
         return False
     if finding.get("status") in CLOSED:
         return False
-    if finding.get("status") == "duplicate" and not is_reuse(match or {}):
+    if finding.get("status") == "duplicate" and match is not None and not is_reuse(match):
         return False
     reproduced = (finding.get("repro_count") or 0) >= 2
     if args.confirmed_only and not (
@@ -335,7 +343,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
 
 def plan(args) -> list[dict]:
     run = Path(args.run_dir)
-    meta = json.loads(Path(args.meta).read_text())
+    meta = {**json.loads(Path(args.meta).read_text()), "run_dir": str(run)}
     out = run / "triage" / "linear"
     out.mkdir(parents=True, exist_ok=True)
     plain_all = json.loads((run / "triage" / "plain" / "findings_plain.json").read_text())
@@ -354,6 +362,7 @@ def plan(args) -> list[dict]:
         build_zip(run, out, pending["finding"], rel_paths)
     rows = []
     deferred: list[str] = []
+    unmapped: list[str] = []
     grouped: set[str] = set()
     for group in groups:
         members = [
@@ -372,6 +381,7 @@ def plan(args) -> list[dict]:
             continue
         if not any(eligible(fid, all_findings.get(fid), plain_all.get(fid), args) for fid in members):
             continue
+        unmapped.extend(fid for fid in members if fid not in mapping)
         incomplete = [
             fid for fid in members if not SAFE_ID.match(fid) or fid not in all_findings or fid not in plain_all
         ]
@@ -385,7 +395,10 @@ def plan(args) -> list[dict]:
     for fid, finding in sorted(all_findings.items()):
         if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args, mapping.get(fid)):
             continue
-        match = mapping.get(fid, {})
+        if fid not in mapping:
+            unmapped.append(fid)
+            continue
+        match = mapping[fid]
         plain = plain_all.get(fid)
         if plain is None and not is_reuse(match):
             deferred.append(fid)
@@ -414,6 +427,13 @@ def plan(args) -> list[dict]:
                 "zip": str(archive) if archive else None,
             }
         )
+    if unmapped:
+        print(
+            f"{unmapped}: not in linear_map.jsonl (map them, null relation when nothing matches); not filed",
+            file=sys.stderr,
+        )
+        if args.apply:
+            raise SystemExit("map every selected finding in linear_map.jsonl, then re-run --apply")
     if deferred:
         print(f"{deferred}: no plain-language text in findings_plain.json; not filed", file=sys.stderr)
         if args.apply:
@@ -554,7 +574,8 @@ def main() -> None:
         raise SystemExit("another linear_issues.py run holds this run's lock") from None
     rows = plan(args)
     for row in rows:
-        print(f"{row['finding']:8} {row['action']:7} {row['priority']:7} {row['target'] or '-':9} {row['title'][:90]}")
+        title = "<secret-like title withheld>" if row["title"] and find_secrets(row["title"]) else row["title"][:90]
+        print(f"{row['finding']:8} {row['action']:7} {row['priority']:7} {row['target'] or '-':9} {title}")
     if args.apply:
         try:
             apply(args, rows)
