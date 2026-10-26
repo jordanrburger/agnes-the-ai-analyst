@@ -374,7 +374,10 @@ const REFUSED = { detail: { error: 'replies_closed', message: CLOSED } }
 
 function mountClosed(closed: boolean) {
   mount(
-    { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }) },
+    {
+      'GET /api/issues/i1': () =>
+        json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
+    },
     PILOT + '?report=i1',
   )
 }
@@ -415,7 +418,8 @@ describe('MyIssuesPage closed report', () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
           return json(REFUSED, 409)
@@ -440,7 +444,8 @@ describe('MyIssuesPage closed report', () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
         'POST /api/issues/i1/comments/c2/uploads': () => {
           closed = true
@@ -460,6 +465,29 @@ describe('MyIssuesPage closed report', () => {
     expect(within(panel).getByText('a.txt')).toBeInTheDocument()
     expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
     expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
+  })
+})
+
+describe('MyIssuesPage follow-up ticket', () => {
+  it('keeps the reply box on a closed ticket that takes replies and names the ticket it follows', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            external_key: 'EXT-42',
+            external_key_history: ['EXT-9'],
+            external_replies_closed: true,
+            replies_open: true,
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
+    expect(within(panel).queryByText('Replies closed')).toBeNull()
+    expect(within(panel).queryByText(/This report is closed/)).toBeNull()
+    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
   })
 })
 

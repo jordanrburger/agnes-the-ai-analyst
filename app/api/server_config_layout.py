@@ -2152,6 +2152,15 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.issue_reply_follow_up": {
+        "label": "Open a follow-up ticket on a reply to a closed report",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
+        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
+        "control": "toggle",
+    },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
         "area": "integrations",
