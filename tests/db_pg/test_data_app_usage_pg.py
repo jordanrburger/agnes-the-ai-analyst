@@ -142,8 +142,8 @@ def test_unique_viewers_are_counted_per_person_across_days(world):
     with world.engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO data_app_usage_days (app_id, day, user_id, opens, last_opened_at) "
-                "VALUES (:a, :d, 'owner1', 4, now())"
+                "INSERT INTO data_app_usage_days (app_id, day, user_id, opens, named_opens, last_opened_at, "
+                "named_last_opened_at) VALUES (:a, :d, 'owner1', 4, 4, now(), now())"
             ),
             {"a": world.app_id, "d": (datetime.now(UTC) - timedelta(days=2)).date()},
         )
