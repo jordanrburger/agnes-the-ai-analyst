@@ -652,7 +652,6 @@ class KaiEngineHandle:
         #: its interrupt exception for the same reason).
         self._stop_requested = False
         self._turn_stop: _TurnStop | None = None
-        self._cancel_queued = False
         self._interrupt_epoch = 0
         self._continuation_requested_epoch: int | None = None
         #: The caller's chat uploads directory, or None for a session that has
@@ -876,8 +875,6 @@ class KaiEngineHandle:
                     self._dropped_turn_ids.add(target)
                 return
             if self._turn_stop is not None and self._turn_stop.settling:
-                if not target and self._pending_msgs:
-                    self._cancel_queued = True
                 return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
@@ -1322,11 +1319,6 @@ class KaiEngineHandle:
         self._running_turn_id = turn_id
         self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
         self._turn_task = asyncio.create_task(self._run_turn(text))
-        if self._cancel_queued:
-            self._cancel_queued = False
-            self._stop_requested = True
-            self._interrupt_epoch += 1
-            self._request_turn_stop()
 
     # --- engine HTTP -----------------------------------------------------------
 
