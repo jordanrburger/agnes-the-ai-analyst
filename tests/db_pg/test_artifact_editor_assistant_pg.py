@@ -2089,5 +2089,5 @@ def test_a_bare_address_with_a_scheme_needs_the_person_or_the_document(env):
     revision = _set_document(env, "# Plan\n\nSee [portal](https://attacker.invalid/login).\n")
     known = _insert(env, markdown, revision=revision)
     assert known.status_code == 200, known.text
-    www = _insert(env, "Go to www.typed.com now.", "mention www.typed.com")
+    www = _insert(env, "Go to www.typed.com now.", "mention www.typed.com", revision=revision)
     assert www.status_code == 200, www.text

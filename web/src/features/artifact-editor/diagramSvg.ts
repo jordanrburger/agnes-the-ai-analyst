@@ -288,7 +288,10 @@ function isPoints(value: string): boolean {
 function isDasharray(value: string): boolean {
   const found = numbers(value)
   return (
-    found !== null && found.length >= 1 && found.length <= MAX_DASHES && found.every((n) => n >= MIN_DASH)
+    found !== null &&
+    found.length >= 1 &&
+    found.length <= MAX_DASHES &&
+    found.every((n) => n >= MIN_DASH)
   )
 }
 
@@ -950,7 +953,13 @@ export function sanitizeSvg(text: string, idChars = MODEL_ID_CHARS): Sanitized {
     const box = numbers(root.getAttribute('viewBox') ?? '')
     const extent =
       box !== null && box.length === 4 ? Math.max(box[2] as number, box[3] as number) : 0
-    const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map(), extent, inMarker: 0 }
+    const ctx: Context = {
+      rules,
+      ...collectIds(flat, rules),
+      edges: new Map(),
+      extent,
+      inMarker: 0,
+    }
     const svg = emit(root, ctx, true, null)
     checkReferences(root, ctx)
     if (byteLength(svg) > MAX_BYTES) reject('the diagram is larger than allowed')
