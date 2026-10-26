@@ -1171,16 +1171,25 @@ def _scripted(env, *answers):
     return extractor
 
 
-def test_a_malformed_diagram_is_repaired_by_one_more_turn(env):
+def test_a_malformed_diagram_is_repaired_by_one_more_turn(env, monkeypatch):
     extractor = _scripted(
         env,
         {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
         {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
     )
+    bounds = []
+    real = spend.reserve
+
+    def spy(*args, **kwargs):
+        bounds.append(args[3])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(spend, "reserve", spy)
     answer = _draw(env)
     assert answer.status_code == 200, answer.text
     assert answer.json()["figure_html"]
     assert extractor.calls == 2
+    assert len(bounds) == 2 and bounds[1] > bounds[0]
     assert extractor.prompts[1].startswith(extractor.prompts[0]) and extractor.prompts[1] != extractor.prompts[0]
 
 
@@ -1235,7 +1244,7 @@ def test_a_diagram_request_needs_text_to_draw_from(env):
     assert _draw(env, instruction="", selection_markdown="Kotel ohřívá vodu.").status_code == 200
 
 
-def test_a_diagram_turn_reserves_exactly_two_attempts_at_six_thousand_tokens(env):
+def test_a_diagram_turn_reserves_exactly_two_attempts_at_the_output_cap(env):
     from src.artifacts import editor_assistant as core
     from src.artifacts import editor_assistant_diagram as diagram
     from src.repositories import artifact_editor_assist_spend_repo
@@ -1247,13 +1256,13 @@ def test_a_diagram_turn_reserves_exactly_two_attempts_at_six_thousand_tokens(env
     expected = spend.reservation_bound(
         "claude-sonnet-5-5",
         core.encoded_size(diagram.SYSTEM_PROMPT, diagram.OUTPUT_SCHEMA, prompt),
-        2 * 6000,
+        2 * diagram.MAX_OUTPUT_TOKENS,
         2,
     )
     row = artifact_editor_assist_spend_repo().get(body["turn_id"])
     assert Decimal(row["reserved_usd"]) == expected
     assert extractor.bounds == {"max_attempts": 2}
-    assert extractor.max_tokens_seen == 6000
+    assert extractor.max_tokens_seen == diagram.MAX_OUTPUT_TOKENS
 
 
 def test_other_assistant_turns_keep_the_default_retry_mechanics(env):

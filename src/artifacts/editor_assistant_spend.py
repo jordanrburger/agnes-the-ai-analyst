@@ -12,7 +12,7 @@ from src.observability.llm_ledger import expect_attempts, take_attempts
 
 log = logging.getLogger(__name__)
 
-REQUEST_WINDOW_SECONDS = 75.0
+REQUEST_WINDOW_SECONDS = 160.0
 PROVIDER_OVERHEAD_TOKENS = 2000
 
 

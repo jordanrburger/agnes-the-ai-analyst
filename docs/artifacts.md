@@ -3565,20 +3565,32 @@ text beside it, and Accept replaces the range as one undoable step.
   selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
   the selected text if any (6,000) and the text near the insertion point (2,000) travel as
   tagged data to the configured model provider. The model answers `{reply, caption, svg}`
-  with at most 6,000 output tokens; the reservation is the same dearest-tier worst case as
-  elsewhere (three attempts with the truncation escalation, so 42,000 output tokens), and a
-  model whose worst case passes the daily limit answers `429 daily_limit` before any call.
+  with at most 16,000 output tokens and a 150 second budget per call; the reservation is
+  the dearest-tier worst case of two attempts (so 32,000 output tokens, and the repair turn
+  reserves its own from its longer prompt), and a model whose worst case passes the daily
+  limit answers `429 daily_limit` before any call. The prompt asks for a drawing, diagram or
+  illustration in whatever style the request names: the only rules are the sanitizer's, and
+  its element and attribute lists are written into the prompt from the sanitizer's own tables
+  so they cannot drift.
   `src/artifacts/diagram_svg.py` is the security boundary: the SVG is size-checked
-  (60,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
+  (200,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
   forbidden; comments, processing instructions and namespace prefixes refused), then
-  checked against an element allowlist (`svg g defs title desc path rect circle ellipse
-  line polyline polygon text tspan marker`) and a value-checked attribute allowlist
-  (numbers finite and bounded, colours as hex or a short name list, `transform` limited to
-  translate/scale/rotate/matrix, marker references only to a marker of the same drawing,
-  no `style`, `class`, `href`, event handler or namespaced attribute), at most 1,500
-  elements, depth 12 and 8 KB per path, and rebuilt from the parsed tree; the model's bytes
-  are never passed through. Every `id` gets a random per-insert prefix and references are
-  rewritten, so two diagrams in one page never collide. A failing drawing answers `422
+  checked against a static profile: an element allowlist (shapes, text, `g defs symbol use
+  marker`, `linearGradient radialGradient stop pattern clipPath mask`, `filter` with
+  `feGaussianBlur feTurbulence feDisplacementMap feColorMatrix feOffset feBlend feComposite
+  feMerge feMergeNode feFlood feMorphology feDropShadow`, `title desc`) with attributes
+  defined per element and value-checked (numbers finite, colours as hex, `rgb()`, `hsl()` or
+  a CSS name, `transform` limited to translate/scale/rotate/skew/matrix), element nesting
+  rules, and typed references: `use href="#id"` and `url(#id)` in fill, stroke, filter,
+  clip-path, mask and marker attributes must name an element of the right kind in the same
+  drawing, and a reference cycle is refused. Never allowed: `script`, `style` and
+  `style=`, event handlers, animation, `foreignObject`, `image`, `feImage`, nested `svg`,
+  any external or namespaced reference. Cost bounds: 5,000 elements counting every `use`
+  expansion, depth 12, 8 KB per path, 32 filters of at most 16 steps applied at most 200
+  times, blur and morphology radius 50, turbulence octaves 6, displacement scale 500. The
+  SVG is rebuilt from the parsed tree; the model's bytes are never passed through. Every
+  `id` gets a random per-insert prefix and every reference is rewritten with it, so two
+  diagrams in one page never collide. A failing drawing answers `422
   proposal_rejected` (charged, the usage event stage is `invalid`, not `rejected`). The
   server assembles `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>`
   caption (escaped) `</figcaption><svg ...>...</svg></figure>` with no blank line inside
@@ -3652,7 +3664,7 @@ text beside it, and Accept replaces the range as one undoable step.
   charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
   request that never reached the provider is released. Nothing moves `unknown` to
   `settled` later. One request per person and working copy at a time: `409
-  assist_in_progress` while a reservation is younger than 75 seconds.
+  assist_in_progress` while a reservation is younger than 160 seconds.
 - **Access**: before the answer is returned the user is read again (active,
   current admin status) and the Artifacts feature, both switches and
   working-copy ownership are rechecked; a failure answers `404` after the

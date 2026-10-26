@@ -55,6 +55,17 @@ def test_ids_are_prefixed_per_insert_and_references_follow():
     assert set(re.findall(r'id="([^"]+)"', first)).isdisjoint(re.findall(r'id="([^"]+)"', second))
 
 
+def test_every_new_reference_kind_is_rewritten_with_the_ids():
+    svg = next(entry["svg"] for entry in CASES if entry["name"].startswith("an illustration with"))
+    first = diagram_svg.sanitize_svg(svg, prefix="dAAAA1111")
+    second = diagram_svg.sanitize_svg(svg, prefix="dBBBB2222")
+    ids = set(re.findall(r'\bid="([^"]+)"', first))
+    references = set(re.findall(r"url\(#([^)]+)\)", first)) | set(re.findall(r'href="#([^"]+)"', first))
+    assert len(references) >= 6 and references <= ids
+    assert all(item.startswith("dAAAA1111-") for item in ids | references)
+    assert ids.isdisjoint(re.findall(r'\bid="([^"]+)"', second))
+
+
 def test_two_diagrams_without_a_given_prefix_get_different_ids():
     one = diagram_svg.build_figure("A", SVG)
     two = diagram_svg.build_figure("B", SVG)

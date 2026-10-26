@@ -454,7 +454,7 @@ def _code_path(env, wc) -> str:
 def _page_title(html: str) -> str:
     import re
 
-    found = re.search(r"<title>(.*?)</title>", html, re.S)
+    found = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
     assert found is not None
     return found.group(1).strip()
 
@@ -526,6 +526,25 @@ def test_preview_equals_the_published_page_for_an_existing_artifact(env, reader)
     html = service().read_html_text(first["artifact_id"], published["version"])
     assert "<title>A different heading</title>" in html and "data:font/woff2;base64," in html
     assert page.text.startswith(html)
+
+
+def test_an_illustration_saves_reopens_and_publishes_unchanged(env, reader):
+    import json
+    from pathlib import Path
+
+    from src.artifacts import diagram_svg
+    from src.artifacts.service import service
+
+    cases = json.loads((Path(__file__).parents[1] / "fixtures" / "diagram_svg_cases.json").read_text(encoding="utf-8"))
+    svg = next(entry["svg"] for entry in cases if entry["name"].startswith("an illustration with"))
+    figure = diagram_svg.build_figure("Sunrise", svg)
+    wc = _new(env, markdown=f"# Plan\n\n{figure}\n\nafter")
+    reopened = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"])
+    assert reopened.status_code == 200 and figure in reopened.json()["markdown"]
+    page = reader.get(_code_path(env, wc))
+    published = _publish(env, wc).json()
+    html = service().read_html_text(published["artifact_id"], published["version"])
+    assert figure in html and "<feTurbulence" in html and page.text.startswith(html)
 
 
 def test_preview_redemption_rechecks_the_switch(env, reader, switch):
