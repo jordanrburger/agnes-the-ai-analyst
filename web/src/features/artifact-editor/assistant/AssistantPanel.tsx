@@ -1,7 +1,15 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { parseEmphasis } from './emphasis'
 import {
   Composer,
