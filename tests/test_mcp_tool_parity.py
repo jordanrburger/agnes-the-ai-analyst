@@ -308,6 +308,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_git_credential",
         "data_app_logs",
         "data_app_usage",
+        "data_app_query_cost",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
