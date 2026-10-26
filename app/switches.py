@@ -416,6 +416,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="app_detail_viewer_compact",
+        purpose="rollout",
+        introduced="2026-10-26",
+        issue=5620,
+        config_keys=("features", "app_detail_viewer_compact_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Compact app page for people who can only view an app: the Who sees what panel drops "
+            "Status, Reach and Owner (already in the header) and shows whose data the app reads "
+            "inline, and the separate Data identity section is shown only to those who can change it. "
+            "Off: the page keeps the longer panel and the Data identity section for every viewer."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

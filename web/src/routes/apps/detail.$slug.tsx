@@ -116,6 +116,7 @@ function DataAppDetailRoute() {
           isAdmin: bootstrap.user.is_admin,
           form,
           canChat: bootstrap.user.can_chat === true,
+          compactViewer: bootstrap.switches?.app_detail_viewer_compact ?? false,
           openShare: actions?.openShare,
         })
       }
@@ -126,6 +127,7 @@ function DataAppDetailRoute() {
           isAdmin: bootstrap.user.is_admin,
           isOwner: app.owner_user_id === bootstrap.user.id,
           instanceName: bootstrap.instance.name,
+          compactViewer: bootstrap.switches?.app_detail_viewer_compact ?? false,
           openShare: actions?.openShare,
         })
       }

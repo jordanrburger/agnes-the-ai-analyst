@@ -2023,6 +2023,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
         "control": "toggle",
     },
+    "features.app_detail_viewer_compact_enabled": {
+        "label": "Compact app page for viewers",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A shorter Who sees what panel, and the Data identity section only for people who can change it.",
+        "control": "toggle",
+    },
     "features.library_knowledge_map": {
         "label": "Knowledge map in Library",
         "area": "knowledge",
