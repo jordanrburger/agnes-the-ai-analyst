@@ -68,7 +68,7 @@ def test_a_block_is_fenced_labelled_and_capped():
 
     block = compose([(VisibleSource("s1", 'deal"hub', ("dealhub_list_deals",)), normalize(TEXT).text)])
     assert block.count("<<<END_MCP_SOURCE_INSTRUCTIONS") == 1
-    assert 'source="deal_hub"' in block
+    assert 'source=deal_hub ' in block
     assert "Tools: dealhub_list_deals" in block
     big = "x" * (MAX_TOTAL_CHARS - len(PREAMBLE) - 200)
     capped = compose([(VisibleSource("a", "a", ("t",)), big), (VisibleSource("b", "b", ("t",)), "y" * 20)])

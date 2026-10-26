@@ -184,7 +184,7 @@ def _block(source: VisibleSource, text: str) -> str:
     shown = ", ".join(_label(n) for n in names[:MAX_TOOL_NAMES])
     if len(names) > MAX_TOOL_NAMES:
         shown += f", and {len(names) - MAX_TOOL_NAMES} more"
-    return f'{FENCE_BEGIN} source="{label}" {nonce}>>>\nTools: {shown}\n\n{_fenced_body(text)}\n{FENCE_END} {nonce}>>>'
+    return f"{FENCE_BEGIN} source={label} {nonce}>>>\nTools: {shown}\n\n{_fenced_body(text)}\n{FENCE_END} {nonce}>>>"
 
 
 def _omitted_notice(labels: Sequence[str]) -> str:
