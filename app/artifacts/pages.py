@@ -785,9 +785,6 @@ def reader_menu_script_tag(
     but not a stylesheet ``<link>``, which is why ``reader-menu.js`` injects a
     ``<style>`` rather than linking ``/_static/menu.css``).
 
-    ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
-    "Reads are recorded" in the About row.
-
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
     session this is. ``data-signed-in`` no longer gates a sign-out row (that
     row was retired outright — ``/_signout`` itself still works, just not

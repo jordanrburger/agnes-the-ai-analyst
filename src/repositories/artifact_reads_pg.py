@@ -8,8 +8,6 @@ the API). Schema: migration ``0154_artifacts_live_data``, model
 ``src.models.artifacts.ArtifactRead``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
-Two properties shape this module:
-
 - **One row per reader per artifact per window** (15 minutes by default).
   :meth:`record` does it in ONE transaction with three guards: a
   per-(artifact, reader) advisory lock serializes the check-and-insert

@@ -3141,11 +3141,6 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
-        """Record one read.
-
-        Best-effort: a repository failure here must never
-        fail the document response it's riding on.
-        """
         artifact = self.repo.get(artifact_id)
         if artifact is None:
             return False

@@ -1,10 +1,3 @@
-"""open counts for every artifact and app: mark which opens were recorded with tracking on
-
-Revision ID: 0400_open_counts_for_every_item
-Revises: 0399_client_sessions_folder
-Create Date: 2026-10-26
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

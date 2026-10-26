@@ -474,16 +474,6 @@ class ArtifactsPgRepository:
         - ``instance`` — every artifact, no access filter. The CALLER gates
           this to admins; the repository only runs it.
 
-        Each row carries, beside the artifact columns: ``owner_name`` /
-        ``owner_email``; ``via_group_ids`` (the caller's groups the row is
-        reachable through — ``"everyone"`` for an everyone-scoped grant or
-        instance-wide visibility — which is what "Shared with me, by group"
-        groups on); ``open_comments`` (open threads the caller may see);
-        ``opens_total`` /
-        ``opens_unique``; ``my_tags``
-        (the caller's private labels); and ``total_count``, the size of the
-        whole filtered set for pagination.
-
         Wave 3 adds ``head_summary`` / ``head_keywords`` /
         ``head_summary_source`` — the HEAD version's summary (a summary
         belongs to its version; the list shows the one readers get).

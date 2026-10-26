@@ -1880,7 +1880,7 @@ def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
-    """Best-effort readership recording.
+    """Best-effort readership recording (spec §3, off by default).
 
     Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
     user's id, or — for a public-link caller — ``anonymous=True`` with no
