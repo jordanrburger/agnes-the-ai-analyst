@@ -64,15 +64,16 @@ def _receive(text: str = TEXT) -> str:
 
 
 def test_a_block_is_fenced_labelled_and_capped():
-    from src.mcp_source_instructions import MAX_TOTAL_CHARS, VisibleSource, compose, normalize
+    from src.mcp_source_instructions import MAX_TOTAL_CHARS, PREAMBLE, VisibleSource, compose, normalize
 
     block = compose([(VisibleSource("s1", 'deal"hub', ("dealhub_list_deals",)), normalize(TEXT).text)])
     assert block.count("<<<END_MCP_SOURCE_INSTRUCTIONS") == 1
     assert 'source="deal_hub"' in block
     assert "Tools: dealhub_list_deals" in block
-    big = "x" * (MAX_TOTAL_CHARS - 10)
+    big = "x" * (MAX_TOTAL_CHARS - len(PREAMBLE) - 200)
     capped = compose([(VisibleSource("a", "a", ("t",)), big), (VisibleSource("b", "b", ("t",)), "y" * 20)])
     assert capped.endswith("left out for length: b.")
+    assert len(capped) <= MAX_TOTAL_CHARS
     assert compose([(VisibleSource("a", "a", ("t",)), "")]) == ""
 
 
@@ -124,6 +125,24 @@ class TestDelivery:
         assert c.delete(_url(), headers=_h(admin)).status_code == 204
         revoked = c.get("/api/mcp/passthrough/instructions", headers=_h(seeded_app_both["analyst_token"])).json()
         assert revoked == {"instructions": ""}
+
+    def test_an_older_observation_or_a_repointed_source_drops_nothing_new(self, seeded_app_both, switched_on):
+        from src import mcp_source_instructions
+        from src.repositories import mcp_source_instructions_repo, mcp_sources_repo
+
+        _seed()
+        repo = mcp_source_instructions_repo()
+        newer = mcp_source_instructions.normalize("newer")
+        older = mcp_source_instructions.normalize("older")
+        repo.record_received(SOURCE_ID, newer.text, newer.sha, newer.chars, datetime(2026, 10, 26, 12, tzinfo=UTC))
+        repo.record_received(SOURCE_ID, older.text, older.sha, older.chars, datetime(2026, 10, 26, 11, tzinfo=UTC))
+        assert repo.get(SOURCE_ID)["received_text"] == "newer"
+
+        before = mcp_sources_repo().get(SOURCE_ID)
+        mcp_source_instructions.forget_if_repointed(
+            SOURCE_ID, before, {**before, "url": "https://other.example.com/mcp"}
+        )
+        assert repo.get(SOURCE_ID) is None
 
     def test_the_routes_are_hidden_while_the_switch_is_off(self, seeded_app_both):
         _seed()

@@ -1442,7 +1442,8 @@ naming exactly the text the admin reviewed: `409 instructions_changed` when the
 source has sent different text since, `404 instructions_not_received` when it
 sent none. `DELETE` (204) stops delivering it and keeps the received text. A change
 upstream is recorded and waits for a new approval while the approved text stays
-in use. All three answer `404` while the `mcp_source_instructions` switch is
+in use. Changing the source's transport, url, command or arguments drops its
+received and approved text, since they came from the old server. All three answer `404` while the `mcp_source_instructions` switch is
 off. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source instructions show|approve|revoke <src>`. Not
 MCP-exposed: approving text that is then sent to models is a person's decision.

@@ -27,7 +27,7 @@ _RECORD_RECEIVED = (
     "ON CONFLICT (source_id) DO UPDATE SET received_text = EXCLUDED.received_text, "
     "received_sha = EXCLUDED.received_sha, received_chars = EXCLUDED.received_chars, "
     "received_at = EXCLUDED.received_at "
-    "WHERE t.received_sha IS DISTINCT FROM EXCLUDED.received_sha"
+    "WHERE t.received_sha IS DISTINCT FROM EXCLUDED.received_sha AND t.received_at <= EXCLUDED.received_at"
 )
 
 
@@ -73,6 +73,10 @@ class MCPSourceInstructionsPgRepository:
             _bound(conn, timeout_ms)
             rows = conn.execute(stmt, {"ids": ids}).all()
         return {row[0]: _to_dict(row) for row in rows}
+
+    def delete(self, source_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM mcp_source_instructions WHERE source_id = :s"), {"s": source_id})
 
     def approve(self, source_id: str, sha: str, approved_by: str, at: datetime) -> bool:
         with self._engine.begin() as conn:

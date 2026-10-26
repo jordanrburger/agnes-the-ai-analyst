@@ -133,6 +133,27 @@ def wait_for_pending(timeout: float = 2.0) -> None:
         wait_futures(pending, timeout=timeout)
 
 
+_ENDPOINT_KEYS = ("transport", "url", "command", "args")
+
+
+def _endpoint(source: Mapping[str, Any] | None) -> tuple[str, ...]:
+    return tuple(str((source or {}).get(key) or "") for key in _ENDPOINT_KEYS)
+
+
+def forget_if_repointed(source_id: str, previous: Mapping[str, Any] | None, current: Mapping[str, Any] | None) -> None:
+    if previous is None or current is None or _endpoint(previous) == _endpoint(current):
+        return
+    with _SEEN_LOCK:
+        _SEEN.pop(source_id, None)
+    repo = _repo()
+    if repo is None:
+        return
+    try:
+        repo.delete(source_id)
+    except Exception:
+        logger.warning("could not drop the instructions of repointed mcp source %s", source_id, exc_info=True)
+
+
 def forget_seen() -> None:
     with _SEEN_LOCK:
         _SEEN.clear()
@@ -156,23 +177,34 @@ def _block(source: VisibleSource, text: str) -> str:
     return f'{FENCE_BEGIN} source="{label}" {nonce}>>>\nTools: {shown}\n\n{_fenced_body(text)}\n{FENCE_END} {nonce}>>>'
 
 
+def _omitted_notice(labels: Sequence[str]) -> str:
+    return "Instructions from these MCP Sources were left out for length: " + ", ".join(labels) + "."
+
+
+def _joined_length(parts: Sequence[str]) -> int:
+    return sum(len(part) for part in parts) + 2 * max(len(parts) - 1, 0)
+
+
 def compose(entries: Sequence[tuple[VisibleSource, str]]) -> str:
-    blocks: list[str] = []
+    kept: list[tuple[str, str]] = []
     omitted: list[str] = []
-    total = 0
     for source, text in sorted(entries, key=lambda entry: (entry[0].name, entry[0].source_id)):
         if not text:
             continue
-        if total + len(text) > MAX_TOTAL_CHARS:
-            omitted.append(_label(source.name))
+        label, block = _label(source.name), _block(source, text)
+        if _joined_length([PREAMBLE, *(b for _, b in kept), block]) > MAX_TOTAL_CHARS:
+            omitted.append(label)
             continue
-        total += len(text)
-        blocks.append(_block(source, text))
-    if not blocks:
+        kept.append((label, block))
+    while kept and omitted:
+        parts = [PREAMBLE, *(b for _, b in kept), _omitted_notice(omitted)]
+        if _joined_length(parts) <= MAX_TOTAL_CHARS:
+            break
+        omitted.insert(0, kept.pop()[0])
+    if not kept:
         return ""
-    if omitted:
-        blocks.append("Instructions from these MCP Sources were left out for length: " + ", ".join(omitted) + ".")
-    return "\n\n".join([PREAMBLE, *blocks])
+    tail = [_omitted_notice(omitted)] if omitted else []
+    return "\n\n".join([PREAMBLE, *(b for _, b in kept), *tail])
 
 
 def block_for(sources: Iterable[VisibleSource]) -> str:

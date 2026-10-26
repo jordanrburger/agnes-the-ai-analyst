@@ -1741,6 +1741,9 @@ async def update_mcp_source(
         raise HTTPException(status_code=409, detail="name_exists")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
+    from src import mcp_source_instructions
+
+    mcp_source_instructions.forget_if_repointed(source_id, existing, fresh)
     after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
     _audit(
         conn,

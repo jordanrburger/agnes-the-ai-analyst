@@ -1215,10 +1215,10 @@ async def list_tools_async(
             inner=inner,
             probe=probe,
         ) as session:
+            _capture_instructions(source, session, pinned)
             probe.phase = "call"
             result = await session.list_tools()
             probe.phase = "response"
-            _capture_instructions(source, session, pinned)
             out: List[ToolInfo] = []
             allowed = _pinned_allowlist() if pinned is not None else None
             for t in result.tools:
@@ -1289,6 +1289,7 @@ async def call_tool_async(
             probe=probe,
             reader_credential_only=reader_credential_only,
         ) as session:
+            _capture_instructions(source, session, pinned)
             if before_call is not None:
                 try:
                     await before_call()
@@ -1306,7 +1307,6 @@ async def call_tool_async(
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
             probe.phase = "response"
-            _capture_instructions(source, session, pinned)
             outcome = _to_call_result(
                 result.content,
                 structured=result.structured_content,

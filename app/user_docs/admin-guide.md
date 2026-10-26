@@ -300,7 +300,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Source's text is whatever its server sent to the last person who connected,
   so read it before approving. When the source starts sending different text,
   the page marks what changed and the earlier approved text stays in use until
-  you approve the new one; **Stop delivering** withdraws it. Agnes keeps the
+  you approve the new one; **Stop delivering** withdraws it. Pointing the
+  source at another server drops its instructions, approval included. Agnes keeps the
   first 4000 characters of each source's text. A client reads the instructions
   when it connects, so people see a change after they reconnect or start a new
   chat. From the command line: `agnes admin mcp source instructions
