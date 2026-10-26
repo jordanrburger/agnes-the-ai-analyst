@@ -1,3 +1,0 @@
-### Internal
-
-- Data sources: the staged React Add source wizard gains BigQuery. It shows whether the instance service account is set and lets you set the enforcement mode (with a confirmation when the change widens access). It saves the project as the default BigQuery connection when there is none yet. You then name the datasets and tables to register as live queries, and bundle and share them. A table whose view cannot be built yet is reported as registered but not queryable, instead of as a failure. Packages added in the Bundle step now survive going back and forward. The page itself still serves the Jinja version.
