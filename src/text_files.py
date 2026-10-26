@@ -19,13 +19,11 @@ def write_private(target: Path, data: bytes, mode: int) -> None:
     tmp_path = Path(tmp_str)
     try:
         try:
-            os.write(fd, data)
-            try:
-                os.fchmod(fd, mode)
-            except (AttributeError, NotImplementedError, OSError):
-                pass
-        finally:
-            os.close(fd)
+            os.fchmod(fd, mode)
+        except (AttributeError, NotImplementedError, OSError):
+            pass
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
         os.replace(tmp_path, target)
     except Exception:
         tmp_path.unlink(missing_ok=True)

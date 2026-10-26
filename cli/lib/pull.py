@@ -2984,17 +2984,6 @@ def _register_snapshot_views(
 
 
 def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) -> int:
-    """Lazy mkdir contract — Task 8 fix vs. legacy `cli/commands/sync.py`:
-    the rules directory is created only when the bundle has at least one
-    mandatory item or a non-empty approved list. An empty bundle leaves
-    the workspace untouched (no `.claude/rules/` shell, no `km_approved.md`
-    cleanup attempt against a directory that doesn't exist).
-
-    The km_*.md namespace in `.claude/rules/` is server-managed: on a laptop
-    this function is the only writer, and it prunes any stale km_*.md files on
-    every run that materializes the directory. Do not create km_*.md
-    files manually — they will be removed on next pull.
-    """
     resp = api_get("/api/memory/bundle", params={"include": "personal"})
     resp.raise_for_status()
     bundle = resp.json()
