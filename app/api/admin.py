@@ -1262,6 +1262,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_query_concurrency_per_reader",
         "viewer_query_concurrency_total",
         "form_response_max_bytes",
+        "max_refreshes_per_day",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
@@ -1548,6 +1549,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422, detail="artifacts.limits.viewer_results_per_query must be an integer from 1 to 50"
             )
         for field in (
+            "max_refreshes_per_day",
             "max_filtered_runs_per_hour",
             "max_filtered_runs_per_identity_per_hour",
             "max_filtered_cache_bytes_per_artifact",
@@ -3311,6 +3313,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_query_concurrency_per_reader"),
         ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_refreshes_per_day"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
@@ -5398,6 +5401,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
+                    ),
+                },
+                "max_refreshes_per_day": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Refreshes one artifact may run per day, all readers and both data modes combined; "
+                        "every filtered run counts as one. 0 disables the cap. Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {
