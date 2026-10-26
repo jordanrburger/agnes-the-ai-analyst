@@ -1031,6 +1031,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
     },
+    "artifacts.limits.max_refreshes_per_day": {
+        "label": "Refreshes per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many refreshes one report may run per day, all readers together. Every filtered run counts "
+        "as one. 0 means no cap.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -3362,6 +3370,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A tool result from a connected MCP source that is larger than the size below is "
         "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
+    },
+    "features.agent_instruction_history": {
+        "label": "Instruction history",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent's owner sees every earlier version of the agent's instructions and can restore one. "
+        "Versions are recorded whether this is on or off.",
         "control": "toggle",
     },
     "features.agent_artifact_reach": {

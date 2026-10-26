@@ -543,6 +543,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent.instructions.restore",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
@@ -2104,6 +2105,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions": "agent.instructions.read",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "agent.instructions.read",
     "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
     "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",

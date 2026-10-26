@@ -181,6 +181,7 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    "agent_instruction_revisions_repo",
     # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
     "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
@@ -777,6 +778,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # DuckDB backend.
     "share_requests": {
         PG: ("src.repositories.share_requests_pg", "ShareRequestsPgRepository"),
+    },
+    "agent_instruction_revisions": {
+        PG: ("src.repositories.agent_instruction_revisions_pg", "AgentInstructionRevisionsPgRepository"),
     },
     # agent registry (v103)
     "agents": {
@@ -1665,6 +1669,10 @@ def file_corpora_repo() -> Any:
 
 def corpus_files_repo() -> Any:
     return _build("corpus_files")
+
+
+def agent_instruction_revisions_repo() -> Any:
+    return _build("agent_instruction_revisions")
 
 
 def agents_repo() -> Any:

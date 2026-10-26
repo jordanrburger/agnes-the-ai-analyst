@@ -427,6 +427,14 @@ memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
 
+**Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
+default 500), in the same place, caps how often one report's data may be
+refreshed in a day, all its readers together. Every run with a reader's own
+filters or date range counts as one, so a busy report with several queries
+reaches it sooner than you might expect; readers then see that the report hit
+its daily limit until the next day (UTC). Raise it for such reports, or set 0
+for no cap. The change applies from the next refresh without a restart.
+
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is

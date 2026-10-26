@@ -212,6 +212,19 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("agent_profiles",),
     ),
+    "agent_instruction_history": SweptFlag(
+        ("features", "agent_instruction_history"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/instruction-revisions",
+                (409,),
+                (404,),
+                off_code="agent_instruction_history_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
     "agent_run_cancel": SweptFlag(
         ("features", "agent_run_cancel"),
         (

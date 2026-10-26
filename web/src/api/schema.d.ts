@@ -28204,6 +28204,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/instruction-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Instruction Revisions */
+        get: operations["list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Instruction Revision */
+        get: operations["get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Instruction Revision */
+        post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -59318,6 +59369,101 @@ export interface components {
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
+        };
+        /**
+         * RevisionDetail
+         * @description One version of an agent's instructions, with its full text.
+         */
+        RevisionDetail: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
+            /** Text */
+            text: string;
+        };
+        /**
+         * RevisionList
+         * @description An agent's instruction revisions, newest first.
+         */
+        RevisionList: {
+            /** Agent Id */
+            agent_id: string;
+            /** Data */
+            data: components["schemas"]["RevisionSummary"][];
+            /** Has More */
+            has_more: boolean;
+            /**
+             * Instructions Follow
+             * @enum {string}
+             */
+            instructions_follow: "inline" | "artifact" | "git";
+            /** Next Cursor */
+            next_cursor: string | null;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /**
+         * RevisionSummary
+         * @description One version of an agent's instructions, without its text.
+         */
+        RevisionSummary: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
         };
         /** RevokeBody */
         RevokeBody: {
@@ -127139,6 +127285,152 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
             };
             /** @description Not authenticated */
             401: {

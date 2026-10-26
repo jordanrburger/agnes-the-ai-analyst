@@ -1020,6 +1020,12 @@ _STANDING_INSTRUCTION_REASON = (
     "outside the server-controlled capture of the person's own message would be the bypass the capture "
     "gate exists to close, and the routes refuse every sandbox and agent credential"
 )
+_INSTRUCTION_REVISION_REASON = (
+    "the history of an agent's own instructions and restoring an earlier version (owner, or an admin reading). "
+    "The CLI reaches them through `agnes agent revisions list|show|restore`. No MCP analogue by design: "
+    "rewriting what an agent is told is owner configuration of the agent's identity, never an action an agent "
+    "invokes"
+)
 _STANDING_INSTRUCTION_CAPTURE_REASON = (
     "the running agent's trigger for recording the standing instruction a person just gave in the turn it is "
     "answering (`remember_standing_instruction`) - a sandbox-internal RPC reachable only by a live turn's own "
@@ -3012,6 +3018,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/chat-channels": _CHAT_CHANNEL_REASON,
     "/api/admin/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
     "/api/admin/chat-channels/{channel_id}/archive": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions": _INSTRUCTION_REVISION_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": _INSTRUCTION_REVISION_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": _INSTRUCTION_REVISION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions": _STANDING_INSTRUCTION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": _STANDING_INSTRUCTION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": _STANDING_INSTRUCTION_REASON,

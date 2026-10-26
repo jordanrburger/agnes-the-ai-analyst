@@ -207,7 +207,7 @@ revision:
 
 - `id`, `agent_id`, `previous_revision_id`, `text`;
 - `source`: `manual` \| `proposal` \| `rollback` \| `import`;
-- `proposal_id`, `created_by`, `created_at`.
+- `proposal_id`, `restored_from_id` (the revision a rollback copied), `created_by`, `created_at`.
 
 - Every `agents_repo().create` or `update` that sets `system_prompt` writes a revision in the same
   transaction. That covers:
@@ -313,7 +313,7 @@ it. Each of those people may see different data, and none of them can read the o
 |---|---|
 | REST | `GET /api/v1/agents/{id}/instruction-proposals` (owner; admin for any), `PATCH …/{proposal_id}` approve/reject; `GET /api/v1/agents/{id}/instruction-revisions`, `POST …/{revision_id}/restore`. The admin list is `GET /api/memory/proposals?target_kind=prompt`, which needs `prompt` added to `TargetKind` in `app/api/memory_review.py`, and a `prompt` branch where `src/corporate_memory/review.py` raises `unsupported_target_kind` today. |
 | Web | `/agents` builder: **Suggested changes** and **Instruction history** sections (owner only); Improvement page: prompt proposals with both approvals shown. |
-| CLI | `agnes agent proposals list\|show\|approve\|reject`, `agnes agent instructions history\|restore`. |
+| CLI | `agnes agent proposals list\|show\|approve\|reject`, `agnes agent revisions list\|show\|restore`. Not `agnes agent instructions`: that group is a person's own Standing Instructions (ruled 2026-10-25, P1). |
 | MCP | None in v1: owner review is interactive. |
 | Audit | `agent.instructions.revise` (revision id, source, proposal id, never the text), `memory.proposal_decide` with `target_kind=prompt`, `agent.instructions.restore`. |
 | Docs | `docs/agents.md`, `docs/session-analysis.md`, `app/user_docs/` (owner guide), `GLOSSARY.md`: **Instruction Proposal** and **Instruction Revision**, with _Avoid_ "prompt proposal" and "system prompt change". |
