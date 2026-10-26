@@ -12,7 +12,7 @@ from sqlalchemy.engine import Engine
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
 from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS
+from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS, not_private_sql
 from src.session_analysis.topic_findings import (
     LIVE_STATUSES,
     LOW_SUCCESS,
@@ -40,7 +40,8 @@ def _conv_sql(path_column: str) -> str:
         f"p.{path_column} AS node_id FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
         f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
-        "AND f.conversation_end >= :since AND f.conversation_end < :until"
+        "AND f.conversation_end >= :since AND f.conversation_end < :until "
+        f"AND {not_private_sql('f')}"
     )
 
 
@@ -50,7 +51,8 @@ def _signal_family_sql() -> str:
 
 _BASELINE = sa.text(
     "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until) "
+    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
+    f"AND {not_private_sql('f')}) "
     "SELECT (SELECT count(*) FROM conv) AS conversations, "
     "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
     "(SELECT count(*) FROM conv c JOIN memory_signals ms ON ms.source = c.source AND ms.thread_id = c.thread_id "
