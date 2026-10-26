@@ -65,13 +65,19 @@ file with the run's facts (`rc`, `commit`, `image`, `rc_host`, `prev`,
 classification (`classify_regression` in `build_report.py`); a finding whose
 `release_blocking` starts with "yes" is Urgent.
 
-Every created issue and comment goes into `$RUN/triage/linear/filed.jsonl`
-the moment Linear confirms it, with its member findings and whether its
-evidence zip is attached; a later `--apply` skips every finding listed there
-and finishes a pending attachment first, so a run interrupted by a CLI error
-continues where it stopped. Seed the ledger with a child filed by hand
-earlier in the run, one line each:
-`{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "attached": true}`.
+Every Linear write is recorded in `$RUN/triage/linear/filed.jsonl` before it
+is sent (`"confirmed": false`) and again once Linear confirms it, with its
+member findings and whether its evidence zip still has to be attached
+(`attach_pending`). A later `--apply` skips every finding listed there and
+finishes pending attachments first. When a run dies between sending and
+confirming, the next `--apply` stops and names the finding: check Linear, then
+either set `"issue"` and `"confirmed": true` on that line or delete it. Seed
+the ledger with a child filed by hand earlier in the run, one line each:
+`{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "confirmed": true, "attach_pending": false}`.
+A finding with no plain-language text is listed and not filed, and
+`--apply` refuses to run until the text is written; a duplicate comment does
+not need it. One run at a time: a lock in `triage/linear/` refuses a second.
+
 Merge groups must be disjoint. A group is filed whole when any member passes
 `--priority` / `--confirmed-only`, at the highest priority of its members. A
 group with a member already filed on its own is not filed again: the script

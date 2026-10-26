@@ -220,13 +220,13 @@ def is_reuse(match: dict) -> bool:
 
 
 def eligible(fid: str, finding: dict | None, plain: dict | None, args) -> bool:
-    if finding is None or plain is None or not SAFE_ID.match(fid):
+    if finding is None or not SAFE_ID.match(fid):
         return False
     if finding.get("status") in CLOSED:
         return False
     if args.confirmed_only and finding.get("status") != "confirmed":
         return False
-    return not args.priority or priority_of(finding, plain) in args.priority
+    return not args.priority or priority_of(finding, plain or {}) in args.priority
 
 
 def validated_groups(groups: list[dict]) -> list[dict]:
@@ -312,12 +312,13 @@ def plan(args) -> list[dict]:
     merge_file = run / "triage" / "merge.json"
     groups = validated_groups(json.loads(merge_file.read_text()) if merge_file.exists() else [])
     all_findings = findings(run)
-    for pending in [r for r in load_jsonl(out / "filed.jsonl") if r.get("attached") is False]:
-        if (out / f"{pending['finding']}-evidence.zip").is_file():
+    for pending in [r for r in load_jsonl(out / "filed.jsonl") if r.get("attach_pending")]:
+        if not pending.get("attach_pending") or (out / f"{pending['finding']}-evidence.zip").is_file():
             continue
         rel_paths = [p for m in members_of(pending) if m in all_findings for p in evidence_paths(run, all_findings[m])]
         build_zip(run, out, pending["finding"], rel_paths)
     rows = []
+    deferred: list[str] = []
     grouped: set[str] = set()
     for group in groups:
         members = [
@@ -348,8 +349,11 @@ def plan(args) -> list[dict]:
     for fid, finding in sorted(all_findings.items()):
         if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args):
             continue
-        plain = plain_all[fid]
         match = mapping.get(fid, {})
+        plain = plain_all.get(fid)
+        if plain is None and not is_reuse(match):
+            deferred.append(fid)
+            continue
         rel_paths = evidence_paths(run, finding)
         reuse = is_reuse(match)
         name = f"{match['match']}-{fid}" if reuse else fid
@@ -368,12 +372,16 @@ def plan(args) -> list[dict]:
                 "action": "comment" if reuse else "create",
                 "target": match.get("match") if reuse else None,
                 "title": title,
-                "priority": priority_of(finding, plain),
+                "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
         )
+    if deferred:
+        print(f"{deferred}: no plain-language text in findings_plain.json; not filed", file=sys.stderr)
+        if args.apply:
+            raise SystemExit("write the missing plain-language texts (or close those findings), then re-run --apply")
     (out / "plan.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     return rows
 
@@ -385,16 +393,17 @@ def linear(*argv: str) -> str:
     return result.stdout
 
 
-def record(ledger: Path, row: dict, issue: str, attached: bool) -> None:
+def record(ledger: Path, row: dict, issue: str, confirmed: bool, attach_pending: bool) -> None:
     rows = [r for r in load_jsonl(ledger) if r["finding"] != row["finding"]]
     rows.append(
         {
             "finding": row["finding"],
-            "members": row["members"],
+            "members": members_of(row),
             "action": row["action"],
             "issue": issue,
             "priority": row["priority"],
-            "attached": attached,
+            "confirmed": confirmed,
+            "attach_pending": attach_pending,
         }
     )
     tmp = ledger.with_name(f".{ledger.name}.{os.getpid()}.tmp")
@@ -415,13 +424,14 @@ def apply(args, rows: list[dict]) -> None:
     meta = json.loads(Path(args.meta).read_text())
     out = Path(args.run_dir) / "triage" / "linear"
     ledger = out / "filed.jsonl"
-    unresolved = [r["finding"] for r in load_jsonl(ledger) if not r.get("issue")]
+    unresolved = [r["finding"] for r in load_jsonl(ledger) if r.get("confirmed") is False]
     if unresolved:
         raise SystemExit(
-            f"{unresolved}: a create was started but not confirmed; find the issue in Linear and put its id into "
-            "filed.jsonl (or delete the line if none exists), then re-run"
+            f"{unresolved}: a Linear write was started but not confirmed. Check Linear: when the issue or comment "
+            'exists, set "issue" to its issue id and "confirmed" to true in filed.jsonl; when it does not, delete '
+            "the line. Then re-run."
         )
-    for pending in [r for r in load_jsonl(ledger) if r.get("attached") is False]:
+    for pending in [r for r in load_jsonl(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
             raise SystemExit(
@@ -429,7 +439,7 @@ def apply(args, rows: list[dict]) -> None:
                 "its findings have no evidence files left to rebuild it from"
             )
         attach(out, pending["issue"], str(archive))
-        record(ledger, {**pending, "members": members_of(pending)}, pending["issue"], True)
+        record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
     for row in rows:
         if row["action"] == "create":
@@ -438,22 +448,23 @@ def apply(args, rows: list[dict]) -> None:
             argv += ["--parent", meta["parent"], "--no-input", "-y"]
             for label in row["labels"]:
                 argv += ["-l", label]
-            record(ledger, row, "", attached=False)
+            record(ledger, row, "", confirmed=False, attach_pending=bool(row["zip"]))
             created = re.search(r"\b([A-Z]+-\d+)\b", linear(*argv))
             if not created:
                 raise SystemExit(f"{row['finding']}: issue create gave no issue id; check Linear before re-running")
             issue = created.group(1)
-            record(ledger, row, issue, attached=not row["zip"])
+            record(ledger, row, issue, confirmed=True, attach_pending=bool(row["zip"]))
             if row["zip"]:
                 attach(out, issue, row["zip"])
-                record(ledger, row, issue, attached=True)
+                record(ledger, row, issue, confirmed=True, attach_pending=False)
         else:
             issue = row["target"]
             argv = ["issue", "comment", "add", issue, "--body-file", row["body"]]
             if row["zip"]:
                 argv += ["--attach", row["zip"]]
+            record(ledger, row, issue, confirmed=False, attach_pending=False)
             linear(*argv)
-            record(ledger, row, issue, attached=True)
+            record(ledger, row, issue, confirmed=True, attach_pending=False)
         print(f"{row['finding']}: {row['action']} {issue}")
 
 
