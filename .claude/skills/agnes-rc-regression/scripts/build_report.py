@@ -183,11 +183,17 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
 
     live = [f for f in findings if f.get("status") not in CLOSED_STATUSES]
     closed = [f for f in findings if f not in live]
-    filed = [row for row in load_jsonl(triage / "linear" / "filed.jsonl") if row.get("issue")]
-    if filed:
+    ledger = load_jsonl(triage / "linear" / "filed.jsonl")
+    filed = [row for row in ledger if row.get("confirmed", True) is not False and row.get("issue")]
+    unresolved = len(ledger) - len(filed)
+    if filed or unresolved:
         issues = len({row["issue"] for row in filed})
-        filed_cs = f"Nálezy v Linearu: {sum(len(row.get('members') or row['finding'].split('+')) for row in filed)} ve {issues} issues (nové issues i komentáře k existujícím)."
-        filed_en = f"Findings in Linear: {sum(len(row.get('members') or row['finding'].split('+')) for row in filed)} on {issues} issues (new issues and comments on existing ones)."
+        count = sum(len(row.get("members") or row["finding"].split("+")) for row in filed)
+        filed_cs = f"Nálezy v Linearu: {count} ve {issues} issues (nové issues i komentáře k existujícím)."
+        filed_en = f"Findings in Linear: {count} on {issues} issues (new issues and comments on existing ones)."
+        if unresolved:
+            filed_cs += f" Nepotvrzené zápisy do Linearu: {unresolved}."
+            filed_en += f" Unconfirmed Linear writes: {unresolved}."
     else:
         filed_cs = "Issues zatím nikdo nezakládal, tento report je jediný výstup do schválení."
         filed_en = "No issues have been filed; this report is the only output until the findings are approved."
