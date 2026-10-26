@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$ROOT"
 
 PORT="${AGNES_VERIFY_PORT:-9100}"
+AUTH="${AGNES_VERIFY_AUTH:-dev}"
+[[ "$AUTH" == dev || "$AUTH" == real ]] || { echo "launch: AGNES_VERIFY_AUTH must be dev or real, not $AUTH" >&2; exit 1; }
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
@@ -22,6 +24,12 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
 fi
 
 mkdir -p "$STATE/data" "$STATE/config" "$STATE/artifacts" "$RUN_DIR/evidence"
+chmod 700 "$STATE"
+if [[ ! -s "$STATE/auth.mode" ]]; then
+  if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"
+fi
+[[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
+  || { echo "launch: $RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH" >&2; exit 1; }
 
 if [[ "${AGNES_VERIFY_SKIP_WEB_BUILD:-0}" != 1 ]]; then
   { pnpm --dir web install --frozen-lockfile && pnpm --dir web build; } >"$RUN_DIR/web-build.log" 2>&1 \
@@ -51,9 +59,18 @@ artifacts:
 YAML
 
 export DATA_DIR="$STATE/data"
+export STATE_DIR="$STATE/data/state"
 export CONFIG_DIR="$STATE/config"
 export DATABASE_URL="$DB_URL"
-export LOCAL_DEV_MODE=1 TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED="${AGNES_CHAT_ENABLED:-true}"
+export TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED="${AGNES_CHAT_ENABLED:-true}"
+if [[ "$AUTH" == dev ]]; then
+  export LOCAL_DEV_MODE=1
+else
+  unset LOCAL_DEV_MODE UVICORN_ENV_FILE SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD SMTP_HOST AGNES_AUTH_PROVIDERS
+  [[ -s "$STATE/jwt.secret" ]] || ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(48))' >"$STATE/jwt.secret" )
+  JWT_SECRET_KEY="$(cat "$STATE/jwt.secret")"
+  export JWT_SECRET_KEY
+fi
 
 .venv/bin/python -m app.db_migrate >"$STATE/migrate.log" 2>&1 || { tail -20 "$STATE/migrate.log" >&2; exit 1; }
 
@@ -62,7 +79,13 @@ AGNES_VERIFY_RUN_DIR=$RUN_DIR
 AGNES_VERIFY_PORT=$PORT
 AGNES_VERIFY_PG_PORT=$PG_PORT
 AGNES_SERVER=http://127.0.0.1:$PORT
+AGNES_VERIFY_AUTH=$AUTH
 ENV
 echo $$ >"$RUN_DIR/uvicorn.pid"
-echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT"
+if [[ "$AUTH" == real ]]; then
+  AGNES_VERIFY_PORT="$PORT" AGNES_VERIFY_RUN_DIR="$RUN_DIR" "$ROOT/.claude/skills/verify-agnes-app/scripts/bootstrap-admin.sh" \
+    >"$STATE/bootstrap.log" 2>&1 </dev/null &
+  echo $! >"$RUN_DIR/bootstrap.pid"
+fi
+echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH"
 exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"

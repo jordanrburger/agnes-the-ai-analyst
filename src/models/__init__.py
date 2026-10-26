@@ -43,6 +43,7 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEditorAssistSpend,
     ArtifactEvent,
     ArtifactExpiryNotice,
     ArtifactFollow,
@@ -192,6 +193,7 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.ops_export import OpsExportState
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -213,6 +215,7 @@ from src.models.session_facets import SessionFacet
 from src.models.session_failure_issues import SessionFailureIssue
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
+from src.models.session_topic_findings import SessionTopicFinding
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -225,6 +228,8 @@ from src.models.sharepoint_state import SharepointConnectionState, SharepointCra
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
+    MarketplacePluginHistory,
+    MarketplacePluginVersionEvent,
     MarketplaceRegistry,
     StoreEntity,
     StoreEntityVote,
@@ -322,6 +327,7 @@ __all__ = [
     "ArtifactDataSnapshot",
     "ArtifactMetricUsage",
     "ArtifactDecision",
+    "ArtifactEditorAssistSpend",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
     "ArtifactLink",
@@ -432,6 +438,8 @@ __all__ = [
     "MCPUserOAuthToken",
     "MCPUserSecret",
     "MarketplacePlugin",
+    "MarketplacePluginHistory",
+    "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
     "MemoryCheck",
     "MemoryCheckAttempt",
@@ -505,6 +513,7 @@ __all__ = [
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",
     "SessionTaxonomyNode",
+    "SessionTopicFinding",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -553,6 +562,7 @@ __all__ = [
     "WebJourneySample",
     "McpClientName",
     "ProductEvent",
+    "OpsExportState",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",

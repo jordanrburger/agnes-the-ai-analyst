@@ -59,6 +59,7 @@ from typing import Any, BinaryIO
 import httpx
 
 from app import support_config
+from src.issue_privacy import withheld_from_sinks
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     OUTBOUND_AUTHOR_KINDS,
@@ -67,6 +68,11 @@ from src.models.issue_reports import (
 )
 
 logger = logging.getLogger(__name__)
+
+RESTRICTED_WITHHELD = (
+    "withheld: reports from session analysis or a transcript or audit log page stay inside the instance "
+    "while super admin mode is on"
+)
 
 #: The contract this instance speaks outbound. Matches the receiver's own
 #: ``CONTRACT_VERSION``; they are the two directions of one agreement.
@@ -424,7 +430,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
     already below the tracker's own limit, so no size check is duplicated
     here — the upload side cannot produce one too large for the far side.
     """
-    if not row.get("screenshot_path"):
+    if not row.get("screenshot_path") or withheld_from_sinks(row):
         return None
     try:
         from app.api.issues import _screenshot_dir
@@ -726,6 +732,9 @@ def _deliver_report(issue_id: str) -> bool:
         return True  # already filed; nothing to do and nothing to re-send
     if row.get("external_error"):
         return False  # out of the queue until a human clears it
+    if withheld_from_sinks(row):
+        repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
+        return False
     if row.get("status") == "resolved":
         # Same exclusion `list_pending_reports` applies, repeated here
         # because this function is the one both triggers share. Filing a

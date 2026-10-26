@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
 from app.auth.dependencies import require_person_credential
+from app.cursor import MAX_OFFSET
 from src.artifacts import access_request_notify, access_requests
 from src.artifacts.errors import ArtifactError
 from src.artifacts.service import service
@@ -127,7 +128,7 @@ def list_access_requests(
     artifact_id: str | None = Query(default=None, description="Only requests for this artifact."),
     status: RequestStatus = Query(default="pending"),
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_person_credential),
 ) -> dict:
     """Access requests for artifacts the caller owns; an Admin sees every

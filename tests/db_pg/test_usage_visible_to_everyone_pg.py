@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from connectors.internal.registry import (
+    USAGE_PACKAGE_SLUG,
+    ensure_internal_package_seeded,
+    ensure_internal_tables_registered,
+)
+from src.observability.llm_context import LlmCallContext
+from src.observability.llm_record import build_record
+from src.repositories import (
+    data_packages_repo,
+    llm_calls_repo,
+    resource_grants_repo,
+    usage_repo,
+    usage_turns_repo,
+    user_group_members_repo,
+    user_groups_repo,
+)
+
+pytestmark = pytest.mark.pg_only
+
+ANALYST_ID = "analyst1"
+OTHER_ID = "colleague1"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def switch_on(seeded_app_both, state_backend, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "usage_visible_to_everyone" else real(name)
+    )
+    ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+    pkg = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG)
+    grp = user_groups_repo().create(name="usage-switch-testers", description="test", created_by="test")
+    user_group_members_repo().add_member(ANALYST_ID, grp["id"], source="admin", added_by="test")
+    resource_grants_repo().create(
+        group_id=grp["id"],
+        resource_type="data_package",
+        resource_id=pkg["id"],
+        assigned_by="test",
+        requirement="required",
+    )
+    return seeded_app_both
+
+
+def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_on):
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_session_summary (session_file, session_id, username, user_id, processor_version) "
+                "VALUES (:f, :s, :u, :uid, 1)"
+            ),
+            [
+                {"f": f"{ANALYST_ID}/s-an-1.jsonl", "s": "s-an-1", "u": "analyst@test.com", "uid": ANALYST_ID},
+                {"f": f"{ANALYST_ID}/s-an-hid.jsonl", "s": "s-an-hid", "u": "analyst@test.com", "uid": ANALYST_ID},
+                {"f": f"{OTHER_ID}/s-co-1.jsonl", "s": "s-co-1", "u": "colleague@test.com", "uid": OTHER_ID},
+                {"f": f"{OTHER_ID}/s-co-hid.jsonl", "s": "s-co-hid", "u": "colleague@test.com", "uid": OTHER_ID},
+                {"f": "telemetry/s-co-file.jsonl", "s": "s-co-renamed", "u": "colleague@test.com", "uid": OTHER_ID},
+            ],
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"
+            ),
+            [
+                {"s": "s-an-hid", "u": ANALYST_ID},
+                {"s": "s-co-hid", "u": OTHER_ID},
+                {"s": "s-co-file", "u": OTHER_ID},
+            ],
+        )
+    headers = _auth(switch_on["analyst_token"])
+
+    query = switch_on["client"].post(
+        "/api/query", json={"sql": "SELECT session_id FROM agnes_sessions ORDER BY session_id"}, headers=headers
+    )
+    sample = switch_on["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+    admin = switch_on["client"].post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=_auth(switch_on["admin_token"])
+    )
+
+    assert query.status_code == 200, query.text
+    assert [r[0] for r in query.json()["rows"]] == ["s-an-1", "s-an-hid", "s-co-1"]
+    assert query.json()["row_scope"] is None
+    assert sample.status_code == 200, sample.text
+    assert {r["session_id"] for r in sample.json()["rows"]} == {"s-an-1", "s-an-hid", "s-co-1"}
+    assert admin.json()["rows"][0][0] == 5
+
+
+def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_on):
+    for user_id in (ANALYST_ID, OTHER_ID):
+        usage_repo().emit_server_event(event_type="tool.call", user_id=user_id, username=user_id, props={})
+        usage_turns_repo().insert_batch(
+            [
+                {
+                    "session_file": f"{user_id}/s.jsonl",
+                    "session_id": f"s-{user_id}",
+                    "user_id": user_id,
+                    "turn_uuid": f"t-{user_id}",
+                    "model": "model-a",
+                    "input_tokens": 1,
+                    "output_tokens": 1,
+                }
+            ]
+        )
+        llm_calls_repo().insert_batch(
+            [
+                build_record(
+                    kind="completion",
+                    context=LlmCallContext(user_id=user_id, workload="chat", turn_id=f"t-{user_id}"),
+                    provider="anthropic",
+                    upstream="anthropic",
+                    model_requested="claude-sonnet-5",
+                    model_response=None,
+                    usage={"input_tokens": 1, "output_tokens": 1},
+                    latency_ms=1,
+                    status="success",
+                ).to_row()
+            ]
+        )
+    sql = (
+        "SELECT (SELECT COUNT(DISTINCT user_id) FROM agnes_telemetry), "
+        "(SELECT COUNT(DISTINCT user_id) FROM agnes_turns), "
+        "(SELECT COUNT(DISTINCT user_id) FROM agnes_llm_calls)"
+    )
+
+    analyst = switch_on["client"].post("/api/query", json={"sql": sql}, headers=_auth(switch_on["analyst_token"]))
+    admin = switch_on["client"].post("/api/query", json={"sql": sql}, headers=_auth(switch_on["admin_token"]))
+
+    assert analyst.status_code == 200, analyst.text
+    assert [int(v) for v in analyst.json()["rows"][0]] == [1, 1, 1]
+    assert set(analyst.json()["row_scope"]["policied_tables"]) == {"agnes_telemetry", "agnes_turns", "agnes_llm_calls"}
+    assert [int(v) for v in admin.json()["rows"][0]] == [2, 2, 2]

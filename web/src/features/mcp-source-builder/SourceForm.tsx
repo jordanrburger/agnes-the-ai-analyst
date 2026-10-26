@@ -166,6 +166,7 @@ function AuthSection({
 }: Pick<SourceFormProps, 'draft' | 'onChange' | 'secret' | 'onSecretChange' | 'disabled'>) {
   const method = draft.auth_decided ? draft.auth_method || 'none' : ''
   const label = AUTH_METHODS.find((option) => option.value === method)?.label
+  const stdio = draft.transport === 'stdio'
   return (
     <BuilderSection
       number={2}
@@ -187,12 +188,16 @@ function AuthSection({
           <Field
             id="mcp-secret-env"
             label="Token variable"
-            hint="the NAME of the variable, never the token"
+            hint={
+              stdio
+                ? 'the NAME of the variable the command reads the token from, never the token'
+                : 'optional: the NAME of an allowlisted server variable, never the token. Leave it empty and store the token below.'
+            }
           >
             <TextInput
               id="mcp-secret-env"
               value={draft.auth_secret_env}
-              placeholder="ACME_MCP_TOKEN"
+              placeholder={stdio ? 'ACME_MCP_TOKEN' : undefined}
               disabled={disabled}
               onValueChange={(auth_secret_env) =>
                 onChange({ ...draft, auth_secret_env, introspected: false })

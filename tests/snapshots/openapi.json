@@ -852,6 +852,11 @@
           },
           "origin": {
             "title": "Origin"
+          },
+          "super_admin_only": {
+            "default": false,
+            "title": "Super Admin Only",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2574,6 +2579,48 @@
         "title": "ActivityPrompts",
         "type": "object"
       },
+      "ActivitySkills": {
+        "properties": {
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/SkillContributor"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "unavailable",
+              "empty",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "top_skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillUsageRow"
+            },
+            "title": "Top Skills",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/SkillContributionWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "top_skills",
+          "weeks",
+          "contributors"
+        ],
+        "title": "ActivitySkills",
+        "type": "object"
+      },
       "ActivityStrip": {
         "properties": {
           "active_days": {
@@ -2708,6 +2755,16 @@
             "title": "Period Days Choices",
             "type": "array"
           },
+          "skills": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivitySkills"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "strip": {
             "$ref": "#/components/schemas/ActivityStrip"
           }
@@ -2820,6 +2877,19 @@
           "email"
         ],
         "title": "AddMemberRequest",
+        "type": "object"
+      },
+      "AddSuperAdminRequest": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "AddSuperAdminRequest",
         "type": "object"
       },
       "AddTableRequest": {
@@ -12410,6 +12480,13 @@
             ],
             "title": "Url"
           },
+          "verifiable_numbers": {
+            "default": 0,
+            "description": "How many queries of the current version are bound to an approved metric or a certified query. A count of bound queries, not of metrics or numbers; it does not say the numbers are currently verified. An artifact with at least one is a report. Always 0 while metric governance is off.",
+            "minimum": 0.0,
+            "title": "Verifiable Numbers",
+            "type": "integer"
+          },
           "versions_url": {
             "anyOf": [
               {
@@ -15918,6 +15995,241 @@
         "title": "AssignedIdentityResponse",
         "type": "object"
       },
+      "AssistComment": {
+        "properties": {
+          "body": {
+            "description": "The comment text exactly as it was sent to the model, after truncation.",
+            "title": "Body",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "body",
+          "truncated"
+        ],
+        "title": "AssistComment",
+        "type": "object"
+      },
+      "AssistHistoryTurn": {
+        "properties": {
+          "instruction": {
+            "description": "What the person asked in that turn: the action label or the free message.",
+            "maxLength": 500,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "proposal_markdown": {
+            "description": "The replacement the assistant proposed in that turn. Never empty.",
+            "maxLength": 8000,
+            "title": "Proposal Markdown",
+            "type": "string"
+          },
+          "reply": {
+            "description": "What the assistant said in that turn.",
+            "maxLength": 600,
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction",
+          "reply",
+          "proposal_markdown"
+        ],
+        "title": "AssistHistoryTurn",
+        "type": "object"
+      },
+      "AssistOperation": {
+        "properties": {
+          "kind": {
+            "const": "replace",
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "markdown"
+        ],
+        "title": "AssistOperation",
+        "type": "object"
+      },
+      "AssistOutcomeRequest": {
+        "properties": {
+          "outcome": {
+            "description": "What the person did with the proposal. The first outcome sent for a turn wins.",
+            "enum": [
+              "accepted",
+              "rejected"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "AssistOutcomeRequest",
+        "type": "object"
+      },
+      "AssistRequest": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rewrite",
+                  "shorten",
+                  "formal",
+                  "comment"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A quick action. Send either this or message. comment needs comment_id.",
+            "title": "Action"
+          },
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "comment_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open comment thread of this document, with action comment. Its text is read on the server.",
+            "title": "Comment Id"
+          },
+          "history": {
+            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A free-text request. Send either this or action.",
+            "title": "Message"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/AssistSelection"
+          }
+        },
+        "required": [
+          "selection",
+          "base_revision"
+        ],
+        "title": "AssistRequest",
+        "type": "object"
+      },
+      "AssistSelection": {
+        "properties": {
+          "context": {
+            "default": "",
+            "description": "The text around the selection, for tone only.",
+            "maxLength": 3000,
+            "title": "Context",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "The selected text as Markdown, with images already replaced by a placeholder.",
+            "maxLength": 6000,
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "title": "AssistSelection",
+        "type": "object"
+      },
+      "AssistTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistComment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the turn answered a comment."
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistOperation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposed replacement of the selection. Null when the model only answered."
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "reply",
+          "base_revision",
+          "charged"
+        ],
+        "title": "AssistTurnOut",
+        "type": "object"
+      },
       "AttachUploadRequest": {
         "properties": {
           "chat_id": {
@@ -17184,6 +17496,11 @@
             "title": "Email",
             "type": "string"
           },
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
           "password": {
             "title": "Password",
             "type": "string"
@@ -17592,6 +17909,117 @@
           "email"
         ],
         "title": "BootstrapRequest",
+        "type": "object"
+      },
+      "BriefBullet": {
+        "properties": {
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "sources"
+        ],
+        "title": "BriefBullet",
+        "type": "object"
+      },
+      "BriefRequest": {
+        "properties": {
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "meeting",
+              "issue"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "numbers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NumberNote"
+            },
+            "maxItems": 8,
+            "title": "Numbers",
+            "type": "array"
+          },
+          "tz": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tz"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "BriefRequest",
+        "type": "object"
+      },
+      "BriefSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "meeting",
+              "issue",
+              "previous",
+              "number"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label"
+        ],
+        "title": "BriefSource",
         "type": "object"
       },
       "BuilderAttachment": {
@@ -27882,6 +28310,8 @@
           "token_budget_monthly": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -29325,6 +29755,8 @@
           "rate_limit_pm": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -33258,6 +33690,310 @@
         "title": "DatasourceSecretsResponse",
         "type": "object"
       },
+      "DayBrief": {
+        "properties": {
+          "bullets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BriefBullet"
+            },
+            "title": "Bullets",
+            "type": "array"
+          },
+          "compared": {
+            "default": false,
+            "description": "A previous occurrence or a related meeting or issue was read for this brief.",
+            "title": "Compared",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "nothing_new": {
+            "default": false,
+            "title": "Nothing New",
+            "type": "boolean"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this brief was written, ISO 8601 UTC.",
+            "title": "Prepared At"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BriefSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "description": "ready: bullets (maybe none, with nothing_new) are the caller's; not_found: the item is no longer on today's list; not_connected / expired / unavailable: as the day list; not_configured: the instance has no server-side model; error: a read or the model failed (message says so).",
+            "enum": [
+              "ready",
+              "not_found",
+              "not_connected",
+              "expired",
+              "unavailable",
+              "not_configured",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "DayBrief",
+        "type": "object"
+      },
+      "DayFeed": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DayFeedItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "more_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the full calendar or issue list lives.",
+            "title": "More Url"
+          },
+          "state": {
+            "description": "ready: items are the caller's; not_connected / expired: sign in first; unavailable: the connection has no readable list tool for the caller; error: the upstream call failed (message says so).",
+            "enum": [
+              "ready",
+              "not_connected",
+              "expired",
+              "unavailable",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "DayFeed",
+        "type": "object"
+      },
+      "DayFeedItem": {
+        "properties": {
+          "all_day": {
+            "default": false,
+            "title": "All Day",
+            "type": "boolean"
+          },
+          "attendees": {
+            "default": [],
+            "description": "The other people invited, by name or email.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Attendees",
+            "type": "array"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agenda or issue text, plain, clipped.",
+            "title": "Description"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "join_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Url"
+          },
+          "labels": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "organizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizer"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Meeting start, ISO 8601 with offset.",
+            "title": "Start"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "todo",
+                  "in_progress",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "status_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Name"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "DayFeedItem",
+        "type": "object"
+      },
       "DbJobStatus": {
         "description": "``GET /job/{job_id}`` \u2014 the migration job file on disk, URL fields\nredacted. Optional fields reflect the job's lifecycle stage: a pending\njob carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/\nterminal job (written by the migrator, schema_version 1) carries\n``started_at``/``summary``/``error``/``table_progress`` instead.\n``summary`` and ``error`` are genuinely open-ended (the migrator's own\nper-run diagnostics), so they stay ``dict[str, Any]``.",
         "properties": {
@@ -35190,7 +35926,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.",
             "title": "Font Links"
           },
           "forked_from": {
@@ -35438,7 +36174,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.",
             "title": "Font Links"
           },
           "forked_from": {
@@ -35591,6 +36327,49 @@
           "id"
         ],
         "title": "DesignSystemOut",
+        "type": "object"
+      },
+      "DesignSystemResolved": {
+        "properties": {
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page_fonts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bundled font families the page takes from this version, by role (heading, body); a role the design system does not name in a bundled family is absent and the page uses its default.",
+            "title": "Page Fonts",
+            "type": "object"
+          },
+          "ref": {
+            "description": "The canonical, immutable reference: the design system's id and a version number.",
+            "title": "Ref",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "version"
+        ],
+        "title": "DesignSystemResolved",
         "type": "object"
       },
       "DesignSystemUpdate": {
@@ -35798,6 +36577,88 @@
           }
         },
         "title": "DetachRequest",
+        "type": "object"
+      },
+      "DiagramRequest": {
+        "properties": {
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "context_markdown": {
+            "default": "",
+            "description": "The text near the place where the diagram will go, for tone and subject. Sent to the model as data.",
+            "maxLength": 2000,
+            "title": "Context Markdown",
+            "type": "string"
+          },
+          "instruction": {
+            "description": "What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.",
+            "maxLength": 500,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "selection_markdown": {
+            "anyOf": [
+              {
+                "maxLength": 6000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The selected text as Markdown, to turn into a diagram. Untrusted input, sent to the model as data.",
+            "title": "Selection Markdown"
+          }
+        },
+        "required": [
+          "instruction",
+          "base_revision"
+        ],
+        "title": "DiagramRequest",
+        "type": "object"
+      },
+      "DiagramTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "figure_html": {
+            "description": "The sanitised figure to insert into the document, as one block of HTML with no blank line in it. Empty when the model only answered.",
+            "title": "Figure Html",
+            "type": "string"
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "reply",
+          "figure_html",
+          "base_revision",
+          "charged"
+        ],
+        "title": "DiagramTurnOut",
         "type": "object"
       },
       "DigestItemOut": {
@@ -36754,6 +37615,38 @@
           "url"
         ],
         "title": "DocEntry",
+        "type": "object"
+      },
+      "DocumentSnapshot": {
+        "properties": {
+          "excluded": {
+            "description": "The kinds of content left out of markdown.",
+            "items": {
+              "enum": [
+                "code",
+                "diagrams",
+                "images",
+                "link_targets",
+                "embedded",
+                "rest_of_document"
+              ],
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Excluded",
+            "type": "array"
+          },
+          "markdown": {
+            "description": "The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left out. Over 16000 characters it is refused before any model call.",
+            "maxLength": 100000,
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "title": "DocumentSnapshot",
         "type": "object"
       },
       "DocumentationEntry": {
@@ -44396,6 +45289,11 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
           "grant_count": {
             "default": 0,
             "title": "Grant Count",
@@ -44439,6 +45337,11 @@
             "default": "custom",
             "title": "Origin",
             "type": "string"
+          },
+          "super_admin_only": {
+            "default": false,
+            "title": "Super Admin Only",
+            "type": "boolean"
           }
         },
         "required": [
@@ -48062,6 +48965,8 @@
           "successful_answers": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -57021,6 +57926,25 @@
             "title": "Title",
             "type": "string"
           },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryProposalTopicOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on."
+          },
+          "topic_findings": {
+            "description": "Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryProposalTopicFindingOut"
+            },
+            "title": "Topic Findings",
+            "type": "array"
+          },
           "verification": {
             "anyOf": [
               {
@@ -57386,6 +58310,17 @@
             "title": "Title",
             "type": "string"
           },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryProposalTopicOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on."
+          },
           "who_decides": {
             "anyOf": [
               {
@@ -57421,6 +58356,84 @@
           "created_at"
         ],
         "title": "MemoryProposalSummaryOut",
+        "type": "object"
+      },
+      "MemoryProposalTopicFindingOut": {
+        "properties": {
+          "conversations": {
+            "description": "How many of this proposal's evidence conversations sit in the node.",
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "detected_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected At"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Name"
+          }
+        },
+        "required": [
+          "finding_id",
+          "node_id",
+          "level",
+          "node_name",
+          "detected_at",
+          "conversations"
+        ],
+        "title": "MemoryProposalTopicFindingOut",
+        "type": "object"
+      },
+      "MemoryProposalTopicOut": {
+        "properties": {
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "topic_id",
+          "topic_name"
+        ],
+        "title": "MemoryProposalTopicOut",
         "type": "object"
       },
       "MemoryRetargetIn": {
@@ -58730,6 +59743,101 @@
         "title": "MessageFile",
         "type": "object"
       },
+      "MessageInsertion": {
+        "properties": {
+          "anchor_kind": {
+            "enum": [
+              "after_selection",
+              "after_cursor",
+              "end"
+            ],
+            "title": "Anchor Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown",
+          "anchor_kind"
+        ],
+        "title": "MessageInsertion",
+        "type": "object"
+      },
+      "MessageRequest": {
+        "properties": {
+          "anchor_kind": {
+            "description": "Where new content would go: after the selection, after the paragraph with the cursor, or at the end.",
+            "enum": [
+              "after_selection",
+              "after_cursor",
+              "end"
+            ],
+            "title": "Anchor Kind",
+            "type": "string"
+          },
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "document_snapshot": {
+            "$ref": "#/components/schemas/DocumentSnapshot"
+          },
+          "history": {
+            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "message": {
+            "description": "What the person typed in the composer.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "nearby_context": {
+            "default": "",
+            "description": "Up to 2000 characters of text right before the place where new content would go; used when a plain drawing request is sent straight to the diagram. Untrusted input.",
+            "maxLength": 2000,
+            "title": "Nearby Context",
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The selected text, when the person marked some. Untrusted input."
+          },
+          "summary_history": {
+            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "Summary History",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "document_snapshot",
+          "anchor_kind",
+          "base_revision"
+        ],
+        "title": "MessageRequest",
+        "type": "object"
+      },
       "MessageSources": {
         "properties": {
           "claims": {
@@ -58837,6 +59945,111 @@
           "state"
         ],
         "title": "MessageToolPart",
+        "type": "object"
+      },
+      "MessageTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "figure_html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind diagram: the sanitised figure.",
+            "title": "Figure Html"
+          },
+          "insertion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageInsertion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind insert."
+          },
+          "kind": {
+            "enum": [
+              "reply",
+              "rewrite",
+              "insert",
+              "diagram",
+              "summary"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistOperation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind rewrite."
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "routing_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For kind diagram, the turn that chose to draw.",
+            "title": "Routing Turn Id"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind summary: the revised summary paragraph.",
+            "title": "Summary"
+          },
+          "turn_id": {
+            "description": "The turn that carries the proposal; for a diagram, the drawing turn.",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "turn_id",
+          "reply",
+          "base_revision",
+          "charged"
+        ],
+        "title": "MessageTurnOut",
         "type": "object"
       },
       "MessagesPage": {
@@ -60316,6 +61529,55 @@
         "title": "MyStackResponse",
         "type": "object"
       },
+      "MyTelemetryResponse": {
+        "properties": {
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "quiet": {
+            "title": "Quiet",
+            "type": "boolean"
+          },
+          "quiet_after_hours": {
+            "title": "Quiet After Hours",
+            "type": "integer"
+          },
+          "telemetry_token": {
+            "title": "Telemetry Token",
+            "type": "boolean"
+          },
+          "token_minted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Minted At"
+          }
+        },
+        "required": [
+          "telemetry_token",
+          "token_minted_at",
+          "last_received_at",
+          "quiet",
+          "quiet_after_hours"
+        ],
+        "title": "MyTelemetryResponse",
+        "type": "object"
+      },
       "MyWatchesResponse": {
         "properties": {
           "data": {
@@ -61344,6 +62606,38 @@
           "items"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NumberNote": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 60,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "NumberNote",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -63129,6 +64423,18 @@
             "title": "Conversations",
             "type": "integer"
           },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open Topic Finding for recurring missing knowledge on this Topic or its Category, when Topic Findings are on. Questions in a flagged Topic sort first.",
+            "title": "Finding Id"
+          },
           "topic_id": {
             "title": "Topic Id",
             "type": "string"
@@ -63212,6 +64518,361 @@
           "split"
         ],
         "title": "OpenQuestionWordingOut",
+        "type": "object"
+      },
+      "OpsExportRunAccepted": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "OpsExportRunAccepted",
+        "type": "object"
+      },
+      "OpsExportSetupBody": {
+        "properties": {
+          "bucket": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "endpoint": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "instance_slug": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Instance Slug",
+            "type": "string"
+          },
+          "interval_hours": {
+            "anyOf": [
+              {
+                "maximum": 168.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Hours"
+          },
+          "token": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "bucket",
+          "instance_slug",
+          "token"
+        ],
+        "title": "OpsExportSetupBody",
+        "type": "object"
+      },
+      "OpsExportSetupResult": {
+        "properties": {
+          "enabled_by_provision": {
+            "title": "Enabled By Provision",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsExportStatus"
+          }
+        },
+        "required": [
+          "enabled_by_provision",
+          "job_id",
+          "status"
+        ],
+        "title": "OpsExportSetupResult",
+        "type": "object"
+      },
+      "OpsExportStatus": {
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "consecutive_failures": {
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "include_recent": {
+            "title": "Include Recent",
+            "type": "boolean"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "interval_hours": {
+            "title": "Interval Hours",
+            "type": "integer"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Class"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "provisioned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisioned At"
+          },
+          "state": {
+            "enum": [
+              "disabled",
+              "not_configured",
+              "paused",
+              "failing",
+              "ok",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpsExportTableStatus"
+            },
+            "title": "Tables",
+            "type": "object"
+          },
+          "token_set": {
+            "title": "Token Set",
+            "type": "boolean"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "provisioned_at",
+          "endpoint_host",
+          "bucket",
+          "instance",
+          "token_set",
+          "include_recent",
+          "interval_hours",
+          "window_days",
+          "last_attempt_at",
+          "last_success_at",
+          "last_error_class",
+          "consecutive_failures",
+          "paused",
+          "next_due_at",
+          "tables"
+        ],
+        "title": "OpsExportStatus",
+        "type": "object"
+      },
+      "OpsExportTableStatus": {
+        "properties": {
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "title": "OpsExportTableStatus",
+        "type": "object"
+      },
+      "OpsExportTokenBody": {
+        "properties": {
+          "value": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OpsExportTokenBody",
+        "type": "object"
+      },
+      "OpsExportTokenPresence": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OpsExportTokenPresence",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -66510,6 +68171,57 @@
         "title": "PreviewComponent",
         "type": "object"
       },
+      "PreviewDraft": {
+        "properties": {
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "grains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Grains",
+            "type": "array"
+          },
+          "required_predicates": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Required Predicates",
+            "type": "array"
+          },
+          "time_column": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Time Column",
+            "type": "string"
+          },
+          "time_column_cast": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DATE",
+                  "TIMESTAMP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column Cast"
+          }
+        },
+        "title": "PreviewDraft",
+        "type": "object"
+      },
       "PreviewFieldIssue": {
         "description": "One reason the accompanying form fields would be refused on save.\n\nPreview validates the ZIP; the metadata the author typed alongside it\n(name, description, category) went unchecked until Save, so a \"Check\nbundle\" could come back clean and the very next click still 409 on a\nname the author already owns. Same codes the create endpoint raises, so\nthe two verdicts read as one system.",
         "properties": {
@@ -68852,6 +70564,94 @@
         "title": "QuestionAnswerBody",
         "type": "object"
       },
+      "QuietMemberRow": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "last_upload_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Upload At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "token_minted_at": {
+            "format": "date-time",
+            "title": "Token Minted At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "name",
+          "token_minted_at",
+          "last_received_at",
+          "last_upload_at"
+        ],
+        "title": "QuietMemberRow",
+        "type": "object"
+      },
+      "QuietTelemetryResponse": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/QuietMemberRow"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "quiet_after_hours": {
+            "title": "Quiet After Hours",
+            "type": "integer"
+          },
+          "token_holders": {
+            "title": "Token Holders",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quiet_after_hours",
+          "token_holders",
+          "members"
+        ],
+        "title": "QuietTelemetryResponse",
+        "type": "object"
+      },
       "RailConversationOut": {
         "properties": {
           "agent_id": {
@@ -70445,6 +72245,8 @@
           "incremental_window_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -70456,6 +72258,8 @@
           "initial_load_chunk_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -70467,6 +72271,8 @@
           "max_history_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -71747,17 +73553,28 @@
       },
       "ResetPasswordResponse": {
         "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
           "email_sent": {
             "title": "Email Sent",
             "type": "boolean"
           },
           "reset_url": {
-            "title": "Reset Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Url"
           }
         },
         "required": [
-          "reset_url",
+          "email",
           "email_sent"
         ],
         "title": "ResetPasswordResponse",
@@ -82827,6 +84644,57 @@
         "title": "SignalVolumeOut",
         "type": "object"
       },
+      "SkillContributionWeek": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "updates": {
+            "title": "Updates",
+            "type": "integer"
+          },
+          "week_start": {
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "label",
+          "new",
+          "updates"
+        ],
+        "title": "SkillContributionWeek",
+        "type": "object"
+      },
+      "SkillContributor": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "updates": {
+            "title": "Updates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "author",
+          "new",
+          "updates"
+        ],
+        "title": "SkillContributor",
+        "type": "object"
+      },
       "SkillEntry": {
         "properties": {
           "body": {
@@ -82880,6 +84748,34 @@
           "body"
         ],
         "title": "SkillEntry",
+        "type": "object"
+      },
+      "SkillUsageRow": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "skill",
+          "author",
+          "invocations",
+          "users"
+        ],
+        "title": "SkillUsageRow",
         "type": "object"
       },
       "SkillsResponse": {
@@ -83030,6 +84926,39 @@
         "title": "SlackSecretsStatus",
         "type": "object"
       },
+      "SlideBlock": {
+        "properties": {
+          "text": {
+            "default": "",
+            "description": "The start of the block's text; empty for images and opaque blocks.",
+            "maxLength": 120,
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "heading",
+              "paragraph",
+              "list",
+              "table",
+              "image",
+              "diagram",
+              "html",
+              "code",
+              "rule",
+              "quote",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "SlideBlock",
+        "type": "object"
+      },
       "SlidePreview": {
         "description": "One slide of a ``.pptx`` preview \u2014 see ``src/office_preview.Slide``.",
         "properties": {
@@ -83055,6 +84984,81 @@
           "index"
         ],
         "title": "SlidePreview",
+        "type": "object"
+      },
+      "SlidesRequest": {
+        "properties": {
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "blocks": {
+            "description": "Every top-level block of the document, in order, each with its type and the start of its text.",
+            "items": {
+              "$ref": "#/components/schemas/SlideBlock"
+            },
+            "maxItems": 300,
+            "minItems": 2,
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blocks",
+          "base_revision"
+        ],
+        "title": "SlidesRequest",
+        "type": "object"
+      },
+      "SlidesTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "breaks": {
+            "description": "Zero-based indices into the request's blocks where a new slide starts. Empty when the model only answered.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "slides": {
+            "description": "The number of slides the document would have, existing rules included.",
+            "title": "Slides",
+            "type": "integer"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "reply",
+          "breaks",
+          "slides",
+          "base_revision",
+          "charged"
+        ],
+        "title": "SlidesTurnOut",
         "type": "object"
       },
       "SourceCertificate": {
@@ -87074,6 +89078,89 @@
         "title": "SummariesSettingsResponse",
         "type": "object"
       },
+      "SummaryRequest": {
+        "properties": {
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "history": {
+            "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "items": {
+              "$ref": "#/components/schemas/AssistHistoryTurn"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "markdown": {
+            "description": "The text of the whole document as Markdown, with code, images and embedded blocks left out. Over 16000 characters it is refused before any model call.",
+            "maxLength": 100000,
+            "title": "Markdown",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A change to ask for when refining the latest summary. Send it together with history, or neither.",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "markdown",
+          "base_revision"
+        ],
+        "title": "SummaryRequest",
+        "type": "object"
+      },
+      "SummaryTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "summary": {
+            "description": "One paragraph of plain text with inline bold or italics only. Empty when the model only answered.",
+            "title": "Summary",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "reply",
+          "summary",
+          "base_revision",
+          "charged"
+        ],
+        "title": "SummaryTurnOut",
+        "type": "object"
+      },
       "SummaryUpdate": {
         "description": "``PATCH .../versions/{n}/summary`` \u2014 only the fields sent change;\n``summary: null`` (or empty) clears it, ``keywords: []`` clears those.",
         "properties": {
@@ -87118,6 +89205,83 @@
           }
         },
         "title": "SummaryUpdate",
+        "type": "object"
+      },
+      "SuperAdminResponse": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "listed": {
+            "default": false,
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "SuperAdminResponse",
+        "type": "object"
+      },
+      "SuperAdminsResponse": {
+        "properties": {
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "super_admins": {
+            "items": {
+              "$ref": "#/components/schemas/SuperAdminResponse"
+            },
+            "title": "Super Admins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "super_admins"
+        ],
+        "title": "SuperAdminsResponse",
         "type": "object"
       },
       "SupportSecretBody": {
@@ -91412,6 +93576,214 @@
         "title": "TopicDrift",
         "type": "object"
       },
+      "TopicFinding": {
+        "properties": {
+          "detected_at": {
+            "format": "date-time",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "dismissed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed By"
+          },
+          "evidence": {
+            "description": "A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "low_success",
+              "recurring_missing_knowledge",
+              "repeated_teaching"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.",
+            "title": "Metrics",
+            "type": "object"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Name"
+          },
+          "node_status": {
+            "title": "Node Status",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acted",
+              "dismissed",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "window_end": {
+            "description": "The end of the latest window in which the finding's condition held.",
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "description": "The start of the window in which the finding was detected.",
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "node_id",
+          "node_name",
+          "level",
+          "parent_id",
+          "node_status",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "metrics",
+          "evidence",
+          "proposal_id",
+          "detected_at",
+          "updated_at",
+          "dismissed_by"
+        ],
+        "title": "TopicFinding",
+        "type": "object"
+      },
+      "TopicFindingAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "TopicFindingAvailability",
+        "type": "object"
+      },
+      "TopicFindings": {
+        "properties": {
+          "availability": {
+            "$ref": "#/components/schemas/TopicFindingAvailability"
+          },
+          "counts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "description": "Findings by status, then by kind.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/TopicFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "availability",
+          "counts",
+          "findings"
+        ],
+        "title": "TopicFindings",
+        "type": "object"
+      },
       "TopicRun": {
         "properties": {
           "algorithm": {
@@ -93807,6 +96179,8 @@
           "token_budget_monthly": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -94907,6 +97281,8 @@
           "incremental_window_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -94918,6 +97294,8 @@
           "initial_load_chunk_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -94929,6 +97307,8 @@
           "max_history_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -95233,6 +97613,8 @@
           "rate_limit_pm": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -95939,6 +98321,11 @@
               }
             ],
             "title": "Added By"
+          },
+          "group_display_name": {
+            "default": "",
+            "title": "Group Display Name",
+            "type": "string"
           },
           "group_id": {
             "title": "Group Id",
@@ -99650,6 +102037,10 @@
             "minimum": 1.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "snapshot_cover": {
+            "description": "Optional image data URL of the top of the document, captured by the editor. Any problem with it discards it; the publish still succeeds.",
+            "title": "Snapshot Cover"
           },
           "summary": {
             "anyOf": [
@@ -109928,6 +112319,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -110435,6 +112827,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -116490,6 +118883,8 @@
             "required": false,
             "schema": {
               "default": 50,
+              "maximum": 500,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -116500,6 +118895,8 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
               "title": "Offset",
               "type": "integer"
             }
@@ -117998,6 +120395,362 @@
         "summary": "Ontology Dry Run",
         "tags": [
           "ontology"
+        ]
+      }
+    },
+    "/api/admin/ops-export/runs": {
+      "post": {
+        "description": "Queue an export run now, ignoring the schedule. `days` widens the window\nre-sent for the daily tables (1 to 90); without it each table's own\nwindow applies.",
+        "operationId": "run_ops_export_api_admin_ops_export_runs_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportRunAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Ops Export",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/setup": {
+      "post": {
+        "description": "Configure the export by hand, once: write the destination settings and\nthe Storage token, mark the instance provisioned and queue the first run.\nAn explicit `ops_export.enabled: false` is never overwritten (`409\nopted_out`), and a provisioned instance refuses it (`409\nalready_provisioned`): the destination is then changed only by the\noperator's provisioning call.",
+        "operationId": "setup_ops_export_api_admin_ops_export_setup_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportSetupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportSetupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Setup Ops Export",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/status": {
+      "get": {
+        "description": "Export health: whether the export is on, the Storage host it writes to\n(never the token), the last attempt and success, the failure streak and\nthe outcome of each table.",
+        "operationId": "ops_export_status_api_admin_ops_export_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ops Export Status",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/token": {
+      "delete": {
+        "description": "Delete the Storage token and switch the export off. Clearing the token is\nthe opt-out: `ops_export.enabled` is written as `false`, and no later\nprovisioning turns it back on.",
+        "operationId": "clear_ops_export_token_api_admin_ops_export_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Ops Export Token",
+        "tags": [
+          "ops-export"
+        ]
+      },
+      "get": {
+        "description": "Presence only, never a value.",
+        "operationId": "get_ops_export_token_api_admin_ops_export_token_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportTokenPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ops Export Token",
+        "tags": [
+          "ops-export"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Storage token in the vault. Write-only: the value is\nnever returned or audited.",
+        "operationId": "set_ops_export_token_api_admin_ops_export_token_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Ops Export Token",
+        "tags": [
+          "ops-export"
         ]
       }
     },
@@ -120959,7 +123712,7 @@
     },
     "/api/admin/resource-types": {
       "get": {
-        "description": "List the resource types defined in app.resource_types.\n\nNo DB call \u2014 these come from the ``ResourceType`` StrEnum. The shape\nis ``[{key, display_name, description, id_format}]`` so the admin UI\ncan render the create-grant form's resource_type dropdown plus a\nplaceholder hint for the ``resource_id`` input.",
+        "description": "List the resource types defined in app.resource_types.\n\nNo DB call \u2014 these come from the ``ResourceType`` StrEnum. The shape\nis ``[{key, display_name, description, id_format}]`` so the admin UI\ncan render the create-grant form's resource_type dropdown plus a\nplaceholder hint for the ``resource_id`` input. The Transcript access and\nAudit log access rights are listed only to a super admin.",
         "operationId": "get_resource_types_api_admin_resource_types_get",
         "parameters": [
           {
@@ -125045,6 +127798,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -125758,6 +128512,233 @@
           }
         },
         "summary": "Get Events",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/taxonomy/findings": {
+      "get": {
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. A finding\nresolves itself once its condition has stayed clear for a full window; it\nnever changes anything by itself. `evidence` names sample conversations\nby key, so this read is audited. Answers `404` while the\n`session_analysis_topic_findings` switch is off.",
+        "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
+        "parameters": [
+          {
+            "description": "Only findings in these statuses.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "open",
+                      "acted",
+                      "dismissed",
+                      "resolved"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings in these statuses.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only findings of these kinds.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "low_success",
+                      "recurring_missing_knowledge",
+                      "repeated_teaching"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings of these kinds.",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only findings on Topics, or on Categories.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "topic",
+                    "category"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings on Topics, or on Categories.",
+              "title": "Level"
+            }
+          },
+          {
+            "description": "Only findings on this node.",
+            "in": "query",
+            "name": "node_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings on this node.",
+              "title": "Node Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicFindings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Findings",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
+      "post": {
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node. The same node and kind are flagged again only\nafter the condition has stayed clear for a full window and then returns.",
+        "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicFinding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Finding",
         "tags": [
           "admin-session-analysis"
         ]
@@ -128014,6 +130995,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "title": "Skip",
               "type": "integer"
             }
@@ -133228,6 +136210,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -133745,6 +136728,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "title": "Skip",
               "type": "integer"
             }
@@ -134316,6 +137300,184 @@
         "summary": "Admin List Verification Requests",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/super-admins": {
+      "get": {
+        "description": "Everyone who is a super admin: the addresses listed in ``access.super_admins`` and the members of the\nSuper Admin group. A listed address that has no account yet is shown without a ``user_id``.",
+        "operationId": "list_super_admins_api_admin_super_admins_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Super Admins",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Make an existing account a super admin. Only a super admin, and only while super admin mode is on.",
+        "operationId": "add_super_admin_api_admin_super_admins_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSuperAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Super Admin",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/super-admins/{user_id}": {
+      "delete": {
+        "description": "Take the role away from a super admin added here. A listed address can only be removed in instance.yaml.",
+        "operationId": "remove_super_admin_api_admin_super_admins__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Super Admin",
+        "tags": [
+          "access"
         ]
       }
     },
@@ -136031,6 +139193,62 @@
         ]
       }
     },
+    "/api/admin/telemetry/quiet": {
+      "get": {
+        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
+        "operationId": "quiet_telemetry_api_admin_telemetry_quiet_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuietTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quiet Telemetry",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
     "/api/admin/telemetry/reprocess": {
       "post": {
         "description": "Force re-extraction of all sessions for the usage processor.\n\nDELETEs:\n  - session_processor_state WHERE processor_name='usage' (so the next\n    scheduler tick re-scans every JSONL) + processor_name='marketplace_rollup_30d'\n    (forces 30d window rebuild on the next tick)\n  - usage_events\n  - usage_session_summary\n  - usage_tool_daily (legacy)\n  - usage_marketplace_item_daily\n  - usage_marketplace_item_window\n\nVerification processor's state untouched (composite PK isolates each processor).\nAudit-logged with deleted-row counts.",
@@ -136630,6 +139848,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -136943,7 +140162,7 @@
         ]
       },
       "post": {
-        "description": "Add a user to a group from the user-centric page.\n\nMirror of POST /api/admin/groups/{id}/members but keyed on the user.\nAlways writes ``source='admin'`` so the row survives Google sync.",
+        "description": "Add a user to a group from the user-centric page.\n\nMirror of POST /api/admin/groups/{id}/members but keyed on the user.\nWrites ``source='admin'`` so the row survives Google sync; the Super Admin\ngroup gets ``source='super_admin'``, the source that confers the role.",
         "operationId": "add_user_to_group_api_admin_users__user_id__memberships_post",
         "parameters": [
           {
@@ -137301,6 +140520,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -139066,7 +142286,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -139220,6 +142440,16 @@
           },
           {
             "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Report",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "watching",
             "required": false,
             "schema": {
@@ -139295,6 +142525,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -139472,6 +142703,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -139801,7 +143033,7 @@
     },
     "/api/artifacts/facets": {
       "get": {
-        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential.",
+        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list.",
         "operationId": "list_facets_api_artifacts_facets_get",
         "parameters": [
           {
@@ -139933,6 +143165,16 @@
             "schema": {
               "default": false,
               "title": "Made By Agents",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Report",
               "type": "boolean"
             }
           },
@@ -140508,6 +143750,458 @@
           }
         },
         "summary": "Save Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist": {
+      "post": {
+        "description": "Ask the editor assistant for a proposal for the selected text.\n\nNothing is written: the proposal comes back for the person to accept in\nthe editor. Every request that reaches the model is held against the\nperson's daily limit at its worst-case cost until it settles.",
+        "operationId": "assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
+      "post": {
+        "description": "Ask the editor assistant to draw a diagram to insert into the document.\n\nThe request, the selected text if any, and up to 2000 characters of nearby\ntext are sent to the configured model. The drawing it returns is checked\non the server against a strict allowlist and rebuilt from the parsed tree,\nnever passed through. Nothing is written: the figure comes back for the\nperson to accept in the editor.\nThe request is held against the person's daily limit like any assistant turn.",
+        "operationId": "assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagramRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagramTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Diagram",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
+      "post": {
+        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the text of the whole document without code, diagrams, link\ntargets and image contents, and the selection if any are sent to the\nconfigured model. The answer is a reply, a rewrite of the selection, new\ntext to insert, or a diagram. Nothing is written: the proposal comes back\nfor the person to accept in the editor. A diagram costs a second turn.\nHeld against the person's daily limit like any assistant turn.",
+        "operationId": "assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Message",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/slides": {
+      "post": {
+        "description": "Ask the editor assistant where a document should be split into slides.\n\nOnly the type and the start of each top-level block is sent. Nothing is\nwritten: the proposed breaks come back for the person to accept in the\neditor. The request is held against the person's daily limit like any\nassistant turn.",
+        "operationId": "assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlidesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlidesTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Split Slides",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/summary": {
+      "post": {
+        "description": "Ask the editor assistant for a short summary to put at the top of the document.\n\nThe text of the whole document, minus code, images and embedded blocks, is\nsent to the configured model. Nothing is written: the summary comes back\nfor the person to accept in the editor. The request is held against the\nperson's daily limit like any assistant turn.",
+        "operationId": "assist_summary_api_artifacts_working_copies__working_copy_id__assist_summary_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Summary",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
+      "post": {
+        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nMeasurement only: the first outcome of a turn wins and later calls change\nnothing. The turn must be the caller's, belong to this working copy and\nhave produced a proposal.",
+        "operationId": "record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Assist Outcome",
         "tags": [
           "artifacts"
         ]
@@ -142085,6 +145779,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -150903,6 +154598,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "title": "Offset",
               "type": "integer"
             }
@@ -151249,6 +154945,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "title": "Offset",
               "type": "integer"
             }
@@ -151933,6 +155630,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -152544,7 +156242,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is\nintentionally left on disk \u2014 deletion is a registry-only operation;\nthat fact is recorded in the audit log params, not the response body.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene rather than kept like the git repo.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -155402,6 +159100,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -156145,6 +159844,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -156845,6 +160545,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -156953,6 +160669,70 @@
           }
         },
         "summary": "Create Design System",
+        "tags": [
+          "design-systems"
+        ]
+      }
+    },
+    "/api/design-systems/resolve": {
+      "get": {
+        "operationId": "resolve_design_system_api_design_systems_resolve_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignSystemResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Design System",
         "tags": [
           "design-systems"
         ]
@@ -157569,20 +161349,21 @@
         "operationId": "list_documentation_api_documentation_get",
         "parameters": [
           {
-            "description": "Search terms; omit to list every page",
+            "description": "Search terms, at most 2,000 characters; omit to list every page",
             "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2000,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Search terms; omit to list every page",
+              "description": "Search terms, at most 2,000 characters; omit to list every page",
               "title": "Q"
             }
           },
@@ -162356,6 +166137,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 9007199254740991,
               "minimum": 1,
               "title": "Page",
               "type": "integer"
@@ -165106,6 +168888,171 @@
         ]
       }
     },
+    "/api/me/home/day/brief": {
+      "post": {
+        "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
+        "operationId": "day_brief_api_me_home_day_brief_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayBrief"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Day Brief",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/day/{kind}": {
+      "get": {
+        "description": "Today's meetings (Google Calendar) or the caller's open assigned issues\n(Linear), read through the caller's own connection with the same grant,\nsign-in and rate-limit gates as any passthrough tool call.",
+        "operationId": "get_day_api_me_home_day__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "meetings",
+                "tasks"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The viewer's IANA time zone; sets what \u201ctoday\u201d means.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The viewer's IANA time zone; sets what \u201ctoday\u201d means.",
+              "title": "Tz"
+            }
+          },
+          {
+            "description": "Skip the two-minute cache.",
+            "in": "query",
+            "name": "fresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Skip the two-minute cache.",
+              "title": "Fresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayFeed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Day",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/layout": {
       "delete": {
         "operationId": "delete_layout_api_me_home_layout_delete",
@@ -165825,6 +169772,7 @@
             "schema": {
               "default": 0,
               "description": "Character offset of the page to read; use next_offset to continue",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -168591,6 +172539,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -168930,6 +172879,62 @@
         ]
       }
     },
+    "/api/me/telemetry": {
+      "get": {
+        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
+        "operationId": "get_my_telemetry_api_me_telemetry_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Telemetry",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/memory-domain-suggestions": {
       "post": {
         "operationId": "suggest_domain_api_memory_domain_suggestions_post",
@@ -169060,6 +173065,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 9007199254740991,
               "title": "Page",
               "type": "integer"
             }
@@ -169983,7 +173989,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group none of whose conversations has a Conversation\nTopic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -171960,6 +175966,79 @@
         "tags": [
           "metrics"
         ]
+      },
+      "post": {
+        "description": "Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.\n\nSame response as the GET preview, but the draft in the body replaces the\nmetric row's values. Nothing is saved.",
+        "operationId": "preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Metric Approval Draft",
+        "tags": [
+          "metrics"
+        ]
       }
     },
     "/api/metric-approvals/{metric_id}/reference": {
@@ -173353,7 +177432,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nThe statement runs on the anyio thread pool, never on the event loop:\n``analytics.execute(sql)`` blocks for the whole statement (including the\nfull BQ jobs.query wait when a referenced view resolves through the BQ\nextension), and holding the single uvicorn event loop that long would\nfreeze every other request (UI, /api/health, auth). See PR #188's\nCHANGELOG entry for the Tier 1 event-loop unblocking rollout.\n\nWhile the statement runs, the event loop watches the connection: when\nthe client disconnects, the statement is interrupted instead of running\non to ``query.timeout_s`` for nobody. A data-app statement that enters the\nshared query cache's single flight is never interrupted this way, because\nother callers may join it and wait for the same result.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {
@@ -176667,6 +180746,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Skip",
               "type": "integer"
@@ -178026,7 +182106,7 @@
     },
     "/api/store/entities/{entity_id}/photo": {
       "get": {
-        "description": "Serve a flea-market entity's cover photo.\n\n**Auth model: login-only, no per-entity visibility check.** Cover\nphotos are uploader-designed showcase images \u2014 they exist to be seen\nand carry no PII / source / secrets. The previous\n``_enforce_visibility`` check serialized every request through a DB\njoin (same ``_system_db_lock`` rationale as\n``app/api/marketplace.py:curated_asset``). Login still required.\n\nCache: bytes change exactly when ``store_entities.version_no`` bumps,\nand listing endpoints append ``?v=<version_no>`` to the photo URL,\nso a 30-day ``immutable`` cache is safe \u2014 a re-upload generates a\nnew URL fingerprint that the browser refetches.",
+        "description": "Serve a flea-market entity's cover photo to a caller who can see the entity.\n\nCache: bytes change exactly when ``store_entities.version_no`` bumps,\nand listing endpoints append ``?v=<version_no>`` to the photo URL,\nso a 30-day ``immutable`` cache is safe \u2014 a re-upload generates a\nnew URL fingerprint that the browser refetches.",
         "operationId": "get_entity_photo_api_store_entities__entity_id__photo_get",
         "parameters": [
           {
@@ -185678,6 +189758,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -191904,6 +195985,7 @@
             "schema": {
               "default": 0,
               "description": "Accesses to skip; pass the previous page's next_offset",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -192822,6 +196904,7 @@
             "schema": {
               "default": 0,
               "description": "Accesses to skip; pass the previous page's next_offset",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -196597,6 +200680,16 @@
           "403": {
             "description": "Insufficient permissions"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "`wallet_disabled`: the `wallet` switch is off and the catalog was never synced."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -197544,6 +201637,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 9007199254740991,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -198012,6 +202106,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -198511,6 +202606,48 @@
           }
         },
         "summary": "Microsoft Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/ops-export/provision": {
+      "post": {
+        "description": "Configure the ops export on this instance, authenticated by the\ninstance's `X-Bootstrap-Token` (the same operator secret as the bootstrap\nescape hatch). Creates no account and no session. It writes the destination\nsettings and the Storage token, marks the instance provisioned and queues\nthe first run; `ops_export.enabled` is set to true only when the instance\nhas never stated a value, so an admin's `false` is never overwritten\n(`409 opted_out`).",
+        "operationId": "ops_export_provision_auth_ops_export_provision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportSetupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportSetupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ops Export Provision",
         "tags": [
           "auth"
         ]

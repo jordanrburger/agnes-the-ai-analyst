@@ -1051,7 +1051,12 @@ def query_cost_app(
     period: QueryCostPeriod = typer.Option(QueryCostPeriod.last_7_days, "--period", help="Period to report"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Show the queries an app ran, the data they scanned and an estimated spend (owner/Admin only)."""
+    """Show what an app's queries cost.
+
+    Lists the queries an app ran, the data they scanned and an estimated spend, and who was
+    using the app. For the owner, collaborators and admins, once an admin has turned on query
+    cost tracking.
+    """
     resp = api_get(f"/api/data-apps/{slug}/query-cost", params={"period": period.value})
     if resp.status_code == 404 and _detail(resp) == "query_cost_disabled":
         typer.echo(
@@ -1140,7 +1145,7 @@ def delete_app(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app (runner stop + service-token revoke + registry row delete)."""
+    """Delete a data app with the code Agnes hosts for it and its sharing."""
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:

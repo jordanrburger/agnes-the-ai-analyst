@@ -122,6 +122,7 @@ __all__ = [
     # Store / marketplace
     "marketplace_registry_repo",
     "marketplace_plugins_repo",
+    "marketplace_contributions_repo",
     "store_entities_repo",
     "store_entity_votes_repo",
     "user_store_installs_repo",
@@ -287,6 +288,7 @@ __all__ = [
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "product_events_repo",
+    "ops_export_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -300,6 +302,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_working_copies_repo",
+    "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
     "personal_agents_repo",
     "personal_agent_batches_repo",
@@ -342,6 +345,7 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_topic_findings_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
@@ -551,6 +555,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "marketplace_registry": {
         DUCKDB: ("src.repositories.marketplace_registry", "MarketplaceRegistryRepository"),
         PG: ("src.repositories.marketplace_registry_pg", "MarketplaceRegistryPgRepository"),
+    },
+    "marketplace_contributions": {
+        PG: ("src.repositories.marketplace_contributions_pg", "MarketplaceContributionsPgRepository"),
     },
     "marketplace_plugins": {
         DUCKDB: ("src.repositories.marketplace_plugins", "MarketplacePluginsRepository"),
@@ -1118,6 +1125,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "product_events": {
         PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
     },
+    "ops_export": {
+        PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
+    },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
@@ -1175,6 +1185,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
+    },
+    "artifact_editor_assist_spend": {
+        PG: ("src.repositories.artifact_editor_assist_spend_pg", "ArtifactEditorAssistSpendPgRepository"),
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
@@ -1285,6 +1298,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
+    },
+    "session_topic_findings": {
+        PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
@@ -1508,6 +1524,10 @@ def reports_repo() -> Any:
 # store / marketplace
 def marketplace_registry_repo() -> Any:
     return _build("marketplace_registry")
+
+
+def marketplace_contributions_repo() -> Any:
+    return _build("marketplace_contributions")
 
 
 def marketplace_plugins_repo() -> Any:
@@ -1793,6 +1813,7 @@ def agent_artifacts_repo() -> Any:
 
 
 # Agent memories (v102, agent-api V1c)
+
 
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
@@ -2115,6 +2136,10 @@ def product_events_repo() -> Any:
     return _build("product_events")
 
 
+def ops_export_repo() -> Any:
+    return _build("ops_export")
+
+
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
@@ -2191,6 +2216,11 @@ def artifact_follows_repo() -> Any:
 
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
+
+
+def artifact_editor_assist_spend_repo() -> Any:
+    """Per-day spend reservations of the editor assistant's model calls (PG-only)."""
+    return _build("artifact_editor_assist_spend")
 
 
 def personal_agent_settings_repo() -> Any:
@@ -2339,6 +2369,10 @@ def session_taxonomy_repo() -> Any:
 
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
+
+
+def session_topic_findings_repo() -> Any:
+    return _build("session_topic_findings")
 
 
 def voice_calls_repo() -> Any:

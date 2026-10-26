@@ -408,6 +408,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "stack_browse",
         "store_read_markdown",
         "store_status",
+        "telemetry_status",
         "tool_docs",
         "validate_semantic_query",
         "wallet_access_list",

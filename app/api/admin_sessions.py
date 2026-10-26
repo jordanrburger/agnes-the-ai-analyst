@@ -36,6 +36,7 @@ from app.api.admin_sessions_models import (
 )
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from services.session_pipeline.lib import parse_jsonl_text
 from services.session_processors.usage import turn_surface
 from services.session_processors.usage_lib import iter_message_usage
@@ -656,7 +657,7 @@ def list_sessions(
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ):
     since = _window_since(since_minutes)
     # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
@@ -825,7 +826,7 @@ def search_sessions(
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Find sessions by what they were ABOUT, not just who ran them.
 
@@ -1032,7 +1033,7 @@ def kpis(
         default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     since = _window_since(since_minutes)
     filters = {
@@ -1162,7 +1163,7 @@ def kpis(
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ):
     """Dropdown options for the listing — windowed on the listing's OWN
     anchor (arrival by default), so a value can never be missing from a
@@ -1278,6 +1279,7 @@ def put_annotation(
     session_file: str,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Set what a human thinks of this session. Partial by design.
 
@@ -1431,6 +1433,7 @@ def delete_annotation(
         "same contract `PUT` offers. Omit to delete unconditionally.",
     ),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> Response:
     """Remove the annotation entirely — not the same as clearing its fields.
 
@@ -1592,7 +1595,7 @@ def _view_for_response(row: dict) -> dict:
 
 
 @router.get("/views", response_model=SessionSavedViewsResponse)
-def list_views(user: dict = Depends(require_admin)):
+def list_views(user: dict = Depends(require_transcript_access)):
     """This caller's saved filter sets, by name.
 
     `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
@@ -1607,6 +1610,7 @@ def list_views(user: dict = Depends(require_admin)):
 def save_view(
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Save the current filter set under a name, replacing one of the same name.
 
@@ -1653,7 +1657,11 @@ def save_view(
 
 
 @router.delete("/views/{view_id}", status_code=204)
-def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+def delete_view(
+    view_id: str,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> Response:
     """Drop one of this caller's saved views."""
     store = session_saved_views_repo()
     removed = store.delete(user.get("id") or "", view_id)
@@ -2130,7 +2138,7 @@ def _count_tools_from_events(events: list[dict]) -> dict:
 def download(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Stream a single JSONL straight from disk. Path-safety guarded the
     same way as ``/transcript``. Audit-logged."""
@@ -2587,7 +2595,7 @@ class TranscriptResponse(BaseModel):
 def transcript(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     # F4 freshness follow-up (measured on a production instance, 2026-09-09):
     # a chat session's jsonl is otherwise only (re-)written by the periodic

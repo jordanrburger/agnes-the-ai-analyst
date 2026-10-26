@@ -1,8 +1,9 @@
 import { daysFrom, keepAcronyms, shortDate, toDate } from '../../patterns'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import type { ConnectionSource } from '../my-connections/api'
 import { sourceSignIn } from '../my-connections/model'
 import type { AgentIndexRow } from '../agents-list/model'
-import type { AdminSignal, HomeSummary, InboxItem } from './api'
+import type { AdminSignal, DayFeed, HomeSummary, InboxItem, Loaded } from './api'
 import { CALENDAR_SLUG, LINEAR_SLUG, agentDayRows, type DayAction } from './model'
 
 export type DayKind = 'meeting' | 'task' | 'agent'
@@ -29,11 +30,30 @@ interface DayItemBase {
 }
 
 export type DayItem =
-  | (DayItemBase & { kind: 'meeting'; start: string; end?: string; join?: DayAction })
-  | (DayItemBase & { kind: 'task'; status: TaskStatus; due?: string | null; project?: string })
+  | (DayItemBase & {
+      kind: 'meeting'
+      start: string
+      end?: string
+      allDay?: boolean
+      join?: DayAction
+      about?: Extract<ChatAbout, { kind: 'meeting' }>
+    })
+  | (DayItemBase & {
+      kind: 'task'
+      status: TaskStatus
+      due?: string | null
+      project?: string
+      about?: Extract<ChatAbout, { kind: 'issue' }>
+      mentions?: MeetingTime[]
+    })
   | (DayItemBase & { kind: 'agent'; at: string; agent: AgentIndexRow; urgent?: boolean })
   | (DayItemBase & { kind: 'inbox'; at: string; item: InboxItem })
   | (DayItemBase & { kind: 'signal'; at: string; signal: AdminSignal })
+
+export interface MeetingTime {
+  start: string
+  end?: string
+}
 
 export interface DayGroup {
   kind: DayKind
@@ -41,6 +61,8 @@ export interface DayGroup {
   state: DayState
   items: DayItem[]
   error?: string
+  unreadable?: boolean
+  more?: string
 }
 
 export const AGNES_SOURCE: DaySource = { id: 'agnes', name: 'Agnes' }
@@ -74,7 +96,7 @@ export function connectionGroup(
       source: absent,
       state: 'error',
       items: [],
-      error: `${SOURCE_NAME[kind]} could not be loaded.`,
+      error: `${SOURCE_NAME[kind]} couldn’t be loaded.`,
     }
   const source = connections.find((s) => s.catalog_slug === slug && s.offered !== false)
   const signIn = source ? sourceSignIn(source) : null
@@ -82,6 +104,142 @@ export function connectionGroup(
   const day = sourceOf(source, hrefFor(source))
   if (signIn === 'connected') return { kind, source: day, state: 'ready', items: [] }
   return { kind, source: day, state: signIn === 'expired' ? 'expired' : 'not-connected', items: [] }
+}
+
+export const isExternal = (href: string) => /^https?:\/\//.test(href)
+
+type FeedItem = DayFeed['items'][number]
+
+const PLAIN_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export function localDate(value: string | null | undefined): string | null | undefined {
+  const parts = value ? PLAIN_DATE.exec(value) : null
+  if (!parts) return value
+  return new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])).toISOString()
+}
+
+const some = <T>(value: T | null | undefined): T | undefined => value ?? undefined
+
+const someList = (value: string[] | null | undefined) =>
+  value && value.length > 0 ? value : undefined
+
+function feedItem(
+  kind: 'meeting' | 'task',
+  row: FeedItem,
+  source: DaySource,
+  more: string,
+): DayItem {
+  const base = {
+    id: `${kind}:${row.id}`,
+    title: keepAcronyms(row.title),
+    context: row.context ?? undefined,
+    action: { label: 'Open', href: row.url ?? more },
+    source,
+  }
+  const url = some(row.url)
+  const description = some(row.description)
+  if (kind === 'task')
+    return {
+      ...base,
+      kind,
+      context: undefined,
+      status: row.status ?? 'todo',
+      due: localDate(row.due),
+      project: [row.context, row.project].filter(Boolean).join(' · ') || undefined,
+      about: {
+        kind: 'issue',
+        key: some(row.context),
+        title: row.title,
+        status: some(row.status_name),
+        due: some(row.due),
+        project: some(row.project),
+        labels: someList(row.labels),
+        description,
+        url,
+      },
+    }
+  return {
+    ...base,
+    kind,
+    start: row.start ?? '',
+    end: row.end ?? undefined,
+    allDay: row.all_day ?? false,
+    join: row.join_url ? { label: 'Join', href: row.join_url } : undefined,
+    about: {
+      kind: 'meeting',
+      title: row.title,
+      start: some(row.start),
+      end: some(row.end),
+      all_day: row.all_day || undefined,
+      organizer: some(row.organizer),
+      location: some(row.location),
+      attendees: someList(row.attendees),
+      description,
+      url,
+      join_url: some(row.join_url),
+    },
+  }
+}
+
+export const RETRIES_BEFORE_ADMIN = 2
+
+export function withFeed(group: DayGroup, feed: Loaded<DayFeed>, retries = 0): DayGroup {
+  if (group.state !== 'ready' || group.kind === 'agent') return group
+  const kind = group.kind
+  if (feed === undefined) return { ...group, state: 'loading' }
+  const more = feed?.more_url ?? undefined
+  if (feed === null || feed.state === 'error')
+    return {
+      ...group,
+      state: 'error',
+      more,
+      error:
+        retries >= RETRIES_BEFORE_ADMIN
+          ? `${group.source.name} still can’t be read. If it keeps failing, tell your admin.`
+          : (feed?.message ?? `${group.source.name} couldn’t be read right now.`),
+    }
+  if (feed.state === 'expired') return { ...group, state: 'expired' }
+  if (feed.state === 'not_connected') return { ...group, state: 'not-connected' }
+  if (feed.state === 'unavailable') return { ...group, unreadable: true, more }
+  return {
+    ...group,
+    more,
+    items: feed.items.map((row) => feedItem(kind, row, group.source, more ?? '')),
+  }
+}
+
+const MENTION_MIN = 12
+
+const words = (text: string) => new Set(text.toUpperCase().split(/[^A-Z0-9-]+/))
+
+const mentionIn = (task: Extract<DayItem, { kind: 'task' }>, text: string) => {
+  const key = task.about?.key?.toUpperCase()
+  if (key && words(text).has(key)) return true
+  const title = task.title.trim().toLowerCase()
+  return title.length >= MENTION_MIN && title.includes(' ') && text.toLowerCase().includes(title)
+}
+
+export function withMentions(tasks: DayGroup, meetings: DayGroup | undefined): DayGroup {
+  if (tasks.state !== 'ready' || meetings?.state !== 'ready') return tasks
+  const timed = meetings.items.flatMap((item) =>
+    item.kind === 'meeting' && !item.allDay
+      ? [
+          {
+            at: { start: item.start, end: item.end },
+            text: `${item.title}\n${item.about?.description ?? ''}`,
+          },
+        ]
+      : [],
+  )
+  if (timed.length === 0) return tasks
+  return {
+    ...tasks,
+    items: tasks.items.map((item) => {
+      if (item.kind !== 'task') return item
+      const mentions = timed.filter((m) => mentionIn(item, m.text)).map((m) => m.at)
+      return mentions.length > 0 ? { ...item, mentions } : item
+    }),
+  }
 }
 
 export function agentGroup(summary: HomeSummary): DayGroup {
@@ -235,7 +393,9 @@ export function upcomingItems(items: DayItem[], now: Date = new Date()): DayItem
   })
 }
 
-export const DAY_EMPTY: Record<'agent', string> = {
+export const DAY_EMPTY: Record<DayKind, string> = {
+  meeting: 'No more meetings today.',
+  task: 'No open issues assigned to you.',
   agent: 'Nothing needs you. Your agents are running fine.',
 }
 

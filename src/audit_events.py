@@ -231,6 +231,17 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis added newly failing conversations to its open issue for a recurring failure.",
     ),
+    "session_analysis.finding.dismiss": AuditEvent(
+        "session_analysis.finding.dismiss",
+        "mutation",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
+        "condition has stayed clear for a full window and comes back.",
+    ),
+    "session_analysis.finding.list_view": AuditEvent(
+        "session_analysis.finding.list_view",
+        "read",
+        "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -1746,6 +1757,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "home.day.brief": AuditEvent(
+        "home.day.brief",
+        "mutation",
+        "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
+        "the model call itself is in the llm_calls ledger).",
     ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
     "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
@@ -3377,6 +3394,18 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A working copy was moved onto the artifact's newest version, optionally with its text replaced, so it can be published on top.",
     ),
+    "artifact.working_copy.assist": AuditEvent(
+        "artifact.working_copy.assist",
+        "mutation",
+        "A person asked the editor assistant for a proposal for selected text (returned, not saved; the model "
+        "call itself is in the llm_calls ledger and the daily spend reservation in the assistant's own table).",
+    ),
+    "artifact.working_copy.assist_outcome": AuditEvent(
+        "artifact.working_copy.assist_outcome",
+        "mutation",
+        "The browser reported whether the person accepted or rejected an editor assistant proposal "
+        "(measurement only; the first outcome of a turn wins).",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",
@@ -3813,6 +3842,10 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.binding_unlink": AuditEvent(
         "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
     ),
+    "super_admin.added": AuditEvent("super_admin.added", "mutation", "A super admin made an account a super admin."),
+    "super_admin.removed": AuditEvent(
+        "super_admin.removed", "mutation", "A super admin took the super admin role away from an account."
+    ),
     "telemetry.ingest_status.read": AuditEvent(
         "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
     ),
@@ -3821,6 +3854,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.identities.read": AuditEvent(
         "telemetry.identities.read", "read", "An admin listed client identities seen by session telemetry."
+    ),
+    "telemetry.quiet.read": AuditEvent(
+        "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
@@ -3898,6 +3934,46 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The local MCP bridge reported one tool call it served, recorded as a product event.",
     ),
+    "ops_export.run": AuditEvent(
+        "ops_export.run",
+        "system",
+        "An ops export run pushed the operating aggregates to the configured Storage destination (counts only).",
+    ),
+    "ops_export.run_requested": AuditEvent(
+        "ops_export.run_requested",
+        "mutation",
+        "An admin queued an ops export run ahead of its schedule, optionally widening the re-sent window.",
+    ),
+    "ops_export.setup": AuditEvent(
+        "ops_export.setup",
+        "mutation",
+        "An admin configured the ops export destination and Storage token by hand.",
+    ),
+    "ops_export.provisioned": AuditEvent(
+        "ops_export.provisioned",
+        "mutation",
+        "The operator's provisioning call configured the ops export destination and Storage token.",
+    ),
+    "ops_export.status.read": AuditEvent(
+        "ops_export.status.read",
+        "read",
+        "An admin read the ops export status (last run, failure streak, per-table outcome).",
+    ),
+    "ops_export.token.read": AuditEvent(
+        "ops_export.token.read",
+        "read",
+        "The ops export Storage token presence was read (never a value).",
+    ),
+    "ops_export.token.set": AuditEvent(
+        "ops_export.token.set",
+        "mutation",
+        "The ops export Storage token was set/rotated in the vault.",
+    ),
+    "ops_export.token.clear": AuditEvent(
+        "ops_export.token.clear",
+        "mutation",
+        "The ops export Storage token was cleared from the vault and the export switched off.",
+    ),
     "agent.builder.proposal_decided": AuditEvent(
         "agent.builder.proposal_decided",
         "mutation",
@@ -3955,18 +4031,17 @@ CATALOG: dict[str, AuditEvent] = {
     "identity.protected": AuditEvent(
         "identity.protected",
         "mutation",
-        "An operator on the host marked an account as a protected identity; params carry the operator label.",
+        "Retired, no live writer: an operator on the host marked an account as a protected identity.",
     ),
     "identity.released": AuditEvent(
         "identity.released",
         "mutation",
-        "An operator on the host cleared the protected-identity mark from an account.",
+        "Retired, no live writer: an operator on the host cleared the protected-identity mark from an account.",
     ),
     "identity.protected_refused": AuditEvent(
         "identity.protected_refused",
         "auth",
-        "A change to a protected identity (deactivate, delete, group removal) was refused; "
-        "params name the attempted action and the route.",
+        "Retired, no live writer: a change to a protected identity was refused.",
     ),
 }
 

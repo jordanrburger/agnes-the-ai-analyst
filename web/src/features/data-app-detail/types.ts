@@ -35,7 +35,11 @@ export interface DataAppUsage {
 }
 
 export type QueryCostPeriod =
-  'today' | 'yesterday' | 'last_7_days' | 'last_30_days' | 'last_90_days'
+  | 'today'
+  | 'yesterday'
+  | 'last_7_days'
+  | 'last_30_days'
+  | 'last_90_days'
 
 export interface DataAppQueryCost {
   slug: string

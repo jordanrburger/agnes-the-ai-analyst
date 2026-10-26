@@ -465,8 +465,9 @@ or spent. Both arms receive the memory domains granted to everyone plus the
 proposal's own domains, which is what the item's real readers receive; the
 check session holds those domains, the runner identity never does (row 32). The runner's
 sessions never reach session analysis, signals, usage or anyone's history, and
-each attempt closes its sandbox. The runner is also bound by the chat
-per-sender cap `chat.daily_anthropic_spend_usd`; it is not exempt (row 34).
+each attempt closes its sandbox. The check budget alone caps the runner's
+spend; the chat per-sender cap `chat.daily_anthropic_spend_usd` does not apply
+to it (row 34).
 
 **Running.** Each check runs `k` times **without** the candidate and `k`
 times **with** it. "With" needs one new mechanism: a **candidate overlay** — the
@@ -1212,7 +1213,7 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 31 | Are `retire` and `resolve_conflict` proposals checked? | Yes, for the reviewer, although policy never applies them (§5.4). |
 | 32 | Which memory domains does a check see? | The domains granted to everyone plus the proposal's own domains, in both arms: what the item's readers receive. The check session's delivery audience carries the proposal's domains; the runner gets no grant and joins no group, so nothing outside that session changes. Widened 2026-10-14 from everyone's domains alone, which left every staff-domain proposal `audience_not_checkable` (§5.4). |
 | 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
-| 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). Decided 2026-10-10. |
+| 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | Yes, since 2026-10-21: the check budget (`check_daily_budget_usd`) alone caps check spend, measured exactly from the `llm_calls` ledger, and the per-person chat cap no longer applies to the runner. Reverses the 2026-10-10 "No": the chat cap's coarse counter could stop checks the check budget allowed, and its refusal read as `budget_exhausted`, so a proposal waited on a budget that had room (§5.4). |
 | 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
 | 36 | How is a drafted check graded? | By a judged claim, `must_state`, plus literal `must_not_contain` phrases; drafting no longer writes `must_contain`. The literal-only grader verified nothing on the company-brain benchmark's regression tier (2026-10-12, `auto`: 16 `no_lift`, 3 `regression`, 2 `error`), because drafted phrases such as "February 1st" failed correct answers in both arms. A proposal naming only deleted memory domains not shared with everyone ends `audience_not_checkable` before drafting, since its item would reach no reader (row 32, §5.4). Decided 2026-10-13. |
 | 37 | One store for personal, agent and organisation memory, or two? | **Proposed, 2026-10-12, not yet agreed:** one store with a Memory Scope per revision, reversing the 2026-10-04 "two stores" settlement of §8.3. Merged only once Zdenek Srotyr and Jordan Burger agree. Its own decisions are rows U1–U10 of the [unified memory design](2026-10-12-unified-memory-scopes-design.md) §17. |

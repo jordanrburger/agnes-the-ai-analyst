@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-import click
 import typer
 
 from cli.commands.self_upgrade import APP_BUNDLE_MARKER
@@ -73,10 +72,10 @@ def wants_json(command, args: list[str]) -> bool:
     try:
         with command.make_context("agnes", list(args), resilient_parsing=True) as context:
             values = dict(context.params)
-    except click.ClickException:
+    except Exception:
         return False
     for param in command.params:
-        if not isinstance(param, click.Option):
+        if param.param_type_name != "option":
             continue
         value = values.get(param.name)
         if "--json" in param.opts and value is True:

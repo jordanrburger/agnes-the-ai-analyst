@@ -15,6 +15,7 @@ export interface UrgentDay {
 }
 
 const SOON_MS = 30 * 60_000
+const MEETING_MS = 30 * 60_000
 
 export const dayStamp = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -35,13 +36,19 @@ export function urgentSections({
   if (failed) out.push({ section: 'needs', reason: `${failed.title} failed` })
   else if (blocked) out.push({ section: 'needs', reason: `${blocked.title} is blocked` })
   else if (broken) out.push({ section: 'needs', reason: `${broken.title} needs fixing` })
+  const at = now.getTime()
   const soon = meetings.find((item) => {
-    if (item.kind !== 'meeting') return false
-    const lead = Date.parse(item.start) - now.getTime()
-    return lead >= 0 && lead <= SOON_MS
+    if (item.kind !== 'meeting' || item.allDay) return false
+    const start = Date.parse(item.start)
+    const end = Date.parse(item.end ?? '') || start + MEETING_MS
+    return start - at <= SOON_MS && end > at
   })
-  if (soon && soon.kind === 'meeting')
-    out.push({ section: 'today', reason: `${soon.title} starts at ${clock(toDate(soon.start)!)}` })
+  if (soon && soon.kind === 'meeting') {
+    const start = toDate(soon.start)!
+    const reason =
+      start.getTime() <= at ? `${soon.title} is on now` : `${soon.title} starts at ${clock(start)}`
+    out.push({ section: 'today', reason })
+  }
   return out
 }
 
@@ -101,5 +108,6 @@ export function useUrgentDay(userId: string, found: MovedUp[], now: Date) {
       }),
     [day, userId],
   )
-  return { moved: current.kept ? [] : current.moved, all: current.moved, setKept }
+  const live = current.moved.flatMap((m) => found.filter((f) => f.section === m.section))
+  return { moved: current.kept ? [] : live, all: live, setKept }
 }

@@ -255,6 +255,12 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         )
         return
 
+    relocation = su.relocate_out_of_package(quiet=quiet)
+    if relocation is not None:
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached
@@ -794,7 +800,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        row = telemetry_setup.install_claude(server, force=False, previous=grants["claude-code"])
         if not token_ok and row["status"] in ("installed", "unchanged"):
             owner = (
                 f"the token belongs to {record.get('server') or 'another server'}"

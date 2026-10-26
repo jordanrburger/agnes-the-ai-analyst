@@ -19,7 +19,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
-from app.auth._common import safe_next_path
+from app.auth._common import login_error_url, safe_next_path
 from app.auth.provider_registry import require_provider
 from app.instance_config import get_allowed_domains
 
@@ -119,7 +119,7 @@ async def google_login(request: Request):
     managed by Authlib.
     """
     if not is_available():
-        return RedirectResponse(url="/login?error=google_not_configured")
+        return RedirectResponse(url=login_error_url("google_not_configured", request.query_params.get("next")))
     next_path = safe_next_path(request.query_params.get("next"), default="")
     if next_path:
         request.session["login_next"] = next_path
@@ -152,7 +152,7 @@ def _identity_only_retry(request: Request) -> RedirectResponse | None:
 async def google_callback(request: Request):
     """Handle Google OAuth callback."""
     if not is_available():
-        return RedirectResponse(url="/login?error=google_not_configured")
+        return RedirectResponse(url=login_error_url("google_not_configured", request.session.get("login_next")))
 
     retry = _identity_only_retry(request)
     if retry is not None:
@@ -163,13 +163,13 @@ async def google_callback(request: Request):
             token = await oauth.google.authorize_access_token(request)
         except Exception as exc:
             logger.error("Google OAuth token exchange failed: %s", type(exc).__name__)
-            return RedirectResponse(url="/login?error=oauth_failed")
+            return RedirectResponse(url=login_error_url("oauth_failed", request.session.get("login_next")))
         user_info = token.get("userinfo", {})
         email = user_info.get("email", "")
         name = user_info.get("name", "")
 
         if not email:
-            return RedirectResponse(url="/login?error=no_email")
+            return RedirectResponse(url=login_error_url("no_email", request.session.get("login_next")))
 
         # Domain check
         allowed = get_allowed_domains()
@@ -178,7 +178,7 @@ async def google_callback(request: Request):
             # get_allowed_domains(), and the claim is whatever the IdP sent.
             domain = email.split("@")[-1].lower()
             if domain not in allowed:
-                return RedirectResponse(url="/login?error=domain_not_allowed")
+                return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
 
         # Find or create user, sync Workspace group memberships into
         # user_group_members.
@@ -198,7 +198,7 @@ async def google_callback(request: Request):
             try:
                 user = ensure_user(email, name, source="auth.google:first-signin")
             except UserDeactivatedError:
-                return RedirectResponse(url="/login?error=deactivated")
+                return RedirectResponse(url=login_error_url("deactivated", request.session.get("login_next")))
 
             # Sync Workspace groups → user_group_members (source='google_sync').
             # Shared write path with /auth/refresh-groups so post-OAuth-callback
@@ -214,7 +214,7 @@ async def google_callback(request: Request):
             # instance. ``soft_failed`` (empty fetch / API error) does NOT
             # trigger the gate, so transient outages can't lock users out.
             if sync_result.denied:
-                return RedirectResponse(url="/login?error=not_in_allowed_group")
+                return RedirectResponse(url=login_error_url("not_in_allowed_group", request.session.get("login_next")))
         finally:
             if conn is not None:
                 conn.close()
@@ -258,4 +258,4 @@ async def google_callback(request: Request):
 
     except Exception:
         logger.exception("Google OAuth callback failed")
-        return RedirectResponse(url="/login?error=oauth_failed")
+        return RedirectResponse(url=login_error_url("oauth_failed", request.session.get("login_next")))

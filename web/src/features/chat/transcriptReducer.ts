@@ -9,6 +9,7 @@ import type {
   ToolCallFrame,
   ToolResultFrame,
 } from '../../api/chatFrames'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import {
   AGENT_ACCESS_COPY,
   canResumeError,
@@ -45,6 +46,7 @@ export type TranscriptAction =
       at: string
       artifacts?: readonly string[]
       quote?: string
+      about?: ChatAbout
     }
   | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'localReply'; id: string; text: string; at: string }
@@ -959,6 +961,7 @@ export const transcriptReducer = (
               ? { attachedArtifacts: action.artifacts }
               : {}),
             ...(action.quote ? { quote: action.quote } : {}),
+            ...(action.about ? { about: action.about } : {}),
           }),
         ],
       }

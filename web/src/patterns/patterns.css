@@ -797,6 +797,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 
 :where(#agnes-spa) .state-panel__body > .state-panel__text {
   max-width: none;
+  overflow-wrap: anywhere;
 }
 
 :where(#agnes-spa)
@@ -942,6 +943,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 .note__body {
   flex: 1 1 0;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .note__body pre {
@@ -1840,6 +1842,10 @@ tr.is-expired,
   table-layout: fixed;
 }
 
+.data-table--stack th.index-actions-cell {
+  width: 76px;
+}
+
 .data-table--fixed {
   table-layout: fixed;
   min-width: 56rem;
@@ -1887,6 +1893,14 @@ tr.is-expired,
 
 .side-panel__body--end {
   padding-bottom: 16px;
+}
+
+.side-panel__body--fill,
+.side-panel--docked__body.side-panel__body--fill {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* SidePanel with a `lead` mark: the mark, then title + subtitle, then Close,
@@ -3076,6 +3090,10 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   padding-left: 0;
 }
 .settings__history ul a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
   text-decoration: none;
 }
 .settings__history ul a:hover,
@@ -8963,6 +8981,15 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   overflow: auto;
 }
 
+[data-prose] table[tabindex]:focus-visible {
+  outline: none;
+}
+
+[data-prose] :has(> table[tabindex]:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 .result-table .result-table__table th {
   position: sticky;
   top: 0;
@@ -9087,6 +9114,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   max-width: 46ch;
   color: var(--ds-text-secondary);
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 .state-page__hint {
@@ -10444,4 +10472,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   .library-home__pick:hover {
     transform: none;
   }
+}
+
+.tag-chip__toggle {
+  height: auto;
+  min-width: 0;
+  padding: 0;
 }

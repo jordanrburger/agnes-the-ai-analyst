@@ -8,8 +8,8 @@ export const CoPresence = ({ participants }: { participants: readonly Participan
       <Badge color="gray-inverse">Co-drive</Badge>
       <span className="tw:inline-flex tw:gap-1">
         {participants.map((p) => (
-          <span key={p.email} title={p.email}>
-            <Avatar size={24} user={{ name: p.email, email: p.email }} />
+          <span key={p.email} title={p.email} role="img" aria-label={p.email}>
+            <Avatar aria-hidden size={24} user={{ name: p.email, email: p.email }} />
           </span>
         ))}
       </span>

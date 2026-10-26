@@ -37,6 +37,24 @@ describe('Composer', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
+  it('keeps typing open and blocks only Send when sendDisabled', async () => {
+    const onSubmit = vi.fn()
+    render(<Harness sendDisabled onSubmit={onSubmit} />)
+    const box = screen.getByRole('textbox')
+    await userEvent.type(box, 'draft{Enter}')
+    expect(box).toHaveValue('draft')
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+
+  it('shows the hint as text while a draft is blocked from sending', async () => {
+    render(<Harness sendDisabled hint="Select text first." />)
+    expect(screen.queryByText('Select text first.')).toBeNull()
+    await userEvent.type(screen.getByRole('textbox'), 'draft')
+    expect(screen.getByText('Select text first.')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveAccessibleDescription('Select text first.')
+  })
+
   it('offers Stop while Agnes works', async () => {
     const onStop = vi.fn()
     render(<Harness busy onStop={onStop} value="draft" />)

@@ -35,6 +35,7 @@ class Settings:
     judge_model: str
     check_timeout_s: float
     max_usd: float
+    check_budget_usd: float = AUTO_SETTINGS["check_daily_budget_usd"]
     arms: tuple[str, ...] = ("a0", "a1", "m3")
     workers: int = 3
     relay_timeout_s: float = 900.0
@@ -75,9 +76,10 @@ class RunState:
         (run_dir / STATE_FILE).write_text(json.dumps(self.__dict__, indent=2, default=str))
 
 
-def instance_sections(policy: str) -> dict[str, dict[str, Any]]:
+def instance_sections(policy: str, check_budget_usd: float = AUTO_SETTINGS["check_daily_budget_usd"]) -> dict:
     memory: dict[str, Any] = {"enabled": True, "approval_policy": "auto" if policy == "auto" else "review"}
-    memory |= AUTO_SETTINGS if policy == "auto" else {"check_daily_budget_usd": 0}
+    auto = AUTO_SETTINGS | {"check_daily_budget_usd": check_budget_usd}
+    memory |= auto if policy == "auto" else {"check_daily_budget_usd": 0}
     return {"session_analysis": {"enabled": True, "corpora": ["analyst"]}, "corporate_memory_v2": memory}
 
 
@@ -99,6 +101,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-usd", type=float, default=40.0, help="stop before a step whose estimate passes this")
     parser.add_argument(
         "--check-timeout-s", type=float, default=2700.0, help="auto: the longest an epoch drives the memory checks"
+    )
+    parser.add_argument(
+        "--check-budget-usd",
+        type=float,
+        default=AUTO_SETTINGS["check_daily_budget_usd"],
+        help="auto: the instance's daily memory-check budget; --max-usd still caps the run",
     )
     parser.add_argument("--arms", default="a0,a1,m3", help="comma-separated subset of a0,a1,m3")
     parser.add_argument("--workers", type=int, default=3, help="askers answering in parallel")
@@ -287,8 +295,8 @@ def provision(ctx: Context) -> None:
 
 def run_epochs(ctx: Context, on_epoch: Any = None) -> None:
     tier = ctx.settings.tier
+    ctx.driver.configure(instance_sections(ctx.settings.policy, ctx.settings.check_budget_usd))
     if not ctx.state.seeded:
-        ctx.driver.configure(instance_sections(ctx.settings.policy))
         if tier.seed_uploads:
             last = max(u.at for u in tier.seed_uploads)
             ingest_epoch(ctx, "seed", tier.seed_uploads, seed_phase=True, until=last)
@@ -519,6 +527,7 @@ def build_context(args: argparse.Namespace) -> Context:
         judge_model=args.judge_model,
         check_timeout_s=args.check_timeout_s,
         max_usd=args.max_usd,
+        check_budget_usd=args.check_budget_usd,
         arms=tuple(a.strip() for a in args.arms.split(",") if a.strip()),
         workers=args.workers,
         relay_timeout_s=args.relay_timeout_s,

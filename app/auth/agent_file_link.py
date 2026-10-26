@@ -22,31 +22,39 @@ def file_link_ttl_s() -> int:
 
 
 def mint_file_link_token(
-    *, user_id: str, email: str, session_id: str, path: str, parent_token_id: str | None = None
+    *,
+    user_id: str,
+    email: str,
+    session_id: str,
+    path: str,
+    parent_token_id: str | None = None,
+    anchor_claims: dict[str, Any] | None = None,
 ) -> tuple[str, datetime]:
     from app.auth.jwt import create_access_token
     from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
 
     ttl = file_link_ttl_s()
     expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
+    claims: dict[str, Any] = {"sid": session_id, "path": path}
+    if parent_token_id:
+        claims[PARENT_TOKEN_ID_CLAIM] = parent_token_id
+    claims.update(anchor_claims or {})
     token = create_access_token(
         user_id=user_id,
         email=email,
         expires_delta=timedelta(seconds=ttl),
         typ=AGENT_FILE_LINK_TYP,
-        extra_claims=(
-            {"sid": session_id, "path": path, PARENT_TOKEN_ID_CLAIM: parent_token_id}
-            if parent_token_id
-            else {"sid": session_id, "path": path}
-        ),
+        extra_claims=claims,
     )
     return token, expires_at
 
 
-def file_link_parent_alive(claims: dict[str, Any]) -> bool:
-    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, pat_is_expired
+def file_link_parent_alive(claims: dict[str, Any], owner: dict[str, Any]) -> bool:
+    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, credential_anchor_refusal, pat_is_expired
     from src.repositories import access_token_repo
 
+    if credential_anchor_refusal(owner, claims, check_expiry=False):
+        return False
     parent_id = claims.get(PARENT_TOKEN_ID_CLAIM)
     if not parent_id:
         return True

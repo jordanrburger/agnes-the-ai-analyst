@@ -434,7 +434,7 @@ def push(
                 {
                     "detail": {
                         "kind": "server_unreachable",
-                        "hint": "No server configured. Run: agnes init --server-url <URL> --token <PAT>",
+                        "hint": "No server configured. Run: agnes init --server-url <URL> --token-file <path>",
                     }
                 },
             ),
@@ -450,7 +450,7 @@ def push(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),

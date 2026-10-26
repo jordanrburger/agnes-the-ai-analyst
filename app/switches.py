@@ -563,7 +563,8 @@ SWITCHES: tuple[Switch, ...] = (
             "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
             "body or query-text column. On an instance with one active person a day's numbers "
             "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
-            "clients. Turning it off blocks queries at once, admins included; the tables are unregistered only after "
+            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
+            "reads the same views server-side under its own switch; the tables are unregistered only after "
             "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
             "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
             "a previous run seeded stay and grant nothing while it is off."
@@ -857,8 +858,10 @@ SWITCHES: tuple[Switch, ...] = (
             "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
             "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
             "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
-            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
+            "Topics tables, those parameters and every /taxonomy route except /taxonomy/findings "
+            "(the tree, nodes, events, health, the edits and rebuilds) answer 404, so `agnes admin "
+            "session-analysis taxonomy` and the `admin_session_taxonomy` tool refuse too. Needs "
+            "`session_analysis` on. Postgres-only. Read on every request."
         ),
     ),
     Switch(
@@ -877,6 +880,27 @@ SWITCHES: tuple[Switch, ...] = (
             "issue reports (/admin/issues), mirrored to the support tracker when one is "
             "configured. One issue per tool or gap, with later failing conversations added as "
             "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+        ),
+    ),
+    Switch(
+        name="session_analysis_topic_findings",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "findings", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
+            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
+            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
+            "memory reviewers the Topic as context. A finding never changes anything by itself. "
+            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
+            "Off by default."
         ),
     ),
     Switch(
@@ -1844,6 +1868,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_skills",
+        purpose="rollout",
+        issue=4795,
+        introduced="2026-10-22",
+        config_keys=("features", "activity_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
+            "(`activity_leaderboard`): the top 10 skills by invocations among those at least 3 people used in the "
+            "period, with their author and how many people used them, and new and updated skills per week with the "
+            "top contributors. Off: the page renders no "
+            "Skills section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
+            "is audited without skill contributors. Read on every render."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
         purpose="config",
         config_keys=("acl_sync", "sweep_interval_days"),
@@ -2202,6 +2247,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
         name="knowledge_repository",
         purpose="rollout",
         introduced="2026-10-20",
@@ -2262,9 +2328,19 @@ SWITCHES: tuple[Switch, ...] = (
             "Write and edit a Markdown artifact in the browser. A person keeps a private working copy of a "
             "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
             "previews it on the reader host and publishes it as a version. A document whose front matter says "
-            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide. "
-            "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
-            "renders as before; the owner can still list and read their existing working copies to recover their text."
+            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide, and its `agnes.font`, "
+            "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
+            "the default, the page width, and the colours and fonts of a pinned design system). "
+            "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
+            "The switch also covers everything the editor offers through Agnes: the assistant (rewrite, shorten, "
+            "formal, answer a comment, split into slides, add a summary), diagrams, and the message box that "
+            "answers, rewrites a selection, adds text or draws. The selected text, the text of the document without "
+            "code, diagrams, link targets and image contents, and what the person types are sent to the instance's "
+            "configured AI model provider, and each person has a daily spend limit; without a configured model the "
+            "panel says so. "
+            "Off: creating, saving, previewing and publishing a working copy answer 404, the assistant routes answer "
+            "404, and a Markdown document renders as before; the owner can still list and read their existing working "
+            "copies to recover their text."
         ),
     ),
     Switch(
@@ -2304,6 +2380,76 @@ SWITCHES: tuple[Switch, ...] = (
             "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
             "Off: only mentions send an email, as before, and the preference route answers "
             "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="usage_visible_to_everyone",
+        purpose="rollout",
+        issue=5376,
+        introduced="2026-10-23",
+        config_keys=("features", "usage_visible_to_everyone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
+            "per session: who, when it started and ended, active time, message and tool counts, main model and "
+            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
+            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
+            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
+            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
+            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
+        ),
+    ),
+    Switch(
+        name="super_admin",
+        purpose="rollout",
+        issue=5252,
+        introduced="2026-10-22",
+        config_keys=("access", "super_admin_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="locked",
+        editable=False,
+        lock_reason=(
+            "Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able "
+            "to turn it on after pre-seeding the role or turn it off."
+        ),
+        description=(
+            "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
+            "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
+            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "an admin without those rights no longer reads other people's transcripts or the audit trail of "
+            "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
+            "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+        ),
+    ),
+    Switch(
+        name="quiet_telemetry",
+        purpose="rollout",
+        issue=5281,
+        introduced="2026-10-22",
+        config_keys=("features", "quiet_telemetry"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Quiet telemetry: a person who holds a telemetry token older than "
+            "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
+            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
+            "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
+            "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
+            "and `GET /api/me/telemetry` answer 404, the section and both MCP tools are hidden. Postgres "
+            "only. Read on every request."
         ),
     ),
 )

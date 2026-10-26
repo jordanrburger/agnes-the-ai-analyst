@@ -440,6 +440,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
+    "sharepoint.access.drive_lock_wait_ms": {
+        "label": "How long a SharePoint change request waits for a busy library",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Milliseconds a change notification or scheduled check waits for a library that a permission walk is writing. After that it is skipped and made up later by the walk's own commit or a following scheduled check.",
+    },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
         "area": "privacy",
@@ -901,6 +908,61 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "ops_export.enabled": {
+        "label": "Export operating numbers",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Once a day, writes the operating aggregates (counts, rates and durations, plus recent "
+        "rows with opaque ids) to the Storage bucket below. Never includes prompts, messages, titles, "
+        "queries, file names or people. Off by default. Needs the Postgres app-state backend.",
+    },
+    "ops_export.endpoint": {
+        "label": "Storage API URL",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The https address of the Storage connection host, https://connection.<stack>. "
+        "Only Keboola stack hosts are accepted. Fixed once the export is provisioned.",
+    },
+    "ops_export.bucket": {
+        "label": "Storage bucket",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The bucket id the tables live in, for example in.c-<name>. Fixed once the export is provisioned.",
+    },
+    "ops_export.instance_slug": {
+        "label": "Name in the export",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
+    },
+    "ops_export.interval_hours": {
+        "label": "Export every",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours between runs, 1 to 168.",
+    },
+    "ops_export.window_days": {
+        "label": "Days re-sent each run",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+    },
+    "ops_export.include_recent": {
+        "label": "Include recent rows",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
+        "audit errors, signals, proposals, memory items and checks.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -1094,6 +1156,14 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.quiet_after_hours": {
+        "label": "Quiet telemetry window (hours)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
+        "session telemetry arriving before they are listed as gone quiet.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -1238,7 +1308,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows every Theme, Category and Topic with its health on Session "
         "analysis, with what changed, renaming, moving, merging and retiring, and "
-        "Theme, Topic and text search on Conversations. Off by default.",
+        "Theme, Topic and text search on Conversations. Off by default; while off, "
+        "the taxonomy CLI commands and the agent tool refuse as well.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -1277,6 +1348,76 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+    },
+    "session_analysis.findings.enabled": {
+        "label": "Flag Topics that need attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A daily check that lists Conversation Topics where work keeps failing, knowledge keeps being missed or people keep teaching the assistant, on the Improvement page. A finding changes nothing by itself. Off by default.",
+    },
+    "session_analysis.findings.window_days": {
+        "label": "Days each Topic check covers",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many days of conversations each daily check covers; a finding closes itself once its condition has stayed clear this long. 1 to 365.",
+    },
+    "session_analysis.findings.low_success_gap_points": {
+        "label": "Success gap that flags a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many percentage points below the instance's success rate a Topic must sit. 1 to 100.",
+    },
+    "session_analysis.findings.low_success_min_conversations": {
+        "label": "Conversations before a success check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many conversations a Topic needs within the window before its success rate is judged. 1 to 100000.",
+    },
+    "session_analysis.findings.low_success_min_users": {
+        "label": "People before a success check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations must come from. 1 to 10000.",
+    },
+    "session_analysis.findings.low_success_min_behavioral_share": {
+        "label": "Share of failures that are behavioural",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How much of a Topic's failure must be misunderstanding, incomplete or poor answers rather than technical errors. 0.0 to 1.0.",
+    },
+    "session_analysis.findings.missing_knowledge_min_signals": {
+        "label": "Missing-knowledge signals that flag a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many times, within the window, conversations in a Topic ran into knowledge the organisation had not written down. 1 to 100000.",
+    },
+    "session_analysis.findings.missing_knowledge_min_users": {
+        "label": "People missing knowledge before a flag",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those signals must come from. 1 to 10000.",
+    },
+    "session_analysis.findings.teaching_rate_multiple": {
+        "label": "Teaching rate that flags a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many times the instance's rate of people teaching or correcting the assistant, per conversation, a Topic must reach. 1 to 100.",
+    },
+    "session_analysis.findings.teaching_min_users": {
+        "label": "People teaching before a flag",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -2011,7 +2152,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Gives the Maintainer group operating numbers (spend, errors, "
         "sessions, activity, memory loop), with no account or message columns. On a one-person "
         "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once; turning it on needs a restart.",
+        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
@@ -2207,6 +2348,24 @@ FIELDS: dict[str, _Field] = {
             "groups": ["Groups", "The instance's groups"],
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
+    },
+    "features.activity_skills": {
+        "label": "Show skills on the leaderboard",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
+        "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
+        "control": "toggle",
+    },
+    "features.quiet_telemetry": {
+        "label": "Flag people whose telemetry went quiet",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
+        "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
     },
     "features.directory": {
         "label": "Directory",
@@ -3213,13 +3372,25 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.usage_visible_to_everyone": {
+        "label": "Everyone sees everyone's sessions",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
+        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
+        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "control": "toggle",
+    },
     "features.artifact_web_editor": {
         "label": "Browser editor for artifacts",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
-        "and slides. Agents keep publishing as before.",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
+        "slides and page settings (fonts and width), and Agnes assistance in the editor: rewrites, summaries, slides, "
+        "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
+        "publishing as before.",
         "control": "toggle",
     },
     "features.data_app_query_cost": {
@@ -3237,6 +3408,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "USD per TiB",
         "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
+    },
+    "artifacts.editor_assistant.model": {
+        "label": "Editor assistant model",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The AI model behind the editor assistant. Leave empty to use the main AI model.",
+    },
+    "artifacts.editor_assistant.daily_limit_usd": {
+        "label": "Editor assistant daily limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "USD/day",
+        "help": "The most one person can spend on the editor assistant per day. A request is held at its "
+        "worst-case cost until it settles, so a low limit can refuse requests earlier than the total suggests.",
+        "control": "number",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
@@ -3484,6 +3672,16 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
     },
+    "query.max_result_bytes": {
+        "label": "Max query answer size",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "A query answer stops growing at this size; it returns the rows that fit and is marked truncated. "
+        "The query engine's own result is bounded by the row limit and the query timeout instead.",
+    },
     "wallet.manifest_refetch_seconds": {
         "label": "Re-check a seller's prices at most every",
         "area": "server",
@@ -3605,6 +3803,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
+    "chat.replay_stream_ttl_hours": {
+        "label": "Keep a chat's reconnect buffer for",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long after its last message a chat keeps what it sent, so a browser that reconnects can catch up. A later reconnect reloads the conversation.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
@@ -4103,6 +4309,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

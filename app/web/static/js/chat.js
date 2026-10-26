@@ -6791,15 +6791,19 @@ const HOME_ASK_MAX_AGE_MS = 60_000;
 
 let _homeAskFiles = 0;
 
+let _homeAbout = null;
+
 function _takeHomeAsk() {
   try {
     const raw = sessionStorage.getItem(HOME_ASK_KEY);
     if (raw === null) return "";
     sessionStorage.removeItem(HOME_ASK_KEY);
-    const { text, files, at } = JSON.parse(raw);
+    const { text, files, at, about } = JSON.parse(raw);
     if (typeof text !== "string" || typeof at !== "number") return "";
     if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return "";
     _homeAskFiles = Number.isInteger(files) && files > 0 ? files : 0;
+    const known = about && typeof about === "object" && (about.kind === "meeting" || about.kind === "issue");
+    _homeAbout = known && typeof about.title === "string" && text.trim() ? { about, text: text.trim() } : null;
     return text.trim();
   } catch (_) {
     return "";
@@ -13019,6 +13023,15 @@ function renderMessage(m) {
       attachedFromContent = true;
     }
   }
+  let dayAbout = null;
+  if (m.role === "user" && !parts && !runAbout && window.GroundedSelection && window.GroundedSelection.splitDayContext) {
+    const aboutDay = window.GroundedSelection.splitDayContext(attachedRest);
+    if (aboutDay) {
+      dayAbout = aboutDay.about;
+      attachedRest = aboutDay.question;
+      attachedFromContent = true;
+    }
+  }
   let askContext = null;
   if (m.role === "user" && !parts && _lookNext()) {
     const asked = splitAskContext(attachedRest);
@@ -13035,11 +13048,12 @@ function renderMessage(m) {
   }
   const grounded =
     m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(attachedRest) : null;
-  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || askContext) {
+  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || dayAbout || askContext) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
     if (askContext) body.appendChild(_askContextChip(askContext));
     if (runAbout) body.appendChild(_runCards.aboutNode(runAbout.headline || runAbout.run_id));
+    if (dayAbout) body.appendChild(_dayContextChip(dayAbout));
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
     if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
     if (grounded) {
@@ -18576,6 +18590,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
   const replyRun = !keepComposer ? _runCards.currentReply() : null;
+  const pendingAbout = !replyRun && _homeAbout && text.trim().startsWith(_homeAbout.text) ? _homeAbout.about : null;
   const _restoreArtifacts = () => {
     // Back to the picker on exactly the paths that put the FILES back into
     // the strip — an ordinary submit's chips came from there. A RESEND's
@@ -18928,6 +18943,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
   if (echo && echoedBubble && pendingSelection) _decorateSelectionQuote(echoedBubble, pendingSelection);
   if (echo && echoedBubble && replyRun) _runCards.decorateEcho(echoedBubble, replyRun);
+  if (echo && echoedBubble && pendingAbout) {
+    const body = echoedBubble.querySelector(".msg-body") || echoedBubble;
+    body.insertBefore(_dayContextChip(pendingAbout), body.firstChild);
+  }
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -19040,7 +19059,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the server resolves each as the sender and refuses the whole message
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
-    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), ...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));
+    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), ...(replyRun ? { reply_to_run_id: replyRun.runId } : {}), ...(pendingAbout ? { about: pendingAbout } : {}) }));
+    if (pendingAbout) _homeAbout = null;
     _dropDraft();
     _claimComposerDraft(submitChatId);
     const stillReplying = _runCards.currentReply();
@@ -19162,6 +19182,29 @@ function _askContextChip(context) {
   const name = document.createElement("span");
   name.className = "msg-ask-context-name";
   name.textContent = context.label;
+  chip.append(word, name);
+  return chip;
+}
+
+function _dayContextChip(about) {
+  const url = typeof about.url === "string" && about.url.startsWith("https://") ? about.url : "";
+  const chip = document.createElement(url ? "a" : "span");
+  chip.className = "msg-ask-context";
+  if (url) {
+    chip.href = url;
+    chip.target = "_blank";
+    chip.rel = "noopener noreferrer";
+  }
+  chip.title = about.kind === "meeting" ? "Asked about this meeting" : "Asked about this issue";
+  const word = document.createElement("span");
+  word.className = "msg-ask-context-label";
+  word.textContent = "About:";
+  const name = document.createElement("span");
+  name.className = "msg-ask-context-name";
+  const start = about.kind === "meeting" && !about.all_day && typeof about.start === "string" ? new Date(about.start) : null;
+  const when = start && !Number.isNaN(start.getTime()) ? start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  const key = about.kind === "issue" && typeof about.key === "string" ? about.key : "";
+  name.textContent = [key, about.title, when].filter(Boolean).join(" · ");
   chip.append(word, name);
   return chip;
 }
@@ -19779,7 +19822,7 @@ function _mentionBase() {
 
 function _mentionArtifacts(needle) {
   const query = needle ? `&q=${encodeURIComponent(needle)}` : "";
-  return api(`/api/artifacts?limit=6${query}`).then(artifactsFromList).catch(() => []);
+  return api(`/api/artifacts?include_trashed=false&limit=6${query}`).then(artifactsFromList).catch(() => []);
 }
 
 function _currentMentionQuery() {
