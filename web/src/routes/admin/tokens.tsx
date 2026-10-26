@@ -5,7 +5,12 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { adminTokensApi } from '../../features/tokens/api'
-import { TOKEN_COLUMNS, tokenCard, tokenRowActions } from '../../features/tokens/columns'
+import {
+  ownerEmailOf,
+  TOKEN_COLUMNS,
+  tokenCard,
+  tokenRowActions,
+} from '../../features/tokens/columns'
 import { TokenFilterBar } from '../../features/tokens/TokenFilterBar'
 import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
@@ -123,8 +128,8 @@ function AdminTokensRoute() {
             <>
               This cannot be undone and will immediately sign out any session using this token.
               <br />
-              <strong>{revoking.name}</strong> &middot; {revoking.user_email || revoking.user_id}{' '}
-              &middot; <code>{revoking.prefix}&hellip;</code>
+              <strong>{revoking.name}</strong> &middot; {ownerEmailOf(revoking)} &middot;{' '}
+              <code>{revoking.prefix}&hellip;</code>
             </>
           ) : undefined
         }

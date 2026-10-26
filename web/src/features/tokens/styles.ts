@@ -31,6 +31,8 @@ export const AVATAR: CSSProperties = {
   textTransform: 'uppercase',
 }
 
+export const OWNER_EMAIL: CSSProperties = { minWidth: 0, overflowWrap: 'anywhere' }
+
 export const TOKEN_TEXT: CSSProperties = { minWidth: 0 }
 
 export const TOKEN_NAME: CSSProperties = {
