@@ -2278,6 +2278,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/improvement/proposals/{proposal_id}": "exempt:ui_support",
     "GET /admin/improvement/questions": "exempt:ui_support",
     "GET /admin/improvement/source-gaps": "exempt:ui_support",
+    "GET /admin/improvement/data-requests": "exempt:ui_support",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",

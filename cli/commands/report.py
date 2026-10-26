@@ -5,7 +5,7 @@ import typer
 
 from cli.client import api_post, error_detail, error_detail_object
 
-report_app = typer.Typer(help="Report what an agent could not answer")
+report_app = typer.Typer(help="Report what an agent could not answer.")
 
 
 def _fail(resp) -> None:

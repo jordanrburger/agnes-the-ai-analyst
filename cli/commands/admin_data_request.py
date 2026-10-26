@@ -6,7 +6,7 @@ import typer
 from cli.api_paths import encode_segment
 from cli.client import api_get, api_post, error_detail, error_detail_object
 
-admin_data_request_app = typer.Typer(help="Work the Data Requests: data agents reported missing")
+admin_data_request_app = typer.Typer(help="List and resolve Data Requests, the data agents reported missing.")
 
 
 def _fail(resp) -> None:
