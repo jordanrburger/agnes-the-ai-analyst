@@ -15,6 +15,7 @@ from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolv
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
 from src.repositories import client_sessions_repo
+from src.session_telemetry.folder import parse_fingerprint
 from src.session_telemetry.ingest import SIGNALS, ingest
 from src.session_telemetry.otlp import UndecodableBatch
 
@@ -131,7 +132,14 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
     try:
         body = await _read_body(request)
         try:
-            result = await run_in_threadpool(ingest, signal, body, token_user=user, token_id=user.get("_token_id"))
+            result = await run_in_threadpool(
+                ingest,
+                signal,
+                body,
+                token_user=user,
+                token_id=user.get("_token_id"),
+                folder=parse_fingerprint(request.headers.get("x-agnes-folder")),
+            )
         except UndecodableBatch as exc:
             raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
         except _TRANSIENT as exc:

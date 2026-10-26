@@ -1,7 +1,7 @@
 """Issue external key history
 
-Revision ID: 0399_issue_external_key_history
-Revises: 0398_agent_instruction_revisions
+Revision ID: 0400_issue_external_key_history
+Revises: 0399_client_sessions_folder
 Create Date: 2026-10-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0399_issue_external_key_history"
-down_revision: str | Sequence[str] | None = "0398_agent_instruction_revisions"
+revision: str = "0400_issue_external_key_history"
+down_revision: str | Sequence[str] | None = "0399_client_sessions_folder"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
