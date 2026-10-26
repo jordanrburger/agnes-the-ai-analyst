@@ -3418,8 +3418,8 @@ FIELDS: dict[str, _Field] = {
         "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
         "control": "toggle",
     },
-    "features.admin_pause_covers_policies": {
-        "label": "Paused admin mode follows access policies",
+    "features.admin_pause_covers_reads": {
+        "label": "Paused admin mode also applies to reads",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",

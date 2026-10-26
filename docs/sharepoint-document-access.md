@@ -100,7 +100,7 @@ not yet follow each person's SharePoint permissions in every case:
 - **Paused admin mode** — #4737 "Paused admin mode is ignored outside memory
   delivery (is_user_admin skips elevation_paused)". An admin who paused admin
   mode still gets the admin bypass, unless the instance has turned on the
-  `admin_pause_covers_policies` switch ([`feature-flags.md`](feature-flags.md#current-flags)):
+  `admin_pause_covers_reads` switch ([`feature-flags.md`](feature-flags.md#current-flags)):
   the document read scope keys off `is_admin_bypass`, which then follows the
   pause, so a paused admin reads documents by their mirrored permissions.
 - **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and

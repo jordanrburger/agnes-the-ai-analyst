@@ -78,7 +78,7 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
 
 def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
     """#5288: `is_unrestricted_admin` (and the query gate's alias of it) follow
-    the pause once `admin_pause_covers_policies` is on, and not before."""
+    the pause once `admin_pause_covers_reads` is on, and not before."""
     from app import switches
     from app.api.query import _caller_is_unrestricted_admin
 
@@ -88,7 +88,7 @@ def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(syst
         assert access.is_unrestricted_admin(admin, system_conn) is True
         real = switches.switch_value
         monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "admin_pause_covers_policies" else real(name)
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
         )
         assert access.is_unrestricted_admin(admin, system_conn) is False
         assert _caller_is_unrestricted_admin(admin, system_conn) is False

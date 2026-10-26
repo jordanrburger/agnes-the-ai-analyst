@@ -194,14 +194,14 @@ class TestAdminBypass:
         assert result.relation_sql == GROUPS_ONLY_POLICY
 
     def test_paused_admin_is_filtered_when_the_switch_is_on(self, policy_env, monkeypatch):
-        """#5288: with `admin_pause_covers_policies` on, a paused elevation
+        """#5288: with `admin_pause_covers_reads` on, a paused elevation
         drops the bypass the same way a `surface='stack'` PAT does."""
         from app import switches
         from app.auth import elevation
 
         real = switches.switch_value
         monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "admin_pause_covers_policies" else real(name)
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
         )
         token = elevation.set_paused_for_request(True)
         try:

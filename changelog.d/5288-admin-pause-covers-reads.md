@@ -1,6 +1,6 @@
 ### Added
 - **Pausing admin mode can now pause the admin bypass of table access policies.** With the
-  `admin_pause_covers_policies` switch on (`features.admin_pause_covers_policies`, off by
+  `admin_pause_covers_reads` switch on (`features.admin_pause_covers_reads`, off by
   default), an admin whose admin mode is paused on their profile, or by the instance default
   `access.admin_default_elevation: paused`, is filtered by every access policy exactly like an
   analyst for as long as the pause lasts, on queries, dry runs, previews, snapshots, schemas and

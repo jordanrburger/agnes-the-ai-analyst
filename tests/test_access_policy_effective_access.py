@@ -189,14 +189,14 @@ def test_admin_target_who_is_admin_sees_unfiltered_count(policied_workspace):
 
 
 def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace, monkeypatch):
-    """#5288: with `admin_pause_covers_policies` on, a paused admin's own
+    """#5288: with `admin_pause_covers_reads` on, a paused admin's own
     self-audit reports the policied count (here the empty slice: admin1 is in
     no unit group), not the bypass's unfiltered 3."""
     from app import switches
 
     real = switches.switch_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "admin_pause_covers_policies" else real(name)
+        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
     )
     c = policied_workspace["client"]
     c.cookies.set("agnes_elevation", "paused")

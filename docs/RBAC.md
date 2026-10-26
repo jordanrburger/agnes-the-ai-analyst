@@ -523,8 +523,8 @@ hook (`admin_elevation_paused`/`admin_elevation_resumed` audit actions),
 not a containment boundary — a paused admin can re-elevate at will.
 
 Scope, precisely: the gate sits in `can_access` and `require_admin`, and,
-with the `admin_pause_covers_policies` rollout switch on
-(`features.admin_pause_covers_policies`, off by default), in the three
+with the `admin_pause_covers_reads` rollout switch on
+(`features.admin_pause_covers_reads`, off by default), in the three
 full-surface admin predicates — `src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
 `_caller_is_unrestricted_admin` — through `app/auth/elevation.py::

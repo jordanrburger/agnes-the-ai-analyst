@@ -2518,11 +2518,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="admin_pause_covers_policies",
+        name="admin_pause_covers_reads",
         purpose="rollout",
         issue=5288,
         introduced="2026-10-26",
-        config_keys=("features", "admin_pause_covers_policies"),
+        config_keys=("features", "admin_pause_covers_reads"),
         env_var="",
         kind="bool",
         default=False,

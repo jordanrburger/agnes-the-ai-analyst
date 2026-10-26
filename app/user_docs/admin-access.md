@@ -335,8 +335,8 @@ only through the grants of your other groups.
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
   The pause belongs to that browser: pages and admin actions behave as the
   admin's groups allow, while commands signed in with a token keep admin
-  powers. When your admin has turned on **Paused admin mode follows access
-  policies** in [Instance settings](/admin/server-config), the pause also
+  powers. When your admin has turned on **Paused admin mode also applies to
+  reads** in [Instance settings](/admin/server-config), the pause also
   filters the admin's rows by every table access policy, like any other
   person, and the usage tables, hidden data packages and other people's
   collections follow the admin's groups too; the list of tables the admin

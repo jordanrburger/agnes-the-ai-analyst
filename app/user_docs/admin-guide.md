@@ -645,7 +645,7 @@ each person's SharePoint permissions in every case:
 - a person who can read one document of a collection sees the collection's
   name, description and the list of SharePoint folders it covers;
 - an admin who paused admin mode still reads everything, unless **Paused admin
-  mode follows access policies** is on in Instance settings, in which case they
+  mode also applies to reads** is on in Instance settings, in which case they
   read documents as their groups allow while the pause lasts;
 - a document whose SharePoint origin is not proven follows only the
   collection rule.
