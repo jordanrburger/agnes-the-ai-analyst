@@ -100,9 +100,15 @@ that. Never paste passwords or keys into a conversation.
 If you run `agnes telemetry enable`, Claude Code and Codex also send each
 session to the server as it happens: prompts, answers, tool calls with their
 content, and token counts, readable by you and the instance's administrators.
-`agnes telemetry disable` stops it. For a session you mark private (below), the
-server keeps no messages between you and the agent and nothing the tools were
-given or returned; which tools it used, and its usage, stay. See
+`agnes telemetry disable` stops it. On macOS and Linux, Claude Code also sends
+a folder fingerprint with every session (a hash of the path of the folder the
+session runs in, not the path itself), and the server stores it with the
+session to count your projects. It is pseudonymous,
+not anonymous: anyone who can guess a path, such as
+`/Users/<name>/Projects/<repo>`, can compute its fingerprint and match it. For
+a session you mark private (below), the server keeps no messages between you
+and the agent, nothing the tools were given or returned, and no folder
+fingerprint; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code

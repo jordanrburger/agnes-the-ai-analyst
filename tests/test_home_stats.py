@@ -280,6 +280,7 @@ def test_compute_home_stats_missing_users_row_returns_zeros(stats_conn, monkeypa
             "total": 0,
         },
         "projects": 0,
+        "projects_covered": 0,
     }
 
 

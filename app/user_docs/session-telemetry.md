@@ -31,7 +31,9 @@ configures each client it finds:
   small helper script beside it (`telemetry-headers.cmd` on Windows,
   `telemetry-headers.sh` elsewhere) that `otelHeadersHelper` points at. The
   helper does not start `agnes`, so telemetry keeps working while the CLI
-  itself cannot start, for example during an upgrade. A setup made by an
+  itself cannot start, for example during an upgrade. On macOS and Linux the
+  helper also sends a fingerprint of the folder the session runs in (see
+  Projects below); the Windows helper does not yet. A setup made by an
   earlier version runs `agnes telemetry headers` instead until the next
   `agnes telemetry enable` or `agnes update`; if Claude Code's `/status` then
   says the `otelHeadersHelper` failed with `uv trampoline failed to
@@ -135,6 +137,14 @@ been quiet for 30 minutes is analysed like an uploaded one: what the task was,
 whether it succeeded and, with corporate memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is
 analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
+
+**Projects** on your home page counts the folders you worked in. For an
+uploaded session the folder comes from its transcript. For a session that is
+only sent, it comes from the folder fingerprint the Claude Code helper sends
+on macOS and Linux. A session sent without one (from Windows, from Codex, or
+from a machine whose `agnes` has not updated its helper yet) has no folder,
+and the tile then says what share of your sessions it counts (for example
+"distinct folders, from 62% of sessions").
 
 ## Stop
 
