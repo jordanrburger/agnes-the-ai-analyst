@@ -912,7 +912,7 @@ def _wait_until_blocked(pg_engine, expected: int, timeout: float = 15.0) -> None
             ).scalar()
         if seen >= expected:
             return
-        time.sleep(0.05)
+        threading.Event().wait(0.05)
     raise AssertionError(f"only {seen} of {expected} operations are waiting on a lock")
 
 
@@ -1060,7 +1060,6 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
     approvals = workflow_approvals_repo()
     run = _running_run(_activate(_save(svc)))
     invocation, _ = _plan(run, approvals=1)
-    expires = datetime.now(UTC) + timedelta(seconds=3)
     approval, _ = approvals.request(
         root_run_id=run["root_run_id"],
         invocation_id=invocation["id"],
@@ -1073,7 +1072,7 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         assignee_user_id=OTHER,
         owner_routed=False,
         approver_agent_id=None,
-        expires_at=expires,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
     outcome: list[bool] = []
@@ -1099,9 +1098,19 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         worker.start()
         _wait_until_blocked(pg_engine, 1)
         assert outcome == []
-        deadline = time.monotonic() + 15
-        while datetime.now(UTC) <= expires + timedelta(milliseconds=200) and time.monotonic() < deadline:
-            time.sleep(0.05)
+        started = holder.execute(
+            sa.text(
+                "SELECT xact_start FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()"
+            )
+        ).scalar_one()
+        holder.execute(
+            sa.text(
+                "UPDATE workflow_approvals SET expires_at = :started + (clock_timestamp() - :started) / 2 "
+                "WHERE id = :id"
+            ),
+            {"started": started, "id": approval["id"]},
+        )
     worker.join(timeout=30)
     assert outcome == [False]
 
@@ -1119,7 +1128,7 @@ def _wait_until_waiting_on(pg_engine, class_id: int, key: str, timeout: float = 
             ).scalar()
         if waiting:
             return
-        time.sleep(0.05)
+        threading.Event().wait(0.05)
     raise AssertionError(f"nobody is waiting on advisory lock class {class_id:#x} for {key}")
 
 
