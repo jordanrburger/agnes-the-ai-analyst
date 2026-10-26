@@ -18,7 +18,6 @@ dashboard doesn't flood audit_log).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -185,13 +184,6 @@ def _cutoff(window: str) -> datetime:
 
 def _norm_window(window: str) -> str:
     return window if window in _WINDOW_DAYS else "7d"
-
-
-def _summed_cost(usage: Iterable[dict]) -> float | None:
-    usage = list(usage)
-    if not all(u["cost_complete"] for u in usage):
-        return None
-    return round(sum(u["cost_usd"] for u in usage), 6)
 
 
 def _connector_calls(since: datetime) -> list[dict]:
@@ -396,7 +388,7 @@ def adoption_kpis(
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
-        "cost_usd": _summed_cost(usage.values()),
+        "cost_usd": usage_stats.summed_cost(usage.values()),
         "active_users": k["active_users"] + len(connector_only),
         "connector_calls": sum(by_user.values()),
         "connector_users": len(by_user),
@@ -476,10 +468,12 @@ def adoption_top_users(
     usage = usage_stats.usage_by_user([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
-        mine = usage.get(r["user_id"]) if r.get("user_id") else None
         if r.get("user_id"):
+            mine = usage.get(r["user_id"])
             r["tokens"] = mine["total"] if mine else 0
-        r["cost_usd"] = mine["cost_usd"] if mine and mine["cost_complete"] else None
+            r["cost_usd"] = usage_stats.summed_cost([mine] if mine else [])
+        else:
+            r["cost_usd"] = None
     return {"window": window, "rows": rows}
 
 
@@ -562,7 +556,7 @@ def adoption_user_kpis(
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
         "tokens": (usage["total"] if usage else 0) + unpriced_tokens,
-        "cost_usd": _summed_cost([usage] if usage else []),
+        "cost_usd": usage_stats.summed_cost([usage] if usage else []),
     }
 
 

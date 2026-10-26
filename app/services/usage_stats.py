@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,7 @@ def price(model: str | None, tokens: dict[str, int]) -> float:
 
 
 UNPRICED_LABEL = "unknown (no price table)"
+UNKNOWN_MODEL = "(unknown)"
 
 
 def has_price_table(model: str | None) -> bool:
@@ -134,13 +136,14 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         _add(totals, tokens)
         bases.add(row["basis"])
+        model = row["model"] or UNKNOWN_MODEL
         bucket = models.setdefault(
-            row["model"],
-            {"model": row["model"], **_zero(), "sessions": set(), "turns": 0, "grain": "turn", "cost": 0.0},
+            model,
+            {"model": model, **_zero(), "sessions": set(), "turns": 0, "grain": "turn", "cost": 0.0},
         )
         _add(bucket, tokens)
         bucket["sessions"].add((row["user_id"], row["session"]))
-        bucket["cost"] += _unrounded_price(row["model"], tokens)
+        bucket["cost"] += _unrounded_price(model, tokens)
         if row["basis"] == "turn":
             bucket["turns"] += int(row["turns"] or 0)
         else:
@@ -155,7 +158,7 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 "model": bucket["model"],
                 **counts,
                 "total": sum(counts.values()),
-                "sessions": len(bucket["sessions"]),
+                "sessions": None if bucket["grain"] == "turn" else len(bucket["sessions"]),
                 "turns": bucket["turns"] if bucket["grain"] == "turn" else None,
                 "grain": bucket["grain"],
                 "cost_usd": round(bucket["cost"], _COST_PLACES) if priced else None,
@@ -253,13 +256,11 @@ def usage_by_user(user_ids: list[str] | None, since: datetime) -> dict[str, dict
     return {uid: _fold(rows) for uid, rows in by_user.items()}
 
 
-def costs_for_users(user_ids: list[str], since: datetime) -> dict[str, float]:
-    try:
-        usage = usage_by_user(list(user_ids), since)
-    except Exception:
-        logger.exception("bulk cost computation failed for %d users", len(user_ids))
-        return {}
-    return {uid: totals["cost_usd"] for uid, totals in usage.items() if totals["cost_complete"]}
+def summed_cost(totals: Iterable[dict[str, Any]]) -> float | None:
+    totals = list(totals)
+    if not all(t["cost_complete"] for t in totals):
+        return None
+    return round(sum(t["cost_usd"] for t in totals), _COST_PLACES)
 
 
 def cost_usd_for_user(user_id: str | None, since_days: int | None = None) -> float | None:
@@ -267,8 +268,7 @@ def cost_usd_for_user(user_id: str | None, since_days: int | None = None) -> flo
     numbers they compute themselves. Never raises: a dashboard must not 500
     because pricing or telemetry is unavailable."""
     try:
-        totals = token_totals(user_id, since_days)
-        return totals["cost_usd"] if totals.get("cost_complete", True) else None
+        return summed_cost([token_totals(user_id, since_days)])
     except Exception:  # pragma: no cover - defensive
         logger.exception("cost computation failed for user_id=%s", user_id)
         return None

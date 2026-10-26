@@ -49,11 +49,11 @@ def test_each_session_day_and_model_is_priced_on_its_own(monkeypatch):
     )
     want = 2 * usage_stats.price(TIERED, _tokens(75_000)) + usage_stats.price(DEAR, _tokens(10_000))
 
-    assert usage_stats.costs_for_users(["u1"], SINCE)["u1"] == pytest.approx(want)
+    assert usage_stats.usage_by_user(["u1"], SINCE)["u1"]["cost_usd"] == pytest.approx(want)
     assert usage_stats.cost_usd_for_user("u1", 30) == pytest.approx(want)
     totals = usage_stats.token_totals("u1", 30)
     assert totals["cost_usd"] == pytest.approx(want)
-    assert {r["model"]: r["turns"] for r in totals["by_model"]} == {TIERED: 2, DEAR: 1}
+    assert {r["model"]: (r["sessions"], r["turns"]) for r in totals["by_model"]} == {TIERED: (None, 2), DEAR: (None, 1)}
 
 
 def test_a_model_row_with_a_summary_contribution_reports_the_session_grain(monkeypatch):
@@ -63,18 +63,20 @@ def test_a_model_row_with_a_summary_contribution_reports_the_session_grain(monke
             _group("u1", "s1", "2026-10-01", CHEAP, 10),
             _group("u1", "s2", "2026-10-01", CHEAP, 20, basis="session"),
             _group("u1", "s3", "2026-10-02", None, 0, basis="span"),
+            _group("u1", "s4", "2026-10-02", None, 5, basis="session"),
         ],
     )
     totals = usage_stats.token_totals("u1", 30)
 
     assert [(r["model"], r["sessions"], r["turns"], r["grain"]) for r in totals["by_model"]] == [
-        (CHEAP, 2, None, "session")
+        (CHEAP, 2, None, "session"),
+        ("(unknown)", 1, None, "session"),
     ]
-    assert totals["sessions"] == 3
+    assert totals["sessions"] == 4
     assert totals["tokens_source"] == "mixed"
     assert [(d["day"], d["sessions"], d["total"]) for d in usage_stats.tokens_view("u1", 30)["daily"]] == [
         ("2026-10-01", 2, 30),
-        ("2026-10-02", 1, 0),
+        ("2026-10-02", 2, 5),
     ]
 
 
@@ -87,9 +89,9 @@ def test_instance_cost_is_the_sum_of_every_users_cost(monkeypatch):
             _group("u2", "s3", "2026-10-03", CHEAP, 3),
         ],
     )
-    per_user = usage_stats.costs_for_users(["u1", "u2"], SINCE)
+    per_user = usage_stats.usage_by_user(["u1", "u2"], SINCE).values()
 
-    assert usage_stats.cost_usd_for_user(None, 30) == pytest.approx(sum(per_user.values()), abs=1e-6)
+    assert usage_stats.cost_usd_for_user(None, 30) == pytest.approx(usage_stats.summed_cost(per_user), abs=1e-6)
 
 
 def test_a_user_with_unpriced_usage_has_no_cost(monkeypatch):
@@ -97,7 +99,7 @@ def test_a_user_with_unpriced_usage_has_no_cost(monkeypatch):
         monkeypatch,
         [_group("u1", "s1", "2026-10-01", CHEAP, 100), _group("u1", "s1", "2026-10-01", "gpt-6-luna", 100)],
     )
-    assert "u1" not in usage_stats.costs_for_users(["u1"], SINCE)
+    assert usage_stats.summed_cost(usage_stats.usage_by_user(["u1"], SINCE).values()) is None
     assert usage_stats.cost_usd_for_user("u1", 30) is None
 
 
@@ -106,4 +108,5 @@ def test_an_empty_page_reads_nothing(monkeypatch):
         raise AssertionError("an empty page must not query at all")
 
     monkeypatch.setattr(usage_stats, "usage_repo", _boom)
-    assert usage_stats.costs_for_users([], SINCE) == {}
+    assert usage_stats.usage_by_user([], SINCE) == {}
+    assert usage_stats.summed_cost([]) == 0

@@ -50,7 +50,7 @@ def _refill(keys: str, select_keys: str) -> None:
 
 
 def upgrade() -> None:
-    op.execute(sa.text("DELETE FROM usage_turn_days"))
+    op.execute(sa.text("TRUNCATE usage_turn_days"))
     op.drop_constraint("uq_usage_turn_days", "usage_turn_days", type_="unique")
     op.add_column("usage_turn_days", sa.Column("model", sa.String(), nullable=True))
     op.create_unique_constraint(
@@ -63,7 +63,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(sa.text("DELETE FROM usage_turn_days"))
+    op.execute(sa.text("TRUNCATE usage_turn_days"))
     op.drop_constraint("uq_usage_turn_days", "usage_turn_days", type_="unique")
     op.drop_column("usage_turn_days", "model")
     op.create_unique_constraint(

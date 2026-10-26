@@ -137,7 +137,7 @@ def _assert_surfaces_agree() -> None:
     for period in PERIODS:
         since = usage_stats.period_start(period)
         board = {r["user_id"]: r for r in repo.summary_active_days_by_user(since)}
-        costs = usage_stats.costs_for_users(list(USERS), since)
+        usage = usage_stats.usage_by_user(list(USERS), since)
         for user in USERS:
             strip = repo.summary_active_days_by_user(since, user_id=user)
             strip_tokens = strip[0]["tokens"] if strip else 0
@@ -145,13 +145,11 @@ def _assert_surfaces_agree() -> None:
             assert view["total"] == strip_tokens == board.get(user, {"tokens": 0})["tokens"], (user, period)
             assert view["total"] == sum(d["total"] for d in view["daily"]) == sum(m["total"] for m in view["by_model"])
             assert view["sessions"] == (strip[0]["sessions"] if strip else 0), (user, period)
-            if view["by_model"]:
-                assert costs[user] == pytest.approx(view["cost_usd"], abs=USD)
-                assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
-            else:
-                assert user not in costs or costs[user] == 0
+            mine = usage_stats.summed_cost([usage[user]] if user in usage else [])
+            assert mine == pytest.approx(view["cost_usd"], abs=USD)
+            assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
         instance = usage_stats.cost_usd_for_user(None, period)
-        assert instance == pytest.approx(sum(costs.values()), abs=USD * len(USERS))
+        assert instance == pytest.approx(usage_stats.summed_cost(usage.values()), abs=USD * len(USERS))
 
 
 @settings(

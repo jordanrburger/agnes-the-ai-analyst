@@ -225,8 +225,9 @@ contributes a row per day and model it has turns on; any other session (turns
 not recorded yet, partly recorded, a turn key two people share, and every
 session on DuckDB) contributes its whole summary on its start day at its
 `primary_model`, when it started in the period. Cost is priced per row and
-summed, so a model's long-prompt tier applies to one session's day, never to
-a pooled period. Prompts, sessions and hours on the Adoption dashboard, and
+summed. A model's long-prompt tier is decided on the row's prompt tokens, one
+session's day (or one whole session on the summary basis), not per request:
+the rollup does not keep single requests. Prompts, sessions and hours on the Adoption dashboard, and
 the digest, still count by session start. A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
