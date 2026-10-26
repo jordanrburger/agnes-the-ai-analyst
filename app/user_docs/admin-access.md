@@ -159,7 +159,10 @@ ID or an email), attach an access policy to the table.
   restore earlier versions.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
-  including someone who should see nothing.
+  including someone who should see nothing. For a live BigQuery table,
+  turning on `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) runs the preview in BigQuery itself,
+  within a size cap checked before it runs, and reports what it cost.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI

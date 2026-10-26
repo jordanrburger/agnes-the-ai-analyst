@@ -115,6 +115,7 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
