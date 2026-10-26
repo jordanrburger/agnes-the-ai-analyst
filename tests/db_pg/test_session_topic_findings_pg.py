@@ -40,6 +40,7 @@ def world(seeded_app_both, monkeypatch, tmp_path):
     from src.db_pg import get_engine
 
     reset_cache()
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
     w = World(get_engine())
     w.node("theme", "theme")
     w.node("billing", "category", parent="theme")

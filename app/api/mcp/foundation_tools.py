@@ -6119,8 +6119,8 @@ def register_foundation_tools(
         ``{"available": false}`` with nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
-        (aggregates only). Requires an admin PAT and the Postgres app-state
-        backend.
+        (aggregates only). Requires an admin PAT, the Postgres app-state
+        backend and the ``session_analysis_hierarchy`` switch.
         """
         root = f"{base_url}/api/admin/session-analysis/taxonomy"
         async with _self_call_client() as c:

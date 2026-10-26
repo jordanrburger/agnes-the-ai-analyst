@@ -307,6 +307,13 @@ SWEEP: dict[str, SweptFlag] = {
                 (200,),
                 off_code="session_analysis_hierarchy_disabled",
             ),
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/taxonomy/health",
+                (404,),
+                (200,),
+                off_code="session_analysis_hierarchy_disabled",
+            ),
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),

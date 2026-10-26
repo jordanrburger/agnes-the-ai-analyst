@@ -1308,7 +1308,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows every Theme, Category and Topic with its health on Session "
         "analysis, with what changed, renaming, moving, merging and retiring, and "
-        "Theme, Topic and text search on Conversations. Off by default.",
+        "Theme, Topic and text search on Conversations. Off by default; while off, "
+        "the taxonomy CLI commands and the agent tool refuse as well.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
