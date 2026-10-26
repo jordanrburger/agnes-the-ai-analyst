@@ -1564,19 +1564,17 @@ def revoke_setup_token(
     Only the owner may revoke their own tokens.
     """
     repo = setup_tokens_repo()
-    rows = repo.list_active_for_user(user["id"])
-    owned = {r["id"] for r in rows}
-    if token_id not in owned:
+    row = repo.get_unexpired_for_user(token_id, user["id"])
+    if row is None:
         raise HTTPException(status_code=404, detail="Setup token not found")
     bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
-    if not repo.mark_used(token_id):
-        raise HTTPException(status_code=404, detail="Setup token not found")
+    repo.mark_used(token_id)
     repo.delete(token_id)
     log_safe(
         user_id=user["id"],
         action="setup_token.revoke",
         resource=f"setup_token:{token_id}",
-        params={"bundle_pat_revoked": bundle_pat_revoked},
+        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None},
     )
 
 
