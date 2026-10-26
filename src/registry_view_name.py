@@ -16,9 +16,9 @@ def upload_description(base: str, label: str) -> str:
     return f"Uploaded file {base} in collection {label}"
 
 
-def renamed_upload_description(description: str, label: str) -> str | None:
+def renamed_upload_description(description: str, old_labels: tuple[str, ...], label: str) -> str | None:
     match = _UPLOAD_DESCRIPTION.match(description)
-    if not match:
+    if not match or description[match.end() :] not in old_labels:
         return None
     renamed = upload_description(match.group(1), label)
     return None if renamed == description else renamed

@@ -853,15 +853,16 @@ def _policied_derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
     ]
 
 
-def _rename_upload_descriptions(corpus_id: str, new_name: str) -> None:
+def _rename_upload_descriptions(corpus_id: str, old_name: str, new_name: str) -> None:
     from app.api.v2_catalog import invalidate_for_table
 
+    old_labels = (collection_label(old_name, corpus_id), corpus_id)
     label = collection_label(new_name, corpus_id)
     repo = table_registry_repo()
     for r in repo.list_by_source("collection"):
         if r.get("bucket") != corpus_id:
             continue
-        renamed = renamed_upload_description(r.get("description") or "", label)
+        renamed = renamed_upload_description(r.get("description") or "", old_labels, label)
         if renamed is not None:
             repo.set_description(r["id"], renamed)
             invalidate_for_table(r["id"])
@@ -1062,7 +1063,7 @@ async def update_collection(
         raise HTTPException(status_code=404, detail="collection_not_found")
     if fields.get("name", row["name"]) != row["name"]:
         try:
-            _rename_upload_descriptions(collection_id, fields["name"])
+            _rename_upload_descriptions(collection_id, row["name"], fields["name"])
         except Exception:
             logger.warning(
                 "collection %s: updating its uploaded tables' descriptions failed", collection_id, exc_info=True
