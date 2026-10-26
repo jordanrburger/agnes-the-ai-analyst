@@ -21,6 +21,15 @@ def request_memo() -> Iterator[dict[Hashable, Any]]:
         _memo.reset(token)
 
 
+@contextmanager
+def without_request_memo() -> Iterator[None]:
+    token = _memo.set(None)
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+
+
 def memoized(key: Hashable, compute: Callable[[], T]) -> T:
     store = _memo.get()
     if store is None:
