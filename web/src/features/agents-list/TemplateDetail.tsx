@@ -134,8 +134,7 @@ function sourceFact(
         ) : null}
         {t.review_blocked ? (
           <span className="agents-template__reason">
-            The store’s review flagged this template. It stays until an admin resolves it, and you
-            can’t delete it yourself.
+            The store’s review flagged this template. It stays until an admin resolves it.
           </span>
         ) : null}
         {t.pending_review ? (

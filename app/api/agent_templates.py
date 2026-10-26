@@ -53,7 +53,7 @@ class AgentTemplateItem(BaseModel):
     pending_review: bool = False
     review_blocked: bool = Field(
         default=False,
-        description="True when the store's review flagged this template, so only an admin can resolve it and you cannot delete it yourself.",
+        description="True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.",
     )
     avatar: AgentAvatarLook | None = Field(
         default=None,

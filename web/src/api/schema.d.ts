@@ -36463,7 +36463,7 @@ export interface components {
             pending_review: boolean;
             /**
              * Review Blocked
-             * @description True when the store's review flagged this template, so only an admin can resolve it and you cannot delete it yourself.
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
              * @default false
              */
             review_blocked: boolean;
@@ -36536,7 +36536,7 @@ export interface components {
             pending_review: boolean;
             /**
              * Review Blocked
-             * @description True when the store's review flagged this template, so only an admin can resolve it and you cannot delete it yourself.
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
              * @default false
              */
             review_blocked: boolean;
