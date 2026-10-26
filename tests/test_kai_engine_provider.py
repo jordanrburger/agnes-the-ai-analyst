@@ -6365,7 +6365,7 @@ def test_a_stop_for_a_turn_that_never_reached_the_engine_lands_before_the_next_q
         await _send(handle, {"type": "user_msg", "text": "b"})
         await _send(handle, {"type": "cancel"})
         await _send(handle, {"type": "cancel"})
-        await _until(lambda: calls == 2)
+        await _until(lambda: calls == 2 and handle._interrupt_epoch == 2)
         first_bearer.set()
         await _until(lambda: handle._turn_stop is not None and handle._turn_stop.settling)
         stop_bearer.set()
@@ -6469,15 +6469,78 @@ def test_a_cancel_arriving_while_a_finished_failed_stop_is_settled_starts_no_new
         handle._bearer = _bearer
         await _send(handle, {"type": "user_msg", "text": "a"})
         await _until(lambda: calls == 1)
-        await _send(handle, {"type": "user_msg", "text": "b"})
         await _send(handle, {"type": "cancel"})
         await _until(lambda: handle._turn_stop is not None and handle._turn_stop.task.done())
         first_bearer.set()
         await _until(lambda: handle._turn_stop is not None and handle._turn_stop.settling)
+        finished = handle._turn_stop
         handle._dispatch({"type": "cancel"})
-        assert handle._turn_stop.task.done()
-        await _until(lambda: engine.chat_requests)
+        assert handle._turn_stop is finished
+        await _until(lambda: handle._turn_task is None)
         assert engine.stop_count == 0
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_second_stop_is_posted_when_the_first_stop_post_hangs(monkeypatch):
+    async def _run():
+        from app.chat import kai_engine_provider as mod
+
+        monkeypatch.setattr(mod, "_STOP_BUDGET_SECONDS", 0.05)
+        engine = FakeEngine()
+        engine.stop_gate = asyncio.Event()
+        gate = asyncio.Event()
+        engine.turns = [{"pre": [{"type": "start"}], "gate": gate, "post": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: engine.chat_requests)
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: engine.stop_count == 1)
+        await _until(lambda: handle._turn_stop.task.done())
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: engine.stop_count == 2)
+        assert engine.stop_count == 2
+        engine.stop_gate.set()
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_cancel_without_a_turn_id_during_a_settling_stop_stops_the_next_queued_turn():
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        first_bearer = asyncio.Event()
+        stop_bearer = asyncio.Event()
+        calls = 0
+
+        async def _bearer():
+            nonlocal calls
+            calls += 1
+            mine = calls
+            if mine == 1:
+                await first_bearer.wait()
+            elif mine == 2:
+                await stop_bearer.wait()
+            return "t"
+
+        handle._bearer = _bearer
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: calls == 1)
+        await _send(handle, {"type": "user_msg", "text": "b"})
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: calls == 2)
+        first_bearer.set()
+        await _until(lambda: handle._turn_stop is not None and handle._turn_stop.settling)
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: handle._cancel_queued)
+        stop_bearer.set()
+        await _until(lambda: engine.stop_count == 2)
+        assert engine.chat_requests == []
         await handle.kill()
 
     asyncio.run(_run())
