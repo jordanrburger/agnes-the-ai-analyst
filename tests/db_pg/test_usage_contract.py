@@ -1442,6 +1442,19 @@ def test_home_stats_identical_across_backends(usage_repo):
                 "occurred_at": after,
                 "cwd": "/projects/beta",
             },
+            {
+                "id": "ev-4",
+                "session_id": "s2",
+                "session_file": "alice/s2.jsonl",
+                "username": "alice",
+                "user_id": "uid-alice",
+                "event_type": "tool",
+                "tool_name": "Read",
+                "is_error": False,
+                "source": "curated",
+                "occurred_at": after,
+                "cwd": "/projects/beta/",
+            },
             # Event with cwd=None must NOT count toward projects.
             {
                 "id": "ev-3",
@@ -1469,6 +1482,7 @@ def test_home_stats_identical_across_backends(usage_repo):
     assert result["cache_read"] == 20
     assert result["cache_creation"] == 10
     assert result["projects"] == 2
+    assert result["projects_covered"] == 2
 
 
 # ---------------------------------------------------------------------------

@@ -5849,7 +5849,7 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=60,
             )
-            r.raise_for_status()
+            _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=True)
