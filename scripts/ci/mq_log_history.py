@@ -36,12 +36,17 @@ PROGRESS_EVERY = 100
 DEFAULT_SINCE = "2026-10-01"
 
 
+def retryable(message: str) -> bool:
+    text = message.lower()
+    return "rate limit" in text or "http 50" in text or "server error" in text
+
+
 def gh_call(command: list[str], path: str) -> str:
     for attempt in range(RETRIES):
         done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=GH_TIMEOUT_S)
         if done.returncode == 0:
             return done.stdout
-        if "rate limit" not in done.stderr.lower() or attempt == RETRIES - 1:
+        if not retryable(done.stderr) or attempt == RETRIES - 1:
             raise RuntimeError(f"gh api {path} failed: {done.stderr.strip()[:200]}")
         time.sleep(RETRY_WAIT_S * (attempt + 1))
     raise RuntimeError(f"gh api {path} failed")
@@ -74,7 +79,7 @@ def stream_failures(path: str) -> list[str]:
             message = process.stderr.read().strip()
         if code == 0 or seen:
             return list(seen)
-        if "rate limit" not in message.lower() or attempt == RETRIES - 1:
+        if not retryable(message) or attempt == RETRIES - 1:
             raise RuntimeError(f"gh api {path} failed: {message[:200]}")
         time.sleep(RETRY_WAIT_S * (attempt + 1))
     raise RuntimeError(f"gh api {path} failed")
@@ -149,6 +154,8 @@ def collect(repo: str, run: dict, attempt: int) -> tuple[list[dict[str, str]], l
             try:
                 failing = stream_failures(f"repos/{repo}/actions/jobs/{job['id']}/logs")
             except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
                 print(f"no log for job {job['id']}: {error}", file=sys.stderr)
         if conclusion != "success" and not failing:
             continue
@@ -193,6 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--until", type=date.fromisoformat, default=datetime.now(UTC).date())
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--cache", type=Path, help="keep one file per run attempt here so an interrupted run resumes")
+    parser.add_argument(
+        "--cache-only", action="store_true", help="assemble the output from --cache without calling GitHub"
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -200,6 +210,18 @@ def main(argv: list[str] | None = None) -> int:
         args.cache.mkdir(parents=True, exist_ok=True)
     run_rows: list[dict[str, str]] = []
     result_rows: list[dict[str, str]] = []
+    if args.cache_only:
+        if not args.cache:
+            parser.error("--cache-only needs --cache")
+        low, high = args.since.isoformat(), (args.until + timedelta(days=1)).isoformat()
+        for path in sorted(args.cache.glob("*.json")):
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            run_rows += [row for row in stored["runs"] if low <= row["recorded_at"] < high]
+            result_rows += [row for row in stored["results"] if low <= row["recorded_at"] < high]
+        write_table(args.out / "test_runs.csv", RUN_COLUMNS, run_rows)
+        write_table(args.out / "test_results.csv", RESULT_COLUMNS, result_rows)
+        print(f"{len(run_rows)} job rows, {len(result_rows)} failing tests, assembled from {args.cache}")
+        return 0
     work = [
         (run, attempt)
         for run in list_runs(args.repo, args.since, args.until)
