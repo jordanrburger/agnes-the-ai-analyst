@@ -405,7 +405,7 @@ export function IssueDetailSheetBody({
         {detail.body ? (
           <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
-          <p className="tw:text-neutral-500">No description.</p>
+          <p className="tw:text-muted-foreground">No description.</p>
         )}
 
         {facts.length > 0 && (

@@ -76,7 +76,7 @@ export function issueColumns(
     columns.push({
       id: 'reporter',
       header: 'Reporter',
-      className: 'iss-reporter-cell tw:text-sm tw:text-neutral-600',
+      className: 'iss-reporter-cell tw:text-sm tw:text-muted-foreground',
       cell: (r) => r.created_by_email || r.created_by || '—',
     })
   }

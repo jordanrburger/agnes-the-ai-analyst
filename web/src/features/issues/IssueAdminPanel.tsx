@@ -48,7 +48,7 @@ function ExternalTracker({
           {detail.external_error}
         </p>
       )}
-      <p className="tw:text-neutral-500">{unlinkEffect(detail.status === 'resolved')}</p>
+      <p className="tw:text-muted-foreground">{unlinkEffect(detail.status === 'resolved')}</p>
       <Label htmlFor="iss-external-reason">Reason</Label>
       <Textarea
         id="iss-external-reason"
