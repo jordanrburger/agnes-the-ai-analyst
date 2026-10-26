@@ -145,6 +145,15 @@ def test_a_session_that_cannot_be_private_cannot_clone(world):
     assert chat_session_repo().get_session(session_id).private_since is None
 
 
+def test_a_slack_direct_message_cannot_clone_the_private_notes(world):
+    ticket, session_id = _ticket("analyst@test.com", "cos")
+    with world.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET origin = 'slack_dm' WHERE id = :s"), {"s": session_id})
+    response = _clone(world, ticket)
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "knowledge_repository_private_notes_excluded"
+
+
 def test_the_server_holder_prefix_is_reserved(world):
     response = world.client.post(
         LEASE,

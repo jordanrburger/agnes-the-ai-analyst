@@ -99,16 +99,6 @@ git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Ag
 - **A lease runs out** after 20 minutes unless its holder renews it (`agnes knowledge-repo lease renew --token <token>`; your organization may set another length). Once it has run out, another place may take it over. A push with a lease that ran out, was given back or was taken over is refused with `repository_lease_lost`: take the lease again and fetch before you write.
 - **A stuck lease,** for example after a laptop died mid-run, is freed with `agnes knowledge-repo lease release --force`. The old holder can then never push again. Admins cannot free or take your lease.
 
-## Runs in {{ brand }}
-
-Where your organization has turned on Scout Runs, a conversation or run of an agent you own, such as your Chief of Staff, can clone and push your repository from its sandbox. The sandbox holds no password or token: {{ brand }} serves the repository to it directly, and only to an agent you own.
-
-- **Only your own agent.** A conversation on someone else's agent, even one shared with you, cannot reach your repository, and neither can your agent in a conversation someone else started.
-- **The conversation becomes private.** Its first use of the repository makes the conversation yours alone, exactly as a search does.
-- **{{ brand }} takes the writer lease for the run.** It shows as held by `agnes` with the run's name, it is renewed while the run is going, and it is given back when the run ends, however it ends. While it is held, your laptop's Scout skips its own run and tries later. Names starting with `agnes:` are reserved for these leases.
-- **A run that crashes is not restarted** while it holds the lease. It ends, gives the lease back, and the next run carries on from what was already pushed.
-- **How long a run may take** is set on the agent (`agnes agent profile set <agent> --max-run-minutes 45`), up to the limit your organization allows.
-
 ## What else to know
 
 - If you turned on session telemetry with `agnes telemetry enable`, it records what Claude Code does in every folder, including your vault, and admins can read that. See [Session telemetry](/documentation/session-telemetry).

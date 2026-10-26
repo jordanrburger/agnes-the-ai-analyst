@@ -65,6 +65,26 @@ async def _resolve(row: dict[str, Any]) -> sandbox_route.SandboxOwner | JSONResp
         return _refused(403, "session_not_private", hint="this conversation cannot be made private to its starter")
 
 
+def _audit_refusal(row: dict[str, Any], service: str, refusal: JSONResponse, user_id: str | None = None) -> None:
+    import json
+
+    from src.audit_helpers import log_safe
+
+    try:
+        code = json.loads(bytes(refusal.body))["detail"]["code"]
+    except (ValueError, KeyError, TypeError):
+        code = "refused"
+    action = "knowledge_repository.push_refused" if service == _RECEIVE_PACK else "knowledge_repository.fetched"
+    log_safe(
+        user_id=user_id,
+        action=action,
+        resource=f"knowledge_repository:{user_id}" if user_id else "knowledge_repository",
+        params={"code": code, "session_id": row.get("session_id")},
+        result="denied",
+        client_kind="broker",
+    )
+
+
 def _lease_held(exc: lease.LeaseHeld) -> JSONResponse:
     holder = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in exc.holder.items()}
     return _refused(409, lease.LEASE_HELD, holder=holder)
@@ -128,14 +148,14 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             return _refused(404, "git_path_not_supported")
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
+            await asyncio.to_thread(_audit_refusal, row, service, owner)
             return owner
-        if service == _UPLOAD_PACK:
+        if path == "info/refs" or service == _UPLOAD_PACK:
             return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
         taken = await _take_lease(owner)
         if isinstance(taken, JSONResponse):
+            await asyncio.to_thread(_audit_refusal, row, service, taken, owner.user_id)
             return taken
-        if path == "info/refs":
-            return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
 
         async def held_here() -> str | None:
             return await asyncio.to_thread(sandbox_route.push_refusal, owner)

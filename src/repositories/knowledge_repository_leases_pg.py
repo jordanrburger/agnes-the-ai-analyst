@@ -210,10 +210,10 @@ class KnowledgeRepositoryLeasesPgRepository:
                 sa.text(
                     "UPDATE knowledge_repository_leases l SET holder_kind = NULL, holder_ref = NULL, "
                     "holder_label = NULL, token_hash = NULL, acquired_at = NULL, expires_at = NULL "
-                    "WHERE l.holder_kind = 'agnes' AND l.holder_ref LIKE :runs AND NOT EXISTS ("
+                    "WHERE l.holder_kind = 'agnes' AND starts_with(l.holder_ref, :runs) AND NOT EXISTS ("
                     "SELECT 1 FROM agent_runs r WHERE 'agnes:' || r.id = l.holder_ref "
                     f"AND r.status NOT IN ({_TERMINAL_RUN_SQL})) RETURNING l.user_id"
                 ),
-                {"runs": f"{SERVER_HOLDER_PREFIX}{RUN_ID_PREFIX}%"},
+                {"runs": f"{SERVER_HOLDER_PREFIX}{RUN_ID_PREFIX}"},
             ).all()
         return [str(row[0]) for row in rows]

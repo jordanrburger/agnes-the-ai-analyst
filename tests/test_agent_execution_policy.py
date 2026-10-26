@@ -231,19 +231,18 @@ class TestMaxRunMinutes:
         assert policy_from_config(None).max_run_minutes_ceiling == 30
         assert policy_from_config({"max_run_minutes_ceiling": 60}).max_run_minutes_ceiling == 60
 
-    def test_a_run_length_within_the_ceiling_is_kept(self, monkeypatch):
-        monkeypatch.setattr("app.agent_execution_policy._run_length_enabled", lambda: True)
+    def test_a_run_length_within_the_ceiling_is_kept(self):
         policy = ExecutionPolicy(max_run_minutes_ceiling=60)
         assert validate_profile({"max_run_minutes": 45}, policy)["max_run_minutes"] == 45
         with pytest.raises(ProfileValidationError) as exc:
             validate_profile({"max_run_minutes": 61}, policy)
         assert exc.value.code == "max_run_minutes_above_ceiling"
 
-    def test_a_run_length_is_refused_while_scout_runtime_is_off(self, monkeypatch):
-        monkeypatch.setattr("app.agent_execution_policy._run_length_enabled", lambda: False)
-        with pytest.raises(ProfileValidationError) as exc:
-            validate_profile({"max_run_minutes": 20}, ExecutionPolicy())
-        assert exc.value.code == "max_run_minutes_not_enabled"
+    def test_the_job_ignores_a_run_length_while_scout_runtime_is_off(self, monkeypatch):
+        from app.worker import kinds
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        assert kinds._agent_run_minutes("scout") is None
 
     def test_a_lowered_ceiling_clamps_a_stored_run_length(self):
         eff = effective_profile({"max_run_minutes": 90, "egress_allow": []}, ExecutionPolicy(max_run_minutes_ceiling=60))

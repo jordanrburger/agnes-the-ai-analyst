@@ -10,14 +10,16 @@
   conversation private. A push takes the Repository Writer Lease for the run
   (`agnes:<run id>`) server-side; Agnes renews it every minute while the
   sandbox is live and frees it the moment the run ends, whatever its End
-  Reason. A run holding the lease is not respawned after a sandbox crash: it
+  Reason (a conversation with no run holds it until its TTL lapses or it gives
+  it back). A Slack DM conversation, which reads non-private notes only, cannot
+  clone. A run holding the lease is not respawned after a sandbox crash: it
   ends and gives the lease back. `holder_ref` values starting with `agnes:` are
   now reserved for these leases (`422 reserved_lease_holder`).
 - **An agent's execution profile can set `max_run_minutes`,** how long one
   agent API, schedule or trigger run may take (`agnes agent profile set
   --max-run-minutes`), bounded by `agents.execution.max_run_minutes_ceiling`
-  (default 30, so nothing changes until an operator raises it). Needs
-  `scout_runtime`.
+  (default 30, so nothing changes until an operator raises it). It applies only
+  while `scout_runtime` is on.
 - **A `scout` sandbox template:** `docker-sandbox/Dockerfile.scout` builds on
   the chat sandbox image and adds the Scout engine's runtime dependencies,
   `uv` and `gh`, so Scout runs under `docker_egress_mode: none` without

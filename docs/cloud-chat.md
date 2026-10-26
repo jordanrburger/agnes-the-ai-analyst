@@ -1889,7 +1889,8 @@ answer `501` and every enforcement point runs with the instance defaults.
 `max_run_minutes` is bounded by `agents.execution.max_run_minutes_ceiling`
 (default 30, so nothing changes until an operator raises it; 60 is the
 recommendation for Scout Runs). It sets how long one agent API, schedule or
-trigger run waits on the `agent_response` job path. A durable `agent_run`
+trigger run waits on the `agent_response` job path, and only while
+`scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
 (`agent_job_durable_runs` on) has no wall-clock limit of its own, so the
 setting does not shorten it. Three other clocks still apply to a long run and
 are not changed by it: the runner's per-turn idle limit
@@ -1941,7 +1942,12 @@ leaves the server. The first use makes the conversation private. A push takes
 the Repository Writer Lease for the run (`agnes:<run id>`), or for the
 conversation when there is no run; the chat manager renews it every minute
 while the sandbox is live and frees it as soon as the run ends, and the TTL
-(`knowledge_repository.lease_ttl_minutes`) covers a gateway that died. A run
+(`knowledge_repository.lease_ttl_minutes`) covers a gateway that died. A
+conversation's lease (`agnes:<session id>`) is not tied to a run: it lapses at
+the TTL once the sandbox stops, unless the conversation gives it back with
+`DELETE $AGNES_KNOWLEDGE_REPOSITORY_URL/lease`. A Slack DM conversation, which
+may read only non-private notes, is refused
+`knowledge_repository_private_notes_excluded`: a clone cannot leave notes out. A run
 that holds the lease is not respawned after a sandbox crash. `POST
 $AGNES_KNOWLEDGE_REPOSITORY_URL/lease` takes the lease before a clone, which is
 what a run that will write should do first. Reference:

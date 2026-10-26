@@ -369,13 +369,8 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
             )
         budget = float(budget)
 
-    max_run_minutes = body.get("max_run_minutes")
-    if max_run_minutes is not None and not _run_length_enabled():
-        raise ProfileValidationError(
-            "max_run_minutes_not_enabled", "max_run_minutes needs the scout_runtime switch on this instance"
-        )
     max_run_minutes = _validate_int(
-        max_run_minutes,
+        body.get("max_run_minutes"),
         ceiling=policy.max_run_minutes_ceiling,
         invalid="invalid_max_run_minutes",
         above="max_run_minutes_above_ceiling",
@@ -390,12 +385,6 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
         "run_budget_usd": budget,
         "max_run_minutes": max_run_minutes,
     }
-
-
-def _run_length_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("scout_runtime"))
 
 
 def is_empty(profile: dict[str, Any] | None) -> bool:

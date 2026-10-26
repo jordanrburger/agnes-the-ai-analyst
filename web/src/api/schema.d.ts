@@ -46825,7 +46825,7 @@ export interface components {
             egress_allow?: string[];
             /**
              * Max Run Minutes
-             * @description How long one agent API, schedule or trigger run may take, in minutes, up to agents.execution.max_run_minutes_ceiling; null = the instance default. Needs the scout_runtime switch.
+             * @description How long one agent API, schedule or trigger run may take, in minutes, up to agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.
              */
             max_run_minutes?: number | null;
             /**

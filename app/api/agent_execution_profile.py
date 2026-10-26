@@ -85,7 +85,7 @@ class ExecutionProfileBody(BaseModel):
     max_run_minutes: int | None = Field(
         default=None,
         description="How long one agent API, schedule or trigger run may take, in minutes, up to "
-        "agents.execution.max_run_minutes_ceiling; null = the instance default. Needs the scout_runtime switch.",
+        "agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",
     )
 
 

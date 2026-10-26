@@ -14,6 +14,7 @@ SWITCH = "scout_runtime"
 SESSION_NOT_FOUND = "ticket_session_not_found"
 CO_SESSION = "knowledge_repository_not_available_to_co_session"
 NOT_OWN_AGENT = "knowledge_repository_not_your_agent"
+PRIVATE_NOTES_EXCLUDED = "knowledge_repository_private_notes_excluded"
 
 
 class SandboxRefusal(Exception):
@@ -51,6 +52,12 @@ def resolve_owner(session: Any) -> SandboxOwner:
     if user is None or str(agent.get("owner_user_id")) != str(user["id"]):
         raise SandboxRefusal(403, NOT_OWN_AGENT)
     user_id = str(user["id"])
+    from src.source_access.session_audience import repository_reads_private_notes
+    from src.source_access.session_origin import effective_origin
+
+    if not repository_reads_private_notes(str(session.id)):
+        excluded = effective_origin(session) == "slack_dm"
+        raise SandboxRefusal(403, PRIVATE_NOTES_EXCLUDED if excluded else "session_not_private")
     if service.own(user_id) is None or not storage.exists(user_id):
         raise SandboxRefusal(404, lease.REPOSITORY_NOT_FOUND)
     return SandboxOwner(user_id=user_id, session_id=str(session.id), agent_id=str(agent_id))
@@ -141,7 +148,8 @@ def ends_on_crash(session_id: str) -> bool:
         if not enabled():
             return False
         owner = _owner_of_session(session_id)
-        return owner is not None and _held_ref(owner) is not None
+        held = _held_ref(owner) if owner is not None else None
+        return held is not None and held.startswith(f"{lease.SERVER_HOLDER_PREFIX}run_")
     except Exception:
         logger.warning("could not read the repository lease of session %s after a crash", session_id, exc_info=True)
         return False
