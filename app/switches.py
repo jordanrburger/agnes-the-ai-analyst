@@ -2559,6 +2559,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_pause_covers_reads",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "admin_pause_covers_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pausing admin mode also pauses the admin bypass of table access policies: an admin whose "
+            "elevation is paused (the `agnes_elevation` cookie, or the `paused` instance default for a "
+            "browser session) is filtered by every policy like an analyst, the same way a `surface='stack'` "
+            "token already is, on `/api/query` and its dry run, `/api/v2/sample`, `/api/v2/scan`, "
+            "`/api/v2/schema`, snapshots, the catalog preview and `GET /api/me/effective-access`; the "
+            "same person also loses the full-surface admin reading of the usage tables and hidden data "
+            "packages for that request. Bearer requests without a cookie "
+            "and background jobs stay elevated. Table visibility (which tables the admin sees at all) and "
+            "the admin policy preview endpoints do not follow the pause. Off: the bypass follows Admin "
+            "membership and the credential surface alone. Read on every request."
+        ),
+    ),
+    Switch(
         name="marketplace_manifest_dir",
         purpose="rollout",
         issue=5117,

@@ -422,7 +422,7 @@ class TestCollectionSitesEmitProjectOverride:
             "table_registry_repo",
             lambda: _FakeRepo([_CROSS_PROJECT_ROW]),
         )
-        monkeypatch.setattr(query_mod, "is_user_admin", lambda *a, **k: True)
+        monkeypatch.setattr(query_mod, "is_unrestricted_admin", lambda *a, **k: True)
 
         sql = "SELECT COUNT(*) FROM events"
         _dry_run, name_lookups, blocked = query_mod._bq_guardrail_inputs(
@@ -518,7 +518,7 @@ class TestGuardrailInputsKeywordCollision:
         import app.api.query as query_mod
 
         monkeypatch.setattr(query_mod, "table_registry_repo", lambda: _FakeRepo([_ORDER_BQ_ROW]))
-        monkeypatch.setattr(query_mod, "is_user_admin", lambda *a, **k: True)
+        monkeypatch.setattr(query_mod, "is_unrestricted_admin", lambda *a, **k: True)
 
         sql = "SELECT * FROM some_other_view ORDER BY id"
         dry_run, name_lookups, blocked = query_mod._bq_guardrail_inputs(
@@ -535,7 +535,7 @@ class TestGuardrailInputsKeywordCollision:
         import app.api.query as query_mod
 
         monkeypatch.setattr(query_mod, "table_registry_repo", lambda: _FakeRepo([_ORDER_BQ_ROW]))
-        monkeypatch.setattr(query_mod, "is_user_admin", lambda *a, **k: True)
+        monkeypatch.setattr(query_mod, "is_unrestricted_admin", lambda *a, **k: True)
 
         sql = "SELECT * FROM order ORDER BY id"
         dry_run, name_lookups, blocked = query_mod._bq_guardrail_inputs(
