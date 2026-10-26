@@ -8,19 +8,20 @@ SERVED_UNDER_REGISTRY_ID = frozenset({"collection"})
 _UPLOAD_DESCRIPTION = re.compile(r"^Uploaded file (\S+) in collection ")
 
 
-def clean_collection_name(name: str) -> str:
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in name).split())
+def collection_label(name: str, corpus_id: str) -> str:
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in name).split()) or corpus_id
 
 
-def upload_description(base: str, collection_name: str) -> str:
-    return f"Uploaded file {base} in collection {clean_collection_name(collection_name)}"
+def upload_description(base: str, label: str) -> str:
+    return f"Uploaded file {base} in collection {label}"
 
 
-def renamed_upload_description(description: str, old_names: tuple[str, ...], new_name: str) -> str | None:
+def renamed_upload_description(description: str, label: str) -> str | None:
     match = _UPLOAD_DESCRIPTION.match(description)
-    if not match or description[match.end() :] not in {clean_collection_name(n) for n in old_names}:
+    if not match:
         return None
-    return upload_description(match.group(1), new_name)
+    renamed = upload_description(match.group(1), label)
+    return None if renamed == description else renamed
 
 
 def view_name_for_registry_row(row: Mapping[str, Any]) -> str:
