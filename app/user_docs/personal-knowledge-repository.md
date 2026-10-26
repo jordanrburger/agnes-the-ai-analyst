@@ -17,7 +17,7 @@ It is yours:
 - An agent's token, a token from a chat sandbox or a connector, and an admin viewing {{ brand }} as you all get "not found".
 - The people who run the server machine can read its disk, as with any data on that machine.
 
-Whether you can create one depends on your organization: an admin offers it to chosen groups.
+Whether you can create one depends on your organization: an admin turns the feature on and offers it to chosen groups. While it is off, `agnes knowledge-repo` answers `knowledge_repository_disabled` ("Personal Knowledge Repositories are not turned on on this instance").
 
 ## Creating it and pushing to it
 
