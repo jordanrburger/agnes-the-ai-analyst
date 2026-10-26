@@ -1,7 +1,7 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { parseEmphasis } from './emphasis'
 import {
   Composer,
@@ -49,13 +49,25 @@ async function copyText(text: string): Promise<void> {
 
 const COST_NOTE_AFTER_S = 20
 
-function WaitingRow({ since, onCancel }: { since: number | null; onCancel: () => void }) {
+function WaitingRow({
+  since,
+  onCancel,
+  onGrow,
+}: {
+  since: number | null
+  onCancel: () => void
+  onGrow: () => void
+}) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
   const seconds = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000))
+  const showCost = seconds >= COST_NOTE_AFTER_S
+  useEffect(() => {
+    if (showCost) onGrow()
+  }, [showCost, onGrow])
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -73,7 +85,7 @@ function WaitingRow({ since, onCancel }: { since: number | null; onCancel: () =>
           Cancel
         </Button>
       </div>
-      {seconds >= COST_NOTE_AFTER_S && (
+      {showCost && (
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
           Still working. If you cancel, the answer may still arrive and count toward your daily
           limit.
@@ -339,6 +351,11 @@ export function AssistantPanel({
     if (el && stuck.current) el.scrollTop = el.scrollHeight
   }, [shownKey])
 
+  const followBottom = useCallback(() => {
+    const el = scroller.current
+    if (el && stuck.current) el.scrollTop = el.scrollHeight
+  }, [])
+
   if (!configured) {
     return (
       <StateView
@@ -465,7 +482,11 @@ export function AssistantPanel({
           {pending && (
             <>
               <MessageBubble variant="user">{state.asked}</MessageBubble>
-              <WaitingRow since={state.startedAt} onCancel={() => store.cancel(context.editor)} />
+              <WaitingRow
+                since={state.startedAt}
+                onCancel={() => store.cancel(context.editor)}
+                onGrow={followBottom}
+              />
             </>
           )}
 
