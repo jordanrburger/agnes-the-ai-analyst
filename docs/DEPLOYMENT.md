@@ -628,8 +628,9 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
 - **App subdomains trust app authors with viewers' sessions.** With
   `subdomain_base` set, an app's own script can plant a second `access_token`
   cookie for a parent domain. That signs a viewer out, or into the author's
-  account. With a dedicated hostname the main host is reachable through its
-  parent domain; with an apex `DOMAIN`, only the other app hosts are. Turn
+  account. With a dedicated hostname the planted session cookie reaches the
+  main host through its parent domain; with an apex `DOMAIN`, it reaches only
+  the other app hosts. Turn
   subdomains on only when app authors are trusted that far; see
   [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
   subdomains*.

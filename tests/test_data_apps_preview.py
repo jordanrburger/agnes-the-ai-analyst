@@ -28,6 +28,12 @@ import yaml
 from cryptography.fernet import Fernet
 
 
+def _owner_session() -> str:
+    from app.auth.jwt import create_access_token
+
+    return create_access_token("owner1", "owner@test.local")
+
+
 def _auth(pat: str) -> dict:
     return {"Authorization": f"Bearer {pat}"}
 
@@ -158,6 +164,7 @@ class TestPreviewGrantEndpoint:
         """
         env = preview_api_env
         client = env["client"]
+        client.cookies.set("access_token", _owner_session())
 
         assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.post("/api/data-apps/dash-two/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
@@ -169,6 +176,7 @@ class TestPreviewGrantEndpoint:
 
         # Minting in the other order must be symmetric — neither app is special.
         client.cookies.clear()
+        client.cookies.set("access_token", _owner_session())
         assert client.post("/api/data-apps/dash-two/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.get("/api/data-apps/dash-two/readiness").status_code == 200
@@ -182,12 +190,15 @@ class TestPreviewGrantEndpoint:
         A jar holding ONLY `dash`'s credential must still be refused on
         `dash-two`.
         """
+        from app.auth.jwt import create_access_token
+
         env = preview_api_env
         client = env["client"]
+        client.cookies.set("access_token", create_access_token("grantee1", "grantee@test.local"))
 
-        assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
+        assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["grantee_pat"])).status_code == 200
         assert client.get("/api/data-apps/dash/readiness").status_code == 200
-        assert client.get("/api/data-apps/dash-two/readiness").status_code == 401
+        assert client.get("/api/data-apps/dash-two/readiness").status_code in (401, 403)
 
     def test_grant_minted_under_requester_not_app_owner(self, preview_api_env):
         """The preview token belongs to the CALLER who requested it (a grantee

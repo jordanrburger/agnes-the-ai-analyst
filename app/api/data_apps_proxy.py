@@ -244,6 +244,13 @@ def _get_row_or_404(slug: str) -> dict:
     return row
 
 
+def _session_user_id(request: Request, auth_header: str | None, conn: object | None) -> str | None:
+    try:
+        return get_current_user(request=request, authorization=auth_header, conn=conn)["id"]
+    except HTTPException:
+        return None
+
+
 def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool, dict[str, Any]]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
@@ -283,19 +290,21 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
     # cookie name (still accepted so a preview already open across an
     # upgrade keeps working for the rest of its 30-minute TTL). Merely
     # carrying a candidate grants nothing — the scope pin below decides.
-    candidates = []
+    candidates: list[tuple[str, bool]] = []
     if auth_header and auth_header.startswith("Bearer "):
-        candidates.append(auth_header.removeprefix("Bearer "))
+        candidates.append((auth_header.removeprefix("Bearer "), False))
     cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
     if cookie_token:
-        candidates.append(cookie_token)
+        candidates.append((cookie_token, True))
 
-    for token in candidates:
+    for token, from_cookie in candidates:
         # Cheap signature+scope check first: a normal PAT in the bearer slot
         # (no preview scope) skips straight past without the DB-backed
         # resolution below double-running its audit/last-used bookkeeping.
         payload = verify_token(token) or {}
         if (payload.get("scope") or "") != f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}":
+            continue
+        if from_cookie and _session_user_id(request, auth_header, conn) != payload.get("sub"):
             continue
         user, _reason = resolve_token_to_user(conn, token, request, allow_data_app_preview_scope=True)
         if user:

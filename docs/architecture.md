@@ -1043,12 +1043,17 @@ under `D`:
 
 With an invalid value, the viewer is signed out. With a valid token of the
 app's author, the viewer is signed in as the author, and this also works on a
-browser that has no Agnes session (login CSRF). Signing out and in again does
-not help: a new sign-in replaces the real cookie but keeps its original creation
-time, so the planted one is still sent last. The viewer recovers by clearing the
-site's cookies for `D` or waiting for the planted cookie to expire. The same
-write can plant `agnes_elevation` (`app/auth/elevation.py`), un-pausing an
-admin's elevation, which is a consent gate rather than a boundary.
+browser that has no Agnes session (login CSRF). Signing in again without
+signing out does not help: the new sign-in replaces the real cookie but keeps
+its original creation time, so the planted one is still sent last. Signing out
+first does help, until the app plants the cookie again; so does clearing the
+site's cookies for `D`. The same write can plant `agnes_elevation`
+(`app/auth/elevation.py`), un-pausing an admin's elevation, which is a consent
+gate rather than a boundary. A planted preview cookie (`adp_preview_<slug>`)
+is not honoured: `_resolve_proxy_caller` accepts a preview token from a cookie
+only when the request's own session belongs to the user it was minted for.
+Otherwise an author's preview token, planted in a viewer's browser, would get
+the app served on the main origin with the viewer's session.
 
 This risk is accepted: authors who can build and deploy apps
 are trusted to this degree, and an instance whose app authors are not should
