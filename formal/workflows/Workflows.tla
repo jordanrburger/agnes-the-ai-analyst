@@ -17,7 +17,8 @@ CONSTANTS
   DryRunAdapter,
   ReserveBudget,
   UnkeyedOneAttempt,
-  NoAutoRetryUnknown
+  NoAutoRetryUnknown,
+  FenceExpiredLease
 
 None == "none"
 RunEpoch == 1
@@ -45,7 +46,7 @@ VARIABLES
   reserved, spent, charged,
   wi, wg, wph, wact, wEp, wCan,
   crashes, stalls, losses,
-  joinFired, badEpoch, badCancel,
+  joinFired, badEpoch, badCancel, expiredWrite,
   wasUnknown, retriedUnknown
 
 ivars == <<st, lease, holder, claim, att, resv>>
@@ -54,7 +55,7 @@ avars == <<appr, apEpoch, consumed, epoch, cancelled>>
 bvars == <<reserved, spent, charged>>
 wvars == <<wi, wg, wph, wact, wEp, wCan>>
 fvars == <<crashes, stalls, losses>>
-gvars == <<joinFired, badEpoch, badCancel>>
+gvars == <<joinFired, badEpoch, badCancel, expiredWrite>>
 uvars == <<wasUnknown, retriedUnknown>>
 vars == <<ivars, nvars, avars, bvars, wvars, fvars, gvars, uvars>>
 
@@ -82,12 +83,18 @@ Init ==
   /\ wph = [w \in Workers |-> "idle"] /\ wact = [w \in Workers |-> 0]
   /\ wEp = [w \in Workers |-> 0] /\ wCan = [w \in Workers |-> FALSE]
   /\ crashes = 0 /\ stalls = 0 /\ losses = 0
-  /\ joinFired = FALSE /\ badEpoch = FALSE /\ badCancel = FALSE
+  /\ joinFired = FALSE /\ badEpoch = FALSE /\ badCancel = FALSE /\ expiredWrite = FALSE
   /\ wasUnknown = [i \in Invs |-> FALSE] /\ retriedUnknown = FALSE
 
 -----------------------------------------------------------------------------
 
-Fenced(w) == wi[w] # None /\ wg[w] = lease[wi[w]]
+Holds(w) == holder[wi[w]] = w
+
+Fenced(w) == wi[w] # None /\ wg[w] = lease[wi[w]] /\ (FenceExpiredLease => Holds(w))
+
+Persist(w) == expiredWrite' = (expiredWrite \/ ~Holds(w))
+
+gw == <<joinFired, badEpoch, badCancel>>
 
 Idle(w) ==
   /\ wi' = [wi EXCEPT ![w] = None] /\ wg' = [wg EXCEPT ![w] = 0]
@@ -119,7 +126,7 @@ Schedule(i) ==
      ELSE UNCHANGED <<appr, apEpoch>>
   /\ joinFired' = (joinFired \/ Cardinality(Preds(i)) > 1)
   /\ UNCHANGED <<lease, holder, claim, att, resv, nvars, consumed, epoch, cancelled,
-                 bvars, wvars, fvars, badEpoch, badCancel>>
+                 bvars, wvars, fvars, badEpoch, badCancel, expiredWrite>>
 
 ChildDone ==
   /\ st["c"] = "running" /\ st["l2"] = "succeeded"
@@ -160,7 +167,8 @@ AgentStart(w) ==
   /\ IF verdict = "reserve"
      THEN Phase(w, "call")
      ELSE Finish(w, i, verdict)
-  /\ UNCHANGED <<lease, claim, att, nvars, avars, charged, fvars, gvars>>
+  /\ Persist(w)
+  /\ UNCHANGED <<lease, claim, att, nvars, avars, charged, fvars, gw>>
 
 ModelCall(w) ==
   /\ wi[w] \in Agents /\ wph[w] = "call"
@@ -178,7 +186,8 @@ AgentCommit(w) ==
   /\ reserved' = reserved - resv[i]
   /\ resv' = [resv EXCEPT ![i] = 0]
   /\ Finish(w, i, "succeeded")
-  /\ UNCHANGED <<lease, claim, att, nvars, avars, charged, fvars, gvars>>
+  /\ Persist(w)
+  /\ UNCHANGED <<lease, claim, att, nvars, avars, charged, fvars, gw>>
 
 -----------------------------------------------------------------------------
 
@@ -215,6 +224,7 @@ ActStart(w) ==
           THEN Authorize(w, i, FALSE)
           ELSE /\ Finish(w, i, "unknown")
                /\ UNCHANGED <<claim, att, consumed, appr, badEpoch, badCancel>>
+  /\ Persist(w)
   /\ UNCHANGED <<lease, resv, nvars, apEpoch, epoch, cancelled, bvars, fvars, joinFired>>
 
 Send(w) ==
@@ -244,7 +254,8 @@ RecvReply(w) ==
   /\ rep' = [rep EXCEPT ![i] = @ - 1]
   /\ claim' = [claim EXCEPT ![i] = "receipt"]
   /\ Finish(w, i, IF up[i] = "accepted" THEN "succeeded" ELSE "failed")
-  /\ UNCHANGED <<lease, att, resv, up, ext, sends, req, avars, bvars, fvars, gvars>>
+  /\ Persist(w)
+  /\ UNCHANGED <<lease, att, resv, up, ext, sends, req, avars, bvars, fvars, gw>>
 
 Timeout(w) ==
   LET i == wi[w] IN
@@ -380,6 +391,8 @@ DryRunNoEffects == DryRun => \A i \in Actions : sends[i] = 0 /\ ext[i] = 0
 BudgetConservation == reserved + spent <= Cap /\ charged <= reserved + spent
 
 UnknownNeverRetried == ~retriedUnknown
+
+NoWriteFromExpiredLease == ~expiredWrite
 
 NoSilentStall == Quiet => Settled
 

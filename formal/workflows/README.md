@@ -33,7 +33,7 @@ configuration passes only when TLC finds no error.
 | Actions | Contract in the phase-1 plan |
 |---|---|
 | `Schedule`, `ChildDone` | 4: a successor is scheduled only after its predecessors' outcomes are persisted; the join waits for every branch |
-| `Pick`, `Abandon`, `ExpireDead`, `Stall`, `Crash` | durable job protocol: a pick bumps the step's lease generation, every write checks it, a worker that lost its lease stops |
+| `Pick`, `Abandon`, `ExpireDead`, `Stall`, `Crash` | durable job protocol: a pick bumps the step's lease generation; every durable write checks that the worker still holds the lease and that its generation is current, so expiry fences the old worker at once; a worker that lost its lease, crashed or stalled stops |
 | `ActStart`, `Authorize` | 6: the claim transaction is the linearization point; it reads the live cancel flag, the live authority epoch and the approval, consumes the approval and records the attempt, or ends the step `cancelled`, `blocked` or `outcome_unknown` |
 | `Send`, `Accept`, `LoseRequest`, `LoseReply`, `RecvReply`, `Timeout`, `DropReply` | 6: send, upstream acceptance and the receipt; a keyed action may resend with the same key after re-authorizing, an unkeyed one gets at most one attempt and otherwise ends `outcome_unknown` |
 | `Approve`, `RejectApproval` | 5: one approval per invocation, bound to the authority epoch, consumed once |
@@ -52,6 +52,7 @@ configuration passes only when TLC finds no error.
 | `DryRunNoEffects` | a dry run sends nothing upstream |
 | `BudgetConservation` | reserved plus spent never exceeds the cap, and every provider charge is covered by them |
 | `UnknownNeverRetried` | an action that reached `outcome_unknown` is never authorized again |
+| `NoWriteFromExpiredLease` | no admission, claim, agent result or receipt is persisted by a worker whose lease has expired |
 | `NoSilentStall` | when the engine can do nothing more, the run is finished (succeeded, failed, rejected, cancelled) or stopped in a durable actionable state (`blocked`, `outcome_unknown`, `waiting_for_approval`) |
 | `RunSettles` | under weak fairness of the engine and bounded faults, every run ends finished or in a durable actionable stop |
 
@@ -70,6 +71,7 @@ configuration passes only when TLC finds no error.
 | `__dry_run_live_adapter` | a dry run uses the live adapter: `DryRunNoEffects` fails |
 | `__budget_spend_check` | admission ignores open reservations: `BudgetConservation` fails |
 | `__retry_unknown` | the engine retries `outcome_unknown`: `UnknownNeverRetried` fails |
+| `__expired_lease` | writes check only the generation, which moves on the next pick: `NoWriteFromExpiredLease` fails |
 
 Each broken configuration violates only its own property: run with all the
 other properties, it finds no error.
@@ -86,6 +88,13 @@ other properties, it finds no error.
   resend after cancel would create the effect after cancel.
 - A resend does not consume the approval again; the approval belongs to the
   invocation, not the attempt.
+- A lease generation that moves only on the next pick does not fence an
+  expired lease: until another worker picks the step, the old worker still
+  persists its agent result or receipt. The write has to check that the lease
+  is still held (or expiry has to bump the generation). In this model the
+  late write breaks no other property, because claims are unique per
+  invocation and admissions re-read the budget; the engine should not rely
+  on that.
 
 ## Abstractions
 
