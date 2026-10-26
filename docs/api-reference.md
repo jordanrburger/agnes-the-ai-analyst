@@ -7943,9 +7943,9 @@ the engine exposes nothing.
   `broker`.
 - /api/broker/knowledge-repository/lease — `GET` (whether this run or
   conversation holds the lease: `{held_here, held, holder_kind, holder_label,
-  expires_at, generation}`), `POST` (take or renew it for this run or
-  conversation, same answer, `409 repository_lease_held`), `DELETE` (give it
-  back, `{released}`). Same ticket and refusals as above; never returns a
+  expires_at, generation}`), `POST` (take it for this run or conversation,
+  `201`, or renew it, `200`, same answer; `409 repository_lease_held`),
+  `DELETE` (give it back, `204`, also when it held none). Same ticket and refusals as above; never returns a
   token. The server renews a lease of a live sandbox every minute and frees one
   whose run has ended.
 

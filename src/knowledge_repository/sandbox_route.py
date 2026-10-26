@@ -91,12 +91,12 @@ def _held_ref(owner: SandboxOwner) -> str | None:
     return _own_holder(owner)[2]
 
 
-def hold(owner: SandboxOwner) -> dict[str, Any]:
+def hold(owner: SandboxOwner) -> bool:
     primary, label, held = _own_holder(owner)
     state = lease.hold_for_server(owner.user_id, holder_ref=held or primary, holder_label=label)
     if held is None:
         _audit(owner.user_id, "knowledge_repository.lease_acquired", {"generation": state["generation"]})
-    return state
+    return held is None
 
 
 def push_refusal(owner: SandboxOwner) -> str | None:

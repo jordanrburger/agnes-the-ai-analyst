@@ -160,7 +160,7 @@ def test_keep_alive_renews_a_live_runs_lease_and_frees_an_ended_one(world):
 
     ticket, session_id = _ticket("analyst@test.com", "cos")
     _open_run("run_scout0002", session_id)
-    assert world.client.post(f"{ROUTE}/lease", headers={"Authorization": f"Bearer {ticket}"}).status_code == 200
+    assert world.client.post(f"{ROUTE}/lease", headers={"Authorization": f"Bearer {ticket}"}).status_code == 201
     with world.engine.begin() as conn:
         conn.execute(sa.text("UPDATE knowledge_repository_leases SET expires_at = now() + interval '1 minute'"))
 

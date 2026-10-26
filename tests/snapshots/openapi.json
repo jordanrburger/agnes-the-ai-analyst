@@ -74131,6 +74131,64 @@
         "title": "SampleInteraction",
         "type": "object"
       },
+      "SandboxLeaseState": {
+        "description": "The Repository Writer Lease as this run or conversation sees it. Never a token.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_here": {
+            "title": "Held Here",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          }
+        },
+        "required": [
+          "held_here",
+          "held",
+          "generation"
+        ],
+        "title": "SandboxLeaseState",
+        "type": "object"
+      },
       "SaveAgentTemplateRequest": {
         "properties": {
           "access": {
@@ -146688,15 +146746,10 @@
     },
     "/api/broker/knowledge-repository/lease": {
       "delete": {
-        "description": "Give back the writer lease this run or conversation holds.",
+        "description": "Give back the writer lease this run or conversation holds; nothing happens when it holds none.",
         "operationId": "broker_knowledge_repository_lease_delete",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -146718,7 +146771,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
               }
             },
             "description": "Successful Response"
@@ -146736,13 +146791,25 @@
         ]
       },
       "post": {
-        "description": "Take or renew the writer lease for this run (`agnes:<run id>`) or conversation; the server keeps it.",
+        "description": "Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it.",
         "operationId": "broker_knowledge_repository_lease_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "This run or conversation renewed the lease"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
               }
             },
             "description": "Successful Response"

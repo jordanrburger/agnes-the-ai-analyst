@@ -15177,12 +15177,12 @@ export interface paths {
         put?: never;
         /**
          * Repository Lease Take
-         * @description Take or renew the writer lease for this run (`agnes:<run id>`) or conversation; the server keeps it.
+         * @description Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it.
          */
         post: operations["broker_knowledge_repository_lease_post"];
         /**
          * Repository Lease Release
-         * @description Give back the writer lease this run or conversation holds.
+         * @description Give back the writer lease this run or conversation holds; nothing happens when it holds none.
          */
         delete: operations["broker_knowledge_repository_lease_delete"];
         options?: never;
@@ -58767,6 +58767,24 @@ export interface components {
             /** User */
             user: string;
         };
+        /**
+         * SandboxLeaseState
+         * @description The Repository Writer Lease as this run or conversation sees it. Never a token.
+         */
+        SandboxLeaseState: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Generation */
+            generation: number;
+            /** Held */
+            held: boolean;
+            /** Held Here */
+            held_here: boolean;
+            /** Holder Kind */
+            holder_kind?: string | null;
+            /** Holder Label */
+            holder_label?: string | null;
+        };
         /** SaveAgentTemplateRequest */
         SaveAgentTemplateRequest: {
             /**
@@ -98498,7 +98516,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SandboxLeaseState"];
                 };
             };
             /** @description Not authenticated */
@@ -98526,13 +98544,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description This run or conversation renewed the lease */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SandboxLeaseState"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxLeaseState"];
                 };
             };
             /** @description Not authenticated */
@@ -98561,13 +98588,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

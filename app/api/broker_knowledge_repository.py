@@ -4,8 +4,11 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
 
 from src.knowledge_repository import lease, sandbox_route
 from src.knowledge_repository.service import RepositoryRefusal
@@ -21,6 +24,17 @@ _GIT_CONTENT = {
     "application/x-git-upload-pack-result": {},
     "application/x-git-receive-pack-result": {},
 }
+
+
+class SandboxLeaseState(BaseModel):
+    """The Repository Writer Lease as this run or conversation sees it. Never a token."""
+
+    held_here: bool
+    held: bool
+    holder_kind: str | None = None
+    holder_label: str | None = None
+    expires_at: datetime | None = None
+    generation: int
 
 
 def _refused(status: int, code: str, **extra: Any) -> JSONResponse:
@@ -56,47 +70,45 @@ def _lease_held(exc: lease.LeaseHeld) -> JSONResponse:
     return _refused(409, lease.LEASE_HELD, holder=holder)
 
 
-async def _take_lease(owner: sandbox_route.SandboxOwner) -> JSONResponse | None:
+async def _take_lease(owner: sandbox_route.SandboxOwner) -> JSONResponse | bool:
     try:
-        await asyncio.to_thread(sandbox_route.hold, owner)
+        return await asyncio.to_thread(sandbox_route.hold, owner)
     except lease.LeaseHeld as exc:
         return _lease_held(exc)
     except RepositoryRefusal as exc:
         return _refused(exc.status, exc.code)
-    return None
-
-
-def _jsonable(state: dict[str, Any]) -> dict[str, Any]:
-    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in state.items()}
 
 
 def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
     router = APIRouter(prefix="/knowledge-repository")
 
-    async def repository_lease_status(row: dict[str, Any] = Depends(require_ticket)) -> Response:
+    async def repository_lease_status(row: dict[str, Any] = Depends(require_ticket)) -> SandboxLeaseState | Response:
         """Whether this run or conversation holds its owner's Repository Writer Lease. Never a token."""
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             return owner
-        return JSONResponse(_jsonable(await asyncio.to_thread(sandbox_route.status, owner)))
+        return SandboxLeaseState(**await asyncio.to_thread(sandbox_route.status, owner))
 
-    async def repository_lease_take(row: dict[str, Any] = Depends(require_ticket)) -> Response:
-        """Take or renew the writer lease for this run (`agnes:<run id>`) or conversation; the server keeps it."""
+    async def repository_lease_take(
+        response: Response, row: dict[str, Any] = Depends(require_ticket)
+    ) -> SandboxLeaseState | Response:
+        """Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it."""
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             return owner
-        refused = await _take_lease(owner)
-        if refused is not None:
-            return refused
-        return JSONResponse(_jsonable(await asyncio.to_thread(sandbox_route.status, owner)))
+        taken = await _take_lease(owner)
+        if isinstance(taken, JSONResponse):
+            return taken
+        response.status_code = 201 if taken else 200
+        return SandboxLeaseState(**await asyncio.to_thread(sandbox_route.status, owner))
 
     async def repository_lease_release(row: dict[str, Any] = Depends(require_ticket)) -> Response:
-        """Give back the writer lease this run or conversation holds."""
+        """Give back the writer lease this run or conversation holds; nothing happens when it holds none."""
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             return owner
-        released = await asyncio.to_thread(sandbox_route.release, owner)
-        return JSONResponse({"released": released})
+        await asyncio.to_thread(sandbox_route.release, owner)
+        return Response(status_code=204)
 
     async def repository_git(path: str, request: Request, row: dict[str, Any] = Depends(require_ticket)) -> Response:
         """Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox."""
@@ -119,9 +131,9 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             return owner
         if service == _UPLOAD_PACK:
             return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
-        refused = await _take_lease(owner)
-        if refused is not None:
-            return refused
+        taken = await _take_lease(owner)
+        if isinstance(taken, JSONResponse):
+            return taken
         if path == "info/refs":
             return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
 
@@ -131,13 +143,28 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
         return await serve_push(request, path, owner.user_id, owner.user_id, held_here, client_kind="broker")
 
     router.add_api_route(
-        "/lease", repository_lease_status, methods=["GET"], operation_id="broker_knowledge_repository_lease_get"
+        "/lease",
+        repository_lease_status,
+        methods=["GET"],
+        response_model=SandboxLeaseState,
+        operation_id="broker_knowledge_repository_lease_get",
     )
     router.add_api_route(
-        "/lease", repository_lease_take, methods=["POST"], operation_id="broker_knowledge_repository_lease_post"
+        "/lease",
+        repository_lease_take,
+        methods=["POST"],
+        response_model=SandboxLeaseState,
+        status_code=201,
+        responses={200: {"model": SandboxLeaseState, "description": "This run or conversation renewed the lease"}},
+        operation_id="broker_knowledge_repository_lease_post",
     )
     router.add_api_route(
-        "/lease", repository_lease_release, methods=["DELETE"], operation_id="broker_knowledge_repository_lease_delete"
+        "/lease",
+        repository_lease_release,
+        methods=["DELETE"],
+        status_code=204,
+        response_class=Response,
+        operation_id="broker_knowledge_repository_lease_delete",
     )
     for method in ("GET", "POST"):
         router.add_api_route(
