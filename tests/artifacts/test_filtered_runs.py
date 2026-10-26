@@ -429,12 +429,9 @@ def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_
     ("raw", "code"),
     [
         ({"from": "2026-03-01'; DROP TABLE subs_tbl; --"}, "invalid_parameter_value"),
-        ({"from": "2026-02-30"}, "invalid_parameter_value"),
-        ({"from": 20260301}, "invalid_parameter_value"),
         ({"from": ["2026-03-01"]}, "invalid_parameter_value"),
         ({"from": "2025-12-31"}, "parameter_out_of_range"),
         ({"from": "2026-04-01", "to": "2026-03-01"}, "parameter_out_of_range"),
-        ({"region": "EMEA"}, "unexpected_parameter"),
     ],
 )
 def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(

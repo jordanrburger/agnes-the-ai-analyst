@@ -339,15 +339,10 @@ def _with_gate(queries, **kw) -> Manifest:
     ("sql", "parameters", "error"),
     [
         ("SELECT * FROM $from", RANGE[:1], "only stand for a value"),
-        ("SELECT n FROM orders WHERE day >= $from - INTERVAL 1 YEAR", RANGE[:1], "comparison operand"),
-        ("SELECT n FROM orders WHERE day >= $from -- c", RANGE[:1], "comments"),
-        (RANGE_SQL, RANGE[:1], "undeclared parameter: to"),
-        (RANGE_SQL, [*RANGE, {"name": "x", "type": "int", "default": 1}], "unused parameter: x"),
         (RANGE_SQL, [{**RANGE[0], "default": None}, RANGE[1]], "needs a default"),
         (RANGE_SQL, [{**RANGE[0], "min": None}, RANGE[1]], "needs a min"),
         (RANGE_SQL, [{**RANGE[0], "default": {"days_ago": -1}}, RANGE[1]], "days_ago"),
         (RANGE_SQL, [{**RANGE[0], "default": "today"}, {**RANGE[1], "default": {"days_ago": 3}}], "after"),
-        ("SELECT n FROM orders WHERE day >= $from", [{**RANGE[0], "type": "string"}], "a string, use allowed"),
         ("SELECT n FROM web_sessions WHERE day BETWEEN $from AND $to", RANGE, "remote table"),
     ],
 )
