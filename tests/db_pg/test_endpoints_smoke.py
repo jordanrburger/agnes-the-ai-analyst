@@ -5250,7 +5250,7 @@ class TestCantAnswerReportsSmoke:
         shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
         assert shown.status_code == 200 and len(shown.json()["request_reports"]) == 1, shown.text
         resolved = c.post(
-            f"/api/admin/data-requests/{item['id']}/resolution",
+            f"/api/admin/data-requests/{item['id']}/resolve",
             json={"resolution": "declined", "note": "Not a source we connect."},
             headers=_admin_headers(s),
         )

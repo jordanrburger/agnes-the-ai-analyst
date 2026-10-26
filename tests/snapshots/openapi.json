@@ -111215,10 +111215,10 @@
         ]
       }
     },
-    "/api/admin/data-requests/{request_id}/resolution": {
+    "/api/admin/data-requests/{request_id}/resolve": {
       "post": {
         "description": "Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).",
-        "operationId": "resolve_data_request_api_admin_data_requests__request_id__resolution_post",
+        "operationId": "resolve_data_request_api_admin_data_requests__request_id__resolve_post",
         "parameters": [
           {
             "in": "path",

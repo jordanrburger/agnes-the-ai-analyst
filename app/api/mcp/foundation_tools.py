@@ -3165,7 +3165,7 @@ def register_foundation_tools(
             table_ids: For ``added``: the registered tables that now hold the data.
             duplicate_of: For ``duplicate``: the other open Data Request id; its reports move there.
 
-        Mirrors ``POST /api/admin/data-requests/{request_id}/resolution`` and
+        Mirrors ``POST /api/admin/data-requests/{request_id}/resolve`` and
         ``agnes admin data-request resolve``.
         """
         payload: dict[str, Any] = {"resolution": resolution, "note": note, "table_ids": table_ids or []}
@@ -3173,7 +3173,7 @@ def register_foundation_tools(
             payload["duplicate_of"] = duplicate_of
         async with _self_call_client() as c:
             r = await c.post(
-                f"{base_url}/api/admin/data-requests/{_path_segment(request_id)}/resolution",
+                f"{base_url}/api/admin/data-requests/{_path_segment(request_id)}/resolve",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,

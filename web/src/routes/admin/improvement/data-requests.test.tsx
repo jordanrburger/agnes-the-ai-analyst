@@ -27,7 +27,7 @@ function routes() {
         items: new URL(req.url).searchParams.get('state') === 'open' ? [request] : [],
         has_more: false,
       }),
-    'POST /api/admin/data-requests/dr_1/resolution': () =>
+    'POST /api/admin/data-requests/dr_1/resolve': () =>
       json({
         ...request,
         state: 'declined',
@@ -52,7 +52,7 @@ describe('/admin/improvement/data-requests', () => {
     await user.type(dialog.getByLabelText('Note'), 'Not tracked anywhere.')
     await user.click(dialog.getByRole('button', { name: 'Resolve' }))
     await waitFor(async () =>
-      expect(await bodyOf('POST', '/api/admin/data-requests/dr_1/resolution')).toMatchObject({
+      expect(await bodyOf('POST', '/api/admin/data-requests/dr_1/resolve')).toMatchObject({
         resolution: 'declined',
         note: 'Not tracked anywhere.',
       }),

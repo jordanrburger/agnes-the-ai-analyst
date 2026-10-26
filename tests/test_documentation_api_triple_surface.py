@@ -57,7 +57,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
     "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
     "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
-    "/api/admin/data-requests/{request_id}/resolution": ("admin data-request resolve", "data_request_resolve"),
+    "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),

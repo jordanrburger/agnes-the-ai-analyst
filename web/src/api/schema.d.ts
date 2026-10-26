@@ -2567,7 +2567,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/data-requests/{request_id}/resolution": {
+    "/api/admin/data-requests/{request_id}/resolve": {
         parameters: {
             query?: never;
             header?: never;
@@ -2580,7 +2580,7 @@ export interface paths {
          * Resolve Data Request
          * @description Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).
          */
-        post: operations["resolve_data_request_api_admin_data_requests__request_id__resolution_post"];
+        post: operations["resolve_data_request_api_admin_data_requests__request_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -74004,7 +74004,7 @@ export interface operations {
             };
         };
     };
-    resolve_data_request_api_admin_data_requests__request_id__resolution_post: {
+    resolve_data_request_api_admin_data_requests__request_id__resolve_post: {
         parameters: {
             query?: never;
             header?: {

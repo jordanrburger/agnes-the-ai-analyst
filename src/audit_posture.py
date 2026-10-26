@@ -841,7 +841,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
     "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
     "POST /api/cant-answer-reports": "cant_answer_report.file",
-    "POST /api/admin/data-requests/{request_id}/resolution": "data_request.resolve",
+    "POST /api/admin/data-requests/{request_id}/resolve": "data_request.resolve",
     "POST /api/certification-requests": "certification_request.file",
     "POST /api/certification-requests/{request_id}/vote": "certification_request.vote",
     "POST /api/admin/certification-requests/{request_id}/resolve": "certification_request.resolve",

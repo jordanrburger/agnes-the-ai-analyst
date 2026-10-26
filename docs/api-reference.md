@@ -6393,7 +6393,7 @@ resolves) and an admin reads the queue with `certification_request_list`.
 - /api/cant-answer-reports
 - /api/admin/data-requests
 - /api/admin/data-requests/{request_id}
-- /api/admin/data-requests/{request_id}/resolution
+- /api/admin/data-requests/{request_id}/resolve
 
 A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
 missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
@@ -6419,7 +6419,7 @@ typed `501 requires_postgres_backend`.
   `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
   report's reporter, surface, question, detail and tables.
-- `POST /api/admin/data-requests/{request_id}/resolution` (admin) takes
+- `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
   `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`
   with `duplicate_of`, another open request that its reports move to (`409 duplicate_target_not_open`),
   or `declined` with a required `note` (`400 note_required`). `409 data_request_closed` when it was

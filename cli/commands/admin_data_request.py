@@ -83,7 +83,7 @@ def resolve(
     body: dict[str, Any] = {"resolution": resolution, "note": note, "table_ids": table}
     if duplicate_of:
         body["duplicate_of"] = duplicate_of
-    resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/resolution", json=body)
+    resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/resolve", json=body)
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

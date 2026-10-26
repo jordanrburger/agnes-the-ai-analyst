@@ -203,7 +203,7 @@ export function improvementApi(api: ApiClient) {
       ),
     resolveDataRequest: (id: string, body: DataRequestResolution): Promise<DataRequestDetail> =>
       unwrap(
-        api.POST('/api/admin/data-requests/{request_id}/resolution', {
+        api.POST('/api/admin/data-requests/{request_id}/resolve', {
           params: { path: { request_id: id } },
           body,
         }),

@@ -291,7 +291,7 @@ def get_data_request(
 
 
 @router.post(
-    "/api/admin/data-requests/{request_id}/resolution",
+    "/api/admin/data-requests/{request_id}/resolve",
     response_model=DataRequestDetail,
     dependencies=[Depends(require_cant_answer_reports)],
 )

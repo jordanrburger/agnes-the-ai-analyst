@@ -90,7 +90,7 @@ def test_one_request_per_missing_thing_reaches_the_admins_and_closes(env, monkey
     [item] = _admin_items("admin1")
     assert item["target_id"] == request["id"] and "2 people" in item["body"]
 
-    resolved = client.post(f"{QUEUE}/{request['id']}/resolution", json={"resolution": "added"}, headers=_h(admin_token))
+    resolved = client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
     assert resolved.status_code == 200 and resolved.json()["state"] == "added"
     _notify(monkeypatch)
     [handled] = _admin_items("admin1")
@@ -115,7 +115,7 @@ def test_a_non_admin_reads_no_request(env):
     assert client.get(f"{QUEUE}/{request['id']}", headers=_h(analyst)).status_code == 403
     assert (
         client.post(
-            f"{QUEUE}/{request['id']}/resolution", json={"resolution": "added"}, headers=_h(analyst)
+            f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)
         ).status_code
         == 403
     )
