@@ -1546,6 +1546,8 @@ def build_bootstrap(
         bootstrap["news"] = True
     if _graph_enabled():
         bootstrap["graph"] = True
+    if _quiet_telemetry_enabled():
+        bootstrap["quiet_telemetry"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1572,6 +1574,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _quiet_telemetry_enabled() -> bool:
+    from src.session_telemetry.quiet import enabled
+
+    return enabled()
 
 
 def _chat_user_memory(user: dict) -> dict[str, Any]:
