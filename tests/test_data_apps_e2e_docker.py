@@ -60,7 +60,7 @@ pytestmark = [
     ),
 ]
 
-RUNTIME_IMAGE = "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24"
+RUNTIME_IMAGE = "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24"
 IMAGE_PREFIX = "keboolapublic.azurecr.io/data-app-python-js"
 SLUG = "e2e-flask"
 CONTAINER_NAME = f"agnes-dataapp-{SLUG}"

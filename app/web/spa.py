@@ -63,6 +63,7 @@ from app.instance_config import (
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
+    get_data_app_discuss_chat_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -1518,6 +1519,7 @@ def build_bootstrap(
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
+        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -1546,6 +1548,8 @@ def build_bootstrap(
         bootstrap["news"] = True
     if _graph_enabled():
         bootstrap["graph"] = True
+    if _quiet_telemetry_enabled():
+        bootstrap["quiet_telemetry"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1572,6 +1576,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _quiet_telemetry_enabled() -> bool:
+    from src.session_telemetry.quiet import enabled
+
+    return enabled()
 
 
 def _chat_user_memory(user: dict) -> dict[str, Any]:
@@ -1623,7 +1633,6 @@ def _editor_assistant_settings() -> dict[str, bool]:
     if not bool(switch_value("artifact_web_editor")):
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
-
     from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
 
     return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}

@@ -68,7 +68,10 @@ code, starts the app and shows you a live preview inside the conversation.
    app and asks **who should see it**.
 
 You can come back to the same conversation, or a new one, later and ask for
-further changes; the draft-then-publish loop is the same every time.
+further changes; the draft-then-publish loop is the same every time. Already
+have an app open? Its detail page offers **Discuss in {{ brand }}**, which
+opens [New chat](/chat) with that app already in hand, so you can skip
+re-describing which one you mean.
 
 ## Sharing an app
 

@@ -257,6 +257,7 @@ COVERED: frozenset[str] = frozenset(
         # the `# Task 13` comments at the call sites for the fail-closed fix
         # and the follow-up TODO for full BigQuery jobs-API wiring.
         "app/api/v2_sample.py::build_sample",
+        "app/api/v2_sample.py::_fetch_policied_remote_view_sample",
         "app/api/v2_scan.py::run_scan",
         "app/api/mcp_per_table.py::query_table",
         # Task 9 -- build_schema calls can_access_table directly and routes

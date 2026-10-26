@@ -7,7 +7,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 
 const PAGE = '/admin/telemetry'
-let quietStatus = 200
+let requested: string[] = []
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -17,9 +17,11 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  requested = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
+    requested.push(url.pathname)
     if (url.pathname === '/api/admin/telemetry/kpis')
       return json({
         distinct_tools: 0,
@@ -30,28 +32,26 @@ beforeEach(() => {
         window_minutes: 10080,
       })
     if (url.pathname === '/api/admin/telemetry/quiet')
-      return quietStatus === 200
-        ? json({
-            quiet_after_hours: 24,
-            token_holders: 3,
-            members: [
-              {
-                user_id: 'u1',
-                email: 'dana@example.com',
-                name: 'Dana Novak',
-                token_minted_at: '2026-09-01T08:00:00Z',
-                last_received_at: null,
-                last_upload_at: '2026-10-22T09:00:00Z',
-              },
-            ],
-          })
-        : json({ detail: { code: 'quiet_telemetry_disabled' } }, 404)
+      return json({
+        quiet_after_hours: 24,
+        token_holders: 3,
+        members: [
+          {
+            user_id: 'u1',
+            email: 'dana@example.com',
+            name: 'Dana Novak',
+            token_minted_at: '2026-09-01T08:00:00Z',
+            last_received_at: null,
+            last_upload_at: '2026-10-22T09:00:00Z',
+          },
+        ],
+      })
     return json({ detail: 'unhandled' }, 500)
   })
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function mount() {
+function mount(quietTelemetry: boolean) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
@@ -60,6 +60,7 @@ function mount() {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PAGE,
     routes: [{ path: PAGE, spa: true }],
+    ...(quietTelemetry ? { quiet_telemetry: true } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PAGE] }))
   return render(
@@ -70,8 +71,7 @@ function mount() {
 }
 
 it('shows the quiet section when the server answers', async () => {
-  quietStatus = 200
-  mount()
+  mount(true)
   expect(await screen.findByText('Telemetry gone quiet')).toBeTruthy()
   expect(await screen.findByText('Dana Novak')).toBeTruthy()
   expect(screen.getByText('dana@example.com')).toBeTruthy()
@@ -81,10 +81,10 @@ it('shows the quiet section when the server answers', async () => {
   )
 })
 
-it('hides the section when the switch is off', async () => {
-  quietStatus = 404
-  mount()
+it('hides the section and skips the request when the switch is off', async () => {
+  mount(false)
   expect(await screen.findByText('This window')).toBeTruthy()
   await new Promise((resolve) => setTimeout(resolve, 200))
   expect(screen.queryByText('Telemetry gone quiet')).toBeNull()
+  expect(requested).not.toContain('/api/admin/telemetry/quiet')
 })

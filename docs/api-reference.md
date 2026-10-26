@@ -325,6 +325,19 @@ to the raw sample's window (e.g. it names the table with a schema qualifier) and
 sample is not provably the whole table — in that case the two lists must **not** be
 diffed row-by-row, only read on their own.
 
+`native_execution` (`null` unless the preview ran on the warehouse) reports where the
+preview executed: for a `query_mode='remote'` BigQuery table with the
+`access_policy_native_preview` switch on, all three preview routes run the transpiled
+policy on BigQuery itself and return `{"dialect": "bigquery", "estimated_bytes",
+"bytes_billed", "job_ids", "sample_method": "tablesample" | "limit", "sample_percent"}`.
+Each call is dry-run first and refused before any job runs with
+`422 policy_preview_too_expensive` (summed estimate above
+`access_policies.native_preview_max_bytes`) or `422 policy_preview_too_many_personas`
+(more personas than `access_policies.native_preview_max_personas`); the detail names the
+cap and carries numbers only, never engine text. See
+[`table-access-policies.md`](table-access-policies.md#previewing-before-you-trust-it) →
+*Native previews on BigQuery*.
+
 Both `.../policy/preview` and `.../policy/preview-groups` below carry a `mapping_warning`
 field (`null` unless a referenced `policy_mapping` table is empty or has never synced),
 mirroring the `mapping_empty` reason `GET /api/me/effective-access` already reports for
@@ -387,7 +400,7 @@ curl -s -X POST \
 #  "pairwise_overlap": [{"persona_a": "Finance", "persona_b": "Ops",
 #                        "overlap_rows": 0, "overlap_fraction": 0.0}],
 #  "identity_columns": ["id"], "truncated": false,
-#  "transpiled": null, "mapping_warning": null}
+#  "transpiled": null, "mapping_warning": null, "native_execution": null}
 ```
 
 `union_coverage` is the fraction of the SAME bounded sample `.../policy/preview`
@@ -9619,6 +9632,14 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 `POST /api/query/hybrid` (the statement and each `register_bq` sub-query) and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
+
+With `features.access_policy_remote_surfaces` on, `POST /api/v2/scan/estimate`
+with `from_query` prices that statement after the same guards and access-policy
+rewrite `POST /api/v2/scan` applies to it (a BigQuery dry run with the policy
+body bound as query parameters; on Databricks a `COUNT(*)` over the policied
+plan with `estimated_scan_bytes: null`), and `engine` names which branch priced
+it. With the switch off the estimate ignores `from_query` and prices the whole
+table named by `table_id`.
 
 Before a statement runs, Agnes parses it with DuckDB and checks every table and
 function it uses. Refusals:

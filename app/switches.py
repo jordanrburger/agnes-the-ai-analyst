@@ -283,6 +283,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="access_policy_native_preview",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("access_policies", "native_preview_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access-policy previews (POST /api/admin/registry/{id}/policy/preview, "
+            "preview-groups and preview-matrix; agnes admin table-policy preview) of a "
+            "query_mode='remote' BigQuery table run on BigQuery itself: the policy body as "
+            "a live read transpiles it, the persona's identity bound as query parameters, "
+            "row counts over the whole table, the before/after sample over one block-sampled "
+            "window, every job labelled like /api/query. Each call is dry-run first and "
+            "refused past access_policies.native_preview_max_bytes or "
+            "access_policies.native_preview_max_personas. Off: previews of such a table run on "
+            "the server's local DuckDB connection, which reads the table through the BigQuery "
+            "extension."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
@@ -1028,6 +1053,24 @@ SWITCHES: tuple[Switch, ...] = (
             "backend is absent. Enable the profile and set AGNES_DATA_APPS_ENABLED together."
         ),
         description="Hosted user web apps (data apps). New feature — off by default.",
+    ),
+    Switch(
+        name="data_app_discuss_chat",
+        purpose="rollout",
+        issue=5669,
+        introduced="2026-10-26",
+        config_keys=("features", "data_app_discuss_chat_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
+            "the matching data-app-discuss chat profile). Off by default: new agent "
+            "behavior on an existing managed surface, staged before every instance gets it."
+        ),
     ),
     Switch(
         name="data_apps_allow_same_origin",
@@ -2251,6 +2294,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="marketplace_manifest_dir",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-21",
+        config_keys=("features", "marketplace_manifest_dir"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
+            "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
+            "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
+            "Off: the API refuses to set `manifest_dir`, a marketplace with a stored value serves none of its "
+            "plugins, and every sync reads the root manifest, which serves them again. Postgres only. "
+            "Read at every sync and every marketplace request."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         purpose="rollout",
         introduced="2026-10-02",
@@ -2605,6 +2669,30 @@ SWITCHES: tuple[Switch, ...] = (
             "and background jobs stay elevated. Admin pages, curation, the pause toggle and the admin "
             "policy preview endpoints do not follow the pause. Off: every path follows Admin "
             "membership and the credential surface alone. Read on every request."
+        ),
+    ),
+    Switch(
+        name="access_policy_remote_surfaces",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "access_policy_remote_surfaces"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access policies on the quick-preview surfaces of a live (`query_mode='remote'`) table: the catalog's "
+            "Preview data (`GET /api/v2/sample/{table}`) and `agnes snapshot create <table> --select/--where` "
+            "(`POST /api/v2/scan`) read a policied BigQuery or Databricks table through the same policied "
+            "execution `POST /api/query` and `--from-query` use (the policy transpiled and bound as query "
+            "parameters, cost labels, quota, `row_scope`); a policied Snowflake or Keboola table previews "
+            "through its server view with the policy applied; and `POST /api/v2/scan/estimate` prices a "
+            "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
+            "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
+            "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
         ),
     ),
 )

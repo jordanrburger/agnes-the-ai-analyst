@@ -159,11 +159,21 @@ ID or an email), attach an access policy to the table.
   restore earlier versions.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
-  including someone who should see nothing.
+  including someone who should see nothing. For a live BigQuery table,
+  turning on `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) runs the preview in BigQuery itself,
+  within a size cap checked before it runs, and reports what it cost.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
+- **Previews and snapshots of live tables.** With
+  `features.access_policy_remote_surfaces` on in [Instance
+  settings](/admin/server-config), **Preview data** in the catalog and
+  `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
+  Databricks table, and a snapshot estimate prices the filtered statement.
+  With it off, those two surfaces refuse a policied live table for everyone
+  except admins; `agnes query` applies the policy either way.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at

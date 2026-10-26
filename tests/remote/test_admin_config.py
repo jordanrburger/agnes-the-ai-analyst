@@ -49,6 +49,7 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
@@ -69,6 +70,7 @@ EXCLUDED_FROM_SWEEP = {
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
+    "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
 }
 
 
@@ -116,6 +118,7 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -298,6 +301,7 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
+    "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)

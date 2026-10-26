@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import site
@@ -494,8 +495,27 @@ def _running_base_python() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
+def _is_intel_mac() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "x86_64"
+
+
 def _uv_tool_install(target: str) -> list[str]:
-    return ["uv", "tool", "install", "--force", "--python", _running_base_python(), target]
+    no_build = ["--no-build-package", "cryptography"] if _is_intel_mac() else []
+    return ["uv", "tool", "install", "--force", "--python", _running_base_python(), *no_build, target]
+
+
+def _pip_install(target: str, *, user: bool) -> list[str]:
+    only_binary = ["--only-binary", "cryptography"] if _is_intel_mac() else []
+    return [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--force-reinstall",
+        *only_binary,
+        *(["--user"] if user else []),
+        target,
+    ]
 
 
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
@@ -519,11 +539,7 @@ def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> 
         rc = subprocess.run(["curl", "-fsSL", "-o", str(wheel_path), download_url], stdout=out).returncode
         if rc != 0:
             return rc
-        cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
-        if user:
-            cmd.append("--user")
-        cmd.append(str(wheel_path))
-        return subprocess.run(cmd, stdout=out).returncode
+        return subprocess.run(_pip_install(str(wheel_path), user=user), stdout=out).returncode
 
 
 def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Optional[Path]:
@@ -546,11 +562,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
         return subprocess.run(_uv_tool_install(str(wheel)), stdout=out, env=_uv_env()).returncode
-    cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
-    if user:
-        cmd.append("--user")
-    cmd.append(str(wheel))
-    return subprocess.run(cmd, stdout=out).returncode
+    return subprocess.run(_pip_install(str(wheel), user=user), stdout=out).returncode
 
 
 def _helper_interpreter() -> Optional[str]:
@@ -971,6 +983,43 @@ def _live_installed_version() -> str | None:
     return tokens[1]
 
 
+def _bootstrap_recovery_cmd() -> str:
+    return f"curl -fsSL {get_server_url().rstrip('/')}/cli/install.sh | bash"
+
+
+def _roll_back(prior_meta: dict, prior_url: str | None, failed_url: str, method: str, user: bool) -> str:
+    version = prior_meta.get("version")
+    cached = _cached_wheel_for(prior_meta)
+    if cached is not None:
+        sys.stderr.write(f"  rolling back to cached {version}\n")
+        rb_rc = _install_local_wheel(cached, method=method, quiet=True, user=user)
+    elif prior_url and prior_url != failed_url:
+        sys.stderr.write(f"  no cached wheel; rolling back via URL {prior_url}\n")
+        rb_rc = (
+            _install_with_uv(prior_url, quiet=True)
+            if method == "uv"
+            else _install_with_pip(prior_url, quiet=True, user=user)
+        )
+    else:
+        sys.stderr.write("  no usable cached wheel for rollback; skipped.\n")
+        return _recovery_hint("no rollback wheel")
+    if rb_rc != 0:
+        sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
+        return _recovery_hint("rollback failed")
+    if version:
+        restored, detail = _smoke_test_new_binary(method, expected_version=version, user=user)
+        if not restored:
+            sys.stderr.write(f"  rolled-back binary failed smoke test ({detail}); CLI is in a broken state.\n")
+            return _recovery_hint("rollback failed")
+    return f"rolled back to {version}" if version else "rolled back to the previous version"
+
+
+def _recovery_hint(outcome: str) -> str:
+    recovery = _bootstrap_recovery_cmd()
+    sys.stderr.write(f"  Manual recovery: {recovery}\n")
+    return f"{outcome}; recover with {recovery}"
+
+
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
@@ -1036,11 +1085,10 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
         record_outcome(success=False, reason="editable install: self-upgrade refused")
         return _INSTALL_FAIL
     if method == "system":
-        server = get_server_url().rstrip("/")
         sys.stderr.write(
             "agnes self-upgrade: refusing to modify a system/base Python "
             "(sys.prefix == sys.base_prefix). Reinstall into a managed "
-            f"environment: curl -fsSL {server}/cli/install.sh | bash\n"
+            f"environment: {_bootstrap_recovery_cmd()}\n"
         )
         record_outcome(success=False, reason="system python: self-upgrade refused")
         return _INSTALL_FAIL
@@ -1063,11 +1111,9 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
                     err=True,
                 )
             return _INSTALL_STAGED
-        server = get_server_url().rstrip("/")
         sys.stderr.write(
             "agnes self-upgrade: could not stage the Windows deferred update; "
-            "leaving the current install untouched. Recover with "
-            f"curl -fsSL {server}/cli/install.sh | bash\n"
+            f"leaving the current install untouched. Recover with {_bootstrap_recovery_cmd()}\n"
         )
         record_outcome(success=False, reason="windows: deferred-update staging failed")
         return _INSTALL_FAIL
@@ -1117,7 +1163,13 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
 
     if rc != 0:
         sys.stderr.write(f"agnes self-upgrade: install failed with exit {rc}\n")
-        record_outcome(success=False, reason=f"install rc={rc} ({method})")
+        still_ok, _ = _smoke_test_new_binary(smoke_method, expected_version=info.installed, user=is_user)
+        if still_ok:
+            state = f"agnes {info.installed} still installed"
+        else:
+            sys.stderr.write("  the failed install removed agnes.\n")
+            state = f"agnes was removed; {_roll_back(prior_meta, prior_url, info.download_url, smoke_method, is_user)}"
+        record_outcome(success=False, reason=f"install rc={rc} ({method}); {state}")
         return _INSTALL_FAIL
 
     ok, detail = _smoke_test_new_binary(smoke_method, expected_version=info.latest, user=is_user)
@@ -1130,32 +1182,8 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
             # unsigned trampoline, so it cannot be relied on — say what this
             # is and what the operator can actually do about it (#2342).
             sys.stderr.write(app_control_hint())
-        server = get_server_url().rstrip("/")
-        bootstrap_recovery = f"  Manual recovery: curl -fsSL {server}/cli/install.sh | bash\n"
-        cached = _cached_wheel_for(prior_meta)
-        if cached is not None:
-            sys.stderr.write(f"  rolling back to cached {prior_meta.get('version')}\n")
-            rb_rc = _install_local_wheel(cached, method=smoke_method, quiet=True, user=is_user)
-            if rb_rc != 0:
-                sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
-                sys.stderr.write(bootstrap_recovery)
-        elif prior_url and prior_url != info.download_url:
-            # No cached artifact (e.g. upgraded from a pre-cache version) — fall
-            # back to the recorded URL. It may 404 if the server rotated its
-            # wheel; that surfaces below and the recovery hint is printed.
-            sys.stderr.write(f"  no cached wheel; rolling back via URL {prior_url}\n")
-            rb_rc = (
-                _install_with_uv(prior_url, quiet=True)
-                if smoke_method == "uv"
-                else _install_with_pip(prior_url, quiet=True, user=is_user)
-            )
-            if rb_rc != 0:
-                sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
-                sys.stderr.write(bootstrap_recovery)
-        else:
-            sys.stderr.write("  no usable cached wheel for rollback; skipped.\n")
-            sys.stderr.write(bootstrap_recovery)
-        record_outcome(success=False, reason=f"smoke: {detail}")
+        rolled = _roll_back(prior_meta, prior_url, info.download_url, smoke_method, is_user)
+        record_outcome(success=False, reason=f"{rolled}; smoke: {detail}")
         return _INSTALL_FAIL
 
     # Success: record the wheel cache entry. If we already staged the wheel

@@ -301,6 +301,10 @@ _Avoid_: Stuck review, paused review
 The git credential an admin stores for a private curated-marketplace repository. The vault holds the value and the registry only the name of the variable that carries it; Agnes records who set it, when, and when it expires, warns from seven days before that date (**expiring**, then **expired**), and reports a sync the host refuses as a rejected credential. Agnes never rotates it.
 _Avoid_: PAT (one host's name for one kind of it), secret, API key
 
+**Manifest Folder**:
+The folder of a curated-marketplace repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the repository root, set as `manifest_dir`. It is the marketplace root in Claude Code's sense, so the plugin sources in that manifest resolve from it.
+_Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the file, not the folder)
+
 ## Artifacts
 
 **Artifact**:

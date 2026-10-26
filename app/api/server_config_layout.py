@@ -2072,6 +2072,15 @@ FIELDS: dict[str, _Field] = {
         "and with agnes desktop download. Off by default.",
         "control": "toggle",
     },
+    "features.marketplace_manifest_dir": {
+        "label": "Marketplace manifest folder",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Lets a registered marketplace read its manifest from a folder of its repository instead of "
+        "the root, set with agnes admin marketplace set-manifest-dir. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
@@ -2151,6 +2160,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "features.data_app_discuss_chat_enabled": {
+        "label": "Show Discuss in Agnes on data apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
+        "opening a chat seeded with that app. Off by default.",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -3038,6 +3055,42 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
+    },
+    "access_policies.native_preview_enabled": {
+        "label": "Preview policies on BigQuery",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Previews of a policy on a BigQuery table that stays in the warehouse run on "
+        "BigQuery itself, within the two limits below, instead of reading the table through "
+        "the server.",
+        "control": "toggle",
+    },
+    "access_policies.native_preview_max_personas": {
+        "label": "Personas per native preview",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Most personas one preview on BigQuery may run, one count query each. Default 10.",
+    },
+    "access_policies.native_preview_max_bytes": {
+        "label": "Native preview size cap",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Most data one preview on BigQuery may process, estimated before it runs. "
+        "Default 10 GiB; 0 removes the cap.",
+    },
+    "features.access_policy_remote_surfaces": {
+        "label": "Apply policies to previews and snapshots of live tables",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Preview data and snapshot create apply a table's access policy on a live BigQuery or "
+        "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
+        "control": "toggle",
     },
     "access_policies.max_bytes_per_auto_snapshot": {
         "label": "Auto-snapshot size cap",
