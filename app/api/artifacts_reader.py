@@ -114,10 +114,12 @@ from src.artifacts.secrets import (
     verify_secret,
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
+
+_VIEW_AUDIT_GATE = WindowedAuditGate(window_s=900)
 
 #: Everything ``GET /_static/{name}`` will serve, and nothing else. An
 #: allowlist rather than a sanitised join: the vendored directory holds files
@@ -1890,6 +1892,7 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         )
     except Exception:
         log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`
     # says. `emit` never raises. Never for a view-as open (`read_only`): an
@@ -1914,6 +1917,20 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
+
+
+def _audit_view(ctx: ReaderContext, version_number: int, source: str) -> None:
+    if ctx.actor is None or ctx.read_only:
+        return
+    user_id = str(ctx.actor.get("id") or "")
+    if not user_id or not _VIEW_AUDIT_GATE.should_log((user_id, ctx.artifact_id)):
+        return
+    log_safe(
+        user_id=user_id,
+        action="artifact.view",
+        resource=f"artifact:{ctx.artifact_id}",
+        params={"version": version_number, "route": source},
+    )
 
 
 def _mark_user_grant_seen(ctx: ReaderContext) -> None:

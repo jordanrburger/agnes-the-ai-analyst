@@ -11352,8 +11352,8 @@ def register_foundation_tools(
         "verifiable_numbers", ...}, ...], "total", "limit", "offset", "view"}``.
         ``verifiable_numbers`` counts the current version's bound queries
         (a report has at least one). ``opens_*`` is
-        ``null`` unless readership is on and you may see it (owner, manage,
-        admin). Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
+        ``null`` where you may not see the artifact's open counts.
+        Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
         """
         params: dict[str, Any] = {"limit": limit}
         if view != "all":

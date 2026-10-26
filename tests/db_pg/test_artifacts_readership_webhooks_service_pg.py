@@ -107,6 +107,32 @@ def test_record_read_when_enabled_writes_a_row_and_enqueues_a_webhook_job(servic
     assert payload["body"]["kinds"] == ["read"]
 
 
+def test_with_open_counts_on_a_read_without_readership_is_counted_but_never_named(
+    service, artifact, pg_engine, monkeypatch
+):
+    from app import switches
+    from src.repositories.jobs_pg import JobsPgRepository
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: JobsPgRepository(pg_engine))
+    monkeypatch.setattr(type(service), "_webhook_url_validator", staticmethod(lambda: lambda u: "203.0.113.1"))
+    service.create_webhook(
+        actor={"id": OWNER}, artifact_id=artifact["id"], url="https://example.com/hook", events=["read"]
+    )
+
+    assert service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u1") is True
+    assert service.record_read(artifact_id=artifact["id"], version_number=1, anonymous=True) is True
+
+    summary = service.reads.summary(artifact["id"])
+    assert (summary["total"], summary["readers"], summary["anonymous"]) == (2, 1, 1)
+    assert service.reads.readers(artifact["id"]) == []
+    assert service.reads.list(artifact["id"]) == []
+    with pg_engine.connect() as conn:
+        jobs = conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'artifact-webhook-deliver'")).scalar()
+    assert jobs == 0
+
+
 def test_a_second_read_in_the_window_does_not_enqueue_again(service, artifact, pg_engine):
     service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], readership_enabled=True)
 

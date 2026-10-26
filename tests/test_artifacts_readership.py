@@ -117,6 +117,7 @@ def test_record_read_records_when_enabled():
             "anonymous": False,
             "source": "page",
             "window_s": 900,
+            "named": True,
         }
     ]
 

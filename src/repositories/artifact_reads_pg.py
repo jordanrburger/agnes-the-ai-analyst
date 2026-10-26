@@ -54,6 +54,7 @@ class ArtifactReadsPgRepository:
         anonymous: bool = False,
         source: str = "page",
         window_s: int = 900,
+        named: bool = True,
     ) -> bool:
         """Record one read; ``False`` when this reader is already counted.
 
@@ -88,14 +89,15 @@ class ArtifactReadsPgRepository:
                     """
                     INSERT INTO artifact_reads
                       (id, artifact_id, version_number, user_id, anonymous, source, read_at,
-                       window_bucket)
+                       window_bucket, named)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:uid AS TEXT), CAST(:anon AS BOOLEAN),
                            CAST(:src AS TEXT), current_timestamp,
                            to_timestamp(
                              floor(extract(epoch FROM current_timestamp) / CAST(:win AS DOUBLE PRECISION))
                              * CAST(:win AS DOUBLE PRECISION)
-                           )
+                           ),
+                           CAST(:named AS BOOLEAN)
                      WHERE NOT EXISTS (
                         SELECT 1 FROM artifact_reads
                          WHERE artifact_id = CAST(:pid AS TEXT)
@@ -114,6 +116,7 @@ class ArtifactReadsPgRepository:
                     "anon": anonymous,
                     "src": source,
                     "win": window_s,
+                    "named": named,
                 },
             ).rowcount
         return bool(inserted)
@@ -124,7 +127,7 @@ class ArtifactReadsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM artifact_reads WHERE artifact_id = :pid "
+                        "SELECT * FROM artifact_reads WHERE artifact_id = :pid AND named "
                         "ORDER BY read_at DESC, id DESC LIMIT :lim"
                     ),
                     {"pid": artifact_id, "lim": max(1, int(limit))},
@@ -204,7 +207,7 @@ class ArtifactReadsPgRepository:
                                MAX(read_at) AS last_read_at,
                                (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
                           FROM artifact_reads
-                         WHERE artifact_id = :pid
+                         WHERE artifact_id = :pid AND named
                          GROUP BY user_id, anonymous
                          ORDER BY MAX(read_at) DESC
                          LIMIT :lim
