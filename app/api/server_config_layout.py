@@ -3047,6 +3047,33 @@ FIELDS: dict[str, _Field] = {
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
     },
+    "access_policies.native_preview_enabled": {
+        "label": "Preview policies on BigQuery",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Previews of a policy on a BigQuery table that stays in the warehouse run on "
+        "BigQuery itself, within the two limits below, instead of reading the table through "
+        "the server.",
+        "control": "toggle",
+    },
+    "access_policies.native_preview_max_personas": {
+        "label": "Personas per native preview",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Most personas one preview on BigQuery may run, one count query each. Default 10.",
+    },
+    "access_policies.native_preview_max_bytes": {
+        "label": "Native preview size cap",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Most data one preview on BigQuery may process, estimated before it runs. "
+        "Default 10 GiB; 0 removes the cap.",
+    },
     "features.access_policy_remote_surfaces": {
         "label": "Apply policies to previews and snapshots of live tables",
         "area": "access",
