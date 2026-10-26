@@ -494,7 +494,7 @@ def _step_workspace_template(workspace: Path, *, server_url: str, token: str, re
             report.append({"stage": "env", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         else:
             if env_path is not None:
-                report.append({"stage": "env", "status": "ok", "detail": f"wrote {env_path.name}"})
+                report.append({"stage": "env", "status": "ok", "detail": f"{env_path.name} matches the server"})
             else:
                 report.append(
                     {
@@ -1026,6 +1026,7 @@ def update(
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")
             raise typer.Exit(0)
+        started = _utc_stamp()
 
         # `agnes update` is the repair path, so read ALL persisted-config
         # values under the best-effort boundary: get_server_url/get_token AND
@@ -1142,6 +1143,7 @@ def update(
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
+            "started": started,
             "ts": _utc_stamp(),
             "agnes_version": _agnes_version(),
             "workspace": str(workspace) if workspace else None,
