@@ -930,12 +930,21 @@ def _execute_internal_statement(
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
 
-    def _refused(detail: str) -> HTTPException:
-        refused = HTTPException(status_code=400, detail=detail)
-        _audit_query_http_error(
-            user, request.sql, refused, t0, action=_audit_action(plan_only, "query.internal"), delegated=False
+    def _refused(refusal: str, detail: str) -> HTTPException:
+        log_safe(
+            user_id=_identity_for_audit(user)[0],
+            action=_audit_action(plan_only, "query.internal"),
+            resource=("table:" + ",".join(internal_refs))[:256],
+            params={
+                "sql_hash": hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
+                "internal_tables": internal_refs,
+                "refusal": refusal,
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            },
+            result="error.400",
+            client_kind=client_kind_from_user(user),
         )
-        return refused
+        return HTTPException(status_code=400, detail=detail)
 
     try:
         columns, rows, truncated = execute_internal_query(
@@ -953,11 +962,11 @@ def _execute_internal_statement(
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
-        raise _refused(f"Internal query rejected: {exc}")
+        raise _refused("internal_access", f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        raise _refused(f"Query error: {interrupted_reason()}") from exc
+        raise _refused("interrupted", f"Query error: {interrupted_reason()}") from exc
     except duckdb.Error as exc:
-        raise _refused(f"DuckDB error: {exc}")
+        raise _refused("duckdb_error", f"DuckDB error: {exc}")
     return columns, rows, truncated, is_admin, scoped_refs
 
 

@@ -6,4 +6,6 @@
   The dry run now plans the statement over the same row-scoped tables the real
   run reads, and returns the same 400 and message. As on other tables, an error
   that appears only while the statement runs, such as a failed `CAST`, is not
-  caught by a dry run.
+  caught by a dry run. A refused statement over built-in tables is now recorded
+  in the audit trail as `query.dry_run` or `query.internal` with an error
+  result, the SQL hash and the tables, instead of a bare `query.local` entry.
