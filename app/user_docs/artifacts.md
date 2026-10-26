@@ -982,6 +982,13 @@ publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
 
+The facts box in the side panel shows the **Content system** and the
+**Design system** the current version was written with, by name and version
+(for example "Product proposal v3"). Each links to its page under
+[Systems](/artifacts?view=systems). When the system no longer exists or you
+cannot see it, the row shows its reference without a link; a version written
+without one has no row.
+
 The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
 labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
 the bar for ticked rows adds a label to all of them. While you filter by labels,
