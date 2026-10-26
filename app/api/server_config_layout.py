@@ -3418,6 +3418,16 @@ FIELDS: dict[str, _Field] = {
         "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
         "control": "toggle",
     },
+    "features.admin_pause_covers_policies": {
+        "label": "Paused admin mode follows access policies",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
+        "the usage tables, hidden data packages and other people's collections only as their groups allow, until "
+        "they resume. Which tables they see at all does not change; commands signed in with a token stay admins.",
+        "control": "toggle",
+    },
     "features.artifact_web_editor": {
         "label": "Browser editor for artifacts",
         "area": "integrations",

@@ -26,7 +26,7 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_unrestricted_admin, is_user_admin
+from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
@@ -3330,11 +3330,7 @@ from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
 def _bq_path_admin(user, sys_conn=None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
-
-    return is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
+    return is_unrestricted_admin(user, sys_conn)
 
 
 def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
@@ -3870,17 +3866,10 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     direct path while the bare-name pass correctly stack-scopes them.
 
     Extracted from ``_bq_guardrail_inputs``'s inline logic so the Databricks
-    gate cannot drift from the BigQuery one.
+    gate cannot drift from the BigQuery one; the predicate itself is
+    ``is_unrestricted_admin``, so the pause of the admin bypass applies here too.
     """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
-
-    return bool(
-        is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
-    )
+    return is_unrestricted_admin(user, sys_conn)
 
 
 def _policied_row_over_physical_source(

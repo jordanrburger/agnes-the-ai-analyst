@@ -76,6 +76,27 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
     assert not [r for r in caplog.records if "god_mode_bypass" in r.getMessage()]
 
 
+def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
+    """#5288: `is_unrestricted_admin` (and the query gate's alias of it) follow
+    the pause once `admin_pause_covers_policies` is on, and not before."""
+    from app import switches
+    from app.api.query import _caller_is_unrestricted_admin
+
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    token = elevation.set_paused_for_request(True)
+    try:
+        assert access.is_unrestricted_admin(admin, system_conn) is True
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_policies" else real(name)
+        )
+        assert access.is_unrestricted_admin(admin, system_conn) is False
+        assert _caller_is_unrestricted_admin(admin, system_conn) is False
+    finally:
+        elevation.reset_for_request(token)
+    assert access.is_unrestricted_admin(admin, system_conn) is True
+
+
 def test_resolve_from_cookie_precedence(monkeypatch):
     assert elevation.resolve_from_cookie("paused") is True
     assert elevation.resolve_from_cookie("elevated") is False

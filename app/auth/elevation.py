@@ -153,3 +153,19 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
         return True
     caller = _elevation_caller.get()
     return caller is None or caller == subject_user_id
+
+
+def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
+    """Does the paused elevation also suspend the full-surface admin bypass
+    (table access policies, usage-table row scope, hidden packages) for
+    ``subject_user_id`` on this request?
+
+    True only with the ``admin_pause_covers_policies`` rollout switch on AND
+    :func:`elevation_paused` true for the subject; with the switch off the
+    bypass keeps following Admin membership and the credential surface alone.
+    """
+    from app.switches import switch_value
+
+    if not bool(switch_value("admin_pause_covers_policies")):
+        return False
+    return elevation_paused(subject_user_id)

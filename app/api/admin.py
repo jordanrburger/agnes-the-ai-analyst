@@ -7086,6 +7086,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
+        "admin_pause_covers_policies": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_pause_covers_policies", False),
+            "hint": (
+                "An admin who paused admin mode is filtered by table access policies like an analyst, and "
+                "reads the usage tables, hidden data packages and other people's collections only as their "
+                "groups allow, for as long as the pause lasts. Which tables they see at all does not change. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),

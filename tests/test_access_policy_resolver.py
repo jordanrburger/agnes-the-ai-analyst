@@ -193,6 +193,37 @@ class TestAdminBypass:
         assert result.policied is True
         assert result.relation_sql == GROUPS_ONLY_POLICY
 
+    def test_paused_admin_is_filtered_when_the_switch_is_on(self, policy_env, monkeypatch):
+        """#5288: with `admin_pause_covers_policies` on, a paused elevation
+        drops the bypass the same way a `surface='stack'` PAT does."""
+        from app import switches
+        from app.auth import elevation
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_policies" else real(name)
+        )
+        token = elevation.set_paused_for_request(True)
+        try:
+            result = policied_relation("tbl_invoices", policy_env["admin_user"])
+        finally:
+            elevation.reset_for_request(token)
+
+        assert result.policied is True
+        assert result.relation_sql == GROUPS_ONLY_POLICY
+        assert policied_relation("tbl_invoices", policy_env["admin_user"]).policied is False
+
+    def test_paused_admin_still_bypasses_with_the_switch_off(self, policy_env):
+        from app.auth import elevation
+
+        token = elevation.set_paused_for_request(True)
+        try:
+            result = policied_relation("tbl_invoices", policy_env["admin_user"])
+        finally:
+            elevation.reset_for_request(token)
+
+        assert result.policied is False
+
 
 class TestSoloUserPolicied:
     """(c) A solo (non-admin) user with a policy attached gets the policy

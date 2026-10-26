@@ -577,9 +577,10 @@ def is_admin_bypass(principal) -> bool:
         return False
 
     from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_bypass_paused
     from src.rbac import _credential_surface
 
-    return is_user_admin(user_id) and _credential_surface(principal) == "all"
+    return is_user_admin(user_id) and _credential_surface(principal) == "all" and not admin_bypass_paused(user_id)
 
 
 def _resolve_identity(principal, *, table_id: str):
