@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from .exceptions import (
     LLMAuthError,
@@ -23,6 +23,8 @@ from .exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 SWITCH = "inprocess_llm_runtime"
 PROVIDERS = ("anthropic", "vertex", "google", "openai", "openai_compat")
@@ -271,7 +273,7 @@ def as_llm_error(exc: BaseException, model: str) -> LLMError | None:
     return None
 
 
-def run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
+def run_coroutine(factory: Callable[[], Awaitable[T]]) -> T:  # noqa: UP047
     async def _main() -> T:
         return await factory()
 
