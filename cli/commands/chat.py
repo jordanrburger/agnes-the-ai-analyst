@@ -61,6 +61,7 @@ from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
+from cli.commands.agent import resolve_agent_ref
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.lib.upload_name import safe_upload_name
@@ -1423,6 +1424,21 @@ def _post_conversation(slug: str) -> Any:
 
 
 def _open_agent_session(slug: str, *, new: bool) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
+    result = _open_agent_session_once(slug, new=new)
+    err = result[2]
+    if err is not None and agent_not_found_access_hint(err[0], err[1]) is not None:
+        try:
+            resolved = resolve_agent_ref(slug)
+        except typer.Exit:
+            return result
+        if resolved != slug:
+            return _open_agent_session_once(resolved, new=new)
+    return result
+
+
+def _open_agent_session_once(
+    slug: str, *, new: bool
+) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
     if not new:
         resp = _post_conversation(slug)
         if 200 <= resp.status_code < 300:
@@ -2473,6 +2489,25 @@ def _mutate(as_json: bool, fn, summary) -> None:
         typer.echo(summary(body))
 
 
+def _is_agent_not_found(exc: V2ClientError) -> bool:
+    if exc.status_code != 404 or not isinstance(exc.body, dict):
+        return False
+    detail = exc.body.get("detail")
+    return isinstance(detail, dict) and "agent_not_found" in (detail.get("code"), detail.get("kind"))
+
+
+def _for_agent(ref: str, call):
+    try:
+        return call(ref)
+    except V2ClientError as exc:
+        if not _is_agent_not_found(exc):
+            raise
+        resolved = resolve_agent_ref(ref)
+        if resolved == ref:
+            raise
+        return call(resolved)
+
+
 def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
 
@@ -2485,7 +2520,7 @@ def chat_conversation(
     """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
     _mutate(
         as_json,
-        lambda: api_get_json(_conversation_path(agent)),
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
         _conversation_summary,
     )
 
@@ -2521,7 +2556,7 @@ def chat_conversation_runs(
 
     _mutate(
         as_json,
-        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/runs", **params)),
         summary,
     )
 
@@ -2574,7 +2609,7 @@ def chat_topics(
     if cursor:
         params["cursor"] = cursor
     try:
-        body = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", **params)
+        body = _for_agent(slug, lambda ref: api_get_json(f"/api/v1/agents/{encode_segment(ref)}/threads", **params))
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
@@ -2602,7 +2637,9 @@ def chat_topic_new(
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
-        lambda: api_post_json(f"/api/v1/agents/{encode_segment(slug)}/topics", {"title": title}),
+        lambda: _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+        ),
         lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
     )
 
@@ -2708,7 +2745,9 @@ def chat_conversation_read(
 ) -> None:
     """Mark your main conversation with an agent read up to the agent post `--seq` you showed the user; topics are not touched."""
     try:
-        body = api_post_json(f"/api/v1/agents/{encode_segment(slug)}/conversation/read", {"seq": seq})
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/read", {"seq": seq})
+        )
     except (V2ClientError, AuthError) as exc:
         _render_read_error(
             exc, as_json=as_json, hint=f"No conversation with {slug} to mark read. See: agnes chat conversations"
@@ -2812,7 +2851,11 @@ def _agent_conversation_history(agent: str, *, as_json: bool) -> None:
         listing = "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
         return f"{listing}\nsource: server"
 
-    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/conversations")),
+        summary,
+    )
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:

@@ -337,7 +337,9 @@ describe('the history sent with a follow-up', () => {
   })
 
   it('drops whole oldest turns and never shortens one', () => {
-    const turns = [turn(1, 5000), turn(2, 5000), turn(3, 5000), turn(4, 8000)]
+    const small = Math.floor(MAX_HISTORY_CHARS * 0.4)
+    const last = Math.floor(MAX_HISTORY_CHARS * 0.7)
+    const turns = [turn(1, small), turn(2, small), turn(3, small), turn(4, last)]
     const fitted = fitHistory(turns)
     expect(fitted).toEqual([turns[3]])
     const size = (list: HistoryTurn[]) =>
@@ -356,8 +358,8 @@ describe('the history sent with a follow-up', () => {
     const biggest = {
       instruction: 'i'.repeat(500),
       reply: 'r'.repeat(600),
-      proposal_markdown: 'p'.repeat(8000),
+      proposal_markdown: 'p'.repeat(MAX_HISTORY_CHARS - 1100),
     }
-    expect(fitHistory([turn(1, 7000), biggest])).toEqual([biggest])
+    expect(fitHistory([turn(1, 100), biggest])).toEqual([biggest])
   })
 })

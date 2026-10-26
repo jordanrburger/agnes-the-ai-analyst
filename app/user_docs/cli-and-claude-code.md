@@ -269,7 +269,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 
 - Always list columns in `--select`, and always add a `--where` (or at least
   a `--limit`).
-- Run `--estimate` first when you're unsure how big the result will be.
+- Run `--estimate` first when you're unsure how big the result will be. It
+  also works with `--from-query`: the server prices that statement, with any
+  access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes

@@ -164,6 +164,13 @@ ID or an email), attach an access policy to the table.
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
+- **Previews and snapshots of live tables.** With
+  `features.access_policy_remote_surfaces` on in [Instance
+  settings](/admin/server-config), **Preview data** in the catalog and
+  `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
+  Databricks table, and a snapshot estimate prices the filtered statement.
+  With it off, those two surfaces refuse a policied live table for everyone
+  except admins; `agnes query` applies the policy either way.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
@@ -338,9 +345,10 @@ only through the grants of your other groups.
   powers. When your admin has turned on **Paused admin mode also applies to
   reads** in [Instance settings](/admin/server-config), the pause also
   filters the admin's rows by every table access policy, like any other
-  person, and the usage tables and hidden data packages follow the admin's groups too; the list of tables the admin
-  sees does not change. Your access summary on the same page shows the
-  filtered counts while the pause lasts.
+  person, and the tables, plugins, decision rights, usage tables, hidden
+  data packages and other people's collections the admin reaches follow the
+  admin's groups too. Your access summary on the same page shows the
+  tables and counts the pause leaves you while it lasts.
 - **Keep super admins fewer still, and give the two rights to groups.** If
   your instance uses super admin mode, name a few super admins and give
   Transcript access and Audit log access to the small groups that need them,

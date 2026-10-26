@@ -3525,8 +3525,8 @@ text beside it, and Accept replaces the range as one undoable step.
   `reply` is plain text and `operation` is null when the model only answered.
 - **Conversation**: a proposal can be refined. The request then also carries
   `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
-  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
-  8000 characters each); anything over answers `400 assist_history_invalid` before
+  turns and 60000 characters in total (instruction at most 500, reply 600, proposal
+  20000 characters each); anything over answers `400 assist_history_invalid` before
   anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
   validated against it, never against a proposal in the history, and the history is
   sent as fenced `<history>` data (the tags are escaped like the others) with a system
@@ -3591,15 +3591,12 @@ text beside it, and Accept replaces the range as one undoable step.
   `document_too_costly`) before anything is reserved: a prefix is never summarised. A
   blank document answers `400 invalid_content`. The text travels as data inside
   `<document>` with the prompt's own tags neutralised. The model answers `{reply,
-  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
-  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
-  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
-  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
-  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
-  become spaces and those three references are decoded. The editor also refuses to insert a
-  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
-  is a reply only (the model is told to reply instead when the document already opens
-  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  summary}`; `summary` is Markdown of any shape the request
+  asks for (by default one short paragraph), at most 20000 characters, validated by the
+  same firewall as every other editor assistant text. The server answers `422
+  proposal_rejected` (charged) when it holds the things listed under Proposal checks;
+  character references other than `&amp;`, `&lt;` and `&gt;` are decoded once. An empty
+  `summary` is a reply only. A refinement ("shorter") sends `message` with the earlier turns in
   `history` (both or neither), checked like `/assist` history. The summary goes at the
   start of the body, after the header and straight after a leading level-one heading
   (leading slide breaks are skipped, so it never lands before a break); in Slides mode
@@ -3613,20 +3610,32 @@ text beside it, and Accept replaces the range as one undoable step.
   selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
   the selected text if any (6,000) and the text near the insertion point (2,000) travel as
   tagged data to the configured model provider. The model answers `{reply, caption, svg}`
-  with at most 6,000 output tokens; the reservation is the same dearest-tier worst case as
-  elsewhere (three attempts with the truncation escalation, so 42,000 output tokens), and a
-  model whose worst case passes the daily limit answers `429 daily_limit` before any call.
+  with at most 16,000 output tokens and a 150 second budget per call; the reservation is
+  the dearest-tier worst case of two attempts (so 32,000 output tokens, and the repair turn
+  reserves its own from its longer prompt), and a model whose worst case passes the daily
+  limit answers `429 daily_limit` before any call. The prompt asks for a drawing, diagram or
+  illustration in whatever style the request names: the only rules are the sanitizer's, and
+  its element and attribute lists are written into the prompt from the sanitizer's own tables
+  so they cannot drift.
   `src/artifacts/diagram_svg.py` is the security boundary: the SVG is size-checked
-  (60,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
+  (200,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
   forbidden; comments, processing instructions and namespace prefixes refused), then
-  checked against an element allowlist (`svg g defs title desc path rect circle ellipse
-  line polyline polygon text tspan marker`) and a value-checked attribute allowlist
-  (numbers finite and bounded, colours as hex or a short name list, `transform` limited to
-  translate/scale/rotate/matrix, marker references only to a marker of the same drawing,
-  no `style`, `class`, `href`, event handler or namespaced attribute), at most 1,500
-  elements, depth 12 and 8 KB per path, and rebuilt from the parsed tree; the model's bytes
-  are never passed through. Every `id` gets a random per-insert prefix and references are
-  rewritten, so two diagrams in one page never collide. A failing drawing answers `422
+  checked against a static profile: an element allowlist (shapes, text, `g defs symbol use
+  marker`, `linearGradient radialGradient stop pattern clipPath mask`, `filter` with
+  `feGaussianBlur feTurbulence feDisplacementMap feColorMatrix feOffset feBlend feComposite
+  feMerge feMergeNode feFlood feMorphology feDropShadow`, `title desc`) with attributes
+  defined per element and value-checked (numbers finite, colours as hex, `rgb()`, `hsl()` or
+  a CSS name, `transform` limited to translate/scale/rotate/skew/matrix), element nesting
+  rules, and typed references: `use href="#id"` and `url(#id)` in fill, stroke, filter,
+  clip-path, mask and marker attributes must name an element of the right kind in the same
+  drawing, and a reference cycle is refused. Never allowed: `script`, `style` and
+  `style=`, event handlers, animation, `foreignObject`, `image`, `feImage`, nested `svg`,
+  any external or namespaced reference. Cost bounds: 5,000 elements counting every `use`
+  expansion, depth 12, 8 KB per path, 32 filters of at most 16 steps applied at most 200
+  times, blur and morphology radius 50, turbulence octaves 6, displacement scale 500. The
+  SVG is rebuilt from the parsed tree; the model's bytes are never passed through. Every
+  `id` gets a random per-insert prefix and every reference is rewritten with it, so two
+  diagrams in one page never collide. A failing drawing answers `422
   proposal_rejected` (charged, the usage event stage is `invalid`, not `rejected`). The
   server assembles `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>`
   caption (escaped) `</figcaption><svg ...>...</svg></figure>` with no blank line inside
@@ -3678,12 +3687,21 @@ text beside it, and Accept replaces the range as one undoable step.
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
   message, and the rules on the system channel.
-- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
-  then the proposal is parsed with the builder's Markdown parser and refused
-  when it holds HTML (block or inline), any code block (Mermaid included),
-  front matter, a new horizontal rule, or a link or image destination the
-  selection did not already have (normalized scheme, host, path, query),
-  `data:` URIs included. The editor refuses selections with images, tables,
+- **Proposal checks** (`src/artifacts/editor_assistant_firewall.py`, shared by
+  rewrite, insert and summary): the text is parsed with the builder's Markdown parser
+  and refused when it holds HTML (block or inline, except the editor's own task
+  checkbox in its exact generated form), front matter, a footnote, a `mermaid` fence,
+  a control, surrogate, bidirectional override or isolate character or a Unicode tag
+  character, a character reference other than the three the editor keeps that does not
+  decode cleanly, or a horizontal rule at top level on a Slides page. Every link,
+  image, autolink, reference definition and linkified address that spells a scheme or
+  starts with `www.` must be a destination the person typed in the request (or an
+  earlier turn) or that the stored document already links to (compared after the
+  parser's own normalisation), links must be http, https or mailto and images http or
+  https, and `data:`, `javascript:`, `vbscript:` and `file:` are always refused.
+  Scheme-less bare names such as `README.md` or `example.com` are plain text. Code
+  blocks, first-level headings, repeated text and any number of blocks are allowed.
+  Output is capped at 20000 characters and 4000 output tokens (summary 1000). The editor refuses selections with images, tables,
   code or opaque blocks, and applies a proposal only when the mapped text is
   structurally identical to the text the request was made for and the document
   was not restored, rebased or reloaded in between.
@@ -3700,7 +3718,7 @@ text beside it, and Accept replaces the range as one undoable step.
   charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
   request that never reached the provider is released. Nothing moves `unknown` to
   `settled` later. One request per person and working copy at a time: `409
-  assist_in_progress` while a reservation is younger than 75 seconds.
+  assist_in_progress` while a reservation is younger than 100 seconds, longer than a text call may take (160 seconds for a drawing).
 - **Access**: before the answer is returned the user is read again (active,
   current admin status) and the Artifacts feature, both switches and
   working-copy ownership are rechecked; a failure answers `404` after the

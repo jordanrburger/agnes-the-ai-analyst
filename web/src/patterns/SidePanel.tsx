@@ -171,6 +171,21 @@ export interface SidePanelProps {
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
 }
 
+const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+
+export function tooltipHoldsEscape(event: KeyboardEvent, panel: Element | null): boolean {
+  if (event.key !== 'Escape' || event.defaultPrevented) return false
+  const poppers = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper]'))
+  if (!poppers.some((popper) => popper.querySelector('[role="tooltip"]'))) return false
+  const otherLayer = (popper: Element) =>
+    !popper.querySelector('[role="tooltip"]') &&
+    !popper.querySelector(':scope > [data-state="closed"]')
+  if (poppers.some(otherLayer)) return false
+  return Array.from(document.querySelectorAll(OPEN_DIALOG)).every((dialog) =>
+    dialog.contains(panel),
+  )
+}
+
 const PANEL_STYLE = {
   default: { width: 'min(37.5rem, 100vw)' },
   wide: { width: 'min(46rem, 100vw)' },
@@ -222,6 +237,27 @@ function SheetPanel({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
   wasOpenRef.current = open
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const tooltipEscapeRef = useRef<KeyboardEvent | null>(null)
+  const latestRef = useRef({ onOpenChange, lockEscape })
+  latestRef.current = { onOpenChange, lockEscape }
+  useEffect(() => {
+    if (!open || inline) return
+    const onCapture = (event: KeyboardEvent) => {
+      if (latestRef.current.lockEscape || !contentRef.current) return
+      if (tooltipHoldsEscape(event, contentRef.current)) tooltipEscapeRef.current = event
+    }
+    const onBubble = (event: KeyboardEvent) => {
+      if (event !== tooltipEscapeRef.current || latestRef.current.lockEscape) return
+      latestRef.current.onOpenChange(false)
+    }
+    window.addEventListener('keydown', onCapture, true)
+    document.addEventListener('keydown', onBubble)
+    return () => {
+      window.removeEventListener('keydown', onCapture, true)
+      document.removeEventListener('keydown', onBubble)
+    }
+  }, [open, inline])
   const overPage = open && !inline && !contained
   useEffect(() => {
     if (!overPage) return
@@ -272,6 +308,7 @@ function SheetPanel({
           )
         : null}
       <Sheet.Content
+        ref={contentRef}
         data-side-panel
         side="right"
         container={contained ? (host.element ?? undefined) : spaPortalContainer()}
@@ -295,7 +332,10 @@ function SheetPanel({
         onInteractOutside={(event) => {
           if (contained) event.preventDefault()
         }}
-        onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          if (lockEscape) event.preventDefault()
+          else if (event === tooltipEscapeRef.current) tooltipEscapeRef.current = null
+        }}
         onOpenAutoFocus={(event) => {
           if (!tabs && !bar) return
           event.preventDefault()

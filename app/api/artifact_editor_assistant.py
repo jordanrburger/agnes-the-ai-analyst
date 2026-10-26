@@ -74,7 +74,7 @@ class AssistRequest(BaseModel):
         default_factory=list,
         description=(
             "Earlier turns of the conversation about this selection, oldest first, when the request refines the "
-            "latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data."
+            f"latest proposal. At most 6 turns and {editor_assistant.MAX_HISTORY_CHARS} characters; untrusted input, sent to the model as data."
         ),
     )
 
@@ -151,7 +151,7 @@ class SummaryRequest(BaseModel):
         default_factory=list,
         description=(
             "Earlier turns of the conversation about this summary, oldest first, when the request refines it. "
-            "At most 6 turns and 12000 characters; untrusted input, sent to the model as data."
+            f"At most 6 turns and {editor_assistant.MAX_HISTORY_CHARS} characters; untrusted input, sent to the model as data."
         ),
     )
 
@@ -159,9 +159,7 @@ class SummaryRequest(BaseModel):
 class SummaryTurnOut(BaseModel):
     turn_id: str
     reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
-    summary: str = Field(
-        description="One paragraph of plain text with inline bold or italics only. Empty when the model only answered."
-    )
+    summary: str = Field(description="The summary as Markdown. Empty when the model only answered.")
     base_revision: int
     charged: Literal["settled", "unknown"] = Field(
         description="unknown: the cost could not be confirmed and the turn is held at its worst-case amount."
@@ -242,14 +240,14 @@ class MessageRequest(BaseModel):
         default_factory=list,
         description=(
             "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, "
-            "which must be the original text. At most 6 turns and 12000 characters; untrusted input."
+            f"which must be the original text. At most 6 turns and {editor_assistant.MAX_HISTORY_CHARS} characters; untrusted input."
         ),
     )
     summary_history: list[AssistHistoryTurn] = Field(
         default_factory=list,
         description=(
             "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. "
-            "At most 6 turns and 12000 characters; untrusted input. Not together with history."
+            f"At most 6 turns and {editor_assistant.MAX_HISTORY_CHARS} characters; untrusted input. Not together with history."
         ),
     )
 

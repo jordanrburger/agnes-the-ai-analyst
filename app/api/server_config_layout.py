@@ -3030,6 +3030,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
     },
+    "features.access_policy_remote_surfaces": {
+        "label": "Apply policies to previews and snapshots of live tables",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Preview data and snapshot create apply a table's access policy on a live BigQuery or "
+        "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
+        "control": "toggle",
+    },
     "access_policies.max_bytes_per_auto_snapshot": {
         "label": "Auto-snapshot size cap",
         "area": "access",
@@ -3442,9 +3451,10 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
-        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
-        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
+        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
+        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "reports and conversations stay private.",
         "control": "toggle",
     },
     "features.admin_pause_covers_reads": {
@@ -3453,8 +3463,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Access policies",
         "tier": "advanced",
         "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
-        "the usage tables and hidden data packages only as their groups allow, until "
-        "they resume. Which tables they see at all does not change; commands signed in with a token stay admins.",
+        "the usage tables, hidden data packages and other people's collections only as their groups allow, and "
+        "sees only the tables and plugins their groups reach, until they resume. Commands signed in with a "
+        "token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {

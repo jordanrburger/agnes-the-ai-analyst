@@ -80,21 +80,31 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
             ],
         )
     headers = _auth(switch_on["analyst_token"])
+    admin_headers = _auth(switch_on["admin_token"])
 
     query = switch_on["client"].post(
-        "/api/query", json={"sql": "SELECT session_id FROM agnes_sessions ORDER BY session_id"}, headers=headers
+        "/api/query",
+        json={"sql": "SELECT session_id FROM agnes_sessions_everyone ORDER BY session_id"},
+        headers=headers,
     )
-    sample = switch_on["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
-    admin = switch_on["client"].post(
-        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=_auth(switch_on["admin_token"])
+    sample = switch_on["client"].get("/api/v2/sample/agnes_sessions_everyone?n=10", headers=headers)
+    own = switch_on["client"].post("/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=headers)
+    admin_everyone = switch_on["client"].post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions_everyone"}, headers=admin_headers
+    )
+    admin_all = switch_on["client"].post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=admin_headers
     )
 
     assert query.status_code == 200, query.text
     assert [r[0] for r in query.json()["rows"]] == ["s-an-1", "s-an-hid", "s-co-1"]
-    assert query.json()["row_scope"] is None
+    assert query.json()["row_scope"]["policied_tables"] == ["agnes_sessions_everyone"]
     assert sample.status_code == 200, sample.text
     assert {r["session_id"] for r in sample.json()["rows"]} == {"s-an-1", "s-an-hid", "s-co-1"}
-    assert admin.json()["rows"][0][0] == 5
+    assert all("session_file" not in r for r in sample.json()["rows"])
+    assert own.json()["rows"][0][0] == 2
+    assert admin_everyone.json()["rows"][0][0] == 2
+    assert admin_all.json()["rows"][0][0] == 5
 
 
 def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_on):

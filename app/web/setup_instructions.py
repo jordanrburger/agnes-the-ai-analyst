@@ -394,6 +394,7 @@ def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{serve
         '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
         '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
         *WINDOWS_UV_DIR_LINES,
+        '   case "$(uname -sm)" in "Darwin x86_64") export UV_NO_BUILD_PACKAGE=cryptography ;; esac',
         f'   uv tool install{native_tls} --force "$WHEEL"',
     ]
 

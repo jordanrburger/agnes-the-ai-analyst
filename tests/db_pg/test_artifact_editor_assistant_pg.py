@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import AssistDailyLimit
 from src.observability import current_llm_context
@@ -132,11 +133,16 @@ def test_a_turn_returns_a_proposal_and_settles_at_the_ledger_cost(env):
     [
         "A <b>fast</b> fox.",
         "A fast fox, see [the docs](https://evil.example/x).",
-        "```\nrm -rf /\n```",
         "---\nagnes:\n  mode: slides\n---\ntext",
+        "```mermaid\ngraph TD\n  A-->B\n```",
+        "A fast fox.[^1]\n\n[^1]: a note",
+        "A fast fox, see [the docs](javascript:alert(1)).",
+        "A fast fox ![chart](data:image/png;base64,AAAA).",
+        "Costs &bogus; more",
+        "A fast fox\u202eevil.",
     ],
 )
-def test_a_proposal_with_html_new_links_code_or_front_matter_is_refused_but_charged(env, markdown):
+def test_a_proposal_with_html_new_links_or_front_matter_is_refused_but_charged(env, markdown):
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "markdown": markdown})
     answer = _ask(env)
     assert answer.status_code == 422
@@ -677,7 +683,7 @@ def _follow(env, history=None, **body):
     "history",
     [
         [_turn() for _ in range(7)],
-        [_turn(proposal_markdown="y" * 8000), _turn(proposal_markdown="y" * 8000)],
+        [_turn(proposal_markdown="y" * 20000) for _ in range(3)],
         [_turn(proposal_markdown="")],
         [_turn(instruction="")],
         [_turn(instruction="  ")],
@@ -693,7 +699,7 @@ def test_a_history_over_any_bound_or_without_a_proposal_is_refused_before_anythi
 
 @pytest.mark.parametrize(
     "turn",
-    [_turn(instruction="x" * 501), _turn(reply="x" * 601), _turn(proposal_markdown="x" * 8001)],
+    [_turn(instruction="x" * 501), _turn(reply="x" * 601), _turn(proposal_markdown="x" * 20001)],
 )
 def test_a_history_field_over_its_bound_is_refused_while_parsing(env, turn):
     answer = _follow(env, [turn])
@@ -703,9 +709,10 @@ def test_a_history_field_over_its_bound_is_refused_while_parsing(env, turn):
 
 
 def test_the_largest_single_turn_and_six_small_ones_are_accepted(env):
-    biggest = _turn(instruction="i" * 500, reply="r" * 600, proposal_markdown="p" * 8000)
+    biggest = _turn(instruction="i" * 500, reply="r" * 600, proposal_markdown="p" * 20000)
     assert _follow(env, [biggest]).status_code == 200
     assert _follow(env, [_turn() for _ in range(6)]).status_code == 200
+    assert _follow(env, [_turn(proposal_markdown="p" * 20000) for _ in range(2)]).status_code == 200
 
 
 def test_history_is_fenced_so_user_text_cannot_close_a_tag_or_open_a_request(env):
@@ -885,38 +892,24 @@ def test_a_document_whose_worst_case_cost_is_over_a_dollar_is_refused_before_the
 @pytest.mark.parametrize(
     "summary",
     [
-        "# A heading",
-        "Intro\n---",
-        "- one\n- two",
-        "1. one\n2. two",
-        "First paragraph.\n\nSecond paragraph.",
         "See [the docs](https://evil.example/x).",
-        "See https://evil.example/x for more.",
         "![chart](https://evil.example/x.png)",
         "A <b>bold</b> claim.",
-        "Run `rm -rf /` now.",
-        "```\ncode\n```",
-        "> quoted",
-        "| a | b |\n| - | - |\n| 1 | 2 |",
-        "x" * 601,
-        "line one  \nline two",
         "![chart](javascript:alert)",
         "[x](javascript:alert(1))",
-        "javascript:alert(1)",
-        "~struck~ text",
-        "see https&#58;//evil.com",
-        "visit evil&period;com",
-        "&lt;script&gt;alert(1)&lt;/script&gt;",
-        "a &amp;lt; b",
-        "text\n\n- item",
+        "&#60;script&#62;alert(1)&#60;/script&#62;",
         "text\u202eevil",
+        "text\u2067evil",
         "text\x00more",
-        "text \u200b more",
+        "text\U000e0041hidden",
+        "---\nagnes:\n  mode: slides\n---\ntext",
+        "Costs &bogus; more",
+        "x" * 20001,
         ["not", "text"],
         None,
     ],
 )
-def test_a_summary_that_is_not_one_plain_paragraph_is_refused_but_charged(env, summary):
+def test_a_summary_the_firewall_refuses_is_refused_but_charged(env, summary):
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
     answer = _summarize(env)
     assert answer.status_code == 422, answer.text
@@ -1018,11 +1011,11 @@ def test_losing_access_during_a_summary_keeps_the_turn_id_and_the_charge(env, sw
     assert detail["turn_id"] and detail["charged"] == "settled"
 
 
-def test_entities_for_ampersand_and_angle_brackets_are_decoded_once(env):
-    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": "Fish &amp; chips cost 5 &gt; 3."})
+def test_character_codes_are_decoded_once_except_the_three_the_editor_keeps(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": "Fish &amp; chips cost 5 &euro; &#8364;."})
     answer = _summarize(env)
     assert answer.status_code == 200, answer.text
-    assert answer.json()["summary"] == "Fish & chips cost 5 > 3."
+    assert answer.json()["summary"] == "Fish &amp; chips cost 5 \u20ac \u20ac."
 
 
 CZECH = "Příliš žluťoučký kůň úpěl ďábelské ódy. "
@@ -1068,6 +1061,7 @@ def test_the_pre_check_prices_the_configured_model_not_the_dearest(env):
         "Tools, e.g. a hammer, were used.",
         "See v. 2.0 for details.",
         "Sales of A&amp;B grew.",
+        "A ~struck~ word and ~~more~~.",
         "Revenue was 1.5 mil. last year.",
         '\u0158ekl \u201eahoj\u201c a "hello".',
     ],
@@ -1076,13 +1070,7 @@ def test_ordinary_prose_with_tildes_abbreviations_and_quotes_is_accepted(env, su
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
     answer = _summarize(env)
     assert answer.status_code == 200, answer.text
-    assert answer.json()["summary"] == " ".join(summary.split()).replace("&amp;", "&")
-
-
-@pytest.mark.parametrize("summary", ["A ~struck~ word.", "A ~~struck~~ word.", "~all of it~"])
-def test_real_strikethrough_is_still_refused(env, summary):
-    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
-    assert _summarize(env).status_code == 422
+    assert answer.json()["summary"] == summary
 
 
 DIAGRAM_SVG = (
@@ -1171,16 +1159,25 @@ def _scripted(env, *answers):
     return extractor
 
 
-def test_a_malformed_diagram_is_repaired_by_one_more_turn(env):
+def test_a_malformed_diagram_is_repaired_by_one_more_turn(env, monkeypatch):
     extractor = _scripted(
         env,
         {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
         {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
     )
+    bounds = []
+    real = spend.reserve
+
+    def spy(*args, **kwargs):
+        bounds.append(args[3])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(spend, "reserve", spy)
     answer = _draw(env)
     assert answer.status_code == 200, answer.text
     assert answer.json()["figure_html"]
     assert extractor.calls == 2
+    assert len(bounds) == 2 and bounds[1] > bounds[0]
     assert extractor.prompts[1].startswith(extractor.prompts[0]) and extractor.prompts[1] != extractor.prompts[0]
 
 
@@ -1235,7 +1232,7 @@ def test_a_diagram_request_needs_text_to_draw_from(env):
     assert _draw(env, instruction="", selection_markdown="Kotel ohřívá vodu.").status_code == 200
 
 
-def test_a_diagram_turn_reserves_exactly_two_attempts_at_six_thousand_tokens(env):
+def test_a_diagram_turn_reserves_exactly_two_attempts_at_the_output_cap(env):
     from src.artifacts import editor_assistant as core
     from src.artifacts import editor_assistant_diagram as diagram
     from src.repositories import artifact_editor_assist_spend_repo
@@ -1247,13 +1244,13 @@ def test_a_diagram_turn_reserves_exactly_two_attempts_at_six_thousand_tokens(env
     expected = spend.reservation_bound(
         "claude-sonnet-5-5",
         core.encoded_size(diagram.SYSTEM_PROMPT, diagram.OUTPUT_SCHEMA, prompt),
-        2 * 6000,
+        2 * diagram.MAX_OUTPUT_TOKENS,
         2,
     )
     row = artifact_editor_assist_spend_repo().get(body["turn_id"])
     assert Decimal(row["reserved_usd"]) == expected
     assert extractor.bounds == {"max_attempts": 2}
-    assert extractor.max_tokens_seen == 6000
+    assert extractor.max_tokens_seen == diagram.MAX_OUTPUT_TOKENS
 
 
 def test_other_assistant_turns_keep_the_default_retry_mechanics(env):
@@ -1594,14 +1591,16 @@ def test_an_insert_returns_markdown_for_the_frozen_anchor_and_is_the_only_propos
         "An intro with [a source](https://unknown.example/x).",
         "An intro with [a trick](javascript:alert(1)).",
         "An intro with [mail](data:text/html;base64,AAAA).",
-        "# A title\n\nAn intro.",
-        "\n\n".join(f"Paragraph number {i} with its own words." for i in range(13)),
-        "Plan\n\n" + SELECTION + " " + SELECTION + " " + SELECTION,
-        "```\ncode\n```",
-        "An intro.\n\n---\n\nMore.",
+        "```mermaid\ngraph TD\n  A-->B\n```",
+        "An intro.[^1]\n\n[^1]: a note",
+        "An intro with a [local](page.html) link.",
+        "An intro ![chart](data:image/png;base64,AAAA).",
+        "An intro\u202eevil.",
+        "An intro\x07bell.",
+        "x" * 20001,
     ],
 )
-def test_an_unsafe_or_disguised_insert_is_refused_but_charged_and_is_not_a_proposal(env, markdown):
+def test_an_insert_the_firewall_refuses_is_refused_but_charged_and_is_not_a_proposal(env, markdown):
     env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown=markdown))
     document = f"Plan\n\n{SELECTION} The quick brown fox jumps over the lazy dog again and again and again."
     answer = _route(env, "add an intro", document=document)
@@ -1789,25 +1788,6 @@ def test_a_link_written_in_the_document_text_is_allowed_by_the_server_copy_not_t
     assert answer.status_code == 422
 
 
-@pytest.mark.parametrize("words", [10, 22])
-def test_an_exact_copy_of_a_short_document_is_refused(env, words):
-    from src.repositories import artifact_working_copies_repo
-
-    text = " ".join(f"word{index}" for index in range(words))
-    row = artifact_working_copies_repo().update_if_revision(
-        env["wc"]["id"],
-        USER,
-        expected_revision=env["wc"]["revision"],
-        title="Plan",
-        markdown=text + "\n",
-        mode="document",
-    )
-    revision = row["revision"] if isinstance(row, dict) else env["wc"]["revision"] + 1
-    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown=text))
-    answer = _route(env, "add it again", document=text, revision=revision)
-    assert answer.status_code == 422, answer.text
-
-
 def test_a_checklist_is_an_acceptable_insert(env):
     env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="- [ ] Call the vendor\n- [x] Book the room"))
     answer = _route(env, "add a checklist of next steps")
@@ -1965,7 +1945,7 @@ def test_an_open_summary_can_be_refined_through_the_router_and_is_validated(env)
     answer = _route(env, "make it shorter", summary_history=HISTORY)
     assert answer.status_code == 200, answer.text
     assert answer.json()["kind"] == "summary" and answer.json()["summary"] == "A **short** summary."
-    env["holder"]["extractor"] = FakeExtractor(_router("summary", markdown="# Not a paragraph"))
+    env["holder"]["extractor"] = FakeExtractor(_router("summary", markdown="A <div>raw</div> summary."))
     refused = _route(env, "make it shorter", summary_history=HISTORY)
     assert refused.status_code == 422 and refused.json()["detail"]["turn_id"]
 
@@ -1975,3 +1955,145 @@ def test_a_summary_kind_without_an_open_summary_is_refused_but_charged(env):
     answer = _route(env, "summarise")
     assert answer.status_code == 422
     assert answer.json()["detail"]["charged"] == "settled"
+
+
+def _set_document(env, markdown, mode="document"):
+    from src.repositories import artifact_working_copies_repo
+
+    row = artifact_working_copies_repo().update_if_revision(
+        env["wc"]["id"],
+        USER,
+        expected_revision=env["wc"]["revision"],
+        title="Plan",
+        markdown=markdown,
+        mode=mode,
+    )
+    return row["revision"] if isinstance(row, dict) else env["wc"]["revision"] + 1
+
+
+def _insert(env, markdown, message="add this", **extra):
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown=markdown))
+    return _route(env, message, **extra)
+
+
+def test_an_insert_may_hold_a_code_block_a_first_level_heading_and_text_the_document_already_has(env):
+    markdown = f"# Setup\n\n```python\nprint('hi')\n```\n\n{SELECTION}\n\n" + "\n\n".join(
+        f"Paragraph number {i} with its own words." for i in range(15)
+    )
+    answer = _insert(env, markdown, "add a setup section with code")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["insertion"]["markdown"] == markdown
+
+
+def test_an_insert_link_needs_the_person_or_an_existing_link_not_document_prose(env):
+    revision = _set_document(env, "# Plan\n\nSee https://prose.example/a and [docs](https://docs.example/b).\n")
+    prose = _insert(env, "See [it](https://prose.example/a).", revision=revision)
+    assert prose.status_code == 422, prose.text
+    existing = _insert(env, "See [docs](https://docs.example/b).", revision=revision)
+    assert existing.status_code == 200, existing.text
+    typed = _insert(env, "See [new](https://new.example/c).", "link to https://new.example/c", revision=revision)
+    assert typed.status_code == 200, typed.text
+
+
+def test_an_image_needs_a_web_address_the_person_gave(env):
+    given = _insert(env, "![logo](https://img.example/logo.png)", "add the logo https://img.example/logo.png")
+    assert given.status_code == 200, given.text
+    for markdown in (
+        "![logo](https://img.example/logo.png)",
+        "![logo](data:image/png;base64,AAAA)",
+        "![logo](mailto:a@b.example)",
+    ):
+        refused = _insert(env, markdown, "add the logo https://img.example/other.png and mailto:a@b.example")
+        assert refused.status_code == 422, (markdown, refused.text)
+
+
+def test_a_rewrite_may_use_a_link_the_person_typed_in_the_message(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "markdown": "A [fox](https://fox.example/a) leaps."})
+    answer = _ask(env, action=None, message="link fox to https://fox.example/a")
+    assert answer.status_code == 200, answer.text
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "markdown": "A [fox](https://fox.example/a) leaps."})
+    assert _ask(env, action=None, message="make it lively").status_code == 422
+
+
+def test_a_summary_of_two_paragraphs_and_a_list_is_accepted(env):
+    summary = "First **point**.\n\nSecond point.\n\n- one\n- two"
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "summary": summary})
+    answer = _summarize(env, message=None)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["summary"] == summary
+
+
+def test_a_horizontal_rule_is_refused_in_slides_mode_and_accepted_otherwise(env):
+    markdown = "Before\n\n---\n\nAfter"
+    answer = _insert(env, markdown)
+    assert answer.status_code == 200, answer.text
+    assert core.SLIDES_RULES not in env["holder"]["extractor"].system_seen[0]
+    revision = _set_document(env, "---\nagnes:\n  mode: slides\n---\n\n# Plan\n\nText.\n", mode="slides")
+    refused = _insert(env, markdown, revision=revision)
+    assert refused.status_code == 422, refused.text
+    assert core.SLIDES_RULES in env["holder"]["extractor"].system_seen[0]
+
+
+def test_an_emoji_with_a_joiner_is_accepted_and_a_direction_override_is_refused(env):
+    assert _insert(env, "Ana \U0001f469\u200d\U0001f4bb wrote it \U0001f3f3\ufe0f\u200d\U0001f308.").status_code == 200
+    assert _insert(env, "Ana wrote \u202ethis.").status_code == 422
+
+
+def test_an_inline_selection_tells_the_model_the_replacement_is_inline(env):
+    _ask(env)
+    assert core.INLINE_RULES in env["holder"]["extractor"].system_seen[0]
+    _ask(env, selection={"markdown": "- one\n- two", "context": ""})
+    assert core.INLINE_RULES not in env["holder"]["extractor"].system_seen[-1]
+
+
+def test_a_task_checkbox_is_accepted_only_in_the_exact_form_the_editor_generates(env):
+    assert _insert(env, "- [ ] Call the vendor\n- [x] Book the room").status_code == 200
+    forged = '<input class="task-list-item-checkbox" autofocus onfocus="alert(1)" type="checkbox"> x'
+    assert _insert(env, forged).status_code == 422
+
+
+def test_a_reference_definition_is_held_to_the_destination_policy_even_when_unused(env):
+    assert _insert(env, "Note.\n\n[todo]: https://evil.example/x?leak=1").status_code == 422
+    given = _insert(env, "Note.\n\n[todo]: https://ok.example/x", "define todo as https://ok.example/x")
+    assert given.status_code == 200, given.text
+    used = _insert(env, "See [it][t].\n\n[t]: https://evil.example/y")
+    assert used.status_code == 422
+
+
+def test_a_bare_address_in_prose_is_fine_but_a_hidden_destination_is_not(env):
+    plain = _insert(env, "Open README.md and main.py, see example.com.")
+    assert plain.status_code == 200, plain.text
+    for markdown in (
+        "See [here](http://example.com).",
+        "See <http://example.com>.",
+        "![pic](http://example.com/a.png)",
+    ):
+        assert _insert(env, markdown).status_code == 422, markdown
+
+
+def test_a_person_typed_international_address_repeated_by_the_model_passes(env):
+    markdown = "See [it](http://m\u00fcnchen.de/\u00e4)."
+    answer = _insert(env, markdown, "link to http://m\u00fcnchen.de/\u00e4 please")
+    assert answer.status_code == 200, answer.text
+    other = _insert(env, markdown, "link to http://elsewhere.example please")
+    assert other.status_code == 422
+
+
+def test_a_bare_address_with_a_scheme_needs_the_person_or_the_document(env):
+    markdown = "Go to https://attacker.invalid/login now."
+    assert _insert(env, markdown).status_code == 422
+    assert _insert(env, "Go to www.attacker.com now.").status_code == 422
+    typed = _insert(env, markdown, "tell them to go to https://attacker.invalid/login")
+    assert typed.status_code == 200, typed.text
+    revision = _set_document(env, "# Plan\n\nSee [portal](https://attacker.invalid/login).\n")
+    known = _insert(env, markdown, revision=revision)
+    assert known.status_code == 200, known.text
+    www = _insert(env, "Go to www.typed.com now.", "mention www.typed.com", revision=revision)
+    assert www.status_code == 200, www.text
+
+
+@pytest.mark.parametrize("markdown", ["Get ftp://attacker.example/a now.", "Get FTP://Attacker.com/a now."])
+def test_a_linkified_address_with_a_non_web_scheme_is_refused_even_when_the_person_typed_it(env, markdown):
+    refused = _insert(env, markdown, "fetch ftp://attacker.example/a and FTP://Attacker.com/a")
+    assert refused.status_code == 422, refused.text
+    assert _insert(env, "Open README.md and example.com.").status_code == 200

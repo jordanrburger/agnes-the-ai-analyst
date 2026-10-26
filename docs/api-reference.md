@@ -8606,7 +8606,9 @@ the caller's own repository from their own credential: there is no user id in
 the path, so nobody can address another person's. Agent tokens, chat-sandbox
 and connector tokens, service accounts and view-as answer `404`, as does an
 admin for anyone's repository but their own. Creating one needs membership of
-`knowledge_repository.include_groups`.
+`knowledge_repository.include_groups`. With the switch off, every route under
+`/api/me/knowledge-repository` answers `404 knowledge_repository_disabled` to
+any signed-in caller, and the git route below answers a plain-text `404`.
 
 - `GET /api/me/knowledge-repository` — clone address, size, last push, head,
   Local-Only Paths; `exists: false` with `can_create` when there is none.
@@ -9584,6 +9586,14 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 `POST /api/query/hybrid` (the statement and each `register_bq` sub-query) and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
+
+With `features.access_policy_remote_surfaces` on, `POST /api/v2/scan/estimate`
+with `from_query` prices that statement after the same guards and access-policy
+rewrite `POST /api/v2/scan` applies to it (a BigQuery dry run with the policy
+body bound as query parameters; on Databricks a `COUNT(*)` over the policied
+plan with `estimated_scan_bytes: null`), and `engine` names which branch priced
+it. With the switch off the estimate ignores `from_query` and prices the whole
+table named by `table_id`.
 
 Before a statement runs, Agnes parses it with DuckDB and checks every table and
 function it uses. Refusals:
