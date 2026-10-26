@@ -63,6 +63,13 @@ IMPACTABLE_ROOTS = (
 )
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
+DOCKER_BUILD_INPUTS = (
+    "Dockerfile",
+    ".dockerignore",
+    ".github/workflows/ci.yml",
+    "docker-compose.ci.yml",
+    "scripts/smoke-test.sh",
+)
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
@@ -506,6 +513,73 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
+def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
+    out = []
+    i = 0
+    while i < len(pattern):
+        char = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        if char == "*":
+            out.append("[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "[":
+            end = pattern.find("]", i + 2)
+            if end == -1:
+                out.append(re.escape(char))
+            else:
+                body = pattern[i + 1 : end]
+                body = "^" + body[1:] if body.startswith("!") else body
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end
+        elif char == "\\" and i + 1 < len(pattern):
+            i += 1
+            out.append(re.escape(pattern[i]))
+        else:
+            out.append(re.escape(char))
+        i += 1
+    return re.compile("".join(out))
+
+
+def dockerignore_rules(repo_dir: Path) -> list[tuple[bool, re.Pattern[str]]]:
+    ignore = repo_dir / ".dockerignore"
+    if not ignore.exists():
+        return []
+    rules = []
+    for raw in ignore.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:].strip() if negated else line
+        pattern = pattern.strip("/")
+        if pattern:
+            rules.append((negated, _dockerignore_regex(pattern)))
+    return rules
+
+
+def in_docker_context(rules: list[tuple[bool, re.Pattern[str]]], path: str) -> bool:
+    parts = path.split("/")
+    prefixes = ["/".join(parts[: n + 1]) for n in range(len(parts))]
+    excluded = False
+    for negated, regex in rules:
+        if any(regex.fullmatch(prefix) for prefix in prefixes):
+            excluded = not negated
+    return not excluded
+
+
+def touches_docker_build(repo_dir: Path, paths: Iterable[str]) -> bool:
+    rules = dockerignore_rules(repo_dir)
+    return any(path in DOCKER_BUILD_INPUTS or in_docker_context(rules, path) for path in paths)
+
+
 def plan(
     repo_dir: Path,
     base_sha: str,
@@ -607,13 +681,19 @@ def main(argv: list[str] | None = None) -> int:
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
         )
+        try:
+            docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))
+        except (OSError, ValueError, RuntimeError):
+            docker_build = True
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+        docker_build = True
     print(f"scope={result.scope}")
     print(f"tests={' '.join(result.tests)}")
     print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
     print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
     print(f"web={'true' if result.web else 'false'}")
+    print(f"docker_build={'true' if docker_build else 'false'}")
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")
