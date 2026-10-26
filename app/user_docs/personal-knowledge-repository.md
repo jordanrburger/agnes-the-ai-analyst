@@ -17,7 +17,7 @@ It is yours:
 - While the feature is on, an agent's token, a token from a chat sandbox or a connector, and an admin viewing {{ brand }} as you all get "not found".
 - The people who run the server machine can read its disk, as with any data on that machine.
 
-Whether you can create one depends on your organization: an admin turns the feature on and offers it to chosen groups. While it is off, `agnes knowledge-repo` answers `knowledge_repository_disabled` ("Personal Knowledge Repositories are not turned on on this instance (knowledge_repository switch)").
+Whether you can create one depends on your organization: an admin turns the feature on and offers it to chosen groups. While it is off, `agnes knowledge-repo` answers `knowledge_repository_disabled` ("Personal Knowledge Repositories are not turned on on this instance (knowledge_repository switch)"), git answers "not found" and your agent is not offered the tools that search and read it.
 
 ## Creating it and pushing to it
 
