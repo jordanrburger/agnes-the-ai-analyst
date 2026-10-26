@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0397_cant_answer_reports"
-down_revision: str | Sequence[str] | None = "0396_orphan_resource_grants"
+revision: str = "0398_cant_answer_reports"
+down_revision: str | Sequence[str] | None = "0397_session_topic_findings"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
