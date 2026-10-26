@@ -2476,6 +2476,26 @@ SWITCHES: tuple[Switch, ...] = (
             "only. Read on every request."
         ),
     ),
+    Switch(
+        name="agnes_private_everywhere",
+        purpose="rollout",
+        issue=5625,
+        introduced="2026-10-26",
+        config_keys=("features", "agnes_private_everywhere"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Install `/agnes-private` in the Claude Code user configuration (`~/.claude/commands/`) so a "
+            "person can mark a session private in any folder, and remove the copy in the Agnes workspace. "
+            "Off: the command is installed in the workspace folder only, as before; a user-level copy "
+            "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
+            "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
