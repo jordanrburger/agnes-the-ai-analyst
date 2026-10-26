@@ -992,7 +992,7 @@ async def post_session_message(
         if reason == "topic_closed":
             raise HTTPException(status_code=409, detail={"code": "topic_closed"}) from exc
         if reason in SENDER_LIMIT_REASONS:
-            status = 422 if reason == "message_too_long" else 429
+            status = 422 if reason in ("message_too_long", "message_empty") else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
         if isinstance(exc, SessionRuntimeUnavailable):
             raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc

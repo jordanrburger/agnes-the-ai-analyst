@@ -11896,6 +11896,7 @@ SENDER_LIMIT_REASONS = frozenset(
         "rate_limit_exceeded",
         "companion_access_revoked",
         "message_too_long",
+        "message_empty",
         "agent_access_revoked",
         "topic_closed",
     }
@@ -11905,7 +11906,7 @@ SENDER_LIMIT_REASONS = frozenset(
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
 SENDER_LIMIT_FRAME_KINDS = frozenset(
-    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long", "message_empty"}
 )
 
 
@@ -12086,6 +12087,10 @@ async def enforce_sender_limits(
     """
     from app.instance_config import chat_message_max_chars
 
+    if text is not None and not text.strip():
+        if on_limit is not None:
+            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
+        raise RuntimeError("message_empty")
     max_chars = chat_message_max_chars()
     if text is not None and len(text) > max_chars:
         if on_limit is not None:
