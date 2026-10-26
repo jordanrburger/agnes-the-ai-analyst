@@ -1,0 +1,20 @@
+{
+  "enumerates": [
+    "\\bapp\\.routes\\b",
+    "\\.router\\.routes\\b",
+    "\\.openapi\\(\\)",
+    "include_in_schema",
+    "\\b_REGISTRY\\b",
+    "\\bAUDIT_POSTURE\\b",
+    "\\bCATALOG\\b",
+    "\\bSWITCHES\\b",
+    "\\bALL_SWITCHES\\b",
+    "Base\\.metadata",
+    "\\.rglob\\(",
+    "os\\.walk\\(",
+    "\\.iterdir\\(\\)",
+    "glob\\.glob\\(",
+    "\\.glob\\("
+  ],
+  "whole_surface_name": "guard|ratchet|parity|catalog|registry|posture|invariant|contract|sweep|coverage|every|frozen|all_"
+}
