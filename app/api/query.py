@@ -3866,8 +3866,7 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     direct path while the bare-name pass correctly stack-scopes them.
 
     Extracted from ``_bq_guardrail_inputs``'s inline logic so the Databricks
-    gate cannot drift from the BigQuery one; the predicate itself is
-    ``is_unrestricted_admin``, so the pause of the admin bypass applies here too.
+    gate cannot drift from the BigQuery one.
     """
     return is_unrestricted_admin(user, sys_conn)
 

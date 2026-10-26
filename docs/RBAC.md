@@ -531,7 +531,7 @@ full-surface admin predicates — `src/access_policy.py::is_admin_bypass`,
 admin_bypass_paused`. A paused admin is then filtered by every
 [table access policy](table-access-policies.md#the-admin-bypass) like an
 analyst, the same way a `surface='stack'` PAT already is, reads the usage
-tables, hidden data packages and other people's collections only as their
+tables and hidden data packages only as their
 groups allow, and `GET /api/me/effective-access` shows them that filtered
 view. Surfaces that consult Admin membership directly rather than going
 through those — the table/catalog visibility path (`can_access_table`,

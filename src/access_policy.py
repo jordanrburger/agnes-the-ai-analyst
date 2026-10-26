@@ -1549,11 +1549,13 @@ def policy_mapping_statuses(
 # ---------------------------------------------------------------------------
 
 
-def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...]]:
-    """``(user_id, user_email, sorted-group-tuple)`` -- the identity
-    component a policied table's response-cache key must carry (§9), so one
-    caller's filtered/masked slice out of ``_sample_cache`` /
-    ``_schema_cache`` is never served to another.
+def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...], bool]:
+    """``(user_id, user_email, sorted-group-tuple, admin_bypass)`` -- the
+    identity component a policied table's response-cache key must carry (§9),
+    so one caller's filtered/masked slice out of ``_sample_cache`` /
+    ``_schema_cache`` is never served to another, and the unfiltered slice an
+    admin bypass produced is never served to the same person once the bypass
+    no longer applies (a ``surface='stack'`` token, a paused elevation).
 
     Reuses ``_resolve_identity``'s own principal-shape handling rather than
     inventing a second one: a plain user dict binds itself, an
@@ -1587,7 +1589,7 @@ def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str 
     tomorrow.
     """
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=table_id)
-    return (user_id, user_email, tuple(sorted(live_groups())))
+    return (user_id, user_email, tuple(sorted(live_groups())), is_admin_bypass(principal))
 
 
 # ---------------------------------------------------------------------------
@@ -1637,6 +1639,6 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     if is_admin_bypass(principal):
         return None
 
-    _, user_email, groups = policy_cache_identity(principal, table_id=row["id"])
+    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"])
     digest_input = f"{policy_sql}|{user_email!r}|{sorted(groups)!r}"
     return hashlib.sha256(digest_input.encode()).hexdigest()

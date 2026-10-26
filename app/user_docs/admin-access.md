@@ -338,8 +338,7 @@ only through the grants of your other groups.
   powers. When your admin has turned on **Paused admin mode also applies to
   reads** in [Instance settings](/admin/server-config), the pause also
   filters the admin's rows by every table access policy, like any other
-  person, and the usage tables, hidden data packages and other people's
-  collections follow the admin's groups too; the list of tables the admin
+  person, and the usage tables and hidden data packages follow the admin's groups too; the list of tables the admin
   sees does not change. Your access summary on the same page shows the
   filtered counts while the pause lasts.
 - **Keep super admins fewer still, and give the two rights to groups.** If

@@ -7091,7 +7091,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "admin_pause_covers_reads", False),
             "hint": (
                 "An admin who paused admin mode is filtered by table access policies like an analyst, and "
-                "reads the usage tables, hidden data packages and other people's collections only as their "
+                "reads the usage tables and hidden data packages only as their "
                 "groups allow, for as long as the pause lasts. Which tables they see at all does not change. "
                 "OFF by default. Takes effect on the next request."
             ),
