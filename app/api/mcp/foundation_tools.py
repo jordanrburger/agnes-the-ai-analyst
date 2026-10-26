@@ -9784,10 +9784,11 @@ def register_foundation_tools(
     async def data_app_usage(slug: str, days: int = 30) -> dict:
         """Show how often a hosted data app was opened and by whom - app owner or Admin only.
 
-        Usage is recorded only while the app's ``usage_tracking`` setting is on
-        (``data_app_set_settings``); an app with tracking off reports zeros. An open
-        is one signed-in person loading the app's page, counted at most once per
-        person per 15 minutes.
+        Opens are counted for every app while the instance's ``open_counts`` switch
+        is on, otherwise only while the app's ``usage_tracking`` setting is on
+        (``data_app_set_settings``); ``viewers`` lists only opens recorded with
+        tracking on. An open is one signed-in person loading the app's page, counted
+        at most once per person per 15 minutes.
 
         Args:
             slug: The app's slug.
@@ -10591,8 +10592,8 @@ def register_foundation_tools(
             size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
             env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
             unset_env:         Names to remove.
-            usage_tracking:    ``True`` records who opens the app and how often (off by default,
-                               read with ``data_app_usage``); ``False`` stops recording.
+            usage_tracking:    ``True`` records who opens the app (off by default, read with
+                               ``data_app_usage``); ``False`` stops recording who opens it.
 
         Returns the updated app dict plus ``redeploy_required`` and
         ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}``
@@ -11385,8 +11386,8 @@ def register_foundation_tools(
         "verifiable_numbers", ...}, ...], "total", "limit", "offset", "view"}``.
         ``verifiable_numbers`` counts the current version's bound queries
         (a report has at least one). ``opens_*`` is
-        ``null`` unless readership is on and you may see it (owner, manage,
-        admin). Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
+        ``null`` where you may not see the artifact's open counts.
+        Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
         """
         params: dict[str, Any] = {"limit": limit}
         if view != "all":
@@ -13165,8 +13166,10 @@ def register_foundation_tools(
 
         Returns ``{"apps": [...], "total": N}``; each app carries ``slug``,
         ``name``, ``kind``, ``state``, ``owner_email``, ``data_identity``,
-        ``last_request_at``, ``idle_days`` and, for apps with usage tracking
-        on, ``opens_total`` and ``opens_unique``. Oldest-idle first. Mirrors
+        ``last_request_at``, ``idle_days`` and, for apps whose opens are
+        counted (every hosted app while the ``open_counts`` switch is on,
+        otherwise apps with usage tracking on), ``opens_total`` and
+        ``opens_unique``. Oldest-idle first. Mirrors
         ``GET /api/admin/data-apps/usage`` and ``agnes admin apps usage``.
         """
         async with _self_call_client() as c:

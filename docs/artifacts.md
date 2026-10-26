@@ -1618,7 +1618,11 @@ the caller may see), head version, age and last update, and **opens** — total 
 and distinct readers from the readership table below. Opens show only when
 readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
-places the row last rather than revealing its rank.
+places the row last rather than revealing its rank. With the `open_counts`
+switch on, every artifact's opens are counted and every row carries them, for
+every caller who can list it (an agent or co-session acting for a person
+included), whatever the artifact's readership setting — see
+[Open counts for every artifact](#open-counts-for-every-artifact).
 
 ### Personal labels (My labels)
 
@@ -1939,6 +1943,50 @@ open. The detail page renders these as four tiles (total opens, unique
 readers, anonymous opens, last opened) over the per-reader table. Not
 separately audited beyond the route's own read posture, since it exposes
 nothing an owner/manager could not already infer from the artifact itself.
+
+### Open counts for every artifact
+
+Behind the rollout switch `open_counts` (`features.open_counts`, off by
+default, #5398). With it on, the reader host records every open of every
+artifact, whatever `readership_enabled` says, with the same 15-minute window
+per reader. Each `artifact_reads` row carries `named`: whether readership was
+on when the open was recorded (rows from before migration 0401 are `true`).
+An admin's view-as open is never recorded as the viewed-as person's read.
+
+- **Counts include every open.** While the switch is on, `summary` (`total`,
+  `readers`, `anonymous`, `by_version`) and the artifacts list's
+  `opens_total` / `opens_unique` count every row, named or not.
+- **Names only with readership on.** The per-reader table (`readers`) and
+  `recent` list only `named` rows, so a person who opened the artifact while
+  readership was off is never shown by name, even after the owner turns it
+  on. The tiles can therefore count more readers than the table lists.
+- **The `read` webhook** fires only for a named open.
+
+With the switch off everything is as before: an open is recorded only while
+readership is on, the counts include only named rows (so opens recorded while
+the switch was on drop out again), and the list shows opens only to the
+owner, managers and admins.
+
+Cost: every signed-in reader now adds a row per artifact per 15 minutes, and
+the list computes each matched artifact's counts from these rows. On a
+measured local instance with 2,000 artifacts and a million rows the list
+query took about 0.6 s. Nothing prunes `artifact_reads` yet; a per-day rollup
+is the remedy if an instance grows that far.
+
+### Audit of opens
+
+A signed-in reader opening an artifact on the reader host (the routes that
+record reads: `GET /p/{share_id}`, `/raw`, `/v/{number}`, `/review`,
+`/review/frame`) writes `artifact.view`: the reader's user id,
+`resource` `artifact:<artifact id>`,
+`params` `{version, route}` (`route` is `page`, `raw` or `review`) and the
+client IP from the request. At most one row per user per artifact per
+15 minutes, counted per server process (`WindowedAuditGate`, like
+`data_app.access`), whichever route the reader used. An anonymous
+public-link visitor and an admin's view-as open write none. Not behind a
+switch, and independent of readership and `open_counts`. The reader-host
+routes themselves stay `exempt:noise` in the route posture, so a request
+writes no second, per-request row.
 
 ## Webhooks
 

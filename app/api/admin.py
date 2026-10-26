@@ -6649,6 +6649,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "open_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "open_counts", False),
+            "hint": (
+                "Count opens of every artifact and hosted app and show the counts to everyone who can see "
+                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
+                "only where the owner turned tracking on. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),
@@ -6988,6 +6997,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "issue_reply_follow_up": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reply_follow_up", False),
+            "hint": (
+                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
+                "instead of being refused. OFF by default. Turn it on only once the support intake "
+                "answers op rebind. Takes effect on the next reply."
+            ),
+        },
         "knowledge_search_relevance_floor": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_search_relevance_floor", False),
@@ -7094,6 +7112,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
                 "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
                 "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "admin_pause_covers_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_pause_covers_reads", False),
+            "hint": (
+                "An admin who paused admin mode is filtered by table access policies like an analyst, and "
+                "reads the usage tables and hidden data packages only as their "
+                "groups allow, for as long as the pause lasts. Which tables they see at all does not change. "
+                "OFF by default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {
@@ -16591,19 +16619,12 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
     raises, just logs. The dedup entry is always released in `finally` so a
     failed run doesn't wedge the table out of ever being retried.
     """
-    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+    from src._profiler_worker import run_profiler_worker
+    from src._subprocess_runner import SubprocessJobError
 
     try:
         try:
-            profile = run_subprocess_job(
-                "src._profiler_worker",
-                {
-                    "table_name": name,
-                    "table_id": table_id,
-                    "parquet_path": parquet_target,
-                },
-                timeout_sec=60,
-            )
+            profile = run_profiler_worker(name, table_id, parquet_target, timeout_sec=60)
             profile_repo().save(table_id, profile)
         except SubprocessJobError as pe:
             logger.warning(

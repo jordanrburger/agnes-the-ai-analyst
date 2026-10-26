@@ -285,6 +285,37 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
 
+  guards:
+    needs: decide
+    if: >
+      github.event_name == 'pull_request' &&
+      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample')
+    timeout-minutes: 15
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Guards lane
+        env:
+          TESTING: "1"
+        run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -778,7 +809,7 @@ jobs:
         run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
 
   test:
-    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
+    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
     if: always()
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
@@ -818,6 +849,11 @@ jobs:
           pg_want=$(expected "${{ needs.decide.outputs.pg_groups != '[]' }}")
           web_want=$(expected "${{ needs.decide.outputs.web }}")
           guards_want=$(expected "${{ github.event_name == 'merge_group' }}")
+          lane_want=$(expected "${{ github.event_name == 'pull_request' }}")
+          if [ "${{ needs.guards.result }}" != "$lane_want" ]; then
+            echo "::error::guards result was '${{ needs.guards.result }}', expected '$lane_want' — a guard or registry sweep failed; reproduce with 'pytest tests/ connectors/ --lane guards -n 4 -q'"
+            exit 1
+          fi
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
             echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
             exit 1
@@ -840,7 +876,7 @@ jobs:
               exit 1
             fi
           done
-          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
+          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want, guards $lane_want; the uv.lock check passed."
 
   ejection-retest:
     needs: [decide, test-shard, test-pg]

@@ -26,7 +26,7 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _ESTIMATE_QUOTA_REASONS, _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_unrestricted_admin, is_user_admin
+from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
@@ -2512,7 +2512,7 @@ def run_catalog_query(
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -3330,11 +3330,22 @@ from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
 def _bq_path_admin(user, sys_conn=None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
+    return is_unrestricted_admin(user, sys_conn)
 
-    return is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
+
+def _allowed_tables_for_gates(user, conn):
+    allowed = get_accessible_tables(user, conn)
+    if allowed is not None or not isinstance(user, dict):
+        return allowed
+    from app.auth.elevation import admin_bypass_paused
+    from src.rbac import _hidden_derived_ids
+
+    user_id = user.get("id") or ""
+    if not user_id or not admin_bypass_paused(user_id):
+        return allowed
+    rows = table_registry_repo().list_all()
+    hidden = _hidden_derived_ids(user_id, rows)
+    return [row["id"] for row in rows if row["id"] not in hidden]
 
 
 def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
@@ -3872,15 +3883,7 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     Extracted from ``_bq_guardrail_inputs``'s inline logic so the Databricks
     gate cannot drift from the BigQuery one.
     """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
-
-    return bool(
-        is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
-    )
+    return is_unrestricted_admin(user, sys_conn)
 
 
 def _policied_row_over_physical_source(
@@ -6395,7 +6398,7 @@ def run_remote_select_to_arrow(
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:
         bq_routing = _plan_bq_routing(sql or "", conn)

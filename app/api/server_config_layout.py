@@ -2152,6 +2152,15 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.issue_reply_follow_up": {
+        "label": "Open a follow-up ticket on a reply to a closed report",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
+        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
+        "control": "toggle",
+    },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
         "area": "integrations",
@@ -2392,6 +2401,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets admins import where people sit in the company, and lets everyone read one "
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
+        "control": "toggle",
+    },
+    "features.open_counts": {
+        "label": "Count opens of artifacts and apps",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3425,6 +3443,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
         "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
         "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "control": "toggle",
+    },
+    "features.admin_pause_covers_reads": {
+        "label": "Paused admin mode also applies to reads",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
+        "the usage tables and hidden data packages only as their groups allow, until "
+        "they resume. Which tables they see at all does not change; commands signed in with a token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {

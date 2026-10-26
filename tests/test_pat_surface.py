@@ -299,8 +299,11 @@ def test_non_admin_ignores_surface_value(fresh_db, monkeypatch):
 
 def _bq_pass_env(monkeypatch, *, admin: bool, row_id: str, bq_fqn: str | None = None):
     import app.api.query as query_mod
+    from src.rbac import _credential_surface
 
-    monkeypatch.setattr(query_mod, "is_user_admin", lambda uid, conn=None: admin)
+    monkeypatch.setattr(
+        query_mod, "is_unrestricted_admin", lambda user, conn=None: admin and _credential_surface(user) == "all"
+    )
     row = {"id": row_id, "name": row_id, "source_type": "bigquery", "bucket": "ds", "source_table": "tbl"}
     if bq_fqn:
         row["bq_fqn"] = bq_fqn

@@ -68,6 +68,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
 }
 
@@ -287,6 +288,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("knowledge_repository", "enabled"),
         (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
     ),
+    "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
@@ -334,6 +336,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
+    "open_counts": SweptFlag(("features", "open_counts")),
 }
 
 
