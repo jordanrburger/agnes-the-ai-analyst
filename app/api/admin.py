@@ -42,7 +42,7 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
-from app.cursor import MAX_OFFSET
+from app.cursor import MAX_INT4, MAX_OFFSET, MIN_INT4
 from app.instance_overlay import deep_merge as _deep_merge
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
@@ -5698,6 +5698,66 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "findings": {
+            "kind": "object",
+            "hint": (
+                "Topic Findings: a daily job that flags Conversation Topics and Categories where work keeps "
+                "failing, knowledge keeps being missed or people keep teaching the assistant. No LLM calls. "
+                "Needs Conversation Topics. Nothing happens until `enabled` above is on too."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "findings", "enabled"), False),
+                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
+                },
+                "window_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": "How many days of conversations each run evaluates; a finding resolves itself once its condition has stayed clear this long. Clamped 1-365.",
+                },
+                "low_success_gap_points": {
+                    "kind": "float",
+                    "default": 15.0,
+                    "hint": "Low success: how many percentage points a Topic's success rate must sit below the instance's. Clamped 1-100.",
+                },
+                "low_success_min_conversations": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Low success: conversations in the Topic within the window. Clamped 1-100000.",
+                },
+                "low_success_min_users": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Low success: distinct people among those conversations. Clamped 1-10000.",
+                },
+                "low_success_min_behavioral_share": {
+                    "kind": "float",
+                    "default": 0.6,
+                    "hint": "Low success: the share of failures that are behavioural rather than technical. Clamped 0-1.",
+                },
+                "missing_knowledge_min_signals": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Recurring missing knowledge: knowledge_missing signals in the Topic within the window. Clamped 1-100000.",
+                },
+                "missing_knowledge_min_users": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Recurring missing knowledge: distinct people those signals come from. Clamped 1-10000.",
+                },
+                "teaching_rate_multiple": {
+                    "kind": "float",
+                    "default": 2.0,
+                    "hint": "Repeated teaching: how many times the instance's taught-or-corrected signals per conversation a Topic must reach. Clamped 1-100.",
+                },
+                "teaching_min_users": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Repeated teaching: distinct people teaching or correcting in the Topic. Clamped 1-10000.",
+                },
+            },
+        },
     },
     "semantic_layer": {
         "annotations_enabled": {
@@ -7020,6 +7080,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Email everyone in an artifact comment thread when someone replies, with a per-person "
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
+            ),
+        },
+        "data_app_query_cost": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_query_cost", False),
+            "hint": (
+                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
+                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
+                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
+                "Rows written while it is off carry no slug and never appear in the report."
+            ),
+        },
+        "data_app_query_cost_usd_per_tib": {
+            "kind": "float",
+            "default": 6.25,
+            "hint": (
+                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
+                "into the estimated spend shown on its Query cost section. Read on every call."
             ),
         },
         "chat_data_overview": {
@@ -9886,13 +9964,13 @@ class RegisterTableRequest(BaseModel):
     # only when paired with the matching sync_strategy. Per-strategy
     # required-field rules + conflict policy enforced in the model_validator
     # below.
-    incremental_window_days: int | None = None
-    max_history_days: int | None = None
+    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = None
+    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     # v51 — fully-qualified BigQuery path. When set on a BigQuery row,
     # the extractor uses ``project.dataset.table`` from this field instead
     # of constructing the path from ``bucket`` + ``source_table`` against
@@ -11255,13 +11333,13 @@ class UpdateTableRequest(BaseModel):
     # handler overlays the body on the existing row and re-runs the
     # synthetic RegisterTableRequest validator on the merged record, so
     # cross-field invariants are checked against the post-update state.
-    incremental_window_days: int | None = None
-    max_history_days: int | None = None
+    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = None
+    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     # v51 — see RegisterTableRequest.bq_fqn. PUT lets an admin add or
     # clear bq_fqn on an existing row (cleared via explicit `null`,
     # per the PUT shape contract documented on the handler below).

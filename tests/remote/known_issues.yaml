@@ -2,26 +2,6 @@ test_chat_stream.py::test_long_answer_turn_completes:
   issue: keboola/agnes-the-ai-analyst#3222
   note: long streamed chat answers are cut at about 1.5k chars with engine_error
   match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
-test_boundaries.py::test_group_rename_names[R5-G11-rename_blank]:
-  issue: TEAG-771
-  note: group PATCH accepts a whitespace-only name and stores ""
-  match: 'R5a: a group name .*PATCH \S+ status=200'
-test_boundaries.py::test_group_rename_names[R5-G13-rename_empty]:
-  issue: TEAG-771
-  note: group PATCH accepts an empty name and stores ""
-  match: 'R5a: a group name .*PATCH \S+ status=200'
-test_boundaries.py::test_group_rename_names[R5-G16-rename_single_space]:
-  issue: TEAG-771
-  note: group PATCH accepts a single-space name and stores ""
-  match: 'R5a: a group name .*PATCH \S+ status=200'
-test_boundaries.py::test_group_rename_collision_wording[R5-G14-rename_blank_while_another_is_blank]:
-  issue: TEAG-771
-  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
-  match: 'R5a: a group name .*status=409'
-test_boundaries.py::test_group_rename_collision_wording[R5-G17-rename_collides_with_blank_name]:
-  issue: TEAG-771
-  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
-  match: 'R5a: a group name .*status=409'
 test_findings.py::test_graph_off_rest_speaks_graph_vocabulary:
   issue: TEAG-773
   note: with the knowledge graph off, /api/graph answers the legacy facts_disabled code
@@ -42,14 +22,6 @@ test_content_store.py::test_archive_delete[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
   match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
-test_findings.py::test_library_search_finds_tables_by_name:
-  issue: TEAG-776
-  note: Library search does not find a data package by the name of its table
-  match: "W2B-19: library search for a table's name must list the table"
-test_findings.py::test_catalog_description_names_no_internal_id:
-  issue: TEAG-777
-  note: an uploaded table's catalog description names the internal collection id
-  match: "W2B-20: a collection table's description names the internal collection id"
 test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test
@@ -82,14 +54,6 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
-test_boundaries.py::test_collection_create_names[R5-C14-name_padded_trimmed]:
-  issue: TEAG-744
-  note: POST /api/collections stores the name untrimmed while PATCH trims
-  match: 'R5b: .*create must trim the name like PATCH does'
-test_boundaries.py::test_collection_create_names[R5-C16-name_padded_trimmed_again]:
-  issue: TEAG-744
-  note: POST /api/collections stores the name untrimmed while PATCH trims
-  match: 'R5b: .*create must trim the name like PATCH does'
 test_boundaries.py::test_agent_create_names[R5-A13-auto_slug_from_70_char_name]:
   issue: TEAG-788
   note: agent slug auto-derived from a long name exceeds the 64-char slug grammar

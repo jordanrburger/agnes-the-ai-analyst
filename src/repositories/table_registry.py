@@ -660,6 +660,17 @@ class TableRegistryRepository:
         columns = [desc[0] for desc in self.conn.description]
         return self._decode_row(dict(zip(columns, result)))
 
+    def get_many(self, table_ids: List[str]) -> List[Dict[str, Any]]:
+        if not table_ids:
+            return []
+        results = self.conn.execute(
+            "SELECT * FROM table_registry WHERE list_contains(?, id) ORDER BY name", [list(table_ids)]
+        ).fetchall()
+        if not results:
+            return []
+        columns = [desc[0] for desc in self.conn.description]
+        return [self._decode_row(dict(zip(columns, row))) for row in results]
+
     def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         result = self.conn.execute("SELECT * FROM table_registry WHERE name = ?", [name]).fetchone()
         if not result:

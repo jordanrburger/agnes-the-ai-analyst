@@ -231,6 +231,17 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis added newly failing conversations to its open issue for a recurring failure.",
     ),
+    "session_analysis.finding.dismiss": AuditEvent(
+        "session_analysis.finding.dismiss",
+        "mutation",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
+        "condition has stayed clear for a full window and comes back.",
+    ),
+    "session_analysis.finding.list_view": AuditEvent(
+        "session_analysis.finding.list_view",
+        "read",
+        "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -2805,6 +2816,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.usage_read",
         "read",
         "An owner or Admin read a hosted data app's usage: opens, unique viewers and who opened it.",
+    ),
+    "data_app.query_cost_read": AuditEvent(
+        "data_app.query_cost_read",
+        "read",
+        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, data scanned and billed, estimated spend and who ran them.",
     ),
     "data_app.usage_tracking": AuditEvent(
         "data_app.usage_tracking",

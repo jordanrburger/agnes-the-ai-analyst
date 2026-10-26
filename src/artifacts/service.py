@@ -179,6 +179,7 @@ WITHDRAWN_NOTE = "withdrawn by the author"
 MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
 MENTION_STALE_SECONDS = 300
+_MAX_REFRESH_INTERVAL_S = 2**31 - 1
 
 
 def enqueue_mention_jobs(mention_ids: list[str]) -> None:
@@ -2146,6 +2147,8 @@ class ArtifactsService:
                 f"refresh_min_interval_s must be at least {floor} seconds",
                 hint="a faster cadence would let every open tab re-query on its own schedule",
             )
+        if seconds > _MAX_REFRESH_INTERVAL_S:
+            raise InvalidContent(f"refresh_min_interval_s must be at most {_MAX_REFRESH_INTERVAL_S} seconds")
         return seconds
 
     def _head_manifest(self, artifact: dict) -> Manifest | None:

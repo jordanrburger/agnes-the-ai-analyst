@@ -674,6 +674,54 @@ class ImprovementProposalsPgRepository:
                 )
         return summary
 
+    def evidence_topics(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return {}
+        evidence = self._evidence
+        paths = sa.table(
+            "session_conversation_paths",
+            sa.column("source"),
+            sa.column("thread_id"),
+            sa.column("placement"),
+            sa.column("topic_id"),
+            sa.column("topic_name"),
+        )
+        conversations = sa.func.count(sa.distinct(sa.tuple_(evidence.c.source, evidence.c.thread_id)))
+        counted = (
+            sa.select(
+                evidence.c.proposal_id,
+                paths.c.topic_id,
+                paths.c.topic_name,
+                conversations.label("conversations"),
+            )
+            .select_from(
+                evidence.join(
+                    paths, sa.and_(paths.c.source == evidence.c.source, paths.c.thread_id == evidence.c.thread_id)
+                )
+            )
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.proposal_id.in_(self._admitted(reader)),
+                evidence.c.withdrawn_at.is_(None),
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                paths.c.placement == "placed",
+            )
+            .group_by(evidence.c.proposal_id, paths.c.topic_id, paths.c.topic_name)
+            .subquery()
+        )
+        stmt = (
+            sa.select(counted)
+            .distinct(counted.c.proposal_id)
+            .order_by(counted.c.proposal_id, counted.c.conversations.desc(), counted.c.topic_id)
+        )
+        with self._engine.connect() as conn:
+            return {
+                row["proposal_id"]: {"topic_id": row["topic_id"], "topic_name": row["topic_name"]}
+                for row in conn.execute(stmt).mappings()
+            }
+
     def get(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id, reader)

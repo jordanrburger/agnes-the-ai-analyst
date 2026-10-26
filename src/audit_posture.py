@@ -218,6 +218,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
     "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
+    "POST /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": "session_analysis.finding.dismiss",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -1434,6 +1435,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
+    "GET /api/admin/session-analysis/taxonomy/findings": "session_analysis.finding.list_view",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "admin.sessions_facets",
     "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
@@ -1862,6 +1864,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
+    "GET /api/data-apps/{slug}/query-cost": "data_app.query_cost_read",
     "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
     "GET /api/data-apps/{slug}/secrets": "data_app.secrets_list",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
@@ -2271,6 +2274,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/improvement": "exempt:ui_support",
     "GET /admin/improvement/conflicts": "exempt:ui_support",
+    "GET /admin/improvement/findings": "exempt:ui_support",
     "GET /admin/improvement/health": "exempt:ui_support",
     "GET /admin/improvement/impact": "exempt:ui_support",
     "GET /admin/improvement/items": "exempt:ui_support",
@@ -2938,6 +2942,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-topic-findings": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
@@ -3266,6 +3271,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_usage": "data_app.usage_read",
+    "data_app_query_cost": "data_app.query_cost_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

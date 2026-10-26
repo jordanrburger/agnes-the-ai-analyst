@@ -416,6 +416,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_query_cost",
+        purpose="rollout",
+        introduced="2026-10-23",
+        issue=4999,
+        config_keys=("features", "data_app_query_cost"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Query cost per hosted data app: every query an app sends is stamped with the app's "
+            "slug on its audit row and as a `data_app` job label on BigQuery, and the app's "
+            "page shows a Query cost section (queries, data scanned and billed, split by person), "
+            "also readable with `agnes app query-cost` and the `data_app_query_cost` MCP tool. "
+            "Off: audit rows and warehouse jobs are exactly as before, the section is not on the "
+            "page and the route, command and tool say tracking is off. Rows written while it was "
+            "off carry no slug and never appear in the report."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -836,8 +858,10 @@ SWITCHES: tuple[Switch, ...] = (
             "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
             "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
             "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
-            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
+            "Topics tables, those parameters and every /taxonomy route except /taxonomy/findings "
+            "(the tree, nodes, events, health, the edits and rebuilds) answer 404, so `agnes admin "
+            "session-analysis taxonomy` and the `admin_session_taxonomy` tool refuse too. Needs "
+            "`session_analysis` on. Postgres-only. Read on every request."
         ),
     ),
     Switch(
@@ -856,6 +880,27 @@ SWITCHES: tuple[Switch, ...] = (
             "issue reports (/admin/issues), mirrored to the support tracker when one is "
             "configured. One issue per tool or gap, with later failing conversations added as "
             "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+        ),
+    ),
+    Switch(
+        name="session_analysis_topic_findings",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "findings", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
+            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
+            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
+            "memory reviewers the Topic as context. A finding never changes anything by itself. "
+            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
+            "Off by default."
         ),
     ),
     Switch(

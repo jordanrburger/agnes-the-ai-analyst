@@ -391,6 +391,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
     "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
+    "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -615,6 +616,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/admin/session-analysis/taxonomy/events": (
         "admin session-analysis taxonomy events",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/findings": (
+        "admin session-analysis findings list",
         "admin_session_taxonomy",
     ),
 }
@@ -1784,6 +1789,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": (
+        "triage of a Topic Finding by an admin, not agent work; the CLI has it as "
+        "admin session-analysis findings dismiss"
+    ),
     "/api/admin/session-analysis/taxonomy/health": (
         "admin-console read behind /admin/session-analysis: per-node health of "
         "the conversation taxonomy, cross-user conversation-facet aggregates "

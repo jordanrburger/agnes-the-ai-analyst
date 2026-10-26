@@ -48,7 +48,10 @@ config, artifact blobs, CLI home and token) is disposable, `evidence/` is
 kept. A second, parallel instance: `AGNES_VERIFY_PORT=9101` (Postgres moves to
 `55101`, run dir to `agnes-verify-9101`) on every helper call; the Browser pane
 entry is fixed to `9100`. One launch per port at a time: two launches racing on
-the same port share one run dir.
+the same port share one run dir. The launcher always sets
+`AGNES_MCP_INTERNAL_URL` to its own port, overriding any value in your shell, so
+MCP tools call back into the instance they run on; a uvicorn you start by hand
+on another port needs its own `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<port>`.
 
 What `LOCAL_DEV_MODE=1` gives you: every request without credentials is
 `dev@localhost`, a member of the seeded `Admin` and `Everyone` groups, and

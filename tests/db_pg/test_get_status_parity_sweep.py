@@ -180,6 +180,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
     ),
+    "GET /api/admin/session-analysis/taxonomy/findings": (
+        "session_topic_findings_repo() is PG-only (0397_session_topic_findings, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_topic_findings_pg.py"
+    ),
     "GET /api/admin/session-analysis/taxonomy/health": (
         "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
@@ -470,6 +474,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

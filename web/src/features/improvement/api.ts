@@ -15,6 +15,8 @@ import type {
   Impact,
   OpenQuestion,
   Pipeline,
+  TopicFinding,
+  TopicFindings,
   Proposal,
   ProposalListParams,
   ProposalPage,
@@ -171,6 +173,18 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
+    findings: (status: TopicFinding['status'][]): Promise<TopicFindings> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status, limit: 1000 } },
+        }),
+      ),
+    dismissFinding: (id: string): Promise<TopicFinding> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss', {
+          params: { path: { finding_id: id } },
+        }),
+      ),
     setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/domain', {

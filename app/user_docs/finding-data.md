@@ -52,6 +52,8 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
+To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
+
 From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
 
 ### Required and optional packages

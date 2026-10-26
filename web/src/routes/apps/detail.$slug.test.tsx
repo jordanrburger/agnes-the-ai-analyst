@@ -71,6 +71,7 @@ const LINKED_APP = {
   kind: 'linked',
   owner_user_id: 'system',
   owner_email: 'keboola',
+  source_ref: 'conn_1:app_1',
   state: 'linked',
   reachable: false,
   data_package_ids: [],

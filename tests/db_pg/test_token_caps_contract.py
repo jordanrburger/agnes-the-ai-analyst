@@ -52,6 +52,25 @@ def test_setup_token_cap_inserts_only_below_the_cap(seeded_app_both):
     assert refused_id not in active_ids
 
 
+def test_unexpired_setup_token_lookup_is_owner_only_and_keeps_used_rows(seeded_app_both):
+    from src.repositories import setup_tokens_repo
+
+    repo = setup_tokens_repo()
+    token_id = _setup_token(10)[0]
+    assert repo.mark_used(token_id)
+    assert repo.get_unexpired_for_user(token_id, "analyst1")["id"] == token_id
+    assert repo.get_unexpired_for_user(token_id, "admin1") is None
+
+    expired_id = str(uuid.uuid4())
+    repo.create(
+        id=expired_id,
+        user_id="analyst1",
+        token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
+    assert repo.get_unexpired_for_user(expired_id, "analyst1") is None
+
+
 def test_device_token_cap_refuses_a_new_device_and_replaces_a_known_one(seeded_app_both):
     from src.repositories import access_token_repo
 

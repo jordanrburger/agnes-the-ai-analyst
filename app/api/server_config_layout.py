@@ -1308,7 +1308,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows every Theme, Category and Topic with its health on Session "
         "analysis, with what changed, renaming, moving, merging and retiring, and "
-        "Theme, Topic and text search on Conversations. Off by default.",
+        "Theme, Topic and text search on Conversations. Off by default; while off, "
+        "the taxonomy CLI commands and the agent tool refuse as well.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -1347,6 +1348,76 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+    },
+    "session_analysis.findings.enabled": {
+        "label": "Flag Topics that need attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A daily check that lists Conversation Topics where work keeps failing, knowledge keeps being missed or people keep teaching the assistant, on the Improvement page. A finding changes nothing by itself. Off by default.",
+    },
+    "session_analysis.findings.window_days": {
+        "label": "Days each Topic check covers",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many days of conversations each daily check covers; a finding closes itself once its condition has stayed clear this long. 1 to 365.",
+    },
+    "session_analysis.findings.low_success_gap_points": {
+        "label": "Success gap that flags a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many percentage points below the instance's success rate a Topic must sit. 1 to 100.",
+    },
+    "session_analysis.findings.low_success_min_conversations": {
+        "label": "Conversations before a success check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many conversations a Topic needs within the window before its success rate is judged. 1 to 100000.",
+    },
+    "session_analysis.findings.low_success_min_users": {
+        "label": "People before a success check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations must come from. 1 to 10000.",
+    },
+    "session_analysis.findings.low_success_min_behavioral_share": {
+        "label": "Share of failures that are behavioural",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How much of a Topic's failure must be misunderstanding, incomplete or poor answers rather than technical errors. 0.0 to 1.0.",
+    },
+    "session_analysis.findings.missing_knowledge_min_signals": {
+        "label": "Missing-knowledge signals that flag a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many times, within the window, conversations in a Topic ran into knowledge the organisation had not written down. 1 to 100000.",
+    },
+    "session_analysis.findings.missing_knowledge_min_users": {
+        "label": "People missing knowledge before a flag",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those signals must come from. 1 to 10000.",
+    },
+    "session_analysis.findings.teaching_rate_multiple": {
+        "label": "Teaching rate that flags a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many times the instance's rate of people teaching or correcting the assistant, per conversation, a Topic must reach. 1 to 100.",
+    },
+    "session_analysis.findings.teaching_min_users": {
+        "label": "People teaching before a flag",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -3331,6 +3402,22 @@ FIELDS: dict[str, _Field] = {
         "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
         "publishing as before.",
         "control": "toggle",
+    },
+    "features.data_app_query_cost": {
+        "label": "Track query cost per data app",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "basic",
+        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "control": "toggle",
+    },
+    "features.data_app_query_cost_usd_per_tib": {
+        "label": "Price per TiB for app query spend",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "USD per TiB",
+        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",

@@ -253,7 +253,9 @@ def _is_epoch_seconds(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> ResolutionReason | None:
+def _session_anchor_refusal(
+    user: Mapping[str, Any], session: Any, *, check_expiry: bool = True
+) -> ResolutionReason | None:
     if not isinstance(session, Mapping):
         return "invalid_token"
     sub, iat, exp = session.get("sub"), session.get("iat"), session.get("exp")
@@ -264,7 +266,7 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
         expires_at = datetime.fromtimestamp(exp, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return "invalid_token"
-    if expires_at <= datetime.now(UTC):
+    if check_expiry and expires_at <= datetime.now(UTC):
         return "invalid_token"
     if sub == user.get("id"):
         session_user: Mapping[str, Any] | None = user
@@ -277,9 +279,11 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
     return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
 
 
-def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any]) -> ResolutionReason | None:
+def credential_anchor_refusal(
+    user: Mapping[str, Any], payload: Mapping[str, Any], *, check_expiry: bool = True
+) -> ResolutionReason | None:
     if SESSION_CLAIM in payload:
-        refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM])
+        refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM], check_expiry=check_expiry)
         if refusal:
             return refusal
     if OAUTH_TOKEN_HASH_CLAIM in payload:
@@ -288,7 +292,7 @@ def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any
         oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
         if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
             return "invalid_token"
-        if not access_token_hash_is_live(oauth_token_hash):
+        if not access_token_hash_is_live(oauth_token_hash, check_expiry=check_expiry):
             return "invalid_token"
     return None
 

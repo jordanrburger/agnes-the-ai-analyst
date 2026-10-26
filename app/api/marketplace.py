@@ -63,12 +63,14 @@ from src.marketplace_filter import (
     everyone_required_plugin_keys,
     granted_plugin_keys,
     is_unserved_path,
+    plugin_hidden_on_this_instance,
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
     served_plugin_keys,
     served_store_installs,
     store_prefixed_name,
+    switched_off_plugin_ids,
 )
 from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
@@ -945,6 +947,7 @@ async def _browse_items(
             category=category or None,
             skip=0,
             limit=10000 if sort != "recent" else window,
+            exclude_ids=switched_off_plugin_ids(),
         )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         for mp_id in {r["marketplace_id"] for r in curated_rows}:
@@ -1103,6 +1106,7 @@ async def list_items(
                 category=category or None,
                 skip=0,
                 limit=10000,
+                exclude_ids=switched_off_plugin_ids(),
             )
         else:
             all_rows, total = marketplace_plugins_repo().list_with_filters(
@@ -1111,6 +1115,7 @@ async def list_items(
                 category=category or None,
                 skip=skip,
                 limit=page_size,
+                exclude_ids=switched_off_plugin_ids(),
             )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         if all_rows:
@@ -1364,12 +1369,16 @@ async def list_categories(
 
     if tab == "browse" and (type is None or type == "plugin"):
         group_ids = _user_group_ids(user["id"], conn) or set()
-        counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+        counts.update(
+            marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+        )
 
     if tab in ("curated", "my"):
         group_ids = _user_group_ids(user["id"], conn) or set()
         if tab == "curated":
-            counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+            counts.update(
+                marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+            )
         else:  # my — direct read mirroring the items endpoint's `my` branch.
             granted = resolve_allowed_plugins(conn, user)
             subs, _required = _curated_stack_sets(
@@ -1794,7 +1803,7 @@ def _require_visible_plugin(
     like the nonexistent case on that endpoint.
     """
     row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if row is None or row.get("admin_disabled"):
+    if row is None or plugin_hidden_on_this_instance(row):
         raise HTTPException(status_code=404, detail=detail)
     return row
 
@@ -1843,7 +1852,7 @@ def curated_detail_payload(
     place for the two answers to drift.
     """
     plugin_row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if plugin_row is None or plugin_row.get("admin_disabled"):
+    if plugin_row is None or plugin_hidden_on_this_instance(plugin_row):
         return None
 
     _reject_unsafe_segment(marketplace_id, plugin_name)

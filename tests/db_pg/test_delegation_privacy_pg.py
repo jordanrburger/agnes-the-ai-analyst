@@ -54,7 +54,6 @@ def deleg(pg_engine_at_head, monkeypatch, tmp_path):
             )
         )
     monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
-    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **kw: None)
     monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
     monkeypatch.setattr(manager_mod, "llm_usage_repo", lambda: _Usage())
     audits: list[dict] = []

@@ -96,6 +96,7 @@ from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
+    request_credential_anchor_claims,
     require_human_credential,
     require_session_token,
     revocable_credential_id,
@@ -3110,6 +3111,7 @@ async def create_agent_session_file_link(
         session_id=session_id,
         path=rel,
         parent_token_id=revocable_credential_id(request),
+        anchor_claims=request_credential_anchor_claims(request),
     )
     log_safe(
         user_id=user.get("id"),
@@ -3157,7 +3159,7 @@ def _shared_link_owner(claims: dict) -> dict | None:
         return None
     if session_revoked(owner, claims.get("iat")):
         return None
-    if not file_link_parent_alive(claims):
+    if not file_link_parent_alive(claims, owner):
         return None
     if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
         return None
