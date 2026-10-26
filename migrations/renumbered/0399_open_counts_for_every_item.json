@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0399_client_sessions_folder"
+  ],
+  "stamp": "0400_open_counts_for_every_item"
+}

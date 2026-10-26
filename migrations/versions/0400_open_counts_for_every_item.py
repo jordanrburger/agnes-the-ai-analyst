@@ -1,7 +1,7 @@
 """open counts for every artifact and app: mark which opens were recorded with tracking on
 
-Revision ID: 0399_open_counts_for_every_item
-Revises: 0398_agent_instruction_revisions
+Revision ID: 0400_open_counts_for_every_item
+Revises: 0399_client_sessions_folder
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0399_open_counts_for_every_item"
-down_revision: str | Sequence[str] | None = "0398_agent_instruction_revisions"
+revision: str = "0400_open_counts_for_every_item"
+down_revision: str | Sequence[str] | None = "0399_client_sessions_folder"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
