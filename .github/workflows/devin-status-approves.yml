@@ -5,6 +5,7 @@ on:
 
 permissions:
   actions: write
+  contents: read
 
 env:
   DEVIN_SETTLE_SECONDS: "120"
