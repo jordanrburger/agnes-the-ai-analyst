@@ -1262,3 +1262,79 @@ def test_a_move_out_of_the_package_that_did_not_stage_ends_the_cli_install(monke
     assert report == [{"stage": "cli", "status": step_status, "detail": detail}]
     assert installs == []
     assert us.consecutive_failures() == 1
+
+
+@pytest.mark.parametrize(
+    ("os_name", "machine", "wheel_only"),
+    [("darwin", "x86_64", True), ("darwin", "arm64", False), ("linux", "x86_64", False)],
+)
+def test_only_an_intel_mac_install_refuses_to_build_cryptography(monkeypatch, os_name, machine, wheel_only):
+    from cli.commands import self_upgrade as su
+
+    monkeypatch.setattr(su.sys, "platform", os_name)
+    monkeypatch.setattr(su.platform, "machine", lambda: machine)
+    wheel = Path("/tmp/agnes_the_ai_analyst-1.0-py3-none-any.whl")
+    with patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+        su._install_with_uv("https://x.example/cli/wheel/a.whl", quiet=True)
+        su._install_local_wheel(wheel, method="uv", quiet=True, user=False)
+        su._install_local_wheel(wheel, method="pip", quiet=True, user=True)
+    uv_cmds = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == "uv"]
+    (pip_cmd,) = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == sys.executable]
+    assert len(uv_cmds) == 2
+    for cmd in uv_cmds:
+        assert (cmd[-3:-1] == ["--no-build-package", "cryptography"]) is wheel_only
+    assert (["--only-binary", "cryptography"] == pip_cmd[-4:-2]) is wheel_only
+    assert pip_cmd[-2:] == ["--user", str(wheel)]
+
+
+def _fake_uv_tool(bin_path: Path, *, removes_on_failure: bool):
+    def run(cmd, **kwargs):
+        if cmd[:3] == ["uv", "tool", "install"]:
+            target = Path(cmd[-1]).name
+            if "0.40.0" in target:
+                if removes_on_failure:
+                    bin_path.unlink(missing_ok=True)
+                return MagicMock(returncode=1)
+            bin_path.write_text(target.split("-")[1])
+            return MagicMock(returncode=0)
+        if cmd[0] == "curl":
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"new wheel")
+            return MagicMock(returncode=0)
+        if cmd[0] == str(bin_path) and bin_path.exists():
+            return MagicMock(returncode=0, stdout=f"agnes {bin_path.read_text()}\n", stderr="")
+        raise FileNotFoundError(cmd[0])
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("removes_on_failure", "installs", "detail"),
+    [
+        (True, 2, "install rc=1 (uv-tool); agnes was removed; rolled back to 0.30.0"),
+        (False, 1, "install rc=1 (uv-tool); agnes 0.30.0 still installed"),
+    ],
+)
+def test_a_failed_install_restores_agnes_only_when_it_removed_it(tmp_path, removes_on_failure, installs, detail):
+    from cli.commands import self_upgrade as su
+    from cli.commands import update as upd
+
+    src = tmp_path / "prior.whl"
+    src.write_bytes(b"prior wheel")
+    prior_meta = {"download_url": _PRIOR_URL, **su._record_wheel_cache("0.30.0", src)}
+    bin_path = tmp_path / "bin" / "agnes"
+    bin_path.parent.mkdir()
+    bin_path.write_text("0.30.0")
+    fake = _fake_uv_tool(bin_path, removes_on_failure=removes_on_failure)
+    report: list[dict] = []
+    with (
+        patch("cli.commands.self_upgrade._resolve_info", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value=prior_meta),
+        patch("cli.commands.self_upgrade._uv_tool_bin_path", lambda: bin_path if bin_path.exists() else None),
+        patch("cli.commands.self_upgrade.subprocess.run", side_effect=fake) as mock_run,
+    ):
+        upd._step_cli(quiet=True, report=report)
+
+    uv_installs = [c.args[0] for c in mock_run.call_args_list if c.args[0][:3] == ["uv", "tool", "install"]]
+    assert len(uv_installs) == installs
+    assert bin_path.read_text() == "0.30.0"
+    assert report == [{"stage": "cli", "status": "error", "detail": detail}]
