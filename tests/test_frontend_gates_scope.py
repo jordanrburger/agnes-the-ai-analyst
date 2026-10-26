@@ -253,6 +253,11 @@ def test_an_import_the_graph_cannot_follow_runs_everything(repo: Repo, extra, so
     assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode == "all"
 
 
+def test_a_vite_ignored_runtime_import_does_not_run_everything(repo: Repo) -> None:
+    (repo.root / "web/src/features/users/loader.ts").write_text("const m = import(/* @vite-ignore */ url)\n")
+    assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode != "all"
+
+
 def test_a_page_the_listing_does_not_cover_is_reported() -> None:
     listing = (
         "  [chromium] › a11y.spec.ts:61:5 › a11y: WCAG 2.1 AA per page › /admin/users\n"
