@@ -101,9 +101,11 @@ def build_zip(run: Path, out: Path, name: str, rel_paths: list[str]) -> Path | N
     if not existing:
         return None
     target = out / f"{name}-evidence.zip"
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+    tmp = out / f".{name}-evidence.{os.getpid()}.zip"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
         for rel in existing:
             archive.write(run / rel, rel)
+    os.replace(tmp, target)
     return target
 
 
@@ -190,12 +192,13 @@ def issue_body(
     return "\n".join(lines) + "\n"
 
 
-def comment_body(meta: dict, finding: dict, mapping: dict) -> str:
+def comment_body(meta: dict, finding: dict, mapping: dict, has_zip: bool) -> str:
     lines = [
         (
             f"Seen again in the manual regression of release candidate **{meta['rc']}** (commit `{meta['commit'][:10]}`) "
             f"on {meta['rc_host']}, {meta['date']} — parent [{meta['parent']}](https://linear.app/keboola/issue/{meta['parent']}). "
-            "Not filed again; the new evidence is attached here."
+            "Not filed again; "
+            + ("the new evidence is attached here." if has_zip else "no evidence files were recorded for it.")
         ),
         "",
         (
@@ -239,6 +242,20 @@ def validated_groups(groups: list[dict]) -> list[dict]:
     return groups
 
 
+def load_ledger(path: Path) -> list[dict]:
+    rows = load_jsonl(path)
+    for row in rows:
+        row.setdefault("members", row["finding"].split("+"))
+        if "attach_pending" not in row:
+            row["attach_pending"] = row.get("attached") is False
+        bad = [m for m in row["members"] if not SAFE_ID.match(m)]
+        if bad or row["finding"] != "+".join(row["members"]) and not SAFE_ID.match(row["finding"]):
+            raise SystemExit(f"filed.jsonl: {row['finding']!r} is not a finding id or merge group")
+        if row.get("issue") and not LINEAR_ID.match(row["issue"]):
+            raise SystemExit(f"filed.jsonl: {row['issue']!r} is not an issue id")
+    return rows
+
+
 def members_of(row: dict) -> list[str]:
     return row.get("members") or row["finding"].split("+")
 
@@ -275,7 +292,11 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
             *sections,
             "## Evidence",
             "",
-            f"Attached to this issue (Resources): `{archive.name if archive else 'none'}`.",
+            (
+                f"Attached to this issue (Resources): `{archive.name}`."
+                if archive
+                else "No evidence files were recorded for these findings."
+            ),
             "",
             (
                 "How to work this issue: follow the Prompt document in the parent issue "
@@ -308,11 +329,11 @@ def plan(args) -> list[dict]:
     for fid, match in mapping.items():
         if match.get("match") and not LINEAR_ID.match(match["match"]):
             raise SystemExit(f"{fid}: linear_map match {match['match']!r} is not an issue id")
-    already = filed_members(load_jsonl(out / "filed.jsonl"))
+    already = filed_members(load_ledger(out / "filed.jsonl"))
     merge_file = run / "triage" / "merge.json"
     groups = validated_groups(json.loads(merge_file.read_text()) if merge_file.exists() else [])
     all_findings = findings(run)
-    for pending in [r for r in load_jsonl(out / "filed.jsonl") if r.get("attach_pending")]:
+    for pending in [r for r in load_ledger(out / "filed.jsonl") if r.get("attach_pending")]:
         if not pending.get("attach_pending") or (out / f"{pending['finding']}-evidence.zip").is_file():
             continue
         rel_paths = [p for m in members_of(pending) if m in all_findings for p in evidence_paths(run, all_findings[m])]
@@ -331,6 +352,7 @@ def plan(args) -> list[dict]:
         ]
         if incomplete:
             grouped.update(members)
+            deferred.extend(incomplete)
             print(
                 f"merge group {group['findings']}: {incomplete} lack a finding or plain text; deferred", file=sys.stderr
             )
@@ -360,7 +382,7 @@ def plan(args) -> list[dict]:
         archive = build_zip(run, out, name, rel_paths)
         if reuse:
             title = ""
-            body = comment_body(meta, finding, match)
+            body = comment_body(meta, finding, match, archive is not None)
         else:
             title = f"{fid}: {plain['title']['en']}"
             body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
@@ -394,7 +416,7 @@ def linear(*argv: str) -> str:
 
 
 def record(ledger: Path, row: dict, issue: str, confirmed: bool, attach_pending: bool) -> None:
-    rows = [r for r in load_jsonl(ledger) if r["finding"] != row["finding"]]
+    rows = [r for r in load_ledger(ledger) if r["finding"] != row["finding"]]
     rows.append(
         {
             "finding": row["finding"],
@@ -424,14 +446,14 @@ def apply(args, rows: list[dict]) -> None:
     meta = json.loads(Path(args.meta).read_text())
     out = Path(args.run_dir) / "triage" / "linear"
     ledger = out / "filed.jsonl"
-    unresolved = [r["finding"] for r in load_jsonl(ledger) if r.get("confirmed") is False]
+    unresolved = [r["finding"] for r in load_ledger(ledger) if r.get("confirmed") is False]
     if unresolved:
         raise SystemExit(
             f"{unresolved}: a Linear write was started but not confirmed. Check Linear: when the issue or comment "
             'exists, set "issue" to its issue id and "confirmed" to true in filed.jsonl; when it does not, delete '
             "the line. Then re-run."
         )
-    for pending in [r for r in load_jsonl(ledger) if r.get("attach_pending")]:
+    for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
             raise SystemExit(

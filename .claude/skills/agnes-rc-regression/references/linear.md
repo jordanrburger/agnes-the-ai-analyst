@@ -74,9 +74,9 @@ confirming, the next `--apply` stops and names the finding: check Linear, then
 either set `"issue"` and `"confirmed": true` on that line or delete it. Seed
 the ledger with a child filed by hand earlier in the run, one line each:
 `{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "confirmed": true, "attach_pending": false}`.
-A finding with no plain-language text is listed and not filed, and
-`--apply` refuses to run until the text is written; a duplicate comment does
-not need it. One run at a time: a lock in `triage/linear/` refuses a second.
+A finding with no plain-language text, alone or in a merge group, is listed
+and not filed, and `--apply` refuses to run until the text is written; a
+duplicate comment does not need it. One run at a time: a lock in `triage/linear/` refuses a second.
 
 Merge groups must be disjoint. A group is filed whole when any member passes
 `--priority` / `--confirmed-only`, at the highest priority of its members. A
@@ -93,8 +93,8 @@ python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --prio
 python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
 # after triage: everything not yet filed
 python3 -I $S/linear_issues.py --run-dir $RUN --meta $M
-python3 -I $RUN/src/scripts/rc/scan_secrets.py $RUN/triage/linear/*.md
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
+python3 -I $RUN/src/scripts/rc/scan_secrets.py $RUN/triage/linear/*.md \
+  && python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
 ```
 
 Review the printed plan and a few rendered bodies before `--apply`, and scan
