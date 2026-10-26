@@ -182,9 +182,10 @@ class TestNoDeadEnds:
         assert api.status_code == 403
         assert api.json()["detail"] == "access_denied:memory_domain:seam-locked-domain"
 
-    def test_the_same_door_opens_for_a_data_app(self, seeded_app) -> None:
+    def test_the_same_door_opens_for_a_data_app(self, seeded_app, monkeypatch) -> None:
         from src.repositories import data_apps_repo
 
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         data_apps_repo().create_linked(
             slug="seam-locked-app",
             name="Locked Board",
