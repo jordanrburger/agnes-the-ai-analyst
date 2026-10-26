@@ -29,6 +29,15 @@ def table_registry_read_scope() -> Iterator[None]:
         _scope.reset(token)
 
 
+@contextmanager
+def table_registry_fresh_reads() -> Iterator[None]:
+    token = _scope.set(None)
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
 def within_read_scope(repo: Any) -> Any:
     memo = _scope.get()
     return repo if memo is None else _MemoizedRegistry(repo, memo)

@@ -174,11 +174,14 @@ def list_pins(
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> HomePinList:
-    out = _pin_list(user, _repo().list_for_user(human_id(user)))
-    if with_values:
-        for pin in out.pins:
-            if pin.available:
-                pin.last_value = _last_value(user, pin, request)
+    from src.artifacts.live_data import request_reads
+
+    with request_reads():
+        out = _pin_list(user, _repo().list_for_user(human_id(user)))
+        if with_values:
+            for pin in out.pins:
+                if pin.available:
+                    pin.last_value = _last_value(user, pin, request)
     return out
 
 

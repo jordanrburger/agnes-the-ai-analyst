@@ -3690,17 +3690,20 @@ def numbers(
         raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+    from src.artifacts.live_data import request_reads
+
     artifact = ctx.artifact
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"
-    if data_mode == "shared":
-        require_audience(artifact)
-        if result:
-            items = [runs.numbers_item(artifact, result, ctx.user)]
-        else:
-            items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
-    elif data_mode == "viewer":
-        items = _viewer_numbers(live, runs, ctx, request, result)
+    with request_reads():
+        if data_mode == "shared":
+            require_audience(artifact)
+            if result:
+                items = [runs.numbers_item(artifact, result, ctx.user)]
+            else:
+                items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+        elif data_mode == "viewer":
+            items = _viewer_numbers(live, runs, ctx, request, result)
     for item in items:
         item.setdefault("mode", data_mode)
         if result:
