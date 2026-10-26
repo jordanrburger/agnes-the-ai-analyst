@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -20,6 +21,9 @@ BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
+OUTSIDE_KNOWN_NOTE = " (fails outside its known issue; the baseline did not pass, it failed only the known way)"
+TRACKED_ENTRY_KEYS = ("issue", "note", "match")
+TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 INFO_LINE = "Informational: this regression never blocks the release."
 
 
@@ -48,9 +52,13 @@ class Case:
 
 @dataclass(frozen=True)
 class KnownIssue:
-    finding: str
     issue: str = ""
     note: str = ""
+    finding: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.issue or self.finding
 
 
 @dataclass
@@ -60,6 +68,7 @@ class Summary:
     new_failures: list[Case] = field(default_factory=list)
     known_failing: list[tuple[Case, str]] = field(default_factory=list)
     known_passing: list[tuple[Case, KnownIssue]] = field(default_factory=list)
+    outside_known: set[str] = field(default_factory=set)
     skipped: Counter[str] = field(default_factory=Counter)
 
 
@@ -110,31 +119,47 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise InputError(f"{path}: unreadable ({type(exc).__name__})") from exc
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise InputError(f"{path}: not valid YAML or JSON") from exc
     if data is None:
         return {}
     if not isinstance(data, dict):
-        raise InputError(f"{path}: must map test node ids to {{finding, issue, note}}")
+        raise InputError(f"{path}: must map test node ids to {{issue, note, match}}")
     known: dict[str, KnownIssue] = {}
     for key, value in data.items():
-        if not isinstance(key, str) or not isinstance(value, dict) or not isinstance(value.get("finding"), str):
-            raise InputError(f"{path}: entry {key!r} needs a string `finding`")
-        known[key] = KnownIssue(
-            finding=value["finding"],
-            issue=str(value.get("issue") or ""),
-            note=str(value.get("note") or ""),
-        )
+        if not isinstance(key, str) or not isinstance(value, dict):
+            raise InputError(f"{path}: entry {key!r} must map issue, note and match")
+        issue, finding = _text(value.get("issue")), _text(value.get("finding"))
+        if not issue and not finding:
+            raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
+        if not finding:
+            _check_tracked_entry(path, key, value)
+        known[key] = KnownIssue(issue=issue, note=str(value.get("note") or ""), finding=finding)
     return known
 
 
+def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
+    if not TRACKER_ID.match(_text(value.get("issue"))) or not _text(value.get("note")).strip():
+        raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
+    if set(value) - set(TRACKED_ENTRY_KEYS):
+        raise InputError(f"{path}: entry {key!r} takes only {', '.join(TRACKED_ENTRY_KEYS)}")
+    pattern = value.get("match")
+    if pattern is None:
+        return
+    try:
+        re.compile(_text(pattern) or "(")
+    except (re.error, OverflowError, RecursionError) as exc:
+        raise InputError(f"{path}: entry {key!r} has an invalid `match`") from exc
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def match_known(nid: str, known: dict[str, KnownIssue]) -> KnownIssue | None:
-    if nid in known:
-        return known[nid]
-    base = nid.split("[", 1)[0]
-    return known.get(base)
+    return known.get(nid)
 
 
 @dataclass
@@ -177,6 +202,20 @@ def load_changed_tests(path: Path | None) -> frozenset[str]:
     return frozenset(changed)
 
 
+def failed_outside_known_issue(summary: Summary, nid: str, baseline_outcome: str, changed: frozenset[str]) -> bool:
+    return (
+        nid in summary.outside_known
+        and baseline_outcome == "xfailed"
+        and module_of(nid) not in changed
+        and all(_is_test_module(path) for path in changed)
+    )
+
+
+def _is_test_module(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.startswith("test_") and name.endswith(".py")
+
+
 def compare(
     summary: Summary,
     rc_cases: Sequence[Case],
@@ -186,7 +225,7 @@ def compare(
     comparison = Comparison(baseline=baseline_outcomes(baseline_cases))
     for case in summary.new_failures:
         outcome = comparison.outcome(case.node_id)
-        if outcome == "passed":
+        if outcome == "passed" or failed_outside_known_issue(summary, case.node_id, outcome, changed_tests):
             comparison.regressions.append(case)
         elif outcome in BASELINE_FAILING and module_of(case.node_id) not in changed_tests:
             comparison.pre_existing.append(case)
@@ -219,11 +258,13 @@ def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
                 summary.known_passing.append((case, entry))
         elif case.outcome == "skipped":
             summary.skipped[first_line(case.message) or "no reason given"] += 1
-        elif case.outcome == "xfailed" or entry is not None:
-            label = entry.finding if entry is not None else first_line(case.message)
+        elif case.outcome == "xfailed":
+            label = first_line(case.message) or (entry.label if entry is not None else "")
             summary.known_failing.append((case, label or "xfail"))
         else:
             summary.new_failures.append(case)
+            if entry is not None:
+                summary.outside_known.add(case.node_id)
     return summary
 
 
@@ -277,7 +318,7 @@ def render(
     lines += ["</details>", "", f"**Known issues now passing (remove from list?): {len(summary.known_passing)}**", ""]
     if summary.known_passing:
         items = [
-            f"- `{clean(case.node_id)}` → {clean(entry.finding)}: fixed? remove from known_issues.yaml"
+            f"- `{clean(case.node_id)}` → {clean(entry.label)}: fixed? remove from known_issues.yaml"
             for case, entry in summary.known_passing
         ]
         lines += [*_capped(items, max_items), ""]
@@ -324,7 +365,9 @@ def render_compared(
         items = []
         for case in cases:
             message = one_line(case.message, max_message_chars)
-            items.append(f"- `{clean(case.node_id)}`" + (f": {message}" if message else ""))
+            outside_known = case.node_id in summary.outside_known and comparison.outcome(case.node_id) == "xfailed"
+            outside = OUTSIDE_KNOWN_NOTE if outside_known else ""
+            items.append(f"- `{clean(case.node_id)}`{outside}" + (f": {message}" if message else ""))
         return items
 
     ran = [outcome for outcome in comparison.baseline.values() if outcome in BASELINE_RAN]
@@ -349,7 +392,10 @@ def render_compared(
     footer = [f"Run: {clean(run_url or 'n/a')}", INFO_LINE]
     sections = [
         (
-            [f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**", ""],
+            [
+                f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**",
+                "",
+            ],
             failure_items(comparison.regressions),
             [],
         ),
@@ -395,7 +441,7 @@ def render_compared(
         (
             [f"**Known issues now passing (remove from list?): {len(summary.known_passing)}**", ""],
             [
-                f"- `{clean(case.node_id)}` → {clean(entry.finding)}: fixed? remove from known_issues.yaml"
+                f"- `{clean(case.node_id)}` → {clean(entry.label)}: fixed? remove from known_issues.yaml"
                 f" · {baseline_label(comparison.outcome(case.node_id))}"
                 for case, entry in summary.known_passing
             ],
@@ -426,9 +472,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     )
     parser.add_argument("--junit", required=True, type=Path, help="junit XML written by pytest --junitxml")
-    parser.add_argument(
-        "--known", type=Path, help="known_issues.yaml (YAML or JSON): node id -> {finding, issue, note}"
-    )
+    parser.add_argument("--known", type=Path, help="known_issues.yaml (YAML or JSON): node id -> {issue, note, match}")
     parser.add_argument("--run-url", help="link to the CI run")
     parser.add_argument("--version", help="version of the instance under test")
     parser.add_argument("--out", type=Path, help="also write the summary to this file")

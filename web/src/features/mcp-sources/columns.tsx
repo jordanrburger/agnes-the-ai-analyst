@@ -1,7 +1,13 @@
-import type { Column } from '../../patterns'
-import { STATUS_INK } from '../../theme/status-ink'
+import { Badge } from '@keboola/design'
+import { StatusMark, type Column, type StatusTone } from '../../patterns'
 import { McpIcon } from './McpIcon'
-import { creatorLabel, lastCheckView, sourceStatus } from './status'
+import {
+  creatorLabel,
+  lastCheckView,
+  sourceStatus,
+  type LastCheckView,
+  type SourceStatusKind,
+} from './status'
 import type { MCPSource } from './types'
 
 export function searchText(s: MCPSource): string[] {
@@ -9,6 +15,27 @@ export function searchText(s: MCPSource): string[] {
 }
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
+
+const SOURCE_TONE: Record<SourceStatusKind, StatusTone> = {
+  ready: 'ready',
+  'per-user': 'ready',
+  'needs-auth': 'needs-you',
+  'needs-setup': 'draft',
+  'url-refused': 'failed',
+  disabled: 'stopped',
+}
+
+export function sourceStatusMark(source: MCPSource): { tone: StatusTone; label: string } {
+  const status = sourceStatus(source)
+  if (status.kind === 'per-user') return { tone: 'ready', label: 'Ready' }
+  return { tone: SOURCE_TONE[status.kind], label: status.label }
+}
+
+function lastCheckTone(source: MCPSource, view: LastCheckView): StatusTone {
+  if (view.dot === 'success') return 'ready'
+  if (view.dot === 'destructive') return 'failed'
+  return source.last_check?.available ? 'draft' : 'unavailable'
+}
 
 function Endpoint({ source }: { source: MCPSource }) {
   if (source.transport === 'stdio') {
@@ -30,8 +57,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <span className="mcp-dup-badge" title="Another source points at the same endpoint">
-            Possible duplicate
+          <span title="Another source points at the same endpoint">
+            <StatusMark tone="needs-you" label="Possible duplicate" />
           </span>
         ) : null}
       </span>
@@ -72,14 +99,19 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'status',
     header: 'Status',
     cell: (s) => (
-      <>
-        <span style={STATUS_INK[sourceStatus(s).dot]}>{sourceStatus(s).label}</span>
+      <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap">
+        <StatusMark {...sourceStatusMark(s)} />
+        {sourceStatus(s).kind === 'per-user' ? (
+          <Badge variant="pill" color="gray-inverse">
+            Per user
+          </Badge>
+        ) : null}
         {s.has_vault_secret ? (
           <span className="secret-pill" title="A vault-stored secret is set for this source">
             vault
           </span>
         ) : null}
-      </>
+      </span>
     ),
   },
   {
@@ -89,8 +121,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     cell: (s) => {
       const view = lastCheckView(s)
       return (
-        <span style={STATUS_INK[view.dot]} title={view.title}>
-          {view.text}
+        <span title={view.title}>
+          <StatusMark tone={lastCheckTone(s, view)} label={view.text} />
         </span>
       )
     },

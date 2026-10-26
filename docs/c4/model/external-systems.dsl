@@ -86,10 +86,6 @@ acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtain
     tags "Vendor"
 }
 
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact." {
-    tags "Vendor"
-}
-
 cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
     tags "Vendor"
 }

@@ -9,11 +9,6 @@ Design notes:
 - Workspace-scoped (`<workspace>/.claude/commands/<name>.md`), NOT
   user-home. The slash commands appear only when Claude Code opens
   this workspace, matching the hook scoping in `hooks.py`.
-- Idempotent: always overwrites *our* files (server-managed canonical
-  content, naturally evolves with the CLI version) but never touches
-  third-party slash commands the user (or another tool) may have
-  authored under `.claude/commands/`. Listing files individually
-  rather than wiping the directory keeps custom commands safe.
 - Templates ship inside the wheel under `cli/templates/commands/`.
   `pyproject.toml` declares `cli` as a hatch wheel package, so
   hatchling includes the markdown bodies during the build the same
@@ -24,6 +19,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+from src.text_files import holds_text
 
 
 # Slash commands managed by `agnes init`. Source (template name on
@@ -83,9 +80,6 @@ def _templates_dir() -> Path:
 def install_claude_commands(workspace: Path) -> None:
     """Install Agnes-managed slash commands into `<workspace>/.claude/commands/`.
 
-    Always writes (overwrites) the managed command files; never touches
-    other files the user may have under `.claude/commands/`. Idempotent.
-
     Override-sentinel handling lives at the call site, not here. The
     init-time caller (`cli/commands/init.py`, gated by `override_active`)
     decides whether to skip this writer for admin-templated workspaces.
@@ -106,4 +100,6 @@ def install_claude_commands(workspace: Path) -> None:
                 file=sys.stderr,
             )
             body = _FALLBACK_BODIES.get(source_name, "")
-        (commands_dir / dest_name).write_text(body, encoding="utf-8")
+        dest = commands_dir / dest_name
+        if not holds_text(dest, body):
+            dest.write_text(body, encoding="utf-8")

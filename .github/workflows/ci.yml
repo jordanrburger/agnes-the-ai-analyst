@@ -353,7 +353,7 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
+          if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install --with-deps chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
@@ -1208,7 +1208,7 @@ jobs:
 
   nightly-report:
     needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lint, lock-check]
-    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.suite_only)) }}
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:

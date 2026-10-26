@@ -163,7 +163,9 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         name = result.get("slug") or result.get("name")
         if marketplace_id and name:
             return f"/marketplace/curated/{quote(str(marketplace_id), safe='')}/{quote(str(name), safe='')}"
-        return "/library?section=plugin"
+        from app.instance_config import get_plugins_destination_enabled
+
+        return "/plugins?view=plugins" if get_plugins_destination_enabled() else "/library?section=plugin"
     # Any other/future type: the Library is the closest browsable
     # destination this endpoint knows about — the same fallback `hrefFor`
     # uses when nothing more specific applies.
@@ -207,10 +209,11 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     A restricted principal (co-session or agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
+    from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
 
     def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [r for r in rows if not r.get("admin_disabled")]
+        return [r for r in rows if not plugin_hidden_on_this_instance(r)]
 
     try:
         if isinstance(user, PRINCIPAL_TYPES):

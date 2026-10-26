@@ -12,6 +12,7 @@ import {
   improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
+  topicFindingsOn,
 } from '../../../features/improvement/paths'
 import {
   AnswerDialog,
@@ -73,8 +74,8 @@ function QuestionsRoute() {
   )
   const { term, setTerm } = useListState(search, update)
   const columns = useMemo(
-    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id)),
-    [search],
+    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
+    [search, bootstrap],
   )
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)

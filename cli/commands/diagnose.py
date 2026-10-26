@@ -6,10 +6,11 @@ from pathlib import Path
 import typer
 
 from cli.client import RedirectHardStop, api_get
-from cli.config import get_sync_state, get_workspace_root
+from cli.config import get_server_url, get_sync_state, get_workspace_root
 from cli.lib.jira_partition_check import detect_jira_partition_layout
 from cli.lib.local_tables import local_table_names
 from cli.lib.session_health import session_upload_health
+from cli.lib.windows_install import install_problem
 from cli.lib.workspace_resolve import resolve_data_workspace
 
 diagnose_app = typer.Typer(help="System diagnostics")
@@ -322,6 +323,12 @@ def diagnose(
     # the benign states (no workspace yet, manifest unreadable) stay `info`
     # and never move it — a first run is not a broken instance.
     checks.append(_local_delivery_check())
+
+    cli_install_problem = install_problem(get_server_url())
+    if cli_install_problem:
+        checks.append(
+            {"name": "cli-install", "status": "warning", "audience": "analyst", "detail": cli_install_problem}
+        )
 
     # Determine overall — `info` and `unknown` surface in the per-check
     # output but never promote the headline (issue #178).

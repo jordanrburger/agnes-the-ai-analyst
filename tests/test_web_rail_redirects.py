@@ -92,12 +92,12 @@ def test_apps_keeps_empty_state_under_rail_when_caller_sees_none(seeded_app, mon
     assert resp.status_code == 200
 
 
-def test_apps_keeps_empty_state_under_rail_when_disabled(seeded_app, monkeypatch):
+def test_apps_is_refused_under_rail_when_disabled(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
     c = seeded_app["client"]
     resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 200
+    assert resp.status_code == 404
 
 
 

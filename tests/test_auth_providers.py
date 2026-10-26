@@ -58,16 +58,6 @@ class TestTokenEndpoint:
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": ""})
         assert resp.status_code == 401
 
-    def test_token_missing_password_rejected_when_user_has_hash(self, client):
-        """Omitting password field (defaults to '') must be rejected when user has password_hash."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_wrong_password_rejected(self, client):
-        """Wrong password must be rejected with 401."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "wrongpass"})
-        assert resp.status_code == 401
-
     def test_token_correct_password_succeeds(self, client):
         """Correct password must issue a token."""
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "testpass123"})
@@ -76,16 +66,21 @@ class TestTokenEndpoint:
         assert "access_token" in data
         assert data["email"] == "pw@test.com"
 
-    def test_token_rejected_for_oauth_only_user(self, client):
-        """OAuth-only user (no password_hash) must not receive a token via /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
-        assert resp.status_code == 401
-        assert "external authentication" in resp.json()["detail"]
-
-    def test_token_unknown_user_rejected(self, client):
-        """Unknown email must return 401."""
-        resp = client.post("/auth/token", json={"email": "nobody@test.com", "password": "anything"})
-        assert resp.status_code == 401
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"email": "nobody@test.com"},
+            {"email": "pw@test.com", "password": "wrongpass"},
+            {"email": "pw@test.com"},
+            {"email": "ml@test.com", "password": "anything"},
+            {"email": "ml@test.com"},
+        ],
+    )
+    def test_token_failure_does_not_reveal_the_account(self, client, body):
+        resp = client.post("/auth/token", json=body)
+        baseline = client.post("/auth/token", json={"email": "ghost@test.com", "password": "anything"})
+        assert resp.status_code == baseline.status_code == 401
+        assert resp.json() == baseline.json()
 
 
 class TestPasswordAuth:

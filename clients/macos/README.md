@@ -669,7 +669,7 @@ test suite).
   (`GET /library/facets/*`) — the toolbar's Filter menu stays the v1 subset;
   the web's remaining facets are not offered at all, not even as a
   "more filters on the web" link.
-- Start over onboarding (`PUT /api/chat/journey`).
+- Restart getting started (`PUT /api/chat/journey`).
 
 ## Chat
 

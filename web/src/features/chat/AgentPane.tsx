@@ -1,0 +1,30 @@
+import { useMemo } from 'react'
+import type { ApiClient } from '../../api/client'
+import { PanelBody } from '../../islands/agent-panel/AgentPanelIsland'
+import { useNarrow } from '../../patterns'
+import { agentPanelApi } from '../agent-panel/api'
+import { agentSchedulesApi } from '../agent-schedules/api'
+import { standingApi } from '../personal-agent/standing'
+
+export const AgentPane = ({
+  api,
+  agentId,
+  onClose,
+}: {
+  api: ApiClient
+  agentId: string
+  onClose: () => void
+}) => {
+  const phone = useNarrow()
+  const apis = useMemo(
+    () => ({
+      panel: agentPanelApi(api),
+      schedules: agentSchedulesApi(api),
+      standing: standingApi(api),
+    }),
+    [api],
+  )
+  return (
+    <PanelBody key={agentId} api={apis} target={{ agentId }} docked={!phone} onClose={onClose} />
+  )
+}

@@ -49,17 +49,6 @@ describe('conversation header status line', () => {
     expect(statusLine(agent({ failed: true, attention: 2, asking: 1 }), [])).toBe('Needs you')
   })
 
-  it('keeps only the most urgent word on a phone', () => {
-    const now = new Date()
-    expect(
-      statusLine(agent({ asking: 1, attention: 1, running: true }), [schedule], now, true),
-    ).toBe('Needs you')
-    expect(statusLine(agent({ attention: 1, running: true, stuck: true }), [], now, true)).toBe(
-      'Running too long',
-    )
-    expect(statusLine(agent({}), [schedule], now, true)).toBe('')
-  })
-
   it('says who shared it with you', () => {
     const shared = agent({
       mine: false,

@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
 import { Link2, Server } from '@keboola/design/icons'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { gfm } from 'micromark-extension-gfm'
 import {
   IndexCardLink,
   OverflowMenu,
@@ -8,18 +11,10 @@ import {
   type Column,
   type OverflowMenuItem,
 } from '../../patterns'
-import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
+import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
-import { opensOf, type DataAppRow } from './types'
-
-type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
-
-const STATE_BADGE_COLOR: Record<string, BadgeColor> = {
-  running: 'green-inverse',
-  deploying: 'blue-inverse',
-  sleeping: 'amber-inverse',
-  error: 'red',
-}
+import { opensOf, ownerOf, type DataAppRow } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
 
 function kindBadge(row: DataAppRow) {
   return row.kind === 'linked' ? (
@@ -29,9 +24,9 @@ function kindBadge(row: DataAppRow) {
   )
 }
 
-function stateBadge(row: DataAppRow) {
+export function stateBadge(row: DataAppRow) {
   if (row.kind === 'linked') return <Muted>—</Muted>
-  return <Badge color={STATE_BADGE_COLOR[row.state] ?? 'gray-inverse'}>{row.state}</Badge>
+  return <StatusMark {...appState(row)} />
 }
 
 function Muted({ children }: { children: string }) {
@@ -60,7 +55,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
+    cell: (r) => ownerOf(r) ?? <Muted>—</Muted>,
   },
   {
     id: 'last_deployed',
@@ -81,25 +76,34 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   },
 ]
 
+interface MarkdownNode {
+  type: string
+  value?: unknown
+  alt?: string | null
+  children?: MarkdownNode[]
+}
+
+const BLOCK_PARENTS = new Set(['root', 'blockquote', 'list', 'listItem', 'table', 'tableRow'])
+
+function markdownText(node: MarkdownNode): string {
+  if (typeof node.value === 'string') return node.value
+  if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? ''
+  if (node.type === 'break') return ' '
+  if (node.type === 'footnoteDefinition') return ''
+  const parts = (node.children ?? []).map(markdownText)
+  return parts.join(BLOCK_PARENTS.has(node.type) ? ' ' : '')
+}
+
 export function plainDescription(source: string | null | undefined): string {
-  return (source ?? '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/[*_`>~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const tree = fromMarkdown(source ?? '', {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  })
+  return markdownText(tree).replace(/\s+/g, ' ').trim()
 }
 
 export function stateLabel(row: DataAppRow): string {
-  return row.state
-}
-
-export const STATE_TONE: Record<string, StatusTone> = {
-  running: 'success',
-  deploying: 'info',
-  sleeping: 'warning',
-  error: 'destructive',
+  return row.kind === 'linked' ? 'Linked' : appState(row).label
 }
 
 export function dataAppCard(
@@ -109,8 +113,9 @@ export function dataAppCard(
 ) {
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
+  const owner = ownerOf(row)
   const meta: ReactNode[] = [
-    row.kind === 'linked' ? 'Keboola' : row.owner_email,
+    ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
     ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
@@ -154,9 +159,7 @@ export function dataAppCard(
       description={plainDescription(row.effective_description) || undefined}
       detail={
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
-          {row.kind === 'hosted' && (
-            <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
-          )}
+          {row.kind === 'hosted' && <StatusMark {...appState(row)} />}
           {meta.map((part, index) => (
             <span key={index}>
               {index > 0 || row.kind === 'hosted' ? '· ' : ''}

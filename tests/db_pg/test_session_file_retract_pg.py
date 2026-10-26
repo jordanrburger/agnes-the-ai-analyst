@@ -55,6 +55,7 @@ def test_purging_a_merged_file_leaves_a_telemetry_only_row(pg_factories, tmp_pat
         (session["legacy_key"], "telemetry")
     ]
     assert _all(pg_factories, "select count(*) from usage_turns where session_file = :k", k=KEY) == [(0,)]
+    assert _all(pg_factories, "select count(*) from usage_turn_days where session_file = :k", k=KEY) == [(0,)]
 
 
 def test_purging_a_file_only_store_session_deletes_it(pg_factories, tmp_path):

@@ -17,6 +17,7 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+import typer
 
 from tests._cli import CliRunner
 
@@ -96,7 +97,9 @@ def cli_admin(monkeypatch, fresh_db):
     import cli.commands.admin_ask as mod
     monkeypatch.setattr(mod, "get_client", factory)
 
-    return CliRunner(), mod.app
+    app = typer.Typer()
+    app.command()(mod.ask)
+    return CliRunner(), app
 
 
 # ---------------------------------------------------------------------------

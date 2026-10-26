@@ -1,0 +1,12 @@
+{
+  "apply": [
+    "0383_artifact_working_copies",
+    "0384_agent_avatars",
+    "0385_agent_avatar_shape",
+    "0386_home_pins",
+    "0387_home_layout",
+    "0388_ops_export_state",
+    "0389_artifact_assist_spend"
+  ],
+  "stamp": "0390_marketplace_first_sync"
+}

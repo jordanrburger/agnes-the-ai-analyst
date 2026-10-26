@@ -13,6 +13,7 @@ from app.auth.dependencies import get_current_user, is_mcp_connector_credential
 from app.auth.public_url import public_base_url
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import DataAppViewerPrincipal
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 from src.knowledge_repository import lease, service, settings
 from src.knowledge_repository import paths as kr_paths
@@ -494,7 +495,9 @@ def search_own_repository(
 @router.get("/files/{path:path}", response_model=RepositoryFileResponse)
 def read_own_repository_file(
     path: str,
-    offset: int = Query(0, ge=0, description="Character offset of the page to read; use next_offset to continue"),
+    offset: int = Query(
+        0, ge=0, le=MAX_OFFSET, description="Character offset of the page to read; use next_offset to continue"
+    ),
     reader: RepositoryReader = Depends(repository_content_reader),
 ) -> RepositoryFileResponse:
     """Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.

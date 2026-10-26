@@ -166,6 +166,14 @@ def safe_next_path(candidate: str | None, default: str | None = None, user_id: s
     return candidate if classify(candidate, SAME_ORIGIN).ok else default
 
 
+def login_error_url(code: str, next_candidate: str | None) -> str:
+    from urllib.parse import quote
+
+    target = safe_next_path(next_candidate, default="")
+    suffix = f"&next={quote(target, safe='')}" if target else ""
+    return f"/login?error={code}{suffix}"
+
+
 def _is_own_data_app_origin(candidate: str) -> bool:
     """Is ``candidate`` an absolute URL on one of THIS deployment's app origins?
 

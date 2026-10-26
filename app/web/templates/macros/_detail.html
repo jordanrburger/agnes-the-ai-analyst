@@ -134,9 +134,10 @@
    hero states the kind through its own colour and has no room for a menu,
    and a header the default instances render must not change. #}
 {% import "macros/_trustmark.html" as _detail_trust %}
+{% import "_components.html" as _detail_ds %}
 {% macro hero(kind='data', name='', color=None, cover_image_url=None, icon=None,
               eyebrow=None, badges=None, owner_name=None, owner_team=None,
-              description=None, tags=None, meta=None,
+              description=None, tags=None, tag_href=None, meta=None,
               back_href='/catalog', back_label='Back', panel='', glyph=None,
               compact=False, type_label=None, menu=None,
               trust=None, trust_own=False, cls='', panels=True,
@@ -284,7 +285,7 @@
     {% if description %}<p class="detail-hero__desc">{{ description }}</p>{% endif %}
     {% if tags %}
     <div class="detail-hero__tags">
-      {% for t in tags %}<span class="detail-tag">{{ t }}</span>{% endfor %}
+      {% for t in tags %}{% if tag_href %}<a class="detail-tag" href="{{ tag_href ~ (t | replace('\\', '\\\\') | replace(',', '\\,') | tojson | urlencode) }}">{{ t }}</a>{% else %}<span class="detail-tag">{{ t }}</span>{% endif %}{% endfor %}
     </div>
     {% endif %}
     {% if meta %}
@@ -530,11 +531,8 @@
 </ul>
 {% endmacro %}
 
-{# ── Status pill ───────────────────────────────────────────────────────
-   `tone`: '' (neutral) | 'ok' | 'warn' | 'danger' | 'info'. The label is
-   always spelled out, so the tone is decoration and never the signal. #}
-{% macro status(label, tone='') %}
-<span class="detail-status{% if tone %} detail-status--{{ tone }}{% endif %}">{{ label }}</span>
+{% macro status(label, tone='', mark=None) %}
+{{ _detail_ds.status_mark(mark or {'ok': 'ready', 'warn': 'needs-you', 'danger': 'failed'}.get(tone, 'draft'), label, klass='detail-status' ~ (' detail-status--' ~ tone if tone else '')) }}
 {% endmacro %}
 
 {# ── Pager ─────────────────────────────────────────────────────────────
@@ -835,7 +833,7 @@
   {%- if not is_current and v.restorable -%}
     {%- set action = '<button type="button" class="detail-timeline__btn" data-restore-version="' ~ v.n ~ '">Restore</button>' -%}
   {%- elif not is_current and v.state -%}
-    {%- set action = '<span class="detail-status detail-status--' ~ (v.state_tone or 'warn') ~ '" title="' ~ (v.state_title or '') ~ '">' ~ v.state ~ '</span>' -%}
+    {%- set action = _detail_ds.status_mark({'ok': 'ready', 'warn': 'needs-you', 'danger': 'failed'}.get(v.state_tone or 'warn', 'draft'), v.state, klass='detail-status', attrs='title="' ~ (v.state_title or '') | e ~ '"') -%}
   {%- endif -%}
   {%- set _ = events.append({
         'title': 'v' ~ v.n ~ (' · current' if is_current else ''),
@@ -1232,6 +1230,7 @@
     display: inline-block; padding: 3px 10px; background: var(--kind-soft);
     border-radius: 999px; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-500, 500); color: var(--kind);
   }
+  a.detail-tag { text-decoration: none; }
   .detail-hero__actions { display: flex; gap: 9px; align-items: center; align-self: flex-start; flex-shrink: 0; }
   .detail-hero__title-row h1,
   .detail-hero__desc { overflow-wrap: anywhere; }
@@ -1523,19 +1522,7 @@
     letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
 
-  /* Status pill — the label always carries the meaning; the tint is
-     support. Each tone pairs a status background with its own ink, so it
-     survives the dark theme (both tokens flip together). */
-  .detail-status {
-    display: inline-flex; align-items: center; height: 22px; padding: 0 9px;
-    border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    background: var(--ds-surface-dim); border: 1px solid var(--ds-border);
-    color: var(--ds-text-secondary); white-space: nowrap;
-  }
-  .detail-status--ok     { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
-  .detail-status--warn   { background: var(--ds-accent-warn-bg);    border-color: var(--ds-accent-warn-line);    color: var(--ds-accent-warn-ink); }
-  .detail-status--danger { background: var(--ds-accent-danger-bg);  border-color: var(--ds-accent-danger-line);  color: var(--ds-accent-danger-ink); }
-  .detail-status--info   { background: var(--ds-accent-info-bg);    border-color: var(--ds-accent-info-line);    color: var(--ds-accent-info-ink); }
+  .detail-status { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); }
 
   /* ── Pager — shared control for every paginated section (Files, Facts, …).
      Both directions always render; the unavailable one is disabled rather

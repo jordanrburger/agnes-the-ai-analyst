@@ -1333,6 +1333,13 @@ export interface components {
          */
         UserMsgFrame: {
             /**
+             * About
+             * @default null
+             */
+            about?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /**
              * Artifacts
              * @default null
              */

@@ -19,7 +19,7 @@ Task 7 for the full design rationale):
     token + build spec + hand to the runner sidecar
   - ``POST   /api/data-apps/{slug}/stop``     — runner stop, state -> stopped
   - ``DELETE /api/data-apps/{slug}``          — runner stop + token revoke +
-    row delete (repo directory intentionally left on disk); cascades to any
+    row delete; cascades to any
     live drafts
   - ``POST   /api/data-apps/{slug}/drafts``   — create a draft copy on a
     branch (owner/Admin of the parent)
@@ -87,16 +87,17 @@ from app.auth.dependencies import (
 )
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
+from app.auth.public_url import cookie_secure
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
+from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
-from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
+from src.data_apps.git_repos import fast_forward_live, init_app_repo, remove_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import (
     broad_share_confirmation_detail,
@@ -963,6 +964,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
     out["usage_tracking"] = usage.tracking_enabled(row)
+    out["query_cost_enabled"] = query_cost.enabled()
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
@@ -1269,6 +1271,30 @@ def _rmtree_config_dir(slug: str) -> None:
         pass
     except OSError:
         logger.warning("failed to remove config dir %s (continuing)", config_dir)
+
+
+def _drop_slug_grants(slug: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete_by_resource(ResourceType.DATA_APP.value, slug)
+
+
+def _claim_fresh_slug(slug: str) -> None:
+    remove_app_repo(slug)
+    _drop_slug_grants(slug)
+
+
+def _release_slug(slug: str) -> bool:
+    try:
+        _drop_slug_grants(slug)
+    except (sa_exc.SQLAlchemyError, duckdb.Error):
+        logger.warning("failed to remove grants of data app %s", slug, exc_info=True)
+    try:
+        remove_app_repo(slug)
+    except (OSError, ValueError):
+        logger.warning("failed to remove git repo of data app %s", slug, exc_info=True)
+        return False
+    return True
 
 
 def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
@@ -1638,15 +1664,10 @@ def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     return f"{base.replace('://', f'://agnes:{jwt_token}@')}/data-apps.git/{slug}"
 
 
-# Cookie carrying a `data-app-preview:<slug>` token — see `_mint_preview_token`.
-# Name PREFIX only: the real name is per-app (`preview_cookie_name`), which is
-# what keeps two apps' credentials from colliding in the browser jar now that
-# the cookie is `Path=/`. Kept as a module constant because the proxy also
-# accepts the bare legacy name during a rollout.
 _PREVIEW_COOKIE_NAME = "adp_preview"
 
 
-def preview_cookie_name(slug: str) -> str:
+def preview_cookie_name(slug: str, *, secure: bool = False) -> str:
     """Browser cookie name carrying ``slug``'s preview credential.
 
     Per-app, and that is load-bearing: a browser keys a cookie on
@@ -1663,7 +1684,7 @@ def preview_cookie_name(slug: str) -> str:
     total — an unknown/malformed slug just yields a name no cookie carries.
     Header-safety is enforced where the header is actually built, at mint.
     """
-    return f"{_PREVIEW_COOKIE_NAME}_{slug}"
+    return f"{'__Host-' if secure else ''}{_PREVIEW_COOKIE_NAME}_{slug}"
 
 
 # What a slug may contain before it is interpolated into a `Set-Cookie` NAME.
@@ -1712,6 +1733,7 @@ def _mint_preview_token(
     chat_session_id: str | None = None,
     parent_token_id: str | None = None,
     anchor_claims: dict[str, Any] | None = None,
+    secure: bool = False,
 ) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
@@ -1791,7 +1813,10 @@ def _mint_preview_token(
     # unset). In subdomain mode the app is served on a different origin whose
     # paths start at `/`, so subdomain-mode preview remains a follow-up — it
     # needs a cross-origin cookie the same-origin fetch cannot set.
-    cookie = f"{preview_cookie_name(slug)}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    name = preview_cookie_name(slug, secure=secure)
+    cookie = f"{name}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    if secure:
+        cookie += "; Secure"
     return jwt_token, cookie
 
 
@@ -2149,6 +2174,7 @@ class DataAppSerialized(BaseModel):
     data_identity: Literal["owner", "viewer"]
     data_package_ids: list[str] = []
     usage_tracking: bool = False
+    query_cost_enabled: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -2164,6 +2190,9 @@ class DataAppOut(DataAppSerialized):
     resolved the same lookup itself; this is the first JSON caller)."""
 
     owner_email: str
+    owner_name: str | None = None
+    visibility: Literal["private", "shared", "workspace"] | None = None
+    sent_to_me: bool = False
     cover_url: str | None = None
     visible_as_admin: bool = False
     opens_total: int | None = None
@@ -2346,11 +2375,26 @@ async def list_data_apps(
             continue
         serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
         serialized["can_edit"] = serialized["my_role"] != "viewer"
+        serialized["_collaborates"] = collaborates
         serialized["visible_as_admin"] = caller_is_admin and not (mine or r["slug"] in granted_slugs)
         visible.append((serialized, r["owner_user_id"]))
-    owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
+    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_group_members_repo
+
+    shares = share_group_ids_by_resource(ResourceType.DATA_APP.value)
+    my_groups = set(user_group_members_repo().list_groups_for_user(user["id"]))
+    owners = users_repo().get_info_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
-        serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
+        owner = owners.get(owner_id) or {}
+        serialized["owner_email"] = owner.get("email") or owner_id
+        serialized["owner_name"] = owner.get("name") or None
+        granted = shares.get(serialized["slug"], set())
+        serialized["visibility"] = visibility_from_group_ids(granted)
+        collaborates = serialized.pop("_collaborates")
+        serialized["sent_to_me"] = owner_id != user["id"] and (
+            collaborates or bool((set(granted) - {EVERYONE_TARGET_ID}) & my_groups)
+        )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
@@ -2884,6 +2928,11 @@ async def create_data_app(
                 )
             except (duckdb.ConstraintException, sa_exc.IntegrityError):
                 raise HTTPException(status_code=409, detail="slug_exists")
+            try:
+                await run_in_threadpool(_claim_fresh_slug, payload.slug)
+            except Exception:
+                repo.delete(app_id)
+                raise
             _audit(
                 conn,
                 user["id"],
@@ -2911,6 +2960,11 @@ async def create_data_app(
             app_id = repo.create(**kwargs)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
+        try:
+            await run_in_threadpool(_claim_fresh_slug, payload.slug)
+        except Exception:
+            repo.delete(app_id)
+            raise
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
@@ -3358,6 +3412,7 @@ async def create_preview_grant(
             chat_session_id=chat_session_id,
             parent_token_id=revocable_credential_id(request),
             anchor_claims=request_credential_anchor_claims(request),
+            secure=cookie_secure(request),
         )
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
@@ -3443,6 +3498,11 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+    try:
+        await run_in_threadpool(_claim_fresh_slug, draft_slug)
+    except Exception:
+        repo.delete(draft_id)
+        raise
 
     if use_pg():
         repo.set_data_identity(draft_slug, data_identity_of(parent))
@@ -3512,33 +3572,36 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     draft_slug = draft["slug"]
     holder = require_op_lease(draft_slug)
     try:
-        await run_in_threadpool(_runner().stop, draft_slug, "recreate")
-    except (RunnerUnavailable, RunnerError):
-        logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        current = repo.get_by_slug(draft_slug)
+        if current is None or current["id"] != draft["id"]:
+            return
+        try:
+            await run_in_threadpool(_runner().stop, draft_slug, "recreate")
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+
+        _revoke_service_token(current)
+
+        from src.data_apps import tables_service
+        from src.data_apps.git_repos import delete_branch
+
+        try:
+            delete_branch(parent_slug, draft["draft_branch"])
+        except ValueError:
+            pass
+
+        try:
+            tables_service.purge_all_for_app(
+                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+
+        await run_in_threadpool(_release_slug, draft_slug)
+        repo.delete(draft["id"])
+        _rmtree_config_dir(draft_slug)
     finally:
         release_op_lease(draft_slug, holder)
-
-    _revoke_service_token(draft)
-
-    from src.data_apps import tables_service
-    from src.data_apps.git_repos import delete_branch
-
-    try:
-        delete_branch(parent_slug, draft["draft_branch"])
-    except ValueError:
-        pass
-
-    # Never blocks the teardown below (a DuckDB app-state instance raises
-    # `RequiresPostgresBackend`; any other failure is logged and skipped).
-    try:
-        tables_service.purge_all_for_app(
-            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-    repo.delete(draft["id"])
-    _rmtree_config_dir(draft_slug)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
 
@@ -3624,18 +3687,18 @@ async def delete_data_app(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     delete_tables: bool = True,
 ):
-    """Runner stop + service-token revoke + registry row delete.
+    """Runner stop + service-token revoke + git repo, sharing and registry row delete.
 
     204 No Content, no body (project convention — see
     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-    intentionally left on disk — deletion is a registry-only operation;
-    that fact is recorded in the audit log params, not the response body.
+    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+    ``(data_app, <slug>)`` grants are removed, so an app created later under
+    the same slug starts with an empty repository and is shared with nobody.
     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
     ``services/apps_runner/api.py``) is different: it carries the
     now-revoked service JWT in plaintext, so it's removed best-effort as
-    hygiene rather than kept like the git repo.
+    hygiene.
 
     Cascades to any live drafts: a prod app's drafts share its git repo and
     reference its id as ``parent_app_id``, so deleting the parent without
@@ -3692,6 +3755,9 @@ async def delete_data_app(
 
     holder = require_op_lease(slug)
     try:
+        current = repo.get_by_slug(slug)
+        if current is None or current["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
@@ -3700,8 +3766,9 @@ async def delete_data_app(
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
-        _revoke_service_token(row)
+        _revoke_service_token(current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
+        repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
@@ -3718,7 +3785,7 @@ async def delete_data_app(
             {
                 "files_deleted": files_outcome["deleted"],
                 "files_left_for_sweep": files_outcome["failed"],
-                "repo_dir_left_on_disk": True,
+                "repo_dir_left_on_disk": not repo_removed,
                 "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },

@@ -21,6 +21,7 @@ from app.api.data_apps import (
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
+from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
@@ -215,7 +216,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 created_at=_aware(r.get("created_at")),
                 last_deploy_at=_aware(r.get("last_deploy_at")),
                 last_request_at=_aware(r.get("last_request_at")),
-                idle_days=_idle_days(r, now),
+                idle_days=None if r.get("repo_mode") == "linked" else _idle_days(r, now),
                 usage_tracking=bool(r.get("usage_tracking")),
                 opens_total=found["opens"] if found else None,
                 opens_unique=found["unique"] if found else None,
@@ -233,7 +234,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
 def transfer_data_app_ownership(
     slug: str,
     payload: TransferRequest,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
 ) -> TransferResponse:
     _feature_gate()
     row = _get_row_or_404(slug)

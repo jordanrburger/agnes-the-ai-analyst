@@ -13,6 +13,7 @@ Covers:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -207,14 +208,17 @@ def test_write_agnes_env_idempotent(workspace: Path):
         from cli.lib.initial_workspace import write_agnes_env
 
         write_agnes_env(workspace, "https://srv", "tok")
-        first = (workspace / ".claude" / "agnes" / ".env").read_text(encoding="utf-8")
+        env = workspace / ".claude" / "agnes" / ".env"
+        first = env.read_text(encoding="utf-8")
+        os.utime(env, ns=(1_000_000_000, 1_000_000_000))
         write_agnes_env(workspace, "https://srv", "tok")
-        second = (workspace / ".claude" / "agnes" / ".env").read_text(encoding="utf-8")
+        second = env.read_text(encoding="utf-8")
     finally:
         for p in patchers:
             p.stop()
 
     assert first == second
+    assert env.stat().st_mtime_ns == 1_000_000_000
 
 
 def test_write_agnes_env_omits_none_values(workspace: Path):

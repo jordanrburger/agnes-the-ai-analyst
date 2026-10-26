@@ -385,6 +385,7 @@ class UserMsgFrame(_Frame):
     client_msg_id: str | None = None
     artifacts: list[ArtifactAttachment] | None = None
     selection: dict[str, JsonValue] | None = None
+    about: dict[str, JsonValue] | None = None
 
 
 class CancelFrame(_Frame):

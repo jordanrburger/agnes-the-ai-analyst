@@ -126,7 +126,7 @@ class TestRedirectsOn:
     def test_library_section_bands_redirect_to_their_destination(self, seeded_app):
         cases = {
             "/library?section=data_package": "/data-packages",
-            "/library?section=recipe": "/data-packages#recipes",
+            "/library?section=recipe": "/data-packages?section=recipe",
             "/library?section=memory_domain": "/memory",
             "/library?section=skill": "/marketplace?section=skill",
             "/library?section=plugin": "/marketplace?section=plugin",
@@ -191,12 +191,12 @@ class TestDestinationPages:
         assert "Skills and plugins built by your organization" in text
 
     def test_data_packages_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert '<h1 class="page-title">Data packages</h1>' in text
         assert "Governed data you can query" in text
 
     def test_memory_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/memory").text
+        text = _get(seeded_app, "/_legacy/memory").text
         assert '<h1 class="page-title">Memory</h1>' in text
         assert "Good knowledge gets better shared" in text
 
@@ -212,7 +212,7 @@ class TestDestinationPages:
 
 
     def test_memory_empty_state_copy(self, seeded_app):
-        text = _get(seeded_app, "/memory").text
+        text = _get(seeded_app, "/_legacy/memory").text
         if 'data-lib-sec="memory_domain"' not in text:
             assert "Nothing in Memory yet" in text
 
@@ -291,7 +291,7 @@ class TestSectionsAreActuallyNarrowed:
         _grant_everyone("memory_domain", dom)
         _skill_entity(owner="admin1", owner_name="admin", name="DP Scope Skill", verified=False)
 
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert "DP Scope Check" in text
         assert "DP Scope Memory" not in text
         assert "DP Scope Skill" not in text
@@ -312,7 +312,7 @@ class TestSectionsAreActuallyNarrowed:
         _grant_everyone("data_package", pkg)
         _skill_entity(owner="admin1", owner_name="admin", name="Mem Scope Skill", verified=False)
 
-        text = _get(seeded_app, "/memory").text
+        text = _get(seeded_app, "/_legacy/memory").text
         assert "Mem Scope Check" in text
         assert "Mem Scope Package" not in text
         assert "Mem Scope Skill" not in text
@@ -365,7 +365,7 @@ class TestEmptyDestinationOutranksUngrantedLibraryCopy:
 
     def test_memory_member_sees_memory_copy_not_upload(self, seeded_app):
         _make_domain("ungranted-dom", "Ungranted Domain")
-        page = seeded_app["client"].get("/memory", headers=_auth(seeded_app["analyst_token"])).text
+        page = seeded_app["client"].get("/_legacy/memory", headers=_auth(seeded_app["analyst_token"])).text
         assert "Nothing in Memory yet" in page
         assert "Nothing has been shared with you yet" not in page
         empty = page.split('class="lib-empty"', 1)[1].split("</div>", 1)[0]
@@ -476,14 +476,14 @@ class TestAuditFollowUps:
         assert not _is_on(_row(rail, "nav-artefacts"))
 
     def test_memory_empty_state_speaks_to_the_admin_as_the_admin(self, seeded_app):
-        text = _get(seeded_app, "/memory").text
+        text = _get(seeded_app, "/_legacy/memory").text
         assert "You are the admin here" in text
         assert "Ask on your team channel" not in text
         assert ">Open corporate memory</a>" in text
 
 
     def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert "const PERSIST_COLLAPSE = false;" in text
 
 
@@ -495,7 +495,7 @@ class TestQaWalkBackLinks:
     def test_memory_card_back_link_returns_to_memory(self, seeded_app):
         dom = _make_domain("qa-back-mem", "QA Back Memory")
         _grant_everyone("memory_domain", dom)
-        page = _get(seeded_app, "/memory").text
+        page = _get(seeded_app, "/_legacy/memory").text
         # The card no longer claims the reader came from the Library …
         assert "/memory/d/qa-back-mem?source=library" not in page
         assert "/memory/d/qa-back-mem?source=memory" in page

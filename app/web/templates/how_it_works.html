@@ -147,6 +147,7 @@
    no way to scroll or select it back. This block is the one terminal body on the
    page nobody needs to read to the end of, so it wraps instead. */
 .aic-term-body.install-cmd-masked { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-term-body:focus-visible { outline: var(--ds-focus-outline); outline-offset: calc(-1 * var(--ds-focus-outline-offset)); }
 .install-cmd-masked:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 /* Install steps run in ONE column under the card head. `.aic-sub`'s 34px
    icon gutter is right for the MCP tab, where three sibling sub-steps each
@@ -315,9 +316,9 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .cowork-tool-card .tool-source { margin-top: 8px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-skills-list { display: flex; flex-direction: column; gap: 8px; }
 .cowork-skill-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; }
-.cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: 11.5px; font-weight: 600; color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
-.cowork-skill-inv.no-inv { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
-.cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: 600; color: var(--ds-text-primary); margin: 0 0 2px; }
+.cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
+.cowork-skill-inv.no-inv { font-family: inherit; background: none; padding: 0; }
+.cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); margin: 0 0 2px; }
 .cowork-skill-body .skill-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); margin: 0; line-height: var(--leading-normal); }
 .cowork-skill-body .skill-plugin { margin-top: 4px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-empty { text-align: center; padding: 40px 16px; color: var(--ds-text-secondary); font-size: var(--text-sm); border: 1px dashed var(--ds-border); border-radius: var(--radius-lg, 12px); }
@@ -1006,11 +1007,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">Claude Code is the app that runs Claude in your terminal &mdash; that is what {{ instance_brand_short }} plugs into. <strong>~3&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</pre>
+              <pre class="aic-term-body" id="tut-claude-unix" tabindex="0">curl -fsSL https://claude.ai/install.sh | bash</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-win">irm https://claude.ai/install.ps1 | iex</pre>
+              <pre class="aic-term-body" id="tut-claude-win" tabindex="0">irm https://claude.ai/install.ps1 | iex</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>No terminal open yet?</strong> On macOS press <span class="aic-code">⌘ Space</span>, type <em>Terminal</em>, hit Enter. On Windows press <span class="aic-code">⊞</span>, type <em>PowerShell</em>, hit Enter.</span></div>
             <p class="aic-sub-desc" style="margin-top:12px;">Once it finishes, verify with <span class="aic-code">claude --version</span>, then sign in with <span class="aic-code">claude</span> (one-time OAuth in your browser). No Claude license yet? Ask your admin which plan your organization uses — Pro, Max 5×, Max 20× or Enterprise.</p>
@@ -1022,11 +1023,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: keep it in your home folder.</strong> <span class="aic-code">~/{{ workspace_dir }}</span> on macOS and Linux, <span class="aic-code">%USERPROFILE%\{{ workspace_dir }}</span> on Windows — the same folder the setup prompt on /home uses. Desktop and Documents are often cloud-synced, and the workspace holds company data.</span></div>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-mkdir-unix" tabindex="0">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-mkdir-win" tabindex="0">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder in your home directory.</span></div>
           </div>
@@ -1036,11 +1037,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">You need to "be in" the <span class="aic-code">{{ workspace_dir }}</span> folder before you launch Claude. The <span class="aic-code">cd</span> in step 2 already put you there — this is how to get back if you closed the terminal. <strong>~1&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-unix">cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-cd-unix" tabindex="0">cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-cd-win" tabindex="0">Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Prefer drag-and-drop?</strong> Type <span class="aic-code">cd</span> and a space, then drag the <span class="aic-code">{{ workspace_dir }}</span> folder onto the terminal window — it pastes the path. Hit Enter.</span></div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>Claude Code is ready. Leave this terminal open and carry on with <strong>step&nbsp;1</strong> below.</span></div>
@@ -1148,12 +1149,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
                  is actually true on each platform. #}
               <div class="aic-term" data-os-only="unix">
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
+                <pre class="aic-term-body" id="cli-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
               </div>
               <p class="aic-preview-sub" data-os-only="unix">Already use {{ instance_brand_short }} for another instance? Install into a separate CLI profile, so both keep working, and run its commands as <span class="aic-code">agnes --profile {{ cli_profile_name }} &lt;command&gt;</span>:</p>
               <div class="aic-term" data-os-only="unix">
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-profile-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-profile-manual">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
+                <pre class="aic-term-body" id="cli-profile-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
               </div>
               <p class="aic-preview-sub" data-os-only="windows">There is no one-line installer for Windows. Install <span class="aic-code">uv</span> first (<span class="aic-code">winget install --id=astral-sh.uv</span>), then use step&nbsp;2 &mdash; the script downloads and installs the tools for you.</p>
               <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
@@ -1172,7 +1173,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="aic-step-body">
             <div class="aic-term">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-verify">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cli-verify">agnes catalog</pre>
+              <pre class="aic-term-body" id="cli-verify" tabindex="0">agnes catalog</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>A list of your tables? You're set up. Start Claude again with <span class="aic-code">claude</span> whenever you want to ask {{ instance_brand_short }} something from this folder.</span></div>
         </div>
@@ -1398,7 +1399,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       </div>
       <div class="aic-term">
         <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#usage-example">{{ ico.icon('doc', 13) }} Copy</button></div>
-        <pre class="aic-term-body" id="usage-example">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
+        <pre class="aic-term-body" id="usage-example" tabindex="0">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
   COUNT(*) AS sessions, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
   SUM(cache_read_tokens) AS cache_read
 FROM agnes_sessions GROUP BY 1"</pre>
@@ -1568,7 +1569,7 @@ FROM agnes_sessions GROUP BY 1"</pre>
             <div class="cowork-skills-list">
               {% for s in skills %}
               <div class="cowork-skill-card">
-                <div class="cowork-skill-inv {% if not s.invocation %}no-inv{% endif %}">{{ s.invocation or 'no invocation' }}</div>
+                {% if s.invocation %}<div class="cowork-skill-inv">{{ s.invocation }}</div>{% else %}{{ ds.status_mark('unavailable', 'No invocation', klass='cowork-skill-inv no-inv') }}{% endif %}
                 <div class="cowork-skill-body">
                   <div class="skill-name">{{ s.name }}</div>
                   {% if s.description %}<p class="skill-desc">{{ s.description }}</p>{% endif %}
@@ -2026,7 +2027,7 @@ Thanks!</pre>
           if (plugins.length) pkgBadge.classList.add('badge--info');
         }
         if (!plugins.length) {
-          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from your <a href="/library">Library</a>.</p>';
+          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from {% if plugins_destination_enabled() %}<a href="/plugins">Plugins</a>{% else %}your <a href="/library">Library</a>{% endif %}.</p>';
           return;
         }
         var rows = plugins.map(function (p) {
@@ -2046,7 +2047,7 @@ Thanks!</pre>
         rows.forEach(function (a) { coworkList.appendChild(a); });
       })
       .catch(function () {
-        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try your <a href="/library">Library</a>.</p>';
+        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try {% if plugins_destination_enabled() %}<a href="/plugins">Plugins</a>{% else %}your <a href="/library">Library</a>{% endif %}.</p>';
       });
   }
 

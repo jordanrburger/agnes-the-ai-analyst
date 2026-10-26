@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest'
+import {
+  formatValue,
+  humanFailure,
+  reviewHref,
+  tileBlocked,
+  tileLabel,
+  tileView,
+  waitingTitle,
+  waitsForApproval,
+  type QueryResult,
+} from './tileView'
+
+function result(over: Partial<QueryResult>): QueryResult {
+  return {
+    name: 'q',
+    mode: 'shared',
+    columns: [],
+    rows: [],
+    row_count: 0,
+    truncated: false,
+    ...over,
+  } as QueryResult
+}
+
+describe('tileView', () => {
+  it('reads a single-row KPI with a previous value and a good direction', () => {
+    const view = tileView(
+      result({
+        columns: ['value', 'previous', 'unit', 'good', 'note'],
+        rows: [[1360000, 1210000, 'EUR', 'up', 'Three renewals closed early.']],
+      }),
+    )
+
+    expect(view.state).toMatchObject({
+      kind: 'ready',
+      value: '€1.36M',
+      change: { movement: 'up', tone: 'good', text: '12% vs previous' },
+      note: 'Three renewals closed early.',
+    })
+  })
+
+  it('marks a rise as bad when down is good', () => {
+    const view = tileView(
+      result({
+        columns: ['value', 'previous', 'good'],
+        rows: [{ value: 37, previous: 28, good: 'down' }],
+      }),
+    )
+
+    expect(view.state).toMatchObject({ value: '37', change: { movement: 'up', tone: 'bad' } })
+  })
+
+  it('compares against a target in words', () => {
+    const view = tileView(
+      result({ columns: ['value', 'target', 'unit'], rows: [[1.17e6, 1.14e6, 'EUR']] }),
+    )
+
+    expect(view.state).toMatchObject({
+      change: { text: '2.6% over target', tone: 'neutral', against: 'target' },
+    })
+  })
+
+  it('turns a series into the latest value, the change since the period before and a sparkline', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value', 'good'],
+        rows: [
+          ['2026-10-18', 400, 'up'],
+          ['2026-10-19', 420, 'up'],
+          ['2026-10-20', 412, 'up'],
+        ],
+      }),
+    )
+
+    expect(view.state).toMatchObject({
+      value: '412',
+      spark: [400, 420, 412],
+      change: { movement: 'down', tone: 'bad', text: '1.9% vs previous period' },
+    })
+  })
+
+  it('moves a percentage in points, not in percent of itself', () => {
+    const series = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-09', 63.4, '%'],
+          ['2026-10', 64.1, '%'],
+        ],
+      }),
+    )
+    const target = tileView(
+      result({ columns: ['value', 'target', 'unit'], rows: [[96.5, 98, '%']] }),
+    )
+
+    expect(series.state).toMatchObject({
+      value: '64.1%',
+      change: { movement: 'up', text: '0.7 pt vs previous period' },
+    })
+    expect(target.state).toMatchObject({
+      change: { text: '1.5 pt under target', short: '−1.5 pt' },
+    })
+  })
+
+  it('falls back to the first numeric column and says so when there is none', () => {
+    expect(tileView(result({ columns: ['n'], rows: [[5]] })).state).toMatchObject({ value: '5' })
+    expect(tileView(result({ columns: ['label'], rows: [['x']] })).state).toMatchObject({
+      kind: 'unavailable',
+      title: 'No number to show',
+    })
+  })
+
+  it('explains the query error and flags data older than two days', () => {
+    const view = tileView(
+      result({ error: 'Table orders no longer exists', stale_seconds: 3 * 86400 }),
+    )
+
+    expect(view.stale).toBe(true)
+    expect(view.state).toMatchObject({
+      kind: 'unavailable',
+      message: 'Something went wrong running this number',
+      detail: 'Table orders no longer exists',
+    })
+  })
+})
+
+describe('formatValue and tileLabel', () => {
+  it('formats money, percentages and counts', () => {
+    expect(formatValue(4820000, 'EUR')).toBe('€4.82M')
+    expect(formatValue(950, 'USD')).toBe('$950')
+    expect(formatValue(3.24, '%')).toBe('3.2%')
+    expect(formatValue(64.1, '%')).toBe('64.1%')
+    expect(formatValue(64, '%')).toBe('64%')
+    expect(formatValue(412, 'tickets')).toBe('412')
+  })
+
+  it('prefers the query description, else the readable query name', () => {
+    expect(tileLabel('open_pipeline', null)).toBe('Open pipeline')
+    expect(tileLabel('x', ' Open support tickets ')).toBe('Open support tickets')
+    expect(
+      tileLabel('open_tickets', 'Unresolved support tickets now vs a week earlier, all queues'),
+    ).toBe('Open tickets')
+  })
+})
+
+describe('tileBlocked', () => {
+  it('names the gate that holds a tile back instead of a generic failure', () => {
+    expect(tileBlocked('code_review_needs_admin').title).toBe(
+      'Waiting for an admin to approve this artifact',
+    )
+    expect(tileBlocked('code_review_pending').title).toBe('Waiting for the security check')
+    expect(tileBlocked('audience_exceeded').title).toBe('Not available to you yet')
+    expect(tileBlocked('no_snapshot').title).toBe('This number couldn’t be loaded')
+    expect(tileBlocked(undefined).title).toBe('This number couldn’t be loaded')
+  })
+})
+
+describe('tiles waiting for approval', () => {
+  it('groups every security-check hold, not other failures', () => {
+    expect(waitsForApproval('code_review_needs_admin')).toBe(true)
+    expect(waitsForApproval('code_review_pending')).toBe(true)
+    expect(waitsForApproval('audience_exceeded')).toBe(false)
+    expect(waitsForApproval(undefined)).toBe(false)
+    expect(waitingTitle(2)).toBe('2 numbers are waiting for approval')
+  })
+
+  it('sends a review to the one artifact, or to the list when several are held', () => {
+    expect(reviewHref(['a1', 'a1'])).toBe('/artifacts/a1')
+    expect(reviewHref(['a1', 'a2'])).toBe('/artifacts')
+  })
+})
+
+describe('number failures in plain words', () => {
+  it('maps a query error to a reason and keeps the raw text for Details', () => {
+    const view = tileView(
+      result({
+        error: "Query error: Conversion Error: Could not convert string 'n/a' to INT32 LINE 1",
+      }),
+    )
+    expect(view.state).toMatchObject({
+      kind: 'unavailable',
+      message: 'The query returned text where a number was expected',
+      detail: "Query error: Conversion Error: Could not convert string 'n/a' to INT32 LINE 1",
+    })
+  })
+
+  it('names a source that did not answer, lost access, and anything else', () => {
+    expect(humanFailure({ status: 504, text: 'Gateway Timeout' })).toBe(
+      'The data source didn’t answer',
+    )
+    expect(humanFailure({ text: 'Query error: timed out after 30s' })).toBe(
+      'The data source didn’t answer',
+    )
+    expect(humanFailure({ status: 403, text: 'Forbidden' })).toBe(
+      'You no longer have access to this artifact',
+    )
+    expect(humanFailure({ text: 'Binder Error: column x not found' })).toBe(
+      'Something went wrong running this number',
+    )
+  })
+})

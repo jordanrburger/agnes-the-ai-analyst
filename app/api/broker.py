@@ -66,6 +66,7 @@ from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.auth.super_admin import SUPER_ADMIN_GATES
 from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
@@ -183,7 +184,7 @@ def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     order (a non-admin catch-all like ``/{full_path:path}`` registered before
     the real admin route must not shadow the gate) — the safe direction.
     """
-    return _route_depends_on(app, method, path, require_admin)
+    return any(_route_depends_on(app, method, path, gate) for gate in (require_admin, *SUPER_ADMIN_GATES))
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:

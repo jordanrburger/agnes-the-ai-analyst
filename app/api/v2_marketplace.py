@@ -137,11 +137,14 @@ def _accessible_plugins(user: Dict[str, Any]) -> List[Dict[str, Any]]:
         # their skills must not be served into Claude's context. The non-admin
         # path below already filters them via list_with_filters' admin_disabled
         # clause.
-        return [p for p in marketplace_plugins_repo().list_all() if not p.get("admin_disabled")]
+        return [
+            p for p in marketplace_plugins_repo().list_all() if not marketplace_filter.plugin_hidden_on_this_instance(p)
+        ]
     group_ids = _user_group_ids(user["id"]) or set()
     items, _ = marketplace_plugins_repo().list_with_filters(
         group_ids=group_ids,
         limit=10_000,
+        exclude_ids=marketplace_filter.switched_off_plugin_ids(),
     )
     return items
 

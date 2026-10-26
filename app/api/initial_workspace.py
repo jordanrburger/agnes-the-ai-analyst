@@ -37,6 +37,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
+from app.auth.super_admin import require_super_admin
 from app.secrets import persist_overlay_token
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
@@ -366,6 +367,10 @@ async def admin_post(
     url = (body.url or "").strip()
     if not url:
         raise HTTPException(status_code=422, detail="url is required")
+    registered = _read_section()
+    repoints_bound_token = bool(registered.get("token_env") and url != registered.get("url"))
+    if body.token is not None or repoints_bound_token:
+        await run_in_threadpool(require_super_admin, user, conn)
     if not url.startswith("https://"):
         # Match the marketplace contract: HTTPS only. file://, ssh://, http://
         # are rejected outright at this layer rather than letting `git clone`

@@ -22,6 +22,7 @@ import {
   IMPROVEMENT_PATH,
   improvementTabs,
   REVIEW_GUIDE_MENU,
+  topicFindingsOn,
   reviewRoles,
 } from '../../../features/improvement/paths'
 import {
@@ -184,7 +185,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor),
+        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting

@@ -115,6 +115,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -140,6 +141,7 @@ from src.repositories import (
     connection_secrets_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     source_connections_repo,
     table_registry_repo,
@@ -2325,6 +2327,11 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
     _step("the derived MCP source", lambda: mcp_sources_repo().delete(source_id))
+    if "the derived MCP source" not in failed:
+        _step(
+            "the derived MCP source's group grants",
+            lambda: resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id),
+        )
     _step("the copied credential", lambda: shared_secrets_repo().delete(source_id))
     _step("per-user credentials", _drop_per_user_secrets)
     if failed:

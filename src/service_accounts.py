@@ -128,16 +128,3 @@ class ServiceAccountAdminGroupForbidden(Exception):
     def __init__(self, user_id: str):
         self.user_id = user_id
         super().__init__(f"user {user_id!r} is a service account and cannot join the Admin group")
-
-
-def is_protected_identity(user: Optional[Mapping[str, Any]]) -> bool:
-    if not user:
-        return False
-    return bool(user.get("managed_by"))
-
-
-class ProtectedIdentityError(Exception):
-    def __init__(self, user_id: str, action: str):
-        self.user_id = user_id
-        self.action = action
-        super().__init__(f"user {user_id!r} is a protected identity and cannot be changed this way ({action})")

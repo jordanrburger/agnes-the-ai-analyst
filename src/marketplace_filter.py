@@ -102,6 +102,20 @@ def plugin_disabled_on_this_instance(marketplace_id: str, plugin_name: str) -> b
     return not switch_value(switch_name)
 
 
+def switched_off_plugin_ids() -> list[str]:
+    return sorted(
+        f"{marketplace_id}/{plugin_name}"
+        for marketplace_id, plugin_name in _FEATURE_GATED_PLUGINS
+        if plugin_disabled_on_this_instance(marketplace_id, plugin_name)
+    )
+
+
+def plugin_hidden_on_this_instance(row: dict) -> bool:
+    if row.get("admin_disabled"):
+        return True
+    return plugin_disabled_on_this_instance(row.get("marketplace_id") or "", row.get("name") or "")
+
+
 def _contained_plugin_dir(root: Path, slug: str, name: str, source: Any = None) -> Optional[Path]:
     """The plugin's on-disk directory inside its marketplace clone, or None.
 

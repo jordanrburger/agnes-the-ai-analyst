@@ -1,0 +1,31 @@
+.delta-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-secondary);
+}
+
+.delta-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.delta-chip[data-tone='good'] {
+  color: var(--ds-accent-success-ink);
+}
+
+.delta-chip[data-tone='bad'] {
+  color: var(--ds-accent-danger-ink);
+}

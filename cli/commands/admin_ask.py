@@ -9,10 +9,6 @@ import typer
 from cli.client import error_detail, get_client
 
 
-app = typer.Typer(help="Ask a natural-language question about telemetry; LLM translates to SQL and runs it.")
-
-
-@app.callback(invoke_without_command=True)
 def ask(
     question: str = typer.Argument(..., help="Natural-language question, e.g. 'top 10 most used skills last 7 days'"),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a formatted table."),

@@ -91,3 +91,22 @@ def test_help_text_violations_only_shrink(lint):
         + "\nRun: python scripts/cli_help_lint.py --write"
     )
     assert current == committed, "the frozen list must be sorted; run: python scripts/cli_help_lint.py --write"
+
+
+def test_no_command_group_takes_a_positional_argument():
+    offenders = []
+
+    def walk(command, path):
+        subcommands = getattr(command, "commands", None)
+        if subcommands is None:
+            return
+        if any(param.param_type_name == "argument" for param in command.params):
+            offenders.append(path)
+        for name, sub in subcommands.items():
+            walk(sub, f"{path} {name}")
+
+    walk(typer.main.get_command(app), "agnes")
+    assert offenders == [], (
+        "A group reads every word after its positional argument as a subcommand, so "
+        f"`<command> <value> --json` fails with a missing argument. Register these as commands: {offenders}"
+    )

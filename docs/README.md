@@ -52,9 +52,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
-- [`runbooks/protected-identity.md`](runbooks/protected-identity.md) — operator runbook: marking a service account so an instance admin cannot deactivate, delete or ungroup it
+- [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
-- [`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md) — runbook: the operator's one-time setup of the Maintainer service account that pulls the aggregate `agnes_ops_*` tables, and its token rotation
+- [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md) — runbook: enabling Maintainer access for a person and revoking it
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants

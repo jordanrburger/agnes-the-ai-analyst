@@ -1456,19 +1456,6 @@ def generate_bundle(
     """
     repo = setup_tokens_repo()
 
-    active_count = repo.count_active_for_user(user["id"])
-    if active_count >= _MAX_ACTIVE_TOKENS:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "kind": "too_many_setup_tokens",
-                "hint": (
-                    f"You have {active_count} active setup tokens. Revoke unused ones before generating a new bundle."
-                ),
-                "active_count": active_count,
-            },
-        )
-
     raw_token = _generate_setup_token()
     token_hash = _hash_token(raw_token)
     token_id = str(uuid.uuid4())
@@ -1489,7 +1476,8 @@ def generate_bundle(
         expires_delta=_SETUP_TOKEN_TTL,
         extra_claims={"scope": "cowork-bundle"},
     )
-    access_token_repo().create(
+    pats = access_token_repo()
+    pats.create(
         id=pat_id,
         user_id=user["id"],
         name="Agnes Cowork Setup (auto-generated)",
@@ -1499,12 +1487,29 @@ def generate_bundle(
         # v106: Cowork onboarding is an analyst surface — stack default.
         surface="stack",
     )
-    repo.create(
-        id=token_id,
-        user_id=user["id"],
-        token_hash=token_hash,
-        expires_at=expires_at,
-    )
+    try:
+        active_count = repo.create_unless_at_cap(
+            id=token_id,
+            user_id=user["id"],
+            token_hash=token_hash,
+            expires_at=expires_at,
+            cap=_MAX_ACTIVE_TOKENS,
+        )
+    except Exception:
+        pats.delete(pat_id)
+        raise
+    if active_count >= _MAX_ACTIVE_TOKENS:
+        pats.delete(pat_id)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "too_many_setup_tokens",
+                "hint": (
+                    f"You have {active_count} active setup tokens. Revoke unused ones before generating a new bundle."
+                ),
+                "active_count": active_count,
+            },
+        )
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
 
@@ -1559,19 +1564,17 @@ def revoke_setup_token(
     Only the owner may revoke their own tokens.
     """
     repo = setup_tokens_repo()
-    rows = repo.list_active_for_user(user["id"])
-    owned = {r["id"] for r in rows}
-    if token_id not in owned:
+    row = repo.get_unexpired_for_user(token_id, user["id"])
+    if row is None:
         raise HTTPException(status_code=404, detail="Setup token not found")
     bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
-    if not repo.mark_used(token_id):
-        raise HTTPException(status_code=404, detail="Setup token not found")
+    claimed = repo.mark_used(token_id)
     repo.delete(token_id)
     log_safe(
         user_id=user["id"],
         action="setup_token.revoke",
         resource=f"setup_token:{token_id}",
-        params={"bundle_pat_revoked": bundle_pat_revoked},
+        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None or not claimed},
     )
 
 

@@ -495,7 +495,7 @@ def test_required_rejected_on_user_published_entity(fresh_db):
     assert "organization-published" in r.json()["detail"]
 
 
-def test_required_org_entity_installs_for_group_members_and_locks(fresh_db):
+def test_required_org_entity_installs_for_group_members_and_locks(fresh_db, monkeypatch):
     """The lock has to have something behind it: a Required org item is
     materialized into each member's installs, and the member cannot remove it."""
     from src.db import close_system_db, get_system_db
@@ -544,6 +544,19 @@ def test_required_org_entity_installs_for_group_members_and_locks(fresh_db):
     r2 = client.delete("/api/store/entities/e1/install", cookies={"access_token": anna_sess})
     assert r2.status_code == 409
     assert r2.json()["detail"] == "entity_required"
+
+    def library_row():
+        page = client.get("/api/library/page", cookies={"access_token": anna_sess}).json()
+        return next(r for sec in page["sections"] for r in sec["rows"] if r["id"] == "e1")
+
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: False)
+    assert library_row()["page"]["stack_locked"] is False
+
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: True)
+    row = library_row()
+    assert row["page"]["stack_locked"] is True
+    assert row["access"]["requirement"] == "required"
+    assert row["access"]["actions"]["remove"]["available"] is False
 
 
 # ---------------------------------------------------------------------------

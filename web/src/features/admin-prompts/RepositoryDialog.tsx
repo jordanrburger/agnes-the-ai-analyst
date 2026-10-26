@@ -112,7 +112,6 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
         <Label htmlFor="iw-schedule-mode">Auto-sync</Label>
         <Select
           id="iw-schedule-mode"
-          sizing="medium"
           items={MODES}
           value={schedule.mode}
           onValueChange={(value) =>

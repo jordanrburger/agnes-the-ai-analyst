@@ -10,7 +10,8 @@
     "chrome": "app",
     "guard": "chat",
     "admin": false,
-    "app_screen": true
+    "app_screen": true,
+    "redirect": "chat_conversation"
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -1,10 +1,9 @@
-import { Badge } from '@keboola/design'
-import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
 import { AgentName, PersonName, RowMenu, copyText, money, utcText } from '../ui'
 import { mandateHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
+import { WalletStatus } from '../shell/StatusBadge'
 import { LimitsPopover } from './LimitsPopover'
 
 const MUTED = 'tw:text-muted-foreground tw:text-sm'
@@ -13,12 +12,6 @@ export const MANDATE_STATUS_TEXT: Record<MandateStatus, string> = {
   active: 'Active',
   revoked: 'Revoked',
   expired: 'Expired',
-}
-
-const STATUS_COLOR: Record<MandateStatus, ComponentProps<typeof Badge>['color']> = {
-  active: 'green-inverse',
-  revoked: 'red',
-  expired: 'gray-inverse',
 }
 
 function dayBefore(iso: string): string | null {
@@ -71,7 +64,7 @@ function Remaining({ mandate }: { mandate: FinanceMandate }) {
 function Status({ mandate }: { mandate: FinanceMandate }) {
   return (
     <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
-      <Badge color={STATUS_COLOR[mandate.status]}>{MANDATE_STATUS_TEXT[mandate.status]}</Badge>
+      <WalletStatus value={mandate.status} label={MANDATE_STATUS_TEXT[mandate.status]} />
       {mandate.status === 'revoked' && (
         <>
           <span className={MUTED}>

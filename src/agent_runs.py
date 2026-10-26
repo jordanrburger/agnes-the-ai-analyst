@@ -281,7 +281,7 @@ FAILURE_ATTENTION_REASONS: dict[str, str] = {
         "- raise its monthly token cap in the agent's boundaries"
     ),
     "run_budget_exhausted": (
-        "this run reached its run budget and the next model call was refused "
+        "this run reached its run budget and was stopped "
         "- raise the run budget in the agent's execution settings"
     ),
 }
