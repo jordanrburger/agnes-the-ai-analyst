@@ -253,6 +253,11 @@ def test_an_import_the_graph_cannot_follow_runs_everything(repo: Repo, extra, so
     assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode == "all"
 
 
+def test_a_literal_path_behind_vite_ignore_still_runs_everything(repo: Repo) -> None:
+    (repo.root / "web/src/features/users/loader.ts").write_text("const m = import(/* @vite-ignore */ './heavy/Page')\n")
+    assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode == "all"
+
+
 @pytest.mark.parametrize(
     "source",
     [
