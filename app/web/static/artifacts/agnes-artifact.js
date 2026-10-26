@@ -488,6 +488,7 @@
       var payload = {};
       if (options && options.filters) { payload.filters = options.filters; }
       if (options && options.time_range) { payload.time_range = options.time_range; }
+      if (options && options.params) { payload.params = options.params; }
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
         if (body.status === "failed") {
@@ -592,6 +593,7 @@
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
         numbers: !!(manifest && manifest.numbers),
+        reader_parameters: !!(manifest && manifest.reader_parameters),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,

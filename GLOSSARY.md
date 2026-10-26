@@ -364,8 +364,12 @@ A metric owner's or certified query owner's live switch that lets Artifacts refr
 _Avoid_: Auto-refresh, auto-update
 
 **Filtered run**:
-A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
+A reader's own execution of an Artifact query entry with values the reader chose: filters on a verified-metric entry that the entry, the Approved Metric and the metric owner's policy all allow, or Reader parameters on an entry of the author's own SQL. Metric filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, a metric result can be inspected like any Verified number.
 _Avoid_: Drill-down, ad-hoc query, slicer
+
+**Reader parameter**:
+A typed value, such as the From and To dates of a period, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
+_Avoid_: Variable, prompt, input field
 
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.

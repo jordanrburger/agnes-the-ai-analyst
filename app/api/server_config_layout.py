@@ -2367,6 +2367,16 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.agnes_private_everywhere": {
+        "label": "Mark sessions private in any folder",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
+        "so people can keep any session's content out of live telemetry. Applied on each person's next "
+        "agnes update.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",
@@ -3370,6 +3380,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Artifact cards in the list show the cover image or a placeholder instead of a live preview, "
         "so the list opens faster.",
+        "control": "toggle",
+    },
+    "features.artifact_reader_parameters": {
+        "label": "Reader parameters for artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
+        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
         "control": "toggle",
     },
     "features.artifact_comment_emails": {

@@ -6,6 +6,7 @@ from cli.config import _same_server, get_server_url, load_config, save_config
 CONFIG_KEY = "server_features"
 CLAUDE_HTTP_MCP = "claude-http-mcp"
 MCP_FAST_START_WINDOWS = "mcp-fast-start-windows"
+AGNES_PRIVATE_EVERYWHERE = "agnes-private-everywhere"
 
 
 def _current_server() -> str:

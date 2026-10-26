@@ -1,7 +1,0 @@
-### Added
-
-- **Operating numbers for the people who run an instance, without Admin.** With the new `features.maintainer_ops` switch on (off by default; Postgres-backed instances only; turning it off blocks queries at once, turning it on needs a restart) Agnes seeds a `Maintainer` group and an `agnes-ops` data package of aggregate tables named `agnes_ops_<name>`: daily totals for LLM spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts; lists of the most recent LLM calls, failed calls and actions, and sessions, with their opaque ids; counts of analysed conversations by category, failure type, sentiment and source; and the corporate memory loop (signals, proposals, items, checks, pipeline runs, reviewer judgement, captures, deliveries) without any memory text. They cover the last 90 days (30 for analysed conversations) and have no account id, e-mail, prompt, message, title, body or query-text column, so on a one-person instance a day's numbers are that person's numbers and text labels pass only a short identifier-like filter. They are read with `agnes query` like any other table. The group starts with no members: an admin adds a person or a service account with `agnes admin group add-member`, and the package can be granted to any other group. Chat and agent sessions can never query them.
-
-### Internal
-
-- The setup checklist on `/admin` no longer counts the seeded `agnes-ops` package or its grant as an admin's own, as it already did for `agnes-usage`.
