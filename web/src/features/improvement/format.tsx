@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
@@ -19,6 +20,7 @@ export const STATUS_LABELS: Record<string, string> = {
   verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
+  merged: 'Merged',
 }
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -73,9 +75,16 @@ const EVIDENCE_VERBS: Record<string, string> = {
 
 const REVIEWER_KIND = 'reviewer'
 
+export function statusTone(status: string): StatusTone {
+  if (status === 'applied' || status === 'verified') return 'ready'
+  if (status === 'rejected' || status === 'merged') return 'stopped'
+  if (status === 'drafted' || status === 'evaluating') return 'running'
+  return 'needs-you'
+}
+
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
+  if (status === 'rejected' || status === 'merged') return 'gray-inverse'
   return 'orange-inverse'
 }
 
@@ -280,7 +289,11 @@ export function nextStep(
 }
 
 export type DecisionWarningCode =
-  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+  | 'check_failed'
+  | 'check_incomplete'
+  | 'check_pending'
+  | 'directive'
+  | 'admins_only'
 
 export interface DecisionWarning {
   code: DecisionWarningCode

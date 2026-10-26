@@ -45,3 +45,4 @@ spaPersonal -> apiArtifacts "Personal artifact agent status, settings, digests a
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"
+spaAdminData -> gravatar "Avatar images of the people listed in a share request, on the admin People and Adoption pages" "HTTPS"

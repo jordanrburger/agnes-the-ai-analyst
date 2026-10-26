@@ -18,7 +18,6 @@ address, and the login page advertises the SSO button anyway).
 
 from __future__ import annotations
 
-import re
 import secrets as _secrets
 from datetime import datetime, timezone
 
@@ -128,10 +127,9 @@ def test_password_login_json_still_works_outside_forced_domains(forced_env):
 def test_auth_token_refused_for_forced_domain(forced_env):
     client, _ = forced_env
     r = client.post("/auth/token", json={"email": FORCED_EMAIL, "password": PASSWORD})
-    # This endpoint already answers "external authentication" for hash-less
-    # accounts; a forced address gets the same copy.
-    assert r.status_code == 401
-    assert "external authentication" in r.json()["detail"]
+    unknown = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
+    assert r.status_code == unknown.status_code == 401
+    assert r.json() == unknown.json()
 
 
 def test_auth_token_still_works_outside_forced_domains(forced_env):
@@ -149,7 +147,7 @@ def test_auth_token_unknown_forced_address_matches_unknown_elsewhere(forced_env)
     inside = client.post("/auth/token", json={"email": f"ghost@{FORCED_DOMAIN}", "password": PASSWORD})
     outside = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
     assert inside.status_code == outside.status_code == 401
-    assert inside.json()["detail"] == outside.json()["detail"]
+    assert inside.json() == outside.json()
 
 
 def test_password_login_web_redirects_forced_domain_to_sso(forced_env):
@@ -332,9 +330,6 @@ def test_setup_json_refuses_invite_for_forced_domain(forced_env):
 
 
 def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env):
-    """Same rule on the JSON setup leg: unknown addresses keep this
-    endpoint's pre-existing unknown-address response (404) on both sides of
-    the allowlist — no domain oracle for arbitrary strings."""
     client, _ = forced_env
     inside = client.post(
         "/auth/password/setup",
@@ -344,8 +339,8 @@ def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env)
         "/auth/password/setup",
         json={"email": f"ghost@{OTHER_DOMAIN}", "token": "whatever", "password": "brand-new-password-1"},
     )
-    assert inside.status_code == outside.status_code == 404
-    assert inside.json()["detail"] == outside.json()["detail"] == "User not found"
+    assert inside.status_code == outside.status_code == 400
+    assert inside.json() == outside.json()
 
 
 def test_setup_json_still_works_outside_forced_domains(forced_env):
@@ -369,25 +364,11 @@ def test_setup_json_still_works_outside_forced_domains(forced_env):
 
 
 def _csrf_headers(client, session_token: str) -> dict:
-    resp = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
+    resp = client.get("/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
     assert resp.status_code == 200, resp.text
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, "no CSRF token embedded in the change-password page"
-    return {"X-CSRF-Token": m.group(1)}
-
-
-def test_change_page_shows_sso_state_for_forced_account(forced_env):
-    client, _ = forced_env
-    from app.auth.jwt import create_access_token
-
-    token = create_access_token("forced1", FORCED_EMAIL)
-    r = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200
-    # The account HOLDS a hash, but the door is forced shut — the page must
-    # render the single-sign-on state, not the change form. (The page's JS
-    # block renders unconditionally, so probe for the form field itself.)
-    assert "single sign-on" in r.text
-    assert 'name="current_password"' not in r.text
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return {"X-CSRF-Token": token}
 
 
 def test_change_refused_for_forced_account_with_correct_password(forced_env):

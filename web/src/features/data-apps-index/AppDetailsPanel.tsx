@@ -16,12 +16,11 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { STATUS_INK } from '../../theme/status-ink'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
-import { STATE_TONE, stateLabel } from './columns'
-import { opensOf, type DataAppRow } from './types'
+import { stateBadge } from './columns'
+import { opensOf, ownerOf, type DataAppRow } from './types'
 
 const ICON = 16
 
@@ -134,6 +133,7 @@ export function AppDetailsPanel({
   const app = detail.data
   const access = accessOf(app)
   const opens = row ? opensOf(row) : null
+  const owner = row ? ownerOf(row) : null
 
   const activity: ActivityItem[] = []
   if (hosted) {
@@ -225,16 +225,14 @@ export function AppDetailsPanel({
               rowGap: 16,
             }}
           >
-            <Property label="Status">
-              <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
-            </Property>
+            <Property label="Status">{stateBadge(row)}</Property>
             {access && (
               <Property label="Access">
                 {access.icon}
                 {access.label}
               </Property>
             )}
-            <Property label="Owner">{row.kind === 'linked' ? 'Keboola' : row.owner_email}</Property>
+            {owner && <Property label="Owner">{owner}</Property>}
             {hosted && (
               <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
             )}

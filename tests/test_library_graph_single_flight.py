@@ -113,3 +113,14 @@ def test_different_callers_do_not_share_a_flight():
     b, _ = _hammer(repo, threads=2, user={"id": "bob"})
     assert a and b
     assert repo.calls == 2, f"one query per caller, got {repo.calls}"
+
+
+def test_one_caller_on_two_credential_surfaces_does_not_share_a_result():
+    repo = _SlowFactsRepo(delay=0.01)
+    router._cached_collection_facts_summary(
+        repo, {"id": "admin", "credential_surface": "all"}, _SCOPE, "c1", limit=20, offset=0
+    )
+    router._cached_collection_facts_summary(
+        repo, {"id": "admin", "credential_surface": "stack"}, _SCOPE, "c1", limit=20, offset=0
+    )
+    assert repo.calls == 2

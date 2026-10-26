@@ -97,9 +97,9 @@ def channel_create(
     name: str = typer.Argument(..., help="Channel name"),
     agent: str = typer.Option(..., "--agent", help="Slug of the shared agent (its owner must allow channels)"),
     scope: list[str] = typer.Option(
-        ...,
+        [],
         "--scope",
-        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat.",
+        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat; omit it for a channel whose agent uses no data.",
     ),
     description: str = typer.Option("", "--description", help="What the channel is for"),
     as_json: bool = typer.Option(False, "--json"),

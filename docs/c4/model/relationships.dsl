@@ -49,8 +49,8 @@ slack -> agnes "Delivers signed events, slash commands and interactivity over HT
 sharepoint -> agnes "Graph change notifications for subscribed drives"
 agnes -> packageIndex "Fetches the pinned keboola-mcp-server for Keboola MCP tools"
 agnes -> acmeCa "Obtains TLS certificates"
-agnes -> googleFonts "Browsers load web fonts"
 agnes -> cdnjs "Browsers load the CodeMirror editor"
+agnes -> gravatar "Admins' browsers load people's avatar images"
 workstation -> packageIndex "Installs and upgrades the CLI's dependencies"
 
 businessUser -> spa "React pages" "HTTPS"

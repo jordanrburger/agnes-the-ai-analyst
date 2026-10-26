@@ -2,7 +2,7 @@
 
 Two-layer authorization model:
 
-- **App-level access** = membership in the seeded `Admin` user-group. Admins can do everything; everyone else is gated through resource grants.
+- **App-level access** = membership in the seeded `Admin` user-group. Admins can do everything; everyone else is gated through resource grants. With the opt-in [super admin mode](#super-admin-mode) on, that group is called Content admin and no longer does everything: a smaller role, the super admin, decides who is an admin and holds the server configuration and system secrets, and reading other people's conversations and the audit log are two rights of their own.
 - **Resource-level access** = generic `(group, resource_type, resource_id)` grants. A user has access to a specific resource if any of their groups holds a matching grant.
 
 There is no role hierarchy, no session cache, no implies expansion, no module-author registration step. Every protected endpoint resolves authorization with one or two DuckDB queries.
@@ -27,8 +27,9 @@ To limit what an *agent* can reach, use agent scopes (an agent's effective autho
 ### Table grants: agent-scope and co-session ceilings
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
-analyst visibility into that table — ordinary analyst access is entirely
-Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
+analyst visibility into that table. Ordinary analyst access goes through data
+packages, plus the collection-derived and app-owned paths below
+(`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
 resolve_agent_authority`) and **co-session** grant intersection
@@ -56,6 +57,11 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`resolve_caller_authority`) and both sides of a data-app viewer
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
+A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
+the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+these two paths, admins included: an admin there reads the tables derived from the
+collections they created or are granted, not every collection's. The collections
+and their files still follow admin god-mode on that credential.
 
 A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
@@ -90,10 +96,22 @@ table for the visibility half, and forks in two for the row half:
   agnes_sessions` returns **403** on `/api/query` (and through the CLI and
   the MCP `query` tool, which proxy to it).
 - **Which rows, own-rows tables** (`agnes_sessions`, `agnes_telemetry`,
-  `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
-  non-admin sees only their own rows, an admin on a full-surface credential
-  sees the unscoped table. There is no "grantee sees everyone" tier —
-  granting the package never widens row scope.
+  `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
+  only their own rows, an admin on a full-surface credential sees the
+  unscoped table. There is no "grantee sees everyone" tier — granting the
+  package never widens row scope. The one instance-wide widening
+  is the `usage_visible_to_everyone` rollout switch: with it on, every
+  signed-in person reads everyone's rows of `agnes_sessions` except the
+  sessions another person marked private (never `agnes_telemetry`,
+  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
+  principals, service accounts and system identities are not covered
+  ([`feature-flags.md`](feature-flags.md)).
+- **Which rows, `agnes_audit`** = the whole table for a person on a
+  full-surface credential who holds the audit log right, and their own rows
+  for everyone else. With super admin mode off the right is the admin role,
+  so this is the rule above. With it on, a non-admin who holds the right
+  sees the whole table, and an admin without it, or one narrowed by view-as
+  or a paused elevation, sees only their own rows.
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -133,6 +151,9 @@ The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
 
+The aggregate `agnes_ops_*` tables are deliberately **not** members of this
+package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
+
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
 must grant `agnes-usage` to the groups that should keep that access:
@@ -148,6 +169,10 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
+
+### Maintainer ops tables: the `agnes-ops` package
+
+The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart). The ops export reads the same views server-side under its own `ops_export` switch, so turning `maintainer_ops` off does not stop it.
 
 ### A third layer: row and column access policies
 
@@ -324,7 +349,10 @@ Besides the owner, an app can name **collaborators**: users or groups
 can open the app and do everything the owner can except delete it, which stays
 owner/Admin; they can also change who it is shared with (the `data_app` grants)
 and manage other collaborators. Changing the app's data identity stays
-owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+owner/Admin (403 `collaborator_cannot_change_data_identity`). Changing the data
+packages an owner-identity app declares, by `PATCH` or in `agnes-config/tables.json` at deploy,
+is owner/Admin too (403 `collaborator_cannot_change_data_packages`; a deploy applies its tables and reports
+`data_packages_refused`); in viewer mode and on a linked app a collaborator may. One definition decides it: `can_edit_data_app` in
 `app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
 member of a collaborator group), used by `_require_app_editor` on every
 control-plane route and by the git surface for pushes; `_require_owner_or_admin`
@@ -354,7 +382,9 @@ whether they can open the app itself.
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
-the owner (and admins, via god-mode) can see an upload, in every surface at
+the owner (and admins on a full-surface credential, via god-mode; a
+narrowed `surface='stack'` admin credential reaches collections like any
+analyst) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
@@ -395,6 +425,35 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Exists but not shared: what a refused caller learns
+
+A member who opens a table, data package, memory domain or data app that
+exists but is not shared with them gets 403 `not_shared:<kind>:<id>`, and an
+unknown one gets 404 (`table_not_found`, `data_package_not_found`,
+`memory_domain_not_found`, `data_app_not_found`). The routes are
+`GET /api/catalog/tables/{table_id}`, `GET /api/data-packages/{slug}` and
+`/detail`, and the pages `/catalog/t/{id}`, `/catalog/p/{slug}`,
+`/memory/d/{slug}` and `/apps/detail/{slug}`, which render the 403 as the
+"Not shared with you yet" page with a request the member copies to an admin.
+
+Telling the two apart is intended: it is what lets a member who followed a
+shared link ask for access. The detail carries only the id or slug the caller
+sent, never the object's name, so a guessed id confirms that the object exists
+and nothing more. `GET /api/memory/domains/{slug}` (403
+`access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
+`kind=table` (403 naming the cited id, 200 with `status: missing` for an
+unregistered one), `POST /api/stack/artefacts/{corpus_id}`
+(403 `no_access`, 404 `artefact_not_found`) and `GET /api/v2/schema/{table_id}`
+with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
+your stack", 404 not found) draw the same line. A non-admin who opens
+`/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
+when they can read the package.
+
+`POST /api/query`, `/api/data/{table_id}/check-access`,
+`/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the
+MCP `effective_access` tool answer an object the caller may not read and a
+missing one the same way.
+
 ### Content exemption: personal Memory Notes
 
 The first content exemption from the Admin short-circuit, and a deliberate
@@ -432,6 +491,17 @@ admin read: repository data is read through a `RepositoryReader`
 counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
+
+The search index of a repository (`knowledge_repository_files`, `_chunks`,
+`_links`) is read through the same reader: by the owner on their own
+credential, or inside a chat session through `RepositoryReader.private_session`,
+which exists only after the session has been claimed private to the owner
+(`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
+session on someone else's agent, a shared or co-driven conversation, a channel,
+and an agent-to-agent origin are refused `403 session_not_private`; an admin,
+a paused admin and view-as reach only their own repository or `404`
+(`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
+withhold the messages of a session that read a repository.
 
 The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
 same rule: only the owner takes, renews, releases or force-releases it, through
@@ -480,6 +550,315 @@ elevated via the contextvar default. Each god-mode grant of a
 resource the admin holds no explicit grant for emits a deduplicated
 `god_mode_bypass` log line — the observability data for deciding where
 explicit grants should replace god-mode reliance.
+
+---
+
+## Super admin mode
+
+Opt-in split of the `Admin` role. Off by default and behind one rollout switch
+(`super_admin`, [`feature-flags.md`](feature-flags.md)); with it off every check
+below collapses to today's `require_admin` and nothing in this section applies.
+With it on, the people who run the instance (**Content admin**) are no longer
+the people who decide who runs it, and they no longer read what colleagues
+typed into it. Two things change, and nothing more:
+
+1. Only a **super admin** decides who is a content admin or a super admin.
+2. **Transcript access** (other people's conversations and what is derived
+   from them) and **Audit log access** (the audit trail of everyone) are
+   rights that only a super admin hands out. A content admin keeps seeing
+   Agnes usage: sessions, turns, tokens, cost, tools, adoption, the
+   leaderboard and issue reports.
+
+**Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
+existing grants, `is_user_admin`, token scopes and directory mappings
+(`AGNES_GROUP_ADMIN_EMAIL`, Okta and Entra `admin_group`) keep working. With
+the mode on, the UI, user docs and error messages call it **Content admin**;
+group payloads keep `name: "Admin"` and add `display_name`, the label to show
+("Content admin" and "Super admin" with the mode on, the stored name
+otherwise). With the mode off the role is still shown as "Admin", because it
+still holds everything. URLs `/admin/*`, `agnes admin …` and
+`agnes init --as-admin` do not change.
+
+### Turning it on (operator)
+
+Both keys live in `instance.yaml`, are read on every call (no restart) and are
+operator-owned: no API writes the `access` section. `POST /api/admin/server-config`
+and `agnes admin config apply` refuse it (`422 switch_locked`), so an admin can
+neither prepare the role in advance nor switch the mode off. On a fleet VM edit
+`/data/state/instance.yaml`, the file on the data disk that a VM replacement
+keeps. See [`CONFIGURATION.md`](CONFIGURATION.md#super-admin-mode-accesssuper_admins-and-accesssuper_admin_enabled).
+
+```yaml
+access:
+  super_admins:
+    - root@example.com
+  super_admin_enabled: true
+```
+
+The mode is **on** only when the switch is on, at least one email is listed and
+the instance runs on the Postgres backend. Otherwise the app logs an error,
+behaves exactly as off, and `GET /api/health` says why in `super_admin`: `off`,
+`on`, `misconfigured` (switch on, nobody listed) or `unsupported_backend`
+(DuckDB app-state). Nobody can be locked out by turning the switch on without a
+super admin.
+
+Checklist before turning it on:
+
+- Review the sign-in configuration (SSO tenant, allowed email domains, Okta and
+  Entra `admin_group`, the Google admin mapping). An admin could have changed
+  it while the mode was off; from then on only a super admin can.
+- Review `GET /api/scripts` and the stdio MCP sources. Scripts and stdio
+  sources registered before the mode turned on keep running; from then on only
+  a super admin registers or changes them.
+- If the mode was on before, was switched off and is being switched on again,
+  review the members of every group that holds a right. While the mode is off
+  nobody can grant or revoke the two rights, but an admin can still edit the
+  members of a group that holds one, and its grant takes effect again when the
+  mode does.
+
+### Who is a super admin
+
+- **Listed**: an email in `access.super_admins` (compared lowercased). Removing
+  it revokes at once; the UI cannot remove a listed person. A listed email
+  confers nothing until the person signs in as themselves: only a super admin
+  (or, with the mode off, a listed person) may create an account for a listed
+  email, and an admin never invites, resets or sets the password of one
+  (`guard_listed_email`, which applies whether the switch is on or off).
+- **Added**: a member of the system group `Super Admin` whose membership source
+  is `super_admin` (written by `POST /api/admin/super-admins`,
+  `agnes admin super-admin add` and `/admin/access`), `system_seed`
+  (`/auth/bootstrap` on a fresh instance makes the first user both an admin and
+  a super admin) or `cli_break_glass` (`agnes admin break-glass
+  grant-super-admin`; shell on the server is the operator, the same trust as
+  editing `instance.yaml`). Memberships with source `admin` or any
+  directory-sync source never confer the role, so a directory group named
+  `Super Admin` cannot.
+- **The scheduler principal** (`scheduler@system.local`, authenticated by the
+  operator-held `SCHEDULER_API_TOKEN`) counts as a super admin.
+
+The `Super Admin` group is seeded at every boot, in both modes, and is protected
+like `Admin` and `Everyone` (no rename, no delete). Its name is reserved in both
+modes: creating or renaming a group to "Super Admin", in any letter case,
+answers 409, so nobody can claim it before the switch flips. With the mode off
+the group lists, the grant picker, the CLI and MCP leave the group out.
+
+A super admin is an admin for every existing check: `is_user_admin`, the
+`can_access` Admin pass-through, artifact audiences and approved live-data
+authors all admit one without membership in `Admin`. A super admin can remove
+any non-listed super admin, whatever the membership source; only listed
+addresses are the operator's lock.
+
+### The two rights
+
+`transcript_access` and `audit_log_access` are `ResourceType` values (family
+*capability*, `offered_on_access=False`, a singleton resource whose id equals
+the type). They are granted to a group with an ordinary grant, by a super admin
+only (`guard_right_grant`: refused for everyone while the mode is off, refused
+for an admin with it on), and they appear on `/admin/access` only to super
+admins. A synced group may hold one (a compliance group from the directory is
+the expected case), because the right lives on the grant, which only a super
+admin writes. For a single person, make a group of one. Super admins hold both
+rights without a grant.
+
+They are checked **without the Admin pass-through**: `holds_right(user_id,
+right)`, `can_read_transcripts` and `can_read_audit_log`, and the dependencies
+`require_transcript_access` and `require_audit_log_access` in
+`app/auth/super_admin.py`. Never gate on them with `require_resource_access` or
+`can_access`: the pass-through would let every admin in. With the mode off each
+dependency is `require_admin`. Agent, co-session and service-account principals
+never pass, and view-as narrows the subject to the person being viewed.
+
+A holder who is not an admin gets **read-only** access to exactly the surfaces
+of that right and nothing else of the admin shell: one navigation row per right.
+Actions on those surfaces (annotations, saved views, session-analysis runs,
+reextract, refit, taxonomy edits, download-all) need `require_admin` as well as
+the right. `require_super_admin` honours the elevation pause
+(`admin_elevation_paused`); the two rights gates do not, so pausing admin mode
+does not close them for a super admin's implicit right.
+
+| Right | Opens |
+|---|---|
+| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
+| Audit log access | `/admin/activity` and `/api/admin/activity*`, `/api/admin/observability/*`, `GET /api/admin/users/{id}/activity`, `/api/admin/session-analysis/audit`, `agnes admin activity`, the MCP `activity` tool, and other people's rows of the internal table `agnes_audit` |
+
+### What a content admin keeps and loses
+
+| Area | Content admin without the rights | Needs |
+|---|---|---|
+| Agnes usage: `/admin/telemetry`, adoption, costs, leaderboard, `agnes admin telemetry …`, `agnes admin ask` (`usage_*` tables only), internal tables other than `agnes_audit` | unchanged | none |
+| Issue reports and user feedback comments | unchanged, except reports filed from a transcript or audit log page (`/admin/sessions`, `/admin/session-analysis`, `/admin/chat/…`, `/admin/improvement/questions`, `/admin/activity`): hidden in the queue, in `agnes_issues` and `agnes_issue_comments`; the operator webhook gets a neutral "restricted report" line without title, text, page or screenshot, the public screenshot link answers 404, the support tracker gets nothing; and the dialog offers no screenshot on those pages | Transcript access (Audit log access for audit pages) |
+| Job payloads (`GET /api/jobs`, `admin_jobs_list`, `agnes admin jobs`) | listed; `prompt`, `effective_input`, `input`, `result` and `metadata` read `withheld` | Transcript access |
+| Starting or following an `agent_response` job (`POST /api/jobs`) for another person or another person's chat | refused | Super admin |
+| Suggested-action texts (`/api/admin/telemetry/next-actions`), `cwd` and `friction_tags` of other people's telemetry rows | withheld (`null`); `agnes admin ask` refuses SQL that reads them | Transcript access |
+| Open Knowledge Questions; Conversation Topic names in `/api/memory/impact` | refused; topic names read `null` | Transcript access |
+| The transcript surfaces in the table above | refused (`403 transcript_access_required`) and hidden in navigation | Transcript access |
+| View-as: entering it at all, and never into a protected account | refused | Transcript access, and an admin; a super admin may view a protected account |
+| Reassigning unassigned telemetry sessions (`PUT /api/admin/telemetry/identities/{id}`) | refused | Transcript access |
+| Issues that session analysis files automatically | hidden, in the issue queue and in `agnes_issues` and `agnes_issue_comments`, and never mirrored to the operator webhook or the support tracker (a queued one is taken out of the queue with the reason recorded) | Transcript access |
+| The audit surfaces in the table above | refused (`403 audit_log_access_required`) and hidden; their own audit rows stay readable | Audit log access |
+| History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
+| Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
+| Server configuration: `POST /api/admin/server-config`, `POST /api/admin/configure`, every overlay writer, `agnes admin config apply`, feature switches | refused; reading stays allowed with secrets masked | Super admin |
+| Sign-in: SSO configuration, `auth.*`, Okta and Entra group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
+| System secrets: LLM and chat keys, SSO and OAuth clients, telemetry export endpoints and headers, messaging, wallet and object-store credentials, marketplace and initial-workspace tokens (and repointing a repository that has one) | refused | Super admin |
+| Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
+| Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
+| Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
+| Other people's private content: artifacts (no admin level on someone else's artifact, so no readership, no every comment thread and no `view=instance` list), collections and their files, collection- and data-app-derived tables (and adding such a table to a data package), data apps (tables, files, logs, repository), store items and agent templates that are not approved (private, pending or archived), another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
+| Ownership transfer of an agent, artifact or data app | refused | Super admin |
+| Ops export setup and its Storage token | refused | Super admin |
+| Grants of `memory_domain_curation`, and the members of a group that holds one | refused | Super admin |
+
+Everything else a content admin does today (accounts that are not protected,
+other groups, grants other than the two rights and curation, data packages,
+catalog, connectors, marketplace repositories, the shared library, agents and
+data apps they own or that are shared with them, items owned by a service
+account or the platform, issues) is unchanged.
+
+### Protected accounts and groups
+
+A **protected account** is a super admin or anyone who holds either right,
+directly or through a group. A **protected group** is `Admin`, `Super Admin` or
+any group that holds a right or a `memory_domain_curation` grant. Only a super admin changes a protected group's
+members or renames or deletes it (`guard_membership_change`,
+`guard_protected_group`). Only a super admin resets, sets the password of,
+deletes, deactivates, activates, revokes the tokens or sessions of, views as,
+or transfers ownership away from a protected account, or mints a token for or
+deactivates a service account that holds a right (`guard_protected_account`).
+Relinking an identity and deleting an SSO identity or an Okta or Entra binding
+need a super admin for every account, protected or not, because each one lets
+the next sign-in claim the account. Every refusal is `403 super_admin_required`. Nothing
+is protected while the mode is off.
+
+A reset, set-password or invite link is never returned to an admin who is not a
+super admin. It goes to the person by email; on an instance without email
+configured an admin gets `409 link_needs_super_admin` and only a super admin
+receives the link. Setting another person's password is super-admin only.
+
+### View-as
+
+View-as (see [View a page as them](#view-a-page-as-them-read-only)) needs an
+admin **and** Transcript access, because it shows the target's whole view and
+not only conversations. A non-admin holder is refused. Into a protected account
+only a super admin may enter. The ticket is checked again on every request: when
+the viewer loses the right, or the target becomes protected, the identity swap
+stops on the next request and the caller is themselves again. The banner and
+the read-only guard stay until the viewer exits, and a reader-host session that
+was handed off can outlive the change by up to the 30-minute ticket life.
+
+### Threat model and accepted gaps
+
+The boundary is against an admin acting in bad faith **through Agnes itself**:
+no admin route, setting or secret reaches a transcript, the audit trail, a
+promotion to super admin, or a secret redirected to a host of the admin's
+choice. It does not cover:
+
+- **Marketplace and initial-workspace hooks, skills and MCP servers**, which run
+  on analysts' machines and can read their local transcripts. Admins keep
+  managing marketplaces and the workspace template.
+- **Marketplace plugins and the workspace prompt delivered into server-side
+  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  which can instruct an in-Agnes agent to copy a conversation somewhere an admin
+  reads it. Prompt text held in server configuration (`instance.custom_preamble`
+  and the like) is a super-admin setting.
+- **Shell or infrastructure access** to the server, the database or the
+  container. That is the operator, whose lever is `instance.yaml`.
+- **The identity provider's own administrators**, who can assert any email in an
+  allowed domain. Agnes cannot defend against its own SSO tenant.
+- **Allowlisted secret environment names.** An MCP source on `http` or `sse` may
+  name only an allowlisted variable in `auth_secret_env`: the data-source
+  credentials (`KBC_STORAGE_TOKEN`, `DATABRICKS_TOKEN`, `SHAREPOINT_*`,
+  `SNOWFLAKE_*`). The operator changes the list with `AGNES_CONFIG_SECRET_ENVS`,
+  which replaces the config-only names (`SHAREPOINT_*`,
+  `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`) rather than adding to them, so it lists
+  every one of those still needed next to the new name.
+  Those values can still be sent to whatever host the source points at; the
+  allowlist narrows the choice, it does not remove it, and it applies to a super
+  admin too.
+- **Code registered before the mode turned on.** Scripts and stdio MCP sources
+  keep running; the operator reviews them when enabling the mode.
+- **Groups that hold a right across an off and on cycle**, described in the
+  checklist above.
+- **Open view-as sessions**, described under view-as.
+- **Evidence in memory review.** A curator holding a `memory_domain_curation`
+  grant still sees the short evidence quote and the author's name behind a
+  proposal or item in a domain they curate, whether or not they hold
+  Transcript access, and so does an admin who holds such a grant for that
+  domain. Only a super admin grants curation or changes the members of a group
+  that holds it, so an admin cannot hand themselves the quotes. An admin with
+  neither the grant nor Transcript access sees the evidence summary (how much,
+  from how many people, when) in place of the quotes, also in the answers to
+  retargeting and promotion. The link to the full conversation always needs
+  Transcript access.
+- **Destructive actions on other people's items.** A content admin can still
+  delete or rename another person's collection, delete a data app, stop a run,
+  delete a chat channel, erase a person's personal memory or kill a live chat
+  sandbox. None of these returns the content.
+- **Metadata.** Agent names and owners in the admin agent inventory and the
+  per-caller token counts of agent usage stay visible to a content admin.
+- **Store review queue.** `/admin/store/submissions` still lets a content admin
+  review what an author submitted for publication, bundle included: the author
+  asked for that review. Store items that are not approved are otherwise
+  closed to them.
+- **Data packages that already hold a derived table.** Adding a table derived
+  from another person's collection or data app to a package is super admin
+  only, but a package someone already put such a table in stays grantable like
+  any other package: the owner or a super admin shared it on purpose.
+
+### Behaviour with the switch off
+
+With the mode off every gate collapses to `require_admin`, the role is shown as
+"Admin", nobody is protected, and nobody can grant or revoke the two rights
+(they have no effect while off). The only differences from before this feature
+are:
+
+- **The `auth_secret_env` allowlist on MCP sources**, a security fix that
+  applies in both states: creating or repointing an `http` or `sse` source with
+  a variable name outside the allowlist is `422`. Store the credential in the
+  vault instead, or ask the operator to list the name in
+  `AGNES_CONFIG_SECRET_ENVS` (which replaces the config-only defaults, see
+  above). Existing rows are untouched until an update repoints the URL or
+  changes the field.
+- **The reserved group name** "Super Admin", and the seeded group of that name,
+  which the group lists, the grant picker, the CLI and MCP leave out while off.
+- **Emails listed in `access.super_admins`** while the switch is still off: an
+  admin whose own email is not listed cannot invite, reset, set the password
+  of or relink such an address (`guard_listed_email`), so the operator can
+  prepare the list before turning the mode on. With the list empty nothing
+  changes.
+- **`agnes admin activity` and `agnes admin sessions` print the server's 403
+  detail** instead of "authentication required".
+- **Purely added response fields**: `display_name` on groups (equal to `name`
+  while off), `is_super_admin` on `GET /api/me` (equal to `is_admin` while off)
+  and `super_admin` on `GET /api/health`.
+- **Telemetry session ownership**, a security fix that applies in both states:
+  telemetry sent with a personal access token can no longer take over a
+  session that already exists for someone else, on its session id alone:
+  claimed, assigned, or unassigned (unless its client identity is the sender's
+  own). The batch is refused for that session as a conflict, exactly as two
+  verified owners already were. The owner confirming their own claimed session
+  still upgrades it to verified, and uploading a session's own transcript file
+  still adopts it, because the upload is the evidence of ownership.
+- **Paused admin elevation and store items**, a fix that applies in both
+  states: an admin who paused their elevation reads another person's
+  unpublished store item or template, and its authored markdown, like anyone
+  else (`404 entity_not_found`), as every other admin gate already treats a
+  paused session.
+
+Developer notes: the gates and guards live in `app/auth/super_admin.py`
+(`require_super_admin`, `require_transcript_access`, `require_audit_log_access`,
+`holds_right`, `guard_protected_group`, `guard_protected_account`,
+`guard_listed_email`, `guard_right_grant`). An admin pass-through to someone
+else's content asks `admin_reaches_private_content`, `user_reaches_private_content`
+or `admin_reaches_item` (true with the mode off, super admin only with it on);
+transcript-derived fields ask `reads_transcript_derived`.
+`tests/test_super_admin_surface_guard.py` fails when a new admin check in an
+owner-scoped module skips them. The broker recognises admin routes
+by those dependencies as well as `require_admin` (`app/api/broker.py`), and a
+React page declares which gate opens it with `requires` in its `web/pages/`
+record. A test that needs the mode on uses the `super_admin_on` fixture in
+`tests/conftest.py`. Super admin management and the two rights are not MCP
+tools: authority changes stay interactive.
 
 ---
 
@@ -533,12 +912,12 @@ No DB migration, no startup hook, no second wiring step in `access-overview` —
 
 ## Group membership sources
 
-Members are added to groups by five sources, distinguished by the `source` column:
+Members are added to groups by the sources below, distinguished by the `source` column. Two more, `super_admin` and `cli_break_glass`, exist only for the `Super Admin` group (see [Super admin mode](#super-admin-mode)); with `system_seed` they are the only sources that confer the super admin role.
 
 - **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately.
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
-- **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows.
+- **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
 - **`system_seed`** — written at deploy time (the `SEED_ADMIN_EMAIL` → Admin-group binding) **and** at every new-user creation (the Everyone auto-grant, issue #748 — every creation path: OAuth first sign-in (any provider), `POST /auth/bootstrap`, admin `POST /api/users`, marketplace import stubs). Unconditional since `0098`: `AGNES_GROUP_EVERYONE_EMAIL` used to suppress it, and that mapping is now an ordinary group. The Everyone grant fires once, at creation time, and is never re-asserted afterward. Note that no admin path can undo it — `remove_member` takes `require_source='admin'`, so a `system_seed` row is not deletable through the UI/CLI/REST.
 
 Removing a user from a group via the admin path (UI/CLI/REST) only deletes admin-source rows. To revoke a synced membership, the operator must change the upstream directory group instead (Workspace or Entra ID) — Agnes will pick up the change on the user's next login.
@@ -603,7 +982,7 @@ Full connector setup: [`sharepoint-extraction.md`](sharepoint-extraction.md).
 
 Accounts and access are two sections:
 
-- **People** (`/admin/users`) — accounts: invite, activate/deactivate, passwords, delete. **Tokens** (`/admin/tokens`) sits beside it: every personal access token across users, for incident response and offboarding.
+- **People** (`/admin/users`) — accounts: invite, activate/deactivate, passwords, delete. **Tokens** (`/admin/tokens`) sits beside it: every personal access token across users, for incident response and offboarding. With super admin mode on, a protected account is changed by a super admin only.
 - **Access** (`/admin/access`) — groups, and what each one can use.
 
 #### The Access workspace
@@ -630,10 +1009,10 @@ It is a *view*, never a "become user". The rules, and where they live:
 
 | Rule | Where it is enforced |
 |---|---|
-| Entering requires an admin, an interactive browser session, and a `web_csrf` double-submit token on a POST | `POST /admin/view-as` (`app/web/router.py`) |
+| Entering requires an admin, an interactive browser session, and a `web_csrf` double-submit token on a POST; with [super admin mode](#super-admin-mode) on it also requires Transcript access, and a protected account can be viewed only by a super admin | `POST /admin/view-as` (`app/web/router.py`) |
 | Every non-GET/HEAD request is refused with a typed `view_as_read_only` 403, WebSocket handshakes included — by method, never a route list | `app/middleware/view_as_readonly.py` |
 | The Admin god-mode short-circuit is suppressed for the viewed identity, so authority is that person's **explicit grants** and viewing as another admin confers nothing | `app.auth.access.is_user_admin` + `app.auth.elevation.elevation_paused` |
-| The ticket carries no authority, is signed and expires (30 min), dies with the browser session, and is bound to the admin who minted it | `app/auth/view_as.py` |
+| The ticket carries no authority, is signed and expires (30 min), dies with the browser session, and is bound to the admin who minted it; with super admin mode on it stops swapping identity on the next request once the viewer loses Transcript access or the target becomes protected | `app/auth/view_as.py` |
 | Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target, including the rows the audit fallback writes after the request | `src/audit_context.py::apply_view_as_attribution`, `app/middleware/audit_fallback.py` |
 | A read of the person's own records (a route whose read posture is `exempt:self`, such as their conversations, uploads or profile) writes `view_as.read` under the viewer with `params.viewed_as`, `params.route` and `params.status`; repeats of one resource collapse to one row per five minutes, so the page's polling does not flood the trail | `app/middleware/audit_fallback.py` |
 
@@ -659,6 +1038,11 @@ agnes admin group members Engineering
 agnes admin group add-member Engineering alice@example.com
 agnes admin group remove-member Engineering alice@example.com
 
+agnes admin super-admin list               # super admin mode only
+agnes admin super-admin add alice@example.com
+agnes admin super-admin remove alice@example.com
+agnes admin break-glass grant-super-admin alice@example.com   # shell on the server
+
 agnes admin grant resource-types
 agnes admin grant create Engineering marketplace_plugin foundry-ai/metrics-plugin
 agnes admin grant list --type marketplace_plugin
@@ -677,12 +1061,13 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}` | PATCH / DELETE | rename / delete (system groups read-only) |
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
+| `/api/admin/super-admins`, `/api/admin/super-admins/{user_id}` | GET / POST / DELETE | list / add / remove a super admin (super admin only, with [super admin mode](#super-admin-mode) on) |
 | `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/grants:batch` | POST | create and delete several grants in one all-or-nothing request; a refused batch writes nothing and lists each refused item |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 
-Every mutation writes an audit log entry (`user_group.created`, `resource_grant.deleted`, …).
+Every mutation writes an audit log entry (`user_group.created`, `resource_grant.deleted`, `super_admin.added`, …).
 
 ### MCP (agents)
 
@@ -705,7 +1090,7 @@ their own stack — the one set of tables that is never orphaned. It is the tool
 page's admin starters; before it existed no MCP tool exposed groups, grants or
 admin-side package membership, so an agent could only decline them. There is
 deliberately no MCP tool that *writes* a grant — `stack_browse` /
-`effective_access` stay caller-scoped, and grant mutations remain UI/CLI/REST.
+`effective_access` stay caller-scoped, and grant mutations remain UI/CLI/REST. The same holds for super admins and the two internal-data rights: authority changes stay interactive.
 
 ---
 
@@ -775,7 +1160,7 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
 - **Revoke a token** — the existing `DELETE /auth/admin/tokens/{token_id}`
   (admin-on-behalf already works there).
 
-Three guards make the identity structurally safe, each enforced at a single
+Four guards make the identity structurally safe, each enforced at a single
 shared choke point rather than copied per call site:
 
 1. **No interactive session.** `app.auth.jwt.create_access_token` — the one
@@ -800,10 +1185,9 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-DuckDB has no `kind` column at all (frozen post-A3 schema): every admin
+DuckDB has no `kind` column (frozen post-A3 schema): every admin
 service-account endpoint answers a typed `501 requires_postgres_backend`
-there, and guards 1–2 are provable no-ops (a service account cannot exist to
-be refused).
+there. Guards 1–2 are no-ops because a service account cannot exist there.
 
 ---
 
@@ -814,7 +1198,7 @@ be refused).
 1. Creates a `users` row for that email if missing (with `password_hash` from `SEED_ADMIN_PASSWORD` if provided).
 2. Adds an Admin-group membership with `source='system_seed'`.
 
-The hook is idempotent — re-running deploy does not duplicate or revoke. To add additional initial admins post-deploy, log in as the seed admin and use `/admin/access` or `agnes admin group add-member Admin <email>`.
+The hook is idempotent — re-running deploy does not duplicate or revoke. To add additional initial admins post-deploy, log in as the seed admin and use `/admin/access` or `agnes admin group add-member Admin <email>`. With [super admin mode](#super-admin-mode) on, the seed admin is the operator's choice: list the email in `access.super_admins`, and only a super admin adds further admins or super admins. `POST /auth/bootstrap` on a fresh instance with no human admin yet makes the first user an admin and a super admin (`source='system_seed'`), so an instance with the mode on is never left without one.
 
 ---
 

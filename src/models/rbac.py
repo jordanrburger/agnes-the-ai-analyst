@@ -88,6 +88,7 @@ class User(Base):
     # admin names the groups explicitly. An empty list is a real, narrower
     # value meaning "serves no group", not the same thing as NULL.
     artifact_audience_group_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    managed_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class UserGroup(Base):

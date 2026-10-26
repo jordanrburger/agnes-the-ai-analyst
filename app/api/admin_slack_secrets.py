@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.public_url import public_base_url
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from services.slack_bot.manifest import render_manifest
 from services.slack_bot.secrets import SLACK_SECRET_NAMES, announce_slack_secrets_changed, slack_secret
@@ -85,7 +86,7 @@ async def list_slack_secrets(request: Request, user: dict = Depends(require_admi
 async def set_slack_secret(
     name: str,
     body: SlackSecretBody,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Store (or rotate) the vault secret for ``name``. Write-only."""
     if name not in SLACK_SECRET_NAMES:
@@ -106,7 +107,7 @@ async def set_slack_secret(
 @router.delete("/slack-secrets/{name}", status_code=204)
 async def delete_slack_secret(
     name: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Drop the vault row for ``name``."""
     if name not in SLACK_SECRET_NAMES:

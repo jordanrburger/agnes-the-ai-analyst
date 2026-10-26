@@ -441,6 +441,11 @@ def get_current_user(
         payload = verify_token(token) or {}
         if payload.get("typ") in ("pat", "agent_pat"):
             user["token_type"] = payload.get("typ")
+        from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
+
+        scope = payload.get("scope") or ""
+        if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            user["data_app_slug"] = scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
         # Park chat-session claim on request.state so the BQ scan accumulator
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)
@@ -455,7 +460,7 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     """The TARGET's user row when this request is a live read-only view-as,
     else ``None`` (the caller keeps their own identity).
 
-    Four conditions, all re-evaluated on EVERY request — the ticket carries no
+    Each condition below is re-evaluated on EVERY request — the ticket carries no
     authority of its own (``app/auth/view_as.py``), exactly like an
     ``AgentPrincipal``'s intersection is rebuilt per request rather than baked
     into its token:
@@ -488,6 +493,11 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     from app.auth.access import is_user_admin
 
     if not is_user_admin(ticket.viewer_user_id, conn):
+        return None
+
+    from app.auth.view_as import viewer_still_permitted
+
+    if not viewer_still_permitted(ticket.viewer_user_id, ticket.target_user_id, conn):
         return None
 
     from src.repositories import users_repo
@@ -573,6 +583,18 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
     if not token:
         return None, {}
     return token, verify_token_allow_expired(token) or {}
+
+
+def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims
+
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return credential_anchor_claims(authenticated_payload, request_credential_token(request))
+
+
+def request_credential_token(request: Request) -> str | None:
+    token, _payload = _request_credential(request)
+    return token
 
 
 def non_interactive_credential_kind(request: Request) -> Optional[str]:

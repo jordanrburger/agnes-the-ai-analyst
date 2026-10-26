@@ -71,21 +71,21 @@ html[data-ui-layout="rail"] .rdb {
    load, so 650 rendered as 700 and named a weight that does not exist. */
 .rdb-actions-hd {
     margin: 0 0 var(--cld-gap-inner, 10px);
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
     /* Positive, in px, and !important-free but specific enough to land: at
        11.5px uppercase this computed to -0.15px, because the paper skin tracks
        headings negatively and this is an <h2>. Uppercase at label scale needs
        the letters opened up, not closed. */
-    letter-spacing: 0.46px;
-    text-transform: uppercase;
+    letter-spacing: var(--ls-label, 0.46px);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 [data-theme] .rdb-actions-hd { letter-spacing: 0.46px; }
 .rdb-panel-title {
     margin: 0 0 var(--space-3);
-    font-size: 15px;
-    font-weight: 650;
+    font-size: var(--fs-15, 15px);
+    font-weight: var(--fw-650, 650);
     letter-spacing: -0.01em;
     color: var(--ds-text-primary);
 }
@@ -298,7 +298,7 @@ html[data-ui-layout="rail"] .rdb {
     /* Regular weight: at 600 four wrapped questions read as four headings and
        the block competes with the composer above it. These are things to pick,
        not things to scan past. */
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
     line-height: 1.4;
 }
 /* The reason line is empty on these whenever there is no provenance to give —

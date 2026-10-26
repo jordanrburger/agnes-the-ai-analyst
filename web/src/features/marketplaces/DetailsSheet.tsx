@@ -1,9 +1,12 @@
+import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
+import { Segmented } from '../../patterns/Segmented'
+import { useLookNext } from '../../patterns/look'
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -27,6 +30,7 @@ function PluginItem({
   onRequestToggle: (plugin: Plugin) => void
 }) {
   const reach = plugin.admin_disabled ? 'off' : 'available'
+  const Reach = useLookNext() ? Segmented : ToggleGroup
   const meta: ReactNode[] = []
   if (plugin.author_name) meta.push(`by ${plugin.author_name}`)
   if (plugin.category) meta.push(`category: ${plugin.category}`)
@@ -43,16 +47,12 @@ function PluginItem({
       {plugin.source_type && <Badge color="gray-inverse">{plugin.source_type}</Badge>}
       {plugin.version && <Badge color="gray-inverse">{plugin.version}</Badge>}
       {plugin.admin_disabled && (
-        <Badge
-          color="red"
-          title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run."
-        >
-          DISABLED
-        </Badge>
+        <span title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run.">
+          <StatusMark tone="stopped" label="Disabled" />
+        </span>
       )}
       {plugin.deprecated && (
-        <Badge
-          color="red"
+        <span
           title={[
             'Upstream marketplace-metadata.json marks this plugin deprecated — sync re-disables it automatically.',
             plugin.deprecation_note || '',
@@ -61,15 +61,15 @@ function PluginItem({
             .filter(Boolean)
             .join(' ')}
         >
-          DEPRECATED
-        </Badge>
+          <StatusMark tone="unavailable" label="Deprecated" />
+        </span>
       )}
     </>
   )
 
   const controls = (
     <span>
-      <ToggleGroup
+      <Reach
         type="single"
         value={reach}
         disabled={reachBusy}
@@ -91,7 +91,7 @@ function PluginItem({
         >
           Available
         </ToggleGroup.Item>
-      </ToggleGroup>
+      </Reach>
       <span
         tabIndex={0}
         role="img"

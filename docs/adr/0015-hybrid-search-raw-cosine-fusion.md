@@ -107,3 +107,21 @@ first 10 passages, which is what an agent gets with the default `k=10`):
 - Not fixed here: hyphenated codes such as `HP-C-992` tokenize into common
   tokens (`hp`, `c`, `992`), so even lexical-only search ranks the document
   6th (#5085).
+
+## Addendum 2026-10-22: relevance floor (#5272)
+
+The fusion above is unchanged. Search still returned `k` results for any query
+that shared one word with the text, and the combined search rescaled every
+source to 0..1, so the weakest hit read 0.0 and the strongest 1.0. Behind the
+`knowledge_search_relevance_floor` switch, a passage is kept only when its
+content-word lexical score is at least `knowledge.retrieval.min_lexical` (0.3)
+or its raw cosine is at least `knowledge.retrieval.min_cosine` (0.58), the
+combined search returns each hit's own score, and question words do not count
+as a match for passages, tables, metrics and plugins. A cosine alone cannot be
+the cut-off: on the Halvorsen gold queries the right passage has a cosine of
+0.48-0.71 and unrelated queries reach 0.53-0.55. The pair was chosen from a
+grid over the 153 gold queries and 15 unrelated ones: it loses one document of
+60 paraphrases at the candidate level and leaves 4 of 15 unrelated queries
+with a result; 0.55 / 0.30 loses none but leaves 7 of 15. Live hit@10 with the
+switch off and on: identifiers 33 / 33 both, keywords 60 / 60 both,
+paraphrases 43 and 44 of 60, bulk token and question 50 / 50 both.

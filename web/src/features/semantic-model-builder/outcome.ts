@@ -27,7 +27,8 @@ function detailFields(detail: unknown): { code: string; message: string; errors:
   if (!detail || typeof detail !== 'object') return { code: '', message: '', errors: undefined }
   const d = detail as Record<string, unknown>
   const code = [d.code, d.kind, d.error].find((value) => typeof value === 'string') as
-    string | undefined
+    | string
+    | undefined
   return {
     code: code ?? '',
     message: typeof d.message === 'string' ? d.message : '',

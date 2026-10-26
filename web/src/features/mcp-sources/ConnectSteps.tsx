@@ -219,7 +219,7 @@ export function ToolCuration({ tools, selected, onChange }: ToolCurationProps) {
             >
               <span className="tw:flex tw:items-center tw:gap-2" style={{ flexWrap: 'wrap' }}>
                 {tool.name}
-                {!tool.readOnly && <Badge color="amber">writes</Badge>}
+                {!tool.readOnly && <Badge color="amber-inverse">writes</Badge>}
               </span>
             </Checkbox>
           </li>

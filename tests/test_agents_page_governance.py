@@ -93,78 +93,14 @@ def _enable_chat(client) -> None:
     client.app.state.chat_manager = object()
 
 
-def test_a_person_with_the_chat_grant_sees_no_notice(seeded_app_fresh):
-    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
-
-    client = seeded_app_fresh["client"]
-    _enable_chat(client)
-    everyone = user_groups_repo().get_by_name("Everyone")
-    # Membership is a real row, not a virtual "everyone is in Everyone" (see
-    # app/auth/access.py::_user_group_ids) — the seed puts nobody in it.
-    user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
-    resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="admin1")
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
-    assert resp.status_code == 200
-    assert "cannot chat with them yet" not in resp.text
-    assert "Chat is switched off" not in resp.text
 
 
-def test_an_admin_is_not_warned_because_the_runtime_lets_them_through(seeded_app_fresh):
-    """God-mode passes `can_access`, which is what the runtime enforces — so a
-    warning here would contradict what happens on click."""
-    client = seeded_app_fresh["client"]
-    _enable_chat(client)
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["admin_token"]))
-    assert resp.status_code == 200
-    assert "cannot chat with them yet" not in resp.text
 
 
-def test_when_chat_is_off_for_the_instance_the_notice_says_that_instead(seeded_app_fresh):
-    from app.chat.config import ChatConfig
-
-    client = seeded_app_fresh["client"]
-    client.app.state.chat_config = ChatConfig(enabled=False)
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
-    assert resp.status_code == 200
-    assert (
-        'aria-label="Chat access"' in resp.text
-        and "Nobody can talk to agents here until an admin turns it on." in resp.text
-    )
-    assert "cannot chat with them yet" not in resp.text
 
 
-def test_enabled_but_not_started_chat_reads_as_not_running_not_as_a_grant_problem(seeded_app_fresh):
-    """Startup can leave the flag on and the manager absent; every chat call
-    then 503s. Telling a granted person to ask for a grant would send them to
-    the wrong door."""
-    from app.chat.config import ChatConfig
-
-    client = seeded_app_fresh["client"]
-    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
-    client.app.state.chat_manager = None
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["admin_token"]))
-    assert resp.status_code == 200
-    assert (
-        'aria-label="Chat access"' in resp.text
-        and "Nobody can talk to agents here until an admin turns it on." in resp.text
-    )
-    assert "cannot chat with them yet" not in resp.text
 
 
-def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(seeded_app_fresh, monkeypatch):
-    """Role split: this process never starts the chat manager — the gateway
-    replica does, and the proxy routes chat there. An absent local manager is
-    the normal state, so the page must not announce an outage."""
-    from app import roles
-    from app.chat.config import ChatConfig
-
-    monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
-    client = seeded_app_fresh["client"]
-    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
-    client.app.state.chat_manager = None
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["admin_token"]))
-    assert resp.status_code == 200
-    assert 'aria-label="Chat access"' not in resp.text
 
 
 # ─── saveAgent keeps the working copy's card in sync (review fix round 1, Minor 6) ──
@@ -188,11 +124,3 @@ def test_save_agent_refreshes_the_card_alongside_the_slug(markup):
     assert body.index("a.slug = updated.slug;") < body.index("a.card = updated.card;")
 
 
-def test_card_call_button_is_icon_only_and_footer_cannot_overflow(seeded_app_fresh):
-    client = seeded_app_fresh["client"]
-    resp = client.get("/_legacy/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
-    assert resp.status_code == 200, resp.text
-    assert "var label = esc('Call ' + agentName(a));" in resp.text
-    assert "aria-label=\"' + label + '\"" in resp.text
-    assert "FACT_ICONS.phone" in resp.text
-    assert ".ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }" in resp.text

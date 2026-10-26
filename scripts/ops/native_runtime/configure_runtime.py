@@ -52,6 +52,15 @@ def validate_boot_hold_units(units):
         raise ValueError("Boot holds require explicit systemd service, socket or timer names")
 
 
+def workspace_migration_mode(configuration):
+    mode = configuration.get("workspace_migration", "offline")
+    if mode not in ("offline", "background") or configuration.get("mode") not in ("kai", "native"):
+        raise ValueError("Expected an explicit supported workspace migration mode")
+    if mode == "background" and configuration["mode"] != "native":
+        raise ValueError("Background migration is only supported for a native cutover")
+    return mode
+
+
 def configuration(
     release,
     tag,
@@ -72,7 +81,13 @@ def configuration(
     maintenance_memory_bytes,
     maintenance_cpus,
     capture_root="/opt/agnes/native-rollouts",
+    background=False,
 ):
+    if type(background) is not bool:
+        raise ValueError("Background migration requires an explicit boolean")
+    migration_mode = workspace_migration_mode(
+        {"mode": mode, "workspace_migration": "background" if background else "offline"}
+    )
     if any(
         not re.fullmatch(r"[0-9a-f]{64}", host_file_sha256.get(name, ""))
         for name in ("docker-compose.host-mount.yml", "docker-compose.kai-agent.yml")
@@ -123,6 +138,7 @@ def configuration(
         "capture_root": capture_root,
         "instance": instance,
         "mode": mode,
+        "workspace_migration": migration_mode,
         "image_tag": tag + "@" + image.split("@", 1)[1],
         "application_image": image,
         "application_revision": release["application_revision"],
@@ -148,6 +164,9 @@ def descriptor_main(arguments):
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--mode", choices=["kai", "native"], required=True)
+    parser.add_argument(
+        "--background", action="store_true", help="Allow native startup before old chats are imported; old chats wait"
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sandbox-count", type=int, required=True)
     parser.add_argument("--sandbox-memory-bytes", type=int, required=True)
@@ -182,6 +201,7 @@ def descriptor_main(arguments):
         maintenance_memory_bytes=args.maintenance_memory_bytes,
         maintenance_cpus=args.maintenance_cpus,
         capture_root=args.capture_root,
+        background=args.background,
     )
     with args.output.open("x") as stream:
         json.dump(result, stream, indent=2)

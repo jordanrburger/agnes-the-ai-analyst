@@ -167,6 +167,17 @@ services:
     environment:
       - DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes
 
+  telegram-bot:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      data-migrate:
+        condition: service_completed_successfully
+    environment:
+      - DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes
+
 volumes:
   # Plain Docker-managed named volume — works out of the box for local dev
   # and CI (no host path required). On customer-instance VMs,

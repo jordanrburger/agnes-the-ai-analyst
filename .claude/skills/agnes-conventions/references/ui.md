@@ -86,7 +86,7 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
     `GLOSSARY.md` and neighbouring screens), labels that say what a control
     does. Never invent a status word.
 13. **Check it in the browser before calling it done.** Run the page and look
-    at it at desktop width, at phone width and in the dark theme, with realistic
+    at it at desktop width, at tablet width (768 px) and in the dark theme, with realistic
     data and the empty, loading and failed states. Passing tests do not show a
     page that looks wrong. Say in the PR description what you checked.
 

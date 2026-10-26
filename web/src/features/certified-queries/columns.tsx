@@ -1,17 +1,17 @@
-import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { AppLink, Timestamp, type Column } from '../../patterns'
 import { metricPath } from '../metrics/url'
-import { stateBadge } from './state'
+import { certificationStatus } from './state'
 import type { CertifiedQuery } from './types'
 import { certifiedQueryPath } from './url'
+import { StatusMark } from '../../patterns/StatusMark'
 
 export function StateBadge({ state }: { state: string }) {
-  const { label, color } = stateBadge(state)
+  const { label, tone } = certificationStatus(state)
   return (
-    <Badge variant="pill" color={color} data-state={state}>
-      {label}
-    </Badge>
+    <span data-state={state}>
+      <StatusMark tone={tone} label={label} />
+    </span>
   )
 }
 

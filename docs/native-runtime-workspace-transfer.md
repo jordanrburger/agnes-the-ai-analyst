@@ -56,6 +56,42 @@ An already missing source has the separate, explicitly approved procedure below.
    invalidate the unchanged exported prefix. Changes to files alone cannot be
    detected after Kai is disconnected.
 
+## Managed host cutover with background migration
+
+The managed host tools keep the original offline behavior unless the operator
+creates the native descriptor with `configure_runtime.py descriptor --mode native
+--background` and the usual explicit release, capacity and host arguments. This
+records `workspace_migration: background` in the capture-bound descriptor. It is
+only valid when switching from Kai to native; a Kai rollback descriptor cannot
+use it. Omitting the option still requires all workspace imports before switching.
+
+For this mode, follow the normal rehearsal, runtime-overlay configuration and
+maintenance-window procedure, with these differences:
+
+1. The rehearsal report must also contain passing `background_import` evidence
+   for the pinned release. The existing history/file handoffs, reboot, Docker
+   recovery, concurrency and shared-host budget checks remain required.
+2. During the agreed maintenance window, `maintenance.py prepare` stops writers,
+   verifies database restores and captures the Kai conversation IDs, engine
+   generations and history hashes. The pending inventory is sealed in the
+   maintenance capture and bound to its descriptor. Keep the normal data snapshot
+   and source-retention steps; this inventory is not a file backup.
+3. Run the usual `proof` and `switch` steps without the offline `import` step.
+   They require verified runtime settings, verified database backups, stopped
+   writers and the captured pending inventory. Their result records
+   `background_migration_ready: true`, `migration_verified: false` and the number
+   of pending conversations. A changed or missing inventory refuses the switch.
+4. After native startup, run the per-conversation background imports below. New
+   chats are available immediately; each old chat remains unavailable until its
+   verified snapshot is prepared. Retain the capture inventory for reconciliation
+   with the current background inventory and the completed imports. The initial
+   pending count is an audit record, not a live progress counter.
+
+The separate resize/reboot still needs its own agreed outage. Create the final
+maintenance capture after any resize: a capture cannot be reused across boots.
+Background mode does not make the host transition itself outage-free and does
+not permit overwriting an already native workspace or deleting the Kai sources.
+
 ## Background imports after the provider switch
 
 This is an operator-run host migration tool, not an application feature or an

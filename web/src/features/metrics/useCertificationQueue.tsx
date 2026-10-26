@@ -136,7 +136,6 @@ export function useCertificationQueue(
         <Label htmlFor="cr-kind">Outcome</Label>
         <Select
           id="cr-kind"
-          sizing="medium"
           items={KINDS.map(({ value, label }) => ({ value, label }))}
           value={kind}
           onValueChange={(value) => setKind(String(value) as ResolutionKind)}
@@ -147,7 +146,6 @@ export function useCertificationQueue(
           <Label htmlFor="cr-pick">Pick the request it duplicates</Label>
           <Select
             id="cr-pick"
-            sizing="medium"
             items={duplicateTargets.map((row) => ({
               value: row.id,
               label: `${row.id} — ${row.question}`.slice(0, 120),

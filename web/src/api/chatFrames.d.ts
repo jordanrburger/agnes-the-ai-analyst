@@ -846,7 +846,7 @@ export interface components {
              */
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"];
         /** SessionParticipant */
         SessionParticipant: {
             /** Email */
@@ -975,6 +975,73 @@ export interface components {
              * @default null
              */
             why?: string | null;
+        };
+        /** StandingInstructionChange */
+        StandingInstructionChange: {
+            /** Action */
+            action: string;
+            /**
+             * Agent Id
+             * @default null
+             */
+            agent_id?: string | null;
+            /**
+             * Instruction Id
+             * @default null
+             */
+            instruction_id?: string | null;
+            /**
+             * Message Id
+             * @default null
+             */
+            message_id?: string | null;
+            /**
+             * Revision Id
+             * @default null
+             */
+            revision_id?: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Text
+             * @default null
+             */
+            text?: string | null;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StandingInstructionFrame
+         * @description A chat command changed the reader's standing instructions.
+         */
+        StandingInstructionFrame: {
+            /** Changes */
+            changes: components["schemas"]["StandingInstructionChange"][];
+            /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "standing_instruction";
         };
         StatusStreamFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["SessionStatusFrame"] | components["schemas"]["VoiceCallFrame"];
         /** StoredToolCall */
@@ -1266,6 +1333,13 @@ export interface components {
          */
         UserMsgFrame: {
             /**
+             * About
+             * @default null
+             */
+            about?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /**
              * Artifacts
              * @default null
              */
@@ -1395,6 +1469,8 @@ export type SessionParticipantsFrame = components['schemas']['SessionParticipant
 export type SessionRenamedFrame = components['schemas']['SessionRenamedFrame'];
 export type SessionStatusFrame = components['schemas']['SessionStatusFrame'];
 export type SourceClaim = components['schemas']['SourceClaim'];
+export type StandingInstructionChange = components['schemas']['StandingInstructionChange'];
+export type StandingInstructionFrame = components['schemas']['StandingInstructionFrame'];
 export type StatusStreamFrame = components['schemas']['StatusStreamFrame'];
 export type StoredToolCall = components['schemas']['StoredToolCall'];
 export type TextPart = components['schemas']['TextPart'];

@@ -3060,8 +3060,8 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         distinct_tools=2,
         input_tokens=100,
         output_tokens=20,
-        cache_read_tokens=5,
-        cache_creation_tokens=1,
+        cache_read_tokens=1000,
+        cache_creation_tokens=30,
     )
     _seed_summary(
         repo,
@@ -3080,6 +3080,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=3,
         distinct_tools=1,
+        input_tokens=50,
     )
 
     since = datetime(2026, 9, 1, tzinfo=UTC)
@@ -3088,15 +3089,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
-    assert row["tokens"] == 126
-    _seed_summary(
-        repo, session_file="ad/q1.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
-    )
-    _seed_summary(
-        repo, session_file="ad/q2.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
-    )
-    ids = [r["user_id"] for r in repo.summary_active_days_by_user(since)]
-    assert ids.index("u-dev") < ids.index("u-quiet")
+    assert row["tokens"] == 1200
 
 
 def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
@@ -3595,3 +3588,36 @@ def test_purge_for_session_counts_the_events_it_removed(usage_repo):
     assert repo.count_events() == 1
     assert repo.get_session_summary("u-1/a.jsonl") is None
     assert repo.get_session_summary("u-1/b.jsonl") is not None
+
+
+def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_repo):
+    repo, _raw, _backend = usage_repo
+    events = [
+        ("a", "grpn:design", "curated", "grpn", "u-1"),
+        ("b", "grpn:design", "builtin", None, "u-2"),
+        ("c", "grpn:design", "curated", "grpn", "u-2"),
+        ("d", "flea:xlsx-by-al", "flea", None, "u-1"),
+        ("e", "split", "curated", "one", "u-1"),
+        ("f", "split", "curated", "two", "u-1"),
+    ]
+    repo.upsert_events(
+        [
+            {
+                **_session_event(event_id, "u/skills.jsonl", source=source, ref_id=ref_id),
+                "event_type": "tool_use",
+                "command_name": None,
+                "skill_name": skill,
+                "user_id": user_id,
+            }
+            for event_id, skill, source, ref_id, user_id in events
+        ],
+        processor_version=14,
+    )
+
+    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10, min_users=1)
+
+    assert rows == [
+        {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},
+        {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
+        {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
+    ]

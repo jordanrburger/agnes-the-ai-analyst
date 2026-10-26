@@ -126,9 +126,10 @@ def _matched_tool_routes(app, tools):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
+    from app.auth.super_admin import SUPER_ADMIN_GATES
 
     routes = [route for route in app.routes if isinstance(route, APIRoute)]
-    gates = {require_admin, require_admin_all_surface}
+    gates = {require_admin, require_admin_all_surface, *SUPER_ADMIN_GATES}
     tree = ast.parse(FOUNDATION_TOOLS_PATH.read_text())
     functions = {
         node.name: node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -306,3 +307,37 @@ def test_admin_gated_tools_cannot_be_offered_as_agent_approvals():
         patch("app.api.mcp.foundation_tools.feature_hidden_tool_names", return_value=set()),
     ):
         assert _approvable_foundation_names(engine=True) == []
+
+
+def _grant_audit_log_access(user_id: str) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"Auditors {user_id}", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source="admin", added_by="test")
+    right = ResourceType.AUDIT_LOG_ACCESS.value
+    resource_grants_repo().create(group_id=group["id"], resource_type=right, resource_id=right, assigned_by="test")
+
+
+def test_activity_follows_the_admin_listing_while_super_admin_mode_is_off(seeded_app):
+    assert "activity" in _foundation_listing("admin1")
+    assert "activity" not in _foundation_listing("analyst1")
+
+
+def test_activity_is_listed_to_holders_of_audit_log_access_and_to_nobody_else(seeded_app, super_admin_on):
+    other_admin_tools = ADMIN_GATED_TOOL_NAMES - {"activity"}
+    super_admin_on(["root@test.com"])
+
+    admin = _foundation_listing("admin1")
+    assert "activity" not in admin
+    assert other_admin_tools <= admin
+    assert "activity" not in _foundation_listing("analyst1")
+    assert "activity" not in _foundation_listing(None)
+
+    _grant_audit_log_access("analyst1")
+    holder = _foundation_listing("analyst1")
+    assert "activity" in holder
+    assert not (other_admin_tools & holder)
+
+    _grant_audit_log_access("admin1")
+    assert ADMIN_GATED_TOOL_NAMES <= _foundation_listing("admin1")

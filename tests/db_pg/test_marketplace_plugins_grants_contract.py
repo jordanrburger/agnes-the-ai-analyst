@@ -446,6 +446,29 @@ class TestAdminDisabled:
         counts = repos["plugins"].category_counts(group_ids=[g["id"]])
         assert sum(counts.values()) == 1
 
+    def test_excluded_plugins_dropped_from_browse_and_counts(self, repos):
+        g = repos["groups"].create(name="g-excl-browse", created_by="test")
+        _seed_registry(repos, "mp-x1", datetime(2026, 1, 1, tzinfo=timezone.utc))
+        _seed_plugins(repos, "mp-x1", ["plug-kept", "plug-gated", "plug-gated-2"])
+        for name in ("plug-kept", "plug-gated", "plug-gated-2"):
+            _seed_grant(repos, g["id"], "mp-x1", name)
+        excluded = ["mp-x1/plug-gated", "mp-x1/plug-gated-2"]
+
+        items, total = repos["plugins"].list_with_filters(group_ids=[g["id"]], exclude_ids=excluded)
+        assert [r["name"] for r in items] == ["plug-kept"]
+        assert total == 1
+        assert sum(repos["plugins"].category_counts(group_ids=[g["id"]], exclude_ids=excluded).values()) == 1
+
+        items, total = repos["plugins"].list_with_filters(
+            group_ids=[g["id"]], search="plug", category="Other", exclude_ids=excluded
+        )
+        assert [r["name"] for r in items] == ["plug-kept"]
+        assert total == 1
+
+        _items, total = repos["plugins"].list_with_filters(group_ids=[g["id"]])
+        assert total == 3
+        assert sum(repos["plugins"].category_counts(group_ids=[g["id"]]).values()) == 3
+
     def test_disabling_and_re_enabling_leaves_the_grants_untouched(self, repos):
         """Availability is not distribution, and one write must not do both.
 

@@ -954,6 +954,10 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "admin_data_app_transfer": "Update App Owner",
+    "admin_data_apps_gc": "List Or Delete Idle Apps",
+    "directory_person": "Read A Person's Place In The Directory",
+    "directory_unit": "Read A Unit Of The Directory",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
@@ -1043,6 +1047,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
+    "data_app_query_cost": "Get Data App Query Cost",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",

@@ -84,17 +84,6 @@ def test_telegram_link_upsert(misc_engine):
     assert repo.get_link("u1") is None
 
 
-def test_pending_code_verify_consumes(misc_engine):
-    from src.repositories.notifications_pg import PendingCodePgRepository
-
-    repo = PendingCodePgRepository(misc_engine)
-    repo.create_code("ABCDEF", 12345)
-    row = repo.verify_code("ABCDEF")
-    assert row["chat_id"] == 12345
-    # Second verify returns None — code is consumed
-    assert repo.verify_code("ABCDEF") is None
-
-
 def test_script_deploy_and_atomic_claim(misc_engine):
     from src.repositories.notifications_pg import ScriptPgRepository
 

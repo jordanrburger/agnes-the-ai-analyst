@@ -11,10 +11,14 @@ import {
 } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { startWriting } from '../artifact-editor/WorkingCopiesSection'
+import { NEW_REPORT_PATH } from './api'
 import type { DesignSystemRow } from './DesignSystems'
+import { PageWordsContext } from './Menus'
 import {
+  clearNewArtifactDraft,
   contentSystemItems,
   createErrorMessage,
   designSystemItems,
@@ -23,6 +27,7 @@ import {
   NEW_ARTIFACT_KEYS,
   newArtifactApi,
   NONE,
+  readNewArtifactDraft,
   visibilityItems,
   type CreatedArtifact,
   type NewArtifactBody,
@@ -48,6 +53,7 @@ export interface NewArtifactDialogProps {
   publicLinks?: boolean
   defaultVisibility?: Visibility
   onCreated?: (artifact: CreatedArtifact) => void
+  webEditor?: boolean
   preset?: { contentSystem?: string; writingStyle?: string; designSystem?: string }
 }
 
@@ -69,8 +75,12 @@ export function NewArtifactDialog({
   publicLinks = true,
   defaultVisibility = 'instance',
   onCreated = openCreatedArtifact,
+  webEditor = false,
   preset,
 }: NewArtifactDialogProps) {
+  const [imported, setImported] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const choosing = webEditor && !imported && !preset
   const [choices, setChoices] = useState<Choices>({
     visibility: null,
     contentSystem: NONE,
@@ -87,7 +97,13 @@ export function NewArtifactDialog({
     }))
   }
   return (
-    <Modal open={open} onOpenChange={onOpenChange}>
+    <Modal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setImported(false)
+        onOpenChange(next)
+      }}
+    >
       <Modal.Content
         size="medium"
         data-agnes-spa-portal=""
@@ -96,17 +112,53 @@ export function NewArtifactDialog({
           document.getElementById('pub-new-drop')?.focus()
         }}
       >
-        <NewArtifactForm
-          client={client}
-          publicLinks={publicLinks}
-          choices={{
-            ...choices,
-            visibility: publicLinks ? (choices.visibility ?? defaultVisibility) : 'instance',
-          }}
-          onChoices={(patch) => setChoices((prev) => ({ ...prev, ...patch }))}
-          onCancel={() => onOpenChange(false)}
-          onCreated={onCreated}
-        />
+        {choosing ? (
+          <>
+            <Modal.Header description="How do you want to start?">New artifact</Modal.Header>
+            <Modal.Body>
+              <div className="tw:flex tw:flex-col tw:gap-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={starting}
+                  onClick={() => {
+                    setStarting(true)
+                    void startWriting(client).finally(() => setStarting(false))
+                  }}
+                >
+                  Write it myself
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => window.location.assign(NEW_REPORT_PATH)}
+                >
+                  Create with Agnes
+                </Button>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  onClick={() => setImported(true)}
+                >
+                  Import a file or paste Markdown
+                </Button>
+              </div>
+            </Modal.Body>
+          </>
+        ) : (
+          <NewArtifactForm
+            client={client}
+            publicLinks={publicLinks}
+            choices={{
+              ...choices,
+              visibility: publicLinks ? (choices.visibility ?? defaultVisibility) : 'instance',
+            }}
+            onChoices={(patch) => setChoices((prev) => ({ ...prev, ...patch }))}
+            onCancel={() => onOpenChange(false)}
+            onCreated={onCreated}
+          />
+        )}
       </Modal.Content>
     </Modal>
   )
@@ -128,10 +180,15 @@ function NewArtifactForm({
   onCreated: (artifact: CreatedArtifact) => void
 }) {
   const api = newArtifactApi(client)
-  const [mode, setMode] = useState<Mode>('upload')
+  const pages = useContext(PageWordsContext)
+  const [draft] = useState(readNewArtifactDraft)
+  const [mode, setMode] = useState<Mode>(draft ? 'paste' : 'upload')
   const [file, setFile] = useState<File | null>(null)
-  const [markdown, setMarkdown] = useState('')
-  const [title, setTitle] = useState('')
+  const [markdown, setMarkdown] = useState(draft?.markdown ?? '')
+  const [title, setTitle] = useState(draft?.title ?? '')
+  useEffect(() => {
+    if (draft) clearNewArtifactDraft()
+  }, [draft])
   const [error, setError] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   const preparingRef = useRef(false)
@@ -173,8 +230,8 @@ function NewArtifactForm({
     const body: NewArtifactBody = {
       title: title.trim() || null,
       visibility: choices.visibility,
-      design_system: choices.designSystem === NONE ? null : choices.designSystem,
     }
+    if (choices.designSystem !== NONE) body.design_system = choices.designSystem
     if (choices.contentSystem !== NONE) body.content_system = choices.contentSystem
     if (choices.writingStyle !== NONE) body.writing_style = choices.writingStyle
     if (mode === 'upload') {
@@ -198,7 +255,7 @@ function NewArtifactForm({
   return (
     <>
       <Modal.Header description="Upload an HTML or Markdown file, or paste Markdown directly.">
-        New artifact
+        {pages ? 'New page' : 'New artifact'}
       </Modal.Header>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">

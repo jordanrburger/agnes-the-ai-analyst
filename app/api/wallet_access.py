@@ -27,6 +27,7 @@ from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_purchases import PurchaseQuoteView, WalletError
 from app.auth.access import WALLET_READ_IDS, has_resource_access, require_wallet_spending_enabled
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
@@ -216,7 +217,7 @@ async def create_access(
 async def list_access(
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
     limit: int = Query(50, ge=1, le=200, description="Most accesses returned, newest first"),
-    offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """The Purchased Accesses the caller manages (its own owner pair, any status) or may call through

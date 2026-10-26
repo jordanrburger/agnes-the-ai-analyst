@@ -8,47 +8,12 @@
     "title": "Edit data package",
     "chrome": "admin",
     "admin": true,
-    "entity": "data_package"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/data-packages/{package_id}/edit",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_package_builder.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/ds_page.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/css/package_drawer.css",
-        "app/web/static/css/stack_card.css",
-        "app/web/static/js/admin/data_sources_anon_preview.js",
-        "app/web/static/js/admin/data_sources_extraction_observability.js",
-        "app/web/static/js/admin/data_sources_page.js",
-        "app/web/static/js/admin/data_sources_sharepoint_wizard.js",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/components/package_drawer.js",
-        "app/web/static/js/ds_helpers.js",
-        "app/web/static/js/filter_toolbar.js"
-      ],
-      "react": [
-        "web/src/routes/admin/data-packages/$package_id_.edit.tsx",
-        "web/src/features/data-package-builder/"
-      ]
-    },
-    "shared": []
+    "entity": "data_package",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".builder-shell",
-      ".ag-builder-mount",
-      ".site-footer"
-    ],
-    "seed": "data-package-edit",
-    "reason": "The package builder is rebuilt on the shared BuilderShell (D11, agnes#4500): a resizable chat and configuration pair with a page header, collapsible numbered sections and Draft/Document tabs, against the legacy builder_shell.js mount with its Start tab and its own back button. The same capabilities in a different shape, covered by the BuilderShell stories. The legacy builder is an app-chrome page and hides the app footer while it is open; the React page sits in the admin chrome and keeps it."
+    "masks": [],
+    "seed": "data-package-edit"
   }
 }

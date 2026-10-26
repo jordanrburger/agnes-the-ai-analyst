@@ -773,7 +773,7 @@ Docker Compose service.
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
-| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
+| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
@@ -937,7 +937,16 @@ Agnes then evaluates RBAC as **owner ∩ viewer**, live per request — never a
 straight swap to the viewer's own grants, and no admin god-mode on either
 side — and binds a table access policy's `$user_email`/`$user_id`/
 `$user_groups` (see [`docs/table-access-policies.md`](table-access-policies.md))
-to the viewer rather than the owner. Default mode (`owner`) is unchanged from
+to the viewer rather than the owner. When a PAT authenticated the proxied
+request, or a preview credential minted from one, the token carries those
+credential ids (`parent_token_ids`) and is refused as soon as any of them is
+revoked, deleted or expired. When a browser session authenticated it, the
+token carries the session's subject, issue time and expiry (`parent_session`);
+when an MCP connector token did, that token's hash
+(`parent_oauth_token_hash`). The viewer token then ends when the session
+expires or is revoked (the revocation check needs Postgres), or when the
+connector token is revoked or expires; an in-chat preview credential carries
+the same claims from the credential that requested it. Default mode (`owner`) is unchanged from
 today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
@@ -1008,6 +1017,60 @@ rejected or normalized. A browser cannot forge `Host` for a cross-origin request
 so this is a deployment-correctness requirement rather than a browser-reachable
 bypass; when `subdomain_base` is unset the marker is never set regardless of
 `Host`.
+
+**Session cookie on app subdomains** (accepted residual risk): with
+`subdomain_base` set, `session_cookie_domain()` (`app/instance_config.py`)
+scopes the `access_token` session cookie to the parent of `subdomain_base`, so
+the browser also sends it to `<slug>.<subdomain_base>`, where
+`_resolve_proxy_caller` (`app/api/data_apps_proxy.py`) uses it to authenticate
+the viewer. The proxy keeps an app's HTTP responses from touching that cookie
+(#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
+`web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
+app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+script. JavaScript on the app host can write
+`document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
+domain `D` other than the real cookie's own. A write for the real cookie's own
+domain is ignored, because the real cookie is `HttpOnly`. The browser keeps the
+planted cookie as a second `access_token` and sends it after the older real
+one. Starlette keeps the last value, so the planted cookie wins on every host
+under `D`:
+- With the recommended `subdomain_base` of `apps.<DOMAIN>`, `D` is the parent of
+  `DOMAIN`, and the main host is hit. For example, on `agnes.example.com` that is
+  `example.com`.
+- With an apex `DOMAIN`, the parent is a public suffix, so the main host is out
+  of reach. `D` = `subdomain_base` still hits every other app host, where the
+  proxy authenticates viewers from it.
+
+With an invalid value, the viewer is signed out. With a valid token of the
+app's author, the viewer is signed in as the author, and this also works on a
+browser that has no Agnes session (login CSRF). Signing in again without
+signing out does not help: the new sign-in replaces the real cookie but keeps
+its original creation time, so the planted one is still sent last. Signing out
+first does help, until the app plants the cookie again; so does clearing the
+site's cookies for `D`. The same write can plant `agnes_elevation`
+(`app/auth/elevation.py`), un-pausing an admin's elevation, which is a consent
+gate rather than a boundary. The in-chat preview cookie is closed to this
+write. Over HTTPS (`cookie_secure()`), `POST /api/data-apps/{slug}/preview-grant`
+sets it as `__Host-adp_preview_<slug>`, and `_resolve_proxy_caller` reads only
+that name. A browser accepts a `__Host-` cookie only host-only, `Secure` and
+with `Path=/`, so an app host cannot plant it for the main host. Without this,
+an app could plant its author's preview token, optionally with the author's
+session, and get itself served on the main origin with the viewer's session,
+bypassing the origin isolation above. Over plain HTTP the bare names are still
+read, because browsers refuse the prefix there; subdomain serving over plain
+HTTP is for local development only.
+
+This risk is accepted: authors who can build and deploy apps
+are trusted to this degree, and an instance whose app authors are not should
+leave `subdomain_base` unset and keep `data_apps.allow_same_origin` off, which
+serves apps only as the in-chat preview. Closing it needs one of these:
+- a host-only `__Host-` session cookie on the main host, plus a one-time
+  per-app sign-in handoff, like the artifacts reader's `/_handoff`;
+- serving apps from a separate registrable domain, so the browser never shares
+  cookies between the app host and Agnes;
+- as a partial step, treating a request that carries more than one
+  `access_token` as unauthenticated. That turns the takeover into a sign-out
+  but leaves login CSRF open.
 
 **Deploy-time exposure check** (#1946, warn-first): `POST
 /api/data-apps/{slug}/deploy` runs a pure, best-effort static scan

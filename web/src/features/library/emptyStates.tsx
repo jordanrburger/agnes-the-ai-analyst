@@ -2,13 +2,14 @@ import { AppLink } from '../../patterns'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { UPLOAD_LABEL, type Dialog } from './addMenu'
-import type { LibraryPage } from './types'
+import type { LibraryPage, Surface } from './types'
 
 const actions = (children: ReactNode) => (
   <span className="tw:mt-2 tw:flex tw:flex-wrap tw:justify-center tw:gap-2">{children}</span>
 )
 
 export interface EmptyArgs {
+  surface?: Surface
   data: LibraryPage | undefined
   isAdmin: boolean
   emptyLibrary: boolean
@@ -17,6 +18,7 @@ export interface EmptyArgs {
 }
 
 export function emptyMessage({
+  surface = 'library',
   data,
   isAdmin,
   emptyLibrary,
@@ -30,6 +32,20 @@ export function emptyMessage({
       </Button>
     ) : null
   if (!emptyLibrary) return 'Nothing in this view yet.'
+  if (surface === 'plugins')
+    return data?.add_menu.build ? (
+      <>
+        No connections, skills or plugins yet. Build a skill to teach your agents how your team
+        works.
+        {actions(
+          <Button asChild variant="primary">
+            <AppLink href="/skills?type=skill">Build a skill</AppLink>
+          </Button>,
+        )}
+      </>
+    ) : (
+      'No connections, skills or plugins have been shared with you yet. Ask an admin for the ones you need.'
+    )
   if (data?.load_errors.length)
     return (
       <>
@@ -47,14 +63,14 @@ export function emptyMessage({
       <>
         Nothing has been shared with you yet. This workspace does hold content, and data packages,
         memory and plugins reach people through a grant. You are that admin: grant a group on the
-        access page, then check the result with Simulate.
+        access page, then check the result on the person's page in People.
         {actions(
           <>
             <Button asChild variant="primary">
               <AppLink href="/admin/access">Grant access</AppLink>
             </Button>
             <Button asChild variant="secondary">
-              <AppLink href="/admin/access?lens=simulate">Simulate a person</AppLink>
+              <AppLink href="/admin/users">Check a person's access</AppLink>
             </Button>
           </>,
         )}
@@ -68,8 +84,8 @@ export function emptyMessage({
     )
   return (
     <>
-      Your library is empty. Upload files or build a skill to get started. Everything you make lands
-      here, ready to share.
+      Your library is empty. Upload files to get started. Everything you add lands here, ready to
+      share.
       {actions(upload('primary'))}
     </>
   )

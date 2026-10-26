@@ -7,16 +7,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
-import {
-  ButtonInline,
-  Checkbox,
-  Label,
-  RadioGroup,
-  SearchInput,
-  ToggleGroup,
-} from '@keboola/design'
+import { ButtonInline, Checkbox, Label, RadioGroup, SearchInput } from '@keboola/design'
 import { ListFilter, Plus } from '@keboola/design/icons'
 import { ToolbarButton } from './ToolbarButton'
+import { returnFocus, usePointerOpen } from './triggerFocus'
 import {
   applyFacets,
   appliedCount,
@@ -26,11 +20,22 @@ import {
   facetDisplay,
   facetOptions,
   type ExclusiveFacet,
+  type ExclusiveFacetOptionTone,
   type Facet,
   type FacetMatch,
   type FacetSelection,
 } from './facets'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
+import { Segmented } from './Segmented'
+
+const OPTION_TONE: Record<ExclusiveFacetOptionTone, StatusTone> = {
+  success: 'ready',
+  warn: 'needs-you',
+  danger: 'failed',
+  muted: 'stopped',
+}
 
 export interface FacetMenu {
   open: boolean
@@ -80,6 +85,7 @@ export interface FacetFilterProps<T> {
   menu?: FacetMenu
   counts?: boolean
   trigger?: 'filter' | 'add' | 'icon'
+  disabled?: boolean
 }
 
 interface Box {
@@ -223,7 +229,6 @@ function CatOptions({
         <div className="fbar-cat__search">
           <SearchInput
             type="search"
-            sizing="small"
             placeholder="Search…"
             autoComplete="off"
             aria-label={`Search ${label} options`}
@@ -242,7 +247,7 @@ function CatOptions({
       {onMatchChange && (
         <div className="fbar-cat__match">
           <span className="fbar-cat__match-label">{matchLabel}</span>
-          <ToggleGroup
+          <Segmented
             type="single"
             size="small"
             aria-label={`${label}: match any or all`}
@@ -251,9 +256,9 @@ function CatOptions({
               if (next === 'any' || next === 'all') onMatchChange(next)
             }}
           >
-            <ToggleGroup.Item value="any">Any</ToggleGroup.Item>
-            <ToggleGroup.Item value="all">All</ToggleGroup.Item>
-          </ToggleGroup>
+            <Segmented.Item value="any">Any</Segmented.Item>
+            <Segmented.Item value="all">All</Segmented.Item>
+          </Segmented>
         </div>
       )}
       {onMatchChange && match === 'all' && picked.length > 0 && (
@@ -333,6 +338,7 @@ export function FacetFilter<T>({
   menu,
   counts = false,
   trigger = 'filter',
+  disabled = false,
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
   const { open, setOpen, openCat, setOpenCat, single, openAt } = menu ?? own
@@ -347,6 +353,7 @@ export function FacetFilter<T>({
   const wasOpen = useRef(false)
   const openedByHover = useRef(false)
   const focusPop = useRef(false)
+  const pointer = usePointerOpen()
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
 
@@ -449,9 +456,9 @@ export function FacetFilter<T>({
     if (open && !single && !menuEl.current?.contains(active))
       menuEl.current?.querySelector<HTMLButtonElement>('.fbar-cat__btn')?.focus()
     if (!open && wasOpen.current && (active === document.body || active === null))
-      button.current?.focus()
+      returnFocus(button.current, pointer.openedByPointer())
     wasOpen.current = open
-  }, [open, single])
+  }, [open, single, pointer])
 
   useEffect(() => {
     if (!open) return
@@ -482,6 +489,7 @@ export function FacetFilter<T>({
           title={n > 0 ? 'Add filter' : undefined}
           active={n > 0}
           onClick={toggleMenu}
+          {...pointer.triggerProps}
         >
           {n > 0 ? null : 'Add filter'}
         </ToolbarButton>
@@ -495,7 +503,9 @@ export function FacetFilter<T>({
           aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
           title="Filter"
           active={n > 0}
+          disabled={disabled}
           onClick={toggleMenu}
+          {...pointer.triggerProps}
         />
       ) : (
         <ToolbarButton
@@ -506,7 +516,9 @@ export function FacetFilter<T>({
           aria-label={n > 0 ? `Filter, ${n} applied` : undefined}
           active={n > 0}
           count={n}
+          disabled={disabled}
           onClick={toggleMenu}
+          {...pointer.triggerProps}
         >
           Filter
         </ToolbarButton>
@@ -745,7 +757,7 @@ export function ExclusiveFacetFilter({
 
   if (variant === 'cards') {
     return (
-      <ToggleGroup
+      <Segmented
         type="single"
         className={
           compact ? 'fbar-exclusive-cards fbar-exclusive-cards--compact' : 'fbar-exclusive-cards'
@@ -755,7 +767,7 @@ export function ExclusiveFacetFilter({
         onValueChange={handleValueChange}
       >
         {facet.options.map((o, i) => (
-          <ToggleGroup.Item
+          <Segmented.Item
             key={o.value}
             value={String(i)}
             className="fbar-exclusive-cards__opt"
@@ -764,24 +776,19 @@ export function ExclusiveFacetFilter({
           >
             <span className="fbar-exclusive-cards__text">
               <span className="fbar-exclusive-cards__head">
-                {o.tone && (
-                  <span
-                    className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
-                    aria-hidden="true"
-                  />
-                )}
+                {o.tone && <StatusMark tone={OPTION_TONE[o.tone]} bare />}
                 <span className="fbar-exclusive-cards__value">{o.count}</span>
               </span>{' '}
               <span className="fbar-exclusive-cards__label">{o.label}</span>
             </span>
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     )
   }
 
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       className="fbar-exclusive"
@@ -790,7 +797,7 @@ export function ExclusiveFacetFilter({
       onValueChange={handleValueChange}
     >
       {facet.options.map((o, i) => (
-        <ToggleGroup.Item
+        <Segmented.Item
           key={o.value}
           value={String(i)}
           className="fbar-exclusive__opt"
@@ -802,9 +809,9 @@ export function ExclusiveFacetFilter({
         >
           {o.label}
           {o.count !== undefined && <span className="fbar-exclusive__count">{o.count}</span>}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
 

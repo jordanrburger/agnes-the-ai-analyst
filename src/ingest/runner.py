@@ -111,7 +111,7 @@ def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
         loaded = "Loaded as a table."
     parts = [
         loaded,
-        "Its contents are not in collection text search, which finds this file by name only; query the table instead.",
+        "Its contents are not in collection text search; query the table instead.",
     ]
     parts.extend(skipped)
     return " ".join(parts)

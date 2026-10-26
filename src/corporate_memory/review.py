@@ -17,12 +17,15 @@ from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
+from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
 from src.corporate_memory.policy import policy_decision as decide_policy
+from src.corporate_memory.policy import widened_scope
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
+    MERGED_FROM_KEY,
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_EVALUATING,
@@ -50,6 +53,7 @@ CHECKS_BUDGET_SPENT = "budget_spent"
 CHECKS_WAITING = "waiting"
 CHECKS_DISABLED = "disabled"
 CHECKS_UNCHANGED = "unchanged"
+MERGEABLE_ACTIONS = frozenset({COMBINABLE_ACTION, "update"})
 RETIRED_DIRECTLY_NOTE = "Closed when the item was retired directly."
 
 
@@ -159,6 +163,13 @@ def _apply(
     raise ReviewError("unsupported_action", 422)
 
 
+def _locked_items(proposal: dict[str, Any], payload: dict[str, Any]) -> list[str]:
+    target = str(proposal["target_id"])
+    if proposal["action"] != "resolve_conflict":
+        return [target]
+    return [target, *(str(i) for i in payload.get("conflict_item_ids") or [] if i != target)]
+
+
 def _record_revision_files(conn: Connection, item: dict[str, Any], proposal: dict[str, Any]) -> None:
     files = proposal_files(proposal)
     if not files.unknown:
@@ -187,12 +198,24 @@ def _within(conn: Connection | None) -> Iterator[Connection]:
         yield own
 
 
+def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> str | None:
+    target = proposal.get("target_id")
+    if not target:
+        return None
+    item = memory_items_repo().get(str(target), conn=conn, reader=MemoryReader.organisation())
+    return str(item["scope"]) if item else None
+
+
 def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None) -> bool:
     owner = conflict_owner(proposal, conn=conn)
     if is_conflict(proposal) and (owner is None or actor_id != owner):
         return False
     verdict = decide_policy(
-        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+        proposal,
+        get_memory_config(),
+        manifest_unknown=manifest_blocks_auto(proposal),
+        conflict_owner=owner,
+        target_scope=_target_scope(proposal, conn),
     )
     return verdict == "auto"
 
@@ -218,7 +241,9 @@ def decide(
         raise ReviewError("invalid_policy_decision", 422)
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
+    admin = curated is None
     item = None
+    widened_from: str | None = None
     semantic = None
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
@@ -275,6 +300,11 @@ def decide(
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
+                if proposal.get("target_id"):
+                    items.lock_items(_locked_items(proposal, payload), conn=conn)
+                widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
+                if widened_from is not None and not admin:
+                    raise ReviewError("widening_needs_admin", 403)
                 item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
@@ -307,6 +337,7 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
+        "widened_from": widened_from,
     }
 
 
@@ -325,7 +356,7 @@ def _require_unchanged(proposal: dict[str, Any], expected_statement: str | None,
 
 def _checks_request_outcome(proposal_id: str) -> str:
     config = get_memory_config()
-    if config is not None and budget_usd(config) > 0 and not CheckBudget(config).has_room():
+    if config is not None and budget_usd(config) > 0 and CheckBudget(config).spent():
         return CHECKS_BUDGET_SPENT
     status = request_memory_checks([proposal_id]).get("status")
     if status == "queued":
@@ -403,6 +434,145 @@ def edit_statement(
         "discarded_original": discard_original,
         "checks": _checks_request_outcome(proposal_id),
     }
+
+
+def merge_refusal(keep: dict[str, Any], other: dict[str, Any]) -> ReviewError | None:
+    if keep["id"] == other["id"]:
+        return ReviewError("same_proposal", 422)
+    for proposal in (keep, other):
+        if (proposal.get("target_kind") or TARGET_KIND_MEMORY) != TARGET_KIND_MEMORY:
+            return ReviewError("unsupported_target_kind", 422)
+        if proposal["status"] not in OPEN_STATUSES:
+            return ReviewError("proposal_not_open", 409)
+        if proposal["status"] == STATUS_EVALUATING:
+            return ReviewError("proposal_evaluating", 409)
+    kept, merged = keep["payload"] or {}, other["payload"] or {}
+    domains = list(kept.get("domain_ids") or [])
+    if not domains or set(domains) != set(merged.get("domain_ids") or []):
+        return ReviewError("different_domains", 422)
+    if not same_reach(merged, domains, str(kept.get("scope") or "all")) or kept.get("admin_only") is True:
+        return ReviewError("different_scope", 422)
+    if (
+        keep["action"] not in MERGEABLE_ACTIONS
+        or (keep["action"], keep.get("target_id")) != (other["action"], other.get("target_id"))
+        or is_conflict(keep)
+        or is_conflict(other)
+    ):
+        return ReviewError("not_mergeable", 422)
+    return None
+
+
+def _rewrite(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    statement: str,
+    title: str | None,
+    extra: dict[str, Any],
+    keep_original: bool,
+) -> None:
+    original = proposal["payload"] or {}
+    payload = merged_payload(
+        original,
+        {
+            "statement": redact_contact_details(statement),
+            "title": redact_contact_details(title) if title is not None else None,
+        },
+    )
+    if not payload["statement"]:
+        raise ReviewError("empty_statement", 422)
+    if keep_original and "statement" in edited_fields(original, payload) and not original.get("original_statement"):
+        payload["original_statement"] = original.get("statement")
+    payload.update(extra)
+    findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
+    improvement_proposals_repo().requeue_with_payload(
+        proposal["id"], payload=payload, directive_findings=findings, conn=conn
+    )
+
+
+def merge_proposals(
+    keep_id: str,
+    other_id: str,
+    *,
+    statement: str,
+    expected_statement: str,
+    expected_other_statement: str,
+    title: str | None = None,
+    actor_id: str | None,
+    curated: set[str] | None = None,
+) -> dict:
+    proposals = improvement_proposals_repo()
+    checks = memory_checks_repo()
+    with memory_items_repo().transaction() as conn:
+        locked = {pid: proposals.lock(pid, conn=conn) for pid in sorted({keep_id, other_id})}
+        keep, other = locked.get(keep_id), locked.get(other_id)
+        if keep is None or other is None:
+            raise ReviewError("proposal_not_found", 404)
+        for proposal in (keep, other):
+            payload = proposal["payload"] or {}
+            if curated is not None and payload.get("admin_only") is True:
+                raise ReviewError("not_a_curator", 403)
+            _require_curated(curated, payload.get("domain_ids") or [])
+        refusal = merge_refusal(keep, other)
+        if refusal is not None:
+            raise refusal
+        if not _same_statement(expected_statement, (keep["payload"] or {}).get("statement")) or not _same_statement(
+            expected_other_statement, (other["payload"] or {}).get("statement")
+        ):
+            raise ReviewError("statement_changed", 409)
+        kept, merged = keep["payload"] or {}, other["payload"] or {}
+        extra = {
+            MERGED_FROM_KEY: [*(kept.get(MERGED_FROM_KEY) or []), other_id],
+            "entities": list(dict.fromkeys([*(kept.get("entities") or []), *(merged.get("entities") or [])])),
+            "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
+            **kept_reach(kept, merged),
+        }
+        _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
+        moved = proposals.move_evidence(other_id, keep_id, conn=conn)
+        checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
+        retired = checks.retire_checks(proposal_id=keep_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
+        retired += checks.retire_checks(proposal_id=other_id, conn=conn)
+        proposals.mark_merged(other_id, into=keep_id, decided_by=actor_id, conn=conn)
+    return {
+        "proposal": proposals.get(keep_id, reader=MemoryReader.organisation()),
+        "merged": other_id,
+        "moved_evidence": moved,
+        "retired_checks": retired,
+        "checks": _checks_request_outcome(keep_id),
+    }
+
+
+def combine_into(
+    proposal_id: str,
+    *,
+    statement: str,
+    title: str,
+    expected_statement: str,
+    domain_ids: Sequence[str],
+    scope: str,
+    reason: str,
+    entities: Sequence[str],
+    audience_hint: str | None,
+    evidence: Sequence[dict[str, Any]],
+) -> bool:
+    proposals = improvement_proposals_repo()
+    with memory_items_repo().transaction() as conn:
+        proposal = proposals.lock(proposal_id, conn=conn)
+        if proposal is None or proposal["status"] not in OPEN_STATUSES or proposal["status"] == STATUS_EVALUATING:
+            return False
+        payload = proposal["payload"] or {}
+        if not same_reach(payload, domain_ids, scope) or not _same_statement(expected_statement, payload.get("statement")):
+            return False
+        if not _same_statement(statement, payload.get("statement")):
+            extra = {
+                "reason": " ".join(part for part in (payload.get("reason"), reason) if part),
+                "entities": list(dict.fromkeys([*(payload.get("entities") or []), *entities])),
+                **kept_reach(payload, {"audience_hint": audience_hint}),
+            }
+            _rewrite(conn, proposal, statement=statement, title=title, extra=extra, keep_original=False)
+            memory_checks_repo().retire_checks(proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
+        proposals.add_evidence(proposal_id, evidence, conn=conn)
+    return True
 
 
 def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
@@ -502,7 +672,11 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
         return None
     owner = conflict_owner(proposal)
     verdict = decide_policy(
-        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+        proposal,
+        get_memory_config(),
+        manifest_unknown=manifest_blocks_auto(proposal),
+        conflict_owner=owner,
+        target_scope=_target_scope(proposal),
     )
     if verdict != "auto":
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)

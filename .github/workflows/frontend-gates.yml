@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   decide:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -108,7 +108,7 @@ jobs:
   gates:
     needs: decide
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
@@ -231,7 +231,7 @@ jobs:
   frontend-gates:
     needs: [decide, gates]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: The gates the diff can affect passed
         env:

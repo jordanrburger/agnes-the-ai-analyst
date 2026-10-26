@@ -3,8 +3,7 @@
 The web session cookie is accepted as an auth fallback, so state-changing
 form POSTs cannot rely on ``SameSite=Lax`` alone. Each must require the
 double-submit pair: a ``web_csrf`` cookie matching the ``csrf_token`` hidden
-form field (or ``X-CSRF-Token`` header for JS calls). The Slack bind pair has
-its own short-lived variant (``slack_bind_csrf``); the refetch-groups header
+form field (or ``X-CSRF-Token`` header for JS calls). The refetch-groups header
 coverage lives in tests/test_me_debug.py.
 """
 
@@ -62,18 +61,3 @@ def test_non_ascii_form_token_is_rejected_cleanly(seeded_app):
         follow_redirects=False,
     )
     assert r.status_code == 403
-
-
-def test_slack_bind_non_ascii_token_is_rejected_cleanly(seeded_app):
-    """The Slack-bind double-submit check has the same shape; a non-ASCII
-    token must hit the 400 csrf branch, not a TypeError → 500."""
-    c = seeded_app["client"]
-    r = c.post(
-        "/slack/bind",
-        data={"code": "ABC123", "csrf_token": "é-not-ascii"},
-        cookies={
-            "access_token": seeded_app["admin_token"],
-            "slack_bind_csrf": "some-cookie-token",
-        },
-    )
-    assert r.status_code == 400

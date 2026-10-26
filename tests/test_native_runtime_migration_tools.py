@@ -470,6 +470,10 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
     assert result["instance"] == resources["instance"]
     assert result["boot_hold_units"] == resources["boot_hold_units"]
     assert result["sandbox_count"] == 7
+    background = configuration(release, "native-runtime-123-1", "native", background=True, **resources)
+    assert background["workspace_migration"] == "background"
+    with pytest.raises(ValueError):
+        configuration(release, "native-runtime-123-1", "kai", background=True, **resources)
     for changed in ({"base_application_image": image}, {"application_image": "registry.example.com/agnes:latest"}):
         with pytest.raises(ValueError):
             configuration({**release, **changed}, "native-runtime-123-1", "native", **resources)
@@ -481,6 +485,51 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
     ):
         with pytest.raises(ValueError):
             configuration(release, "native-runtime-123-1", "native", **{**resources, **changed})
+
+
+def test_background_cutover_preserves_pending_inventory_without_claiming_complete_import():
+    import copy
+
+    from maintenance import validate_workspace_cutover
+    from rehearsal_gate import digest
+
+    inventory = [{"chat_id": "old-chat", "engine_chat_id": "old-engine", "history_sha256": "b" * 64}]
+    config = {"mode": "native", "workspace_migration": "background"}
+    state = {
+        "configuration_sha256": "a" * 64,
+        "original_provider": "kai-agent",
+        "runtime_settings_verified": True,
+        "background_migration": {
+            "configuration_sha256": "a" * 64,
+            "inventory": inventory,
+            "inventory_sha256": digest(inventory),
+        },
+    }
+    assert validate_workspace_cutover(state, config) == {
+        "migration_verified": False,
+        "background_migration_ready": True,
+        "pending_conversations": 1,
+    }
+    for changed in (
+        {"background_migration": None},
+        {"original_provider": "docker"},
+        {"runtime_settings_verified": False},
+        {"configuration_sha256": "c" * 64},
+    ):
+        with pytest.raises(ValueError):
+            validate_workspace_cutover(state | changed, config)
+    changed = copy.deepcopy(state)
+    changed["background_migration"]["inventory"][0]["history_sha256"] = "c" * 64
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(changed, config)
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(state, {"mode": "native"})
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(state, config | {"workspace_migration": "unknown"})
+    assert validate_workspace_cutover(state | {"migration": {"verified_complete": True}}, {"mode": "native"}) == {
+        "migration_verified": True,
+        "background_migration_ready": False,
+    }
 
 
 def test_unavailable_source_requires_scoped_acceptance_and_retains_local_archive(tmp_path):
