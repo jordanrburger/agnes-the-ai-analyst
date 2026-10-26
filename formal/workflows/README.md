@@ -1,0 +1,102 @@
+# Agentic workflow engine (TLA+)
+
+`Workflows.tla` models one workflow run on the engine planned for Agentic
+Workflows phase 1, before the engine is written: the run and step states, a
+fork with two branches and an all-join, a loop of two iterations inside one
+nested child run, two workers holding fenced leases that can crash or stall
+and resume, an authority epoch bumped by a handover, cancel, one approval, a
+shared root budget with reservations, external actions dispatched as
+claim, send, upstream acceptance, receipt, and dry-run mode. Passing
+configurations are the acceptance gate for the engine slice: when the engine
+lands, its files join the workflow's `paths` list and this table maps actions
+to them.
+
+    formal/run_tlc.sh formal/workflows
+    VERBOSE=1 formal/run_tlc.sh formal/workflows/Workflows__epoch_snapshot.cfg
+
+A `.cfg` whose first line is `\* EXPECT: violation <Invariant> — <reason>`
+passes only when TLC reports exactly that invariant violated; every other
+configuration passes only when TLC finds no error.
+
+## The workflow
+
+| Step | Kind | Run | After |
+|---|---|---|---|
+| `a1` | agent step (one model call) | root, fork branch 1 | start |
+| `f1` | action, unkeyed (a Slack post), may be refused upstream | root, fork branch 1 | `a1` |
+| `c` | call of a child run | root, fork branch 2 | start |
+| `l1`, `l2` | agent steps, the loop's two iterations | child | `l1` first, then `l2` |
+| `j` | action after the join, keyed (provider idempotency key), needs an approval | root | `f1` and `c` |
+
+## Actions to contracts
+
+| Actions | Contract in the phase-1 plan |
+|---|---|
+| `Schedule`, `ChildDone` | 4: a successor is scheduled only after its predecessors' outcomes are persisted; the join waits for every branch |
+| `Pick`, `Abandon`, `ExpireDead`, `Stall`, `Crash` | durable job protocol: a pick bumps the step's lease generation, every write checks it, a worker that lost its lease stops |
+| `ActStart`, `Authorize` | 6: the claim transaction is the linearization point; it reads the live cancel flag, the live authority epoch and the approval, consumes the approval and records the attempt, or ends the step `cancelled`, `blocked` or `outcome_unknown` |
+| `Send`, `Accept`, `LoseRequest`, `LoseReply`, `RecvReply`, `Timeout`, `DropReply` | 6: send, upstream acceptance and the receipt; a keyed action may resend with the same key after re-authorizing, an unkeyed one gets at most one attempt and otherwise ends `outcome_unknown` |
+| `Approve`, `RejectApproval` | 5: one approval per invocation, bound to the authority epoch, consumed once |
+| `AgentStart`, `ModelCall`, `AgentCommit` | 7: a root-budget reservation taken in the admission transaction; an attempt left behind by a crash is charged at its upper bound |
+| `Cancel`, `Handover` | cancel of the run tree; an ownership handover bumps the epoch |
+
+## Properties
+
+| Property | Meaning |
+|---|---|
+| `NoDuplicateDispatch` | upstream applies each action at most once, and an unkeyed action is sent at most once |
+| `NoDispatchStaleEpoch` | no attempt is authorized while the run's authority epoch is stale |
+| `NoDispatchAfterCancel` | no attempt is authorized after the run is cancelled |
+| `ApprovalConsumedOnce` | the approval is consumed at most once |
+| `JoinOnlyOnAllSuccess` | the join step is scheduled only when every branch succeeded |
+| `DryRunNoEffects` | a dry run sends nothing upstream |
+| `BudgetConservation` | reserved plus spent never exceeds the cap, and every provider charge is covered by them |
+| `UnknownNeverRetried` | an action that reached `outcome_unknown` is never authorized again |
+| `NoSilentStall` | when the engine can do nothing more, the run is finished (succeeded, failed, rejected, cancelled) or stopped in a durable actionable state (`blocked`, `outcome_unknown`, `waiting_for_approval`) |
+| `RunSettles` | under weak fairness of the engine and bounded faults, every run ends finished or in a durable actionable stop |
+
+## Configurations
+
+| Configuration | Result |
+|---|---|
+| `Workflows.cfg` | one crash, one stall, one lost message, one handover, a cancel: every safety property holds |
+| `__dry_run` | the same in dry-run mode: every safety property holds |
+| `__liveness` | the same faults with fairness: `RunSettles` holds |
+| `__unkeyed_retry` | recovery re-sends an unkeyed action: `NoDuplicateDispatch` fails |
+| `__epoch_snapshot` | the claim checks the epoch read at pick time: `NoDispatchStaleEpoch` fails |
+| `__cancel_snapshot` | the claim checks the cancel flag read at pick time: `NoDispatchAfterCancel` fails |
+| `__approval_per_attempt` | each send attempt consumes the approval: `ApprovalConsumedOnce` fails |
+| `__join_any` | the join fires on the first successful branch: `JoinOnlyOnAllSuccess` fails |
+| `__dry_run_live_adapter` | a dry run uses the live adapter: `DryRunNoEffects` fails |
+| `__budget_spend_check` | admission ignores open reservations: `BudgetConservation` fails |
+| `__retry_unknown` | the engine retries `outcome_unknown`: `UnknownNeverRetried` fails |
+
+Each broken configuration violates only its own property: run with all the
+other properties, it finds no error.
+
+## What the model shows
+
+- A claim authorizes an attempt; the send happens after it and cannot be
+  fenced. A worker that stalled between its claim and its send still sends
+  after the run is cancelled or after a new worker has marked the step
+  `outcome_unknown`. The guarantees therefore hold at the claim, and
+  reconciliation must expect an effect that lands after either state.
+- A keyed resend is a new attempt, so the model re-authorizes it against
+  cancel and the epoch: a first request lost in transit plus an unchecked
+  resend after cancel would create the effect after cancel.
+- A resend does not consume the approval again; the approval belongs to the
+  invocation, not the attempt.
+
+## Abstractions
+
+- One run and one activation; the child run shares the parent's cancel flag
+  and epoch, and the root budget.
+- Business failure is modelled only as an upstream refusal of `f1`; agent
+  steps always produce a valid output. Validation, policy checks, approval
+  expiry, deputies, consent subjects, disclosure and cross-run event
+  deduplication are not modelled.
+- Fairness never approves, rejects, reconciles an `outcome_unknown` step or
+  re-authorizes a `blocked` one: those are human actions and the run stops
+  there.
+- A model call costs 0 or 1 against a reservation of 1; time, timeouts and
+  lease expiry are abstract.
