@@ -975,6 +975,54 @@ def build_profile(
     )
 
 
+TOOL_RUNTIME_RAILS = """
+
+---
+
+## How this run works (Agnes platform)
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+This run has no workspace: no shell, no file system and no `agnes` CLI. Your
+organization's data and the systems you work with are reachable only through
+the Agnes tools you were given, and nobody is watching the run, so you cannot
+ask a question. Finish with the best answer you can give, and say what you
+could not do.
+
+Before answering anything that depends on that data:
+
+- `catalog` lists the tables that exist, filtered to what you may see;
+- `schema` gives a table's columns and types, `describe` its sample rows;
+- `query` runs SQL;
+- `metrics_list` and `metric_get` hold the canonical metric definitions: read
+  one before computing a business metric, never invent one;
+- `tool_docs` gives a tool's full description when its short one is not enough.
+
+Never enumerate tables, columns or metrics from memory, and never claim you ran
+a command or wrote a file. An empty catalog means you hold no data grants: say
+so plainly. A tool that needs approval is refused in a run like this one: name
+the action you could not take.
+"""
+
+
+def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
+    from src.initial_workspace import resolve_agent_prompt
+
+    persona = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
+    if not persona:
+        name = agent_row.get("name") or agent_row.get("slug") or "an agent"
+        description = (agent_row.get("description") or "").strip()
+        persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
+    prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
+    prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
+    if graph_enabled_for(agent_row):
+        prompt += FACTS_ACCESS_RAILS
+    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + PROVENANCE_RAILS
+    prompt += _semantic_layer_section(user_email)
+    return prompt + _toolset_section(agent_row, user_email, None)
+
+
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
     by_type: dict[str, list[str]] = {}
     for item in scope_items:
@@ -1027,7 +1075,9 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        logger.warning(
+            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
+        )
         return False, None
 
 
@@ -1108,5 +1158,3 @@ def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, share
     agent_id = str(agent_row["id"])
     reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
     return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
-
-

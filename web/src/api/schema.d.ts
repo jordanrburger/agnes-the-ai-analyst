@@ -36277,7 +36277,7 @@ export interface components {
              */
             context_exhausted: boolean;
             /** Engine */
-            engine?: ("claude-code" | "kai-agent") | null;
+            engine?: ("claude-code" | "kai-agent" | "agnes-tools") | null;
             /** Is Error */
             is_error?: boolean | null;
             /** Local Cause */
@@ -43151,6 +43151,8 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
@@ -66553,6 +66555,8 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;

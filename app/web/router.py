@@ -2882,6 +2882,7 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
 
@@ -2893,6 +2894,7 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).

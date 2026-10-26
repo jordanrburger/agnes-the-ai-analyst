@@ -6465,7 +6465,8 @@
               {
                 "enum": [
                   "claude-code",
-                  "kai-agent"
+                  "kai-agent",
+                  "agnes-tools"
                 ],
                 "type": "string"
               },
@@ -28275,6 +28276,17 @@
               }
             ],
             "title": "Role"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
           },
           "sign_in_modes": {
             "anyOf": [
@@ -96442,6 +96454,17 @@
               }
             ],
             "title": "Role"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
           },
           "sign_in_modes": {
             "anyOf": [

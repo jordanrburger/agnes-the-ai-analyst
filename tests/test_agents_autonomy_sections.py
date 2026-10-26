@@ -57,13 +57,13 @@ class TestRenderedPage:
         assert "js/agents_autonomy.js" in resp.text
         island = re.search(r'<script type="application/json" id="ag-autonomy-config">(.*?)</script>', resp.text)
         assert island, "config island missing"
-        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": False}
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": False, "tools_runtime": False}
 
     def test_the_island_follows_the_inbound_trigger_flag(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
         resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
         island = re.search(r'id="ag-autonomy-config">(.*?)</script>', resp.text)
-        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True}
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True, "tools_runtime": False}
 
 
 class TestHostWiring:

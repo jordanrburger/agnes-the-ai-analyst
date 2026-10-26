@@ -75,7 +75,7 @@
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
-      exec: { data: null, err: null, form: null, busy: false, msg: '' },
+      exec: { data: null, err: null, form: null, busy: false, msg: '', runtime: a.runtime === 'tools' ? 'tools' : 'workspace' },
       runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {}, cancel: {} }
     };
   }
@@ -164,6 +164,7 @@
     trigger_name_taken: 'This agent already has a trigger with that name — pick another.',
     trigger_not_found: 'That trigger no longer exists — reload the page.',
     agent_not_found: 'This agent no longer exists on the server — reload the page.',
+    tools_runtime_unavailable: 'Tools only is off on this instance, so this agent keeps running in the workspace.',
     // everyone
     not_available_to_agent_session: 'This can only be changed from an interactive login.'
   };
@@ -377,10 +378,11 @@
     });
   }
 
-  function execFormFrom(profile) {
+  function execFormFrom(profile, runtime) {
     var p = profile || {};
     var n = function (v) { return v == null ? '' : String(v); };
     return {
+      runtime: runtime,
       template: p.sandbox_template || '',
       hosts: (p.egress_allow || []).slice(), hostsDraft: '',
       maxTurns: n(p.max_turns), toolTimeout: n(p.tool_timeout_s), budget: n(p.run_budget_usd)
@@ -391,7 +393,7 @@
     return api(idUrl(S.agent, '/execution-profile')).then(function (d) {
       if (!live(g)) return;
       S.exec.data = d;
-      S.exec.form = execFormFrom(d && d.profile);
+      S.exec.form = execFormFrom(d && d.profile, S.exec.runtime);
       refresh('execution');
     }).catch(function (e) {
       if (!live(g)) return;
@@ -500,6 +502,7 @@
     }
     if (key === 'execution') {
       if (!S.exec.data) return '…';
+      if (CONFIG.tools_runtime && S.exec.runtime === 'tools') return 'Tools only';
       return S.exec.data.profile ? 'Customized' : 'Defaults';
     }
     if (S.runs.rows === null) return '…';
@@ -1059,6 +1062,24 @@
   }
 
   /* ── Execution ── */
+  function runtimeField() {
+    var e = S.exec, f = e.form;
+    if (!CONFIG.tools_runtime) {
+      if (e.runtime !== 'tools') return '';
+      return '<div class="ag-field"><span>Runs on</span><div class="ag-readonly">Workspace</div>' +
+        '<span class="ag-hint">It is set to tools only, which is off on this instance, so its runs use the workspace.</span></div>';
+    }
+    var opt = function (v, label) {
+      return '<option value="' + v + '"' + (f.runtime === v ? ' selected' : '') + '>' + esc(label) + '</option>';
+    };
+    var hint = f.runtime === 'tools'
+      ? 'Scheduled, triggered, API and delegated runs skip the sandbox: they start at once and can use only the tools this agent can reach, with no shell or files. Chats still use the workspace. The sandbox template and egress hosts do not apply to these runs.'
+      : 'Every run starts a sandbox with a shell, files, skills and plugins.';
+    return '<label class="ag-field"><span>Runs on</span><select data-aa-exec-field="runtime">' +
+      opt('workspace', 'Workspace (sandbox)') + opt('tools', 'Tools only (no sandbox)') + '</select>' +
+      '<span class="ag-hint">' + esc(hint) + '</span></label>';
+  }
+
   function executionBody() {
     var e = S.exec;
     if (e.err) return loadErrHtml(e.err, 'Execution settings');
@@ -1086,7 +1107,7 @@
         '<input type="text" inputmode="decimal" data-aa-exec-field="' + field + '" value="' + esc(value) + '" placeholder="Instance default" autocomplete="off">' +
         (hint ? '<span class="ag-hint">' + esc(hint) + '</span>' : '') + '</label>';
     };
-    return tpl + hosts +
+    return runtimeField() + tpl + hosts +
       num('maxTurns', 'Max turns per message', f.maxTurns, pol.max_turns_ceiling, '') +
       // The native runner's SDK cannot time one tool call, so there the value
       // becomes a per-turn wall-clock allowance (value x tool-call budget).
@@ -1098,7 +1119,7 @@
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +
       '<div class="ag-sch-foot">' +
         '<button type="button" class="cc-btn cc-btn--primary" data-aa-exec-save' + (e.busy ? ' disabled' : '') + '>' + (e.busy ? 'Saving…' : 'Save execution') + '</button>' +
-        (e.data.profile ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
+        (e.data.profile || e.runtime === 'tools' ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
       '</div>';
   }
 
@@ -1517,6 +1538,7 @@
 
   function saveExecution(clear) {
     var e = S.exec, f = e.form, g = gen;
+    var runtime = clear ? 'workspace' : (f.runtime || e.runtime);
     var body = {};
     if (!clear) {
       if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
@@ -1533,12 +1555,28 @@
     e.busy = true; e.msg = ''; refresh('execution');
     api(idUrl(S.agent, '/execution-profile'), { method: 'PUT', body: body }).then(function (d) {
       if (!live(g)) return;
-      e.data = d; e.form = execFormFrom(d.profile); e.busy = false;
-      refresh('execution');
-      toast('success', clear ? 'Execution reset to defaults' : 'Execution settings saved');
+      e.data = d;
+      return saveRuntime(runtime).then(function () {
+        if (!live(g)) return;
+        e.form = execFormFrom(d.profile, e.runtime); e.busy = false;
+        refresh('execution');
+        toast('success', clear ? 'Execution reset to defaults' : 'Execution settings saved');
+      }, function (err) {
+        if (!live(g)) return;
+        e.form.runtime = e.runtime; e.busy = false;
+        e.msg = errMsg(err, 'The limits were saved, but where it runs could not be changed — try again.');
+        refresh('execution');
+      });
     }).catch(function (err) {
       if (!live(g)) return;
       e.busy = false; e.msg = errMsg(err, 'Could not save the execution settings — try again.'); refresh('execution');
+    });
+  }
+
+  function saveRuntime(runtime) {
+    if (runtime === S.exec.runtime) return Promise.resolve();
+    return api(idUrl(S.agent, ''), { method: 'PUT', body: { runtime: runtime } }).then(function (row) {
+      S.exec.runtime = row && row.runtime === 'tools' ? 'tools' : 'workspace';
     });
   }
 
@@ -1639,6 +1677,8 @@
       S.cred.form.source = el.value;
     } else if (el.getAttribute('data-aa-exec-field') === 'template') {
       if (S.exec.form) S.exec.form.template = el.value;
+    } else if (el.getAttribute('data-aa-exec-field') === 'runtime') {
+      if (S.exec.form) { S.exec.form.runtime = el.value; refresh('execution'); }
     }
   });
 
@@ -1656,7 +1696,8 @@
     return !!((S.trig.rows && S.trig.rows.length) ||
       (S.appr.working && S.appr.working.length) ||
       (S.cred.rows && S.cred.rows.length) ||
-      (S.exec.data && S.exec.data.profile));
+      (S.exec.data && S.exec.data.profile) ||
+      S.exec.runtime === 'tools');
   }
 
   window.AgentAutonomy = {

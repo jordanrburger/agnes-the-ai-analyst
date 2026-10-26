@@ -28,6 +28,7 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -55,6 +56,11 @@ _UPDATABLE = frozenset(
 def _refuse_graph_mode(graph_mode: str) -> None:
     if graph_mode != "all":
         raise RequiresPostgresBackend("agents.graph_mode")
+
+
+def _refuse_runtime(runtime: str) -> None:
+    if runtime != "workspace":
+        raise RequiresPostgresBackend("agents.runtime")
 
 
 class AgentsRepository:
@@ -90,6 +96,7 @@ class AgentsRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "workspace",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -103,6 +110,7 @@ class AgentsRepository:
         revision: Optional[RevisionMeta] = None,
     ) -> None:
         _refuse_graph_mode(graph_mode)
+        _refuse_runtime(runtime)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -276,6 +284,8 @@ class AgentsRepository:
     def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         if "graph_mode" in fields:
             _refuse_graph_mode(fields.pop("graph_mode"))
+        if "runtime" in fields:
+            _refuse_runtime(fields.pop("runtime"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
