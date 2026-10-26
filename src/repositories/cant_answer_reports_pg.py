@@ -234,12 +234,20 @@ class CantAnswerReportsPgRepository:
                 )
         raise RuntimeError("Can't-Answer Report filing did not settle")
 
-    def list_requests(self, *, state: str, limit: int, offset: int) -> tuple[builtins.list[dict[str, Any]], bool]:
+    def list_requests(
+        self, *, state: str, limit: int, offset: int, q: str = ""
+    ) -> tuple[builtins.list[dict[str, Any]], bool]:
         clause = {
             "open": f" AND p.status IN {OPEN_SQL}",
             "closed": f" AND p.status NOT IN {OPEN_SQL}",
             "all": "",
         }[state]
+        terms = q.split()
+        params: dict[str, Any] = {"limit": limit + 1, "offset": offset}
+        for n, term in enumerate(terms):
+            clause += f" AND p.subject ILIKE :term{n} ESCAPE '\\'"
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params[f"term{n}"] = f"%{escaped}%"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -248,7 +256,7 @@ class CantAnswerReportsPgRepository:
                         f"ORDER BY (p.status IN {OPEN_SQL}) DESC, p.support_distinct_users DESC, "
                         "p.created_at ASC, p.id ASC LIMIT :limit OFFSET :offset"
                     ),
-                    {"limit": limit + 1, "offset": offset},
+                    params,
                 )
                 .mappings()
                 .all()

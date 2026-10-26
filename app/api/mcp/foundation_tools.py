@@ -3102,7 +3102,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def data_request_list(state: str = "open", limit: int = 50, offset: int = 0) -> dict:
+    async def data_request_list(state: str = "open", limit: int = 50, offset: int = 0, q: str = "") -> dict:
         """List Data Requests: data agents reported missing, one per missing thing, most-asked first (admin only).
 
         Each item carries ``what``, ``state`` (``open``, ``added``, ``duplicate``, ``declined``),
@@ -3112,13 +3112,14 @@ def register_foundation_tools(
             state: ``open`` (default), ``closed`` or ``all``.
             limit: Page size, 1-200 (default 50).
             offset: Rows to skip.
+            q: Words that must all appear in ``what``, ignoring case.
 
         Mirrors ``GET /api/admin/data-requests`` and ``agnes admin data-request list``.
         """
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/data-requests",
-                params={"state": state, "limit": limit, "offset": offset},
+                params={"state": state, "limit": limit, "offset": offset, **({"q": q} if q else {})},
                 headers=headers_fn(),
                 timeout=30,
             )

@@ -39,6 +39,7 @@ export type DataRequestPage = components['schemas']['DataRequestList']
 
 export interface DataRequestListParams {
   state?: 'open' | 'closed' | 'all'
+  q?: string
   limit?: number
   offset?: number
 }

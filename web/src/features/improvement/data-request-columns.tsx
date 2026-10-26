@@ -19,10 +19,6 @@ export const DATA_REQUEST_STATE_WORDS: Record<DataRequest['state'], string> = {
   declined: 'Declined',
 }
 
-export function dataRequestSearchText(row: DataRequest): string {
-  return row.what
-}
-
 export function openDataRequestColumns(openHref: (id: string) => string): Column<DataRequest>[] {
   return [
     {

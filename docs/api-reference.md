@@ -6413,8 +6413,9 @@ typed `501 requires_postgres_backend`.
   and never says whether anyone else asked. Asking the same question twice in one session records it
   once. More than 20 reports an hour, or 3 in one conversation, answer `429 cant_answer_rate_limited`:
   nothing was logged.
-- `GET /api/admin/data-requests?state=open|closed|all&limit=&offset=` (admin)
-  returns `{items, has_more}`, open first, then by how many people asked. Each item carries `what`,
+- `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
+  returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
+  whose `what` holds every word, ignoring case. Each item carries `what`,
   `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
   report's reporter, surface, question, detail and tables.

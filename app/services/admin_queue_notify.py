@@ -27,7 +27,7 @@ _NO_QUEUED_REFRESH = "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :refresh_kind 
 DECISION_REFRESH_DELAY = timedelta(seconds=2)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
-NO_BACKLOG_QUEUES = frozenset({"agent_share_requests"})
+NO_BACKLOG_QUEUES = frozenset({"agent_share_requests", "data_requests"})
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),

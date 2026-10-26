@@ -27,10 +27,14 @@ def list_requests(
     state: str = typer.Option("open", "--state", help="open, closed or all"),
     limit: int = typer.Option(50, "--limit", help="Page size, 1-200"),
     offset: int = typer.Option(0, "--offset", help="Rows to skip"),
+    search: str = typer.Option("", "--search", help="Words that must all appear in what is missing"),
     as_json: bool = typer.Option(False, "--json", help="Print the page as JSON"),
 ):
     """List Data Requests, most-asked first."""
-    resp = api_get("/api/admin/data-requests", params={"state": state, "limit": limit, "offset": offset})
+    params: dict[str, Any] = {"state": state, "limit": limit, "offset": offset}
+    if search:
+        params["q"] = search
+    resp = api_get("/api/admin/data-requests", params=params)
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

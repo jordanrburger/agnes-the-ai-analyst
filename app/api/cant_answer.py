@@ -153,10 +153,12 @@ def _surface(request: Request, session_kind: str | None) -> str:
 
 def _readable_tables(user: Any, table_ids: list[str]) -> list[str]:
     from src.rbac import can_access_table
+    from src.repositories import table_registry_repo
 
+    registry = table_registry_repo()
     wanted = list(dict.fromkeys(t.strip() for t in table_ids if t.strip()))
     for table_id in wanted:
-        if not can_access_table(user, table_id):
+        if registry.get(table_id) is None or not can_access_table(user, table_id):
             raise _refuse(
                 422,
                 "source_not_readable",
@@ -260,12 +262,13 @@ def list_data_requests(
     state: Literal["open", "closed", "all"] = Query("open"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    q: str = Query("", max_length=200),
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only)."""
     _require_person(admin)
-    items, has_more = repo.list_requests(state=state, limit=limit, offset=offset)
+    items, has_more = repo.list_requests(state=state, limit=limit, offset=offset, q=q)
     return {"items": items, "has_more": has_more}
 
 

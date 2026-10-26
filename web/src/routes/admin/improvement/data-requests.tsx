@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { IndexPage, IndexSection, RowActions, SectionTabs, StateView } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
@@ -11,7 +11,6 @@ import {
 } from '../../../features/improvement/api'
 import {
   dataRequestAside,
-  dataRequestSearchText,
   openDataRequestColumns,
   resolvedDataRequestColumns,
 } from '../../../features/improvement/data-request-columns'
@@ -62,13 +61,19 @@ function DataRequestsRoute() {
   const search = Route.useSearch()
   const queryClient = useQueryClient()
 
+  const [openFilter, setOpenFilter] = useState('')
+  const [closedFilter, setClosedFilter] = useState('')
+  const openTerms = useDeferredValue(openFilter.trim())
+  const closedTerms = useDeferredValue(closedFilter.trim())
   const open = useQuery({
-    queryKey: ['improvement', 'data-requests', 'open'],
-    queryFn: async () => (await client.dataRequests({ state: 'open' })).items,
+    queryKey: ['improvement', 'data-requests', 'open', openTerms],
+    queryFn: async () => (await client.dataRequests({ state: 'open', q: openTerms })).items,
+    placeholderData: keepPreviousData,
   })
   const closed = useQuery({
-    queryKey: ['improvement', 'data-requests', 'closed'],
-    queryFn: async () => (await client.dataRequests({ state: 'closed' })).items,
+    queryKey: ['improvement', 'data-requests', 'closed', closedTerms],
+    queryFn: async () => (await client.dataRequests({ state: 'closed', q: closedTerms })).items,
+    placeholderData: keepPreviousData,
   })
   const detail = useQuery({
     queryKey: ['improvement', 'data-requests', 'detail', search.open],
@@ -76,8 +81,6 @@ function DataRequestsRoute() {
     enabled: search.open !== undefined,
   })
 
-  const [openFilter, setOpenFilter] = useState('')
-  const [closedFilter, setClosedFilter] = useState('')
   const [resolving, setResolving] = useState<DataRequest | null>(null)
 
   const resolve = useMutation({
@@ -126,7 +129,7 @@ function DataRequestsRoute() {
               placeholder: 'Search open requests',
               value: openFilter,
               onChange: setOpenFilter,
-              searchText: dataRequestSearchText,
+              server: true,
             }}
             nothingFound="No open request matches the search."
             empty={
@@ -169,7 +172,7 @@ function DataRequestsRoute() {
               placeholder: 'Search resolved requests',
               value: closedFilter,
               onChange: setClosedFilter,
-              searchText: dataRequestSearchText,
+              server: true,
             }}
             nothingFound="No resolved request matches the search."
             empty={<StateView state="empty" message="No data request has been resolved yet." />}

@@ -122,11 +122,12 @@ def test_a_non_admin_reads_no_request(env):
 
 
 def test_an_unreadable_table_is_refused_like_an_unknown_one(env):
-    client, _admin_token, analyst, _analyst2 = env
+    client, admin_token, analyst, _analyst2 = env
     unreadable = _report(client, analyst, table_ids=["payroll_tbl"])
     unknown = _report(client, analyst, table_ids=["no_such_tbl"])
     assert unreadable.status_code == unknown.status_code == 422
     assert unreadable.json() == unknown.json()
+    assert _report(client, admin_token, table_ids=["no_such_tbl"]).json() == unknown.json()
 
 
 def test_a_data_request_never_reaches_memory_review(env):

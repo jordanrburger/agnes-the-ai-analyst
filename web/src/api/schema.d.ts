@@ -73913,6 +73913,7 @@ export interface operations {
                 state?: "open" | "closed" | "all";
                 limit?: number;
                 offset?: number;
+                q?: string;
             };
             header?: {
                 authorization?: string | null;
