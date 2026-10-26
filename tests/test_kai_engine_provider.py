@@ -6330,3 +6330,48 @@ def test_prewarm_waits_for_foreign_runtime_handoff(tmp_path, monkeypatch):
         mgr._provider.prepare.assert_not_called()
 
     asyncio.run(run())
+
+
+def test_a_stop_for_a_turn_that_never_reached_the_engine_lands_before_the_next_queued_turn():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish"}]}]
+        order: list[str] = []
+        real = engine.handle_async_request
+
+        async def _logged(request):
+            order.append(request.url.path.rsplit("/", 1)[-1])
+            return await real(request)
+
+        engine.handle_async_request = _logged
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        first_bearer = asyncio.Event()
+        stop_bearer = asyncio.Event()
+        calls = 0
+
+        async def _bearer():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await first_bearer.wait()
+            elif calls == 2:
+                await stop_bearer.wait()
+            return "t"
+
+        handle._bearer = _bearer
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: calls == 1)
+        await _send(handle, {"type": "user_msg", "text": "b"})
+        await _send(handle, {"type": "cancel"})
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: calls == 2)
+        first_bearer.set()
+        await asyncio.sleep(0.05)
+        stop_bearer.set()
+        await _until(lambda: "chat" in order)
+        await handle.kill()
+        assert order[:2] == ["stop", "chat"]
+        assert order.count("stop") == 1
+
+    asyncio.run(_run())
