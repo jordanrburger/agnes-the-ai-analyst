@@ -1,7 +1,7 @@
 """marketplace manifest_dir: read a registered marketplace's manifest from a subfolder of its clone
 
-Revision ID: 0376_marketplace_manifest_dir
-Revises: 0375_artifact_auth_headers
+Revision ID: 0398_marketplace_manifest_dir
+Revises: 0397_session_topic_findings
 Create Date: 2026-10-21
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0376_marketplace_manifest_dir"
-down_revision: str | Sequence[str] | None = "0375_artifact_auth_headers"
+revision: str = "0398_marketplace_manifest_dir"
+down_revision: str | Sequence[str] | None = "0397_session_topic_findings"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
