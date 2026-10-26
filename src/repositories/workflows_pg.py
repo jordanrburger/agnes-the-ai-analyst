@@ -6,6 +6,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.workflow_locks import lock_workflow
+
 
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
@@ -146,6 +148,7 @@ class WorkflowsPgRepository:
             return [dict(r) for r in rows]
 
     def pause_in(self, conn: Connection, artifact_id: str, reason: str) -> bool:
+        lock_workflow(conn, artifact_id)
         result = conn.execute(
             sa.text(
                 "UPDATE workflows SET paused_at = CURRENT_TIMESTAMP, paused_reason = :reason, "
@@ -160,6 +163,7 @@ class WorkflowsPgRepository:
             return self.pause_in(conn, artifact_id, reason)
 
     def handover_in(self, conn: Connection, artifact_id: str, new_owner_user_id: str) -> bool:
+        lock_workflow(conn, artifact_id)
         result = conn.execute(
             sa.text(
                 "UPDATE workflows SET owner_user_id = :owner, authority_epoch = authority_epoch + 1, "
@@ -172,6 +176,7 @@ class WorkflowsPgRepository:
         return bool(result.rowcount)
 
     def bump_epoch_in(self, conn: Connection, artifact_id: str) -> int | None:
+        lock_workflow(conn, artifact_id)
         row = conn.execute(
             sa.text(
                 "UPDATE workflows SET authority_epoch = authority_epoch + 1, updated_at = CURRENT_TIMESTAMP "

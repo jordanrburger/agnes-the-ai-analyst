@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_locks import lock_workflow
 from src.workflows.errors import ConsentExists, WorkflowError, new_id
 
 
@@ -36,6 +37,7 @@ class WorkflowAuthorityPgRepository:
         consent_id = new_id("wfc")
         try:
             with self._engine.begin() as conn:
+                lock_workflow(conn, artifact_id)
                 locked = conn.execute(
                     sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
                 ).first()
@@ -85,6 +87,7 @@ class WorkflowAuthorityPgRepository:
             ).scalar()
             if owner_workflow is None:
                 return None
+            lock_workflow(conn, owner_workflow)
             conn.execute(
                 sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": owner_workflow}
             ).all()

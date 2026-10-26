@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_locks import lock_workflow
 from src.workflows.errors import (
     ActivationConflict,
     EpochMismatch,
@@ -44,6 +45,7 @@ class WorkflowActivationsPgRepository:
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
             workflow = (
                 conn.execute(
                     sa.text(

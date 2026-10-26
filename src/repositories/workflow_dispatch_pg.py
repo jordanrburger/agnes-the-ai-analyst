@@ -6,7 +6,12 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
-from src.repositories.workflow_locks import lock_run_chain_shared
+from src.repositories.workflow_locks import (
+    lock_root,
+    root_of_invocation,
+    run_chain_ids,
+    share_chain_workflows,
+)
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -29,12 +34,7 @@ _RETRYABLE_ATTEMPTS = 3
 
 
 def _lock_invocation_path(conn: Any, invocation_id: str) -> Any:
-    run_id = conn.execute(
-        sa.text("SELECT run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
-    ).scalar()
-    if run_id is None:
-        raise WorkflowError("no such invocation")
-    lock_run_chain_shared(conn, run_id)
+    lock_root(conn, root_of_invocation(conn, invocation_id))
     return (
         conn.execute(sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id})
         .mappings()
@@ -75,6 +75,7 @@ class WorkflowDispatchPgRepository:
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
         with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
@@ -142,7 +143,9 @@ class WorkflowDispatchPgRepository:
             )
             if head is None:
                 raise WorkflowError("no such invocation")
-            chain_ids = lock_run_chain_shared(conn, head["run_id"])
+            lock_root(conn, head["root_run_id"])
+            chain_ids = run_chain_ids(conn, head["run_id"])
+            share_chain_workflows(conn, chain_ids)
             inv = (
                 conn.execute(
                     sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id}
@@ -214,7 +217,7 @@ class WorkflowDispatchPgRepository:
                     approval_link = already[0]
                 else:
                     consumed = 0
-                    for approval_id in dict.fromkeys(approval_ids):
+                    for approval_id in sorted(set(approval_ids)):
                         if consume_in(
                             conn,
                             approval_id=approval_id,

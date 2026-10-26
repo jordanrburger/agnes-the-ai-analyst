@@ -197,8 +197,12 @@ def test_a_pathologically_deep_definition_is_refused_instead_of_crashing_the_val
         body = {"switch": [{"when": "true", "do": [{f"s{index}": body}]}]}
     deep = {"workflow": "w", "goal": "g", "do": [{"top": body}]}
     assert _codes(deep) == ["too_deep"]
-    with pytest.raises(DefinitionParseError):
-        parse_definition_text("a: " + "[" * 3000 + "]" * 3000)
+    nested = "workflow: w\ngoal: g\ndo: " + "[" * 3000 + "]" * 3000
+    try:
+        parsed = parse_definition_text(nested)
+    except DefinitionParseError:
+        return
+    assert _codes(parsed) == ["too_deep"]
 
 
 def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():

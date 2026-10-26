@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_locks import lock_run_chain_shared
+from src.repositories.workflow_locks import lock_root, lock_workflow, root_of_run
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -158,7 +158,13 @@ class WorkflowRunsPgRepository:
         run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
-                lock_run_chain_shared(conn, parent_run_id)
+                child_artifact = conn.execute(
+                    sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
+                ).scalar()
+                if child_artifact is None:
+                    raise ActivationInactive("no such activation")
+                lock_workflow(conn, child_artifact)
+                lock_root(conn, root_of_run(conn, parent_run_id))
                 parent = (
                     conn.execute(
                         sa.text(
@@ -253,6 +259,7 @@ class WorkflowRunsPgRepository:
 
     def transition(self, run_id: str, from_states: tuple[str, ...], to_state: str, error: str | None = None) -> bool:
         with self._engine.begin() as conn:
+            lock_root(conn, root_of_run(conn, run_id))
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), error = COALESCE(CAST(:error AS TEXT), error), "
@@ -274,20 +281,7 @@ class WorkflowRunsPgRepository:
 
     def request_cancel(self, run_id: str) -> int:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "SELECT id FROM workflow_runs WHERE root_run_id = "
-                    "(SELECT root_run_id FROM workflow_runs WHERE id = :id) ORDER BY id FOR UPDATE"
-                ),
-                {"id": run_id},
-            ).all()
-            conn.execute(
-                sa.text(
-                    "SELECT id FROM workflow_invocations WHERE root_run_id = "
-                    "(SELECT root_run_id FROM workflow_runs WHERE id = :id) ORDER BY id FOR UPDATE"
-                ),
-                {"id": run_id},
-            ).all()
+            lock_root(conn, root_of_run(conn, run_id))
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET cancel_requested_at = COALESCE(cancel_requested_at, CURRENT_TIMESTAMP) "
@@ -334,6 +328,7 @@ class WorkflowRunsPgRepository:
         self, run_id: str, step_path: str, branch: str = "", iteration: int = 0, max_attempts: int = 1
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
+            lock_root(conn, root_of_run(conn, run_id))
             conn.execute(
                 sa.text(
                     "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, branch, iteration, max_attempts) "
@@ -363,6 +358,14 @@ class WorkflowRunsPgRepository:
             )
         return dict(row)
 
+    @staticmethod
+    def _lock_step(conn: Connection, step_run_id: str) -> None:
+        run_id = conn.execute(
+            sa.text("SELECT run_id FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
+        ).scalar()
+        if run_id is not None:
+            lock_root(conn, root_of_run(conn, run_id))
+
     def complete_step(
         self,
         step_run_id: str,
@@ -372,6 +375,7 @@ class WorkflowRunsPgRepository:
         output_digest: str | None,
     ) -> bool:
         with self._engine.begin() as conn:
+            self._lock_step(conn, step_run_id)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET state = :state, decision = CAST(:decision AS jsonb), "
@@ -398,6 +402,7 @@ class WorkflowRunsPgRepository:
 
     def begin_step_attempt(self, step_run_id: str) -> int | None:
         with self._engine.begin() as conn:
+            self._lock_step(conn, step_run_id)
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET attempts = attempts + 1, state = 'running', "

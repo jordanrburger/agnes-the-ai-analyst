@@ -6,7 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.workflow_locks import lock_run_chain_shared
+from src.repositories.workflow_locks import lock_root, root_of_invocation
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
 
 
@@ -72,12 +72,7 @@ class WorkflowApprovalsPgRepository:
         expires_at: datetime,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
-            owner_run = conn.execute(
-                sa.text("SELECT run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
-            ).scalar()
-            if owner_run is None:
-                raise PayloadConflict("no such invocation")
-            lock_run_chain_shared(conn, owner_run)
+            lock_root(conn, root_of_invocation(conn, invocation_id))
             invocation = (
                 conn.execute(
                     sa.text(
@@ -174,6 +169,12 @@ class WorkflowApprovalsPgRepository:
         agent_run_id: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                raise ApprovalClosed("no such approval")
+            lock_root(conn, root)
             row = (
                 conn.execute(
                     sa.text(
@@ -248,18 +249,35 @@ class WorkflowApprovalsPgRepository:
         )
 
     def expire_due(self, now: datetime) -> int:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE workflow_approvals SET state = 'expired' WHERE state IN ('pending', 'approved') "
-                    "AND expires_at <= :now"
-                ),
-                {"now": now},
+        with self._engine.connect() as conn:
+            roots = (
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT root_run_id FROM workflow_approvals WHERE state IN ('pending', 'approved') "
+                        "AND expires_at <= :now ORDER BY root_run_id"
+                    ),
+                    {"now": now},
+                )
+                .scalars()
+                .all()
             )
-        return int(result.rowcount or 0)
+        total = 0
+        for root in roots:
+            with self._engine.begin() as conn:
+                lock_root(conn, root)
+                result = conn.execute(
+                    sa.text(
+                        "UPDATE workflow_approvals SET state = 'expired' WHERE root_run_id = :root "
+                        "AND state IN ('pending', 'approved') AND expires_at <= :now"
+                    ),
+                    {"root": root, "now": now},
+                )
+                total += int(result.rowcount or 0)
+        return total
 
     def cancel_open_for_root(self, root_run_id: str) -> int:
         with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_approvals SET state = 'cancelled' WHERE root_run_id = :root "

@@ -659,42 +659,6 @@ def test_a_keyed_resend_reuses_the_consumed_approval_without_consuming_it_again(
     assert (second["attempt_no"], second["approval_id"]) == (2, approval["id"])
 
 
-def test_an_approval_that_expired_while_the_claim_waited_for_a_lock_is_refused(svc, pg_engine):
-    from src.repositories import workflow_approvals_repo
-
-    approvals = workflow_approvals_repo()
-    run = _running_run(_activate(_save(svc)))
-    invocation, _ = _plan(run, approvals=1)
-    approval, _ = approvals.request(
-        root_run_id=run["root_run_id"],
-        invocation_id=invocation["id"],
-        policy="person",
-        stage=1,
-        payload_hash="h1",
-        evidence_digest="e",
-        policy_digest="p",
-        authority_epoch=run["authority_epoch"],
-        assignee_user_id=OTHER,
-        owner_routed=False,
-        approver_agent_id=None,
-        expires_at=datetime.now(UTC) + timedelta(seconds=1),
-    )
-    approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("SELECT pg_sleep(1.6)"))
-        consumed = consume_in(
-            conn,
-            approval_id=approval["id"],
-            invocation_id=invocation["id"],
-            payload_hash="h1",
-            evidence_digest="e",
-            policy_digest="p",
-            authority_epoch=run["authority_epoch"],
-            attempt_id=None,
-        )
-    assert consumed is False
-
-
 def test_an_agent_approval_is_decided_only_by_a_run_of_the_named_agent(svc, pg_engine):
     from src.repositories import workflow_approvals_repo
 
@@ -935,70 +899,168 @@ def test_two_first_advances_of_one_cursor_with_different_kinds_cannot_both_win(s
     assert sorted(outcomes) in (["number", "refused"], ["refused", "text"])
 
 
-def _contend(*targets) -> list[BaseException]:
+def _wait_until_blocked(pg_engine, expected: int, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    seen = 0
+    while time.monotonic() < deadline:
+        with pg_engine.connect() as conn:
+            seen = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()"
+                )
+            ).scalar()
+        if seen >= expected:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"only {seen} of {expected} operations are waiting on a lock")
+
+
+def _run_blocked(pg_engine, hold, operations) -> list[BaseException]:
     errors: list[BaseException] = []
-    barrier = threading.Barrier(len(targets))
 
-    def run(fn):
-        barrier.wait()
-        try:
-            fn()
-        except E.WorkflowError:
-            pass
-        except sa.exc.DBAPIError as exc:
-            errors.append(exc)
+    def wrap(fn):
+        def run():
+            try:
+                fn()
+            except E.WorkflowError:
+                pass
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
 
-    threads = [threading.Thread(target=run, args=(fn,)) for fn in targets]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
+        return run
+
+    threads = [threading.Thread(target=wrap(fn)) for fn in operations]
+    with pg_engine.begin() as holder:
+        hold(holder)
+        [t.start() for t in threads]
+        _wait_until_blocked(pg_engine, len(operations))
+    [t.join(timeout=30) for t in threads]
+    assert not any(t.is_alive() for t in threads)
     return errors
 
 
-def test_approval_requests_and_nested_run_creation_never_deadlock_with_a_cancel(svc):
-    from src.repositories import workflow_approvals_repo, workflow_runs_repo
+def test_every_write_in_a_run_tree_queues_on_the_one_root_lock_and_none_deadlocks(svc, pg_engine):
+    from src.repositories import (
+        workflow_approvals_repo,
+        workflow_budget_repo,
+        workflow_dispatch_repo,
+        workflow_runs_repo,
+    )
+    from src.repositories.workflow_locks import lock_root
 
-    approvals, runs = workflow_approvals_repo(), workflow_runs_repo()
+    approvals, budget, dispatch, runs = (
+        workflow_approvals_repo(),
+        workflow_budget_repo(),
+        workflow_dispatch_repo(),
+        workflow_runs_repo(),
+    )
     activation = _activate(_save(svc))
-    errors: list[BaseException] = []
-    for index in range(10):
-        root = _running_run(activation, trigger_key=f"tree-{index}")
-        child, _ = runs.create_child_run(
-            parent_run_id=root["id"], parent_invocation_key="c1", activation_id=activation["id"]
-        )
-        invocation, _ = _plan(root, "k", approvals=1)
+    root = _running_run(activation, budget_cap_usd=Decimal(5))
+    child, _ = runs.create_child_run(
+        parent_run_id=root["id"], parent_invocation_key="c1", activation_id=activation["id"]
+    )
+    waiting_for_approval, _ = _plan(root, "needs-approval", approvals=1)
+    claimed, _ = _plan(root, "to-claim")
+    sent, _ = _plan(root, "in-flight")
+    in_flight = dispatch.claim_attempt(sent["id"], worker="w0")
+    step = runs.ensure_step_run(root["id"], "do[0].read")
 
-        def request(root=root, invocation=invocation):
-            approvals.request(
-                root_run_id=root["root_run_id"],
-                invocation_id=invocation["id"],
-                policy="person",
-                stage=1,
-                payload_hash="h1",
-                evidence_digest="e",
-                policy_digest="p",
-                authority_epoch=root["authority_epoch"],
-                assignee_user_id=OTHER,
-                owner_routed=False,
-                approver_agent_id=None,
-                expires_at=datetime.now(UTC) + timedelta(hours=1),
-            )
-
-        errors += _contend(
-            request,
-            lambda child=child: runs.create_child_run(
-                parent_run_id=child["id"], parent_invocation_key="g1", activation_id=activation["id"]
-            ),
-            lambda root=root: runs.request_cancel(root["id"]),
+    def request():
+        approvals.request(
+            root_run_id=root["root_run_id"],
+            invocation_id=waiting_for_approval["id"],
+            policy="person",
+            stage=1,
+            payload_hash="h1",
+            evidence_digest="e",
+            policy_digest="p",
+            authority_epoch=root["authority_epoch"],
+            assignee_user_id=OTHER,
+            owner_routed=False,
+            approver_agent_id=None,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
+
+    operations = [
+        request,
+        lambda: runs.create_child_run(
+            parent_run_id=child["id"], parent_invocation_key="g1", activation_id=activation["id"]
+        ),
+        lambda: runs.request_cancel(root["id"]),
+        lambda: _plan(root, "late"),
+        lambda: dispatch.claim_attempt(claimed["id"], worker="w1"),
+        lambda: dispatch.mark_sent(in_flight["id"]),
+        lambda: dispatch.record_result(in_flight["id"], "unknown"),
+        lambda: budget.reserve(
+            root_run_id=root["root_run_id"],
+            run_id=root["id"],
+            invocation_id=None,
+            kind="model_call",
+            bound_usd=Decimal(1),
+        ),
+        lambda: runs.complete_step(step["id"], "succeeded", None, {"x": 1}, "d"),
+        lambda: runs.transition(root["id"], ("running",), "running"),
+    ]
+    errors = _run_blocked(pg_engine, lambda conn: lock_root(conn, root["root_run_id"]), operations)
     assert errors == []
 
 
-def test_an_approval_that_expires_while_its_row_is_locked_is_not_consumed(svc, pg_engine):
+def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_comes_second(svc, pg_engine):
+    from src.repositories import workflow_authority_repo, workflow_runs_repo, workflows_repo
+    from src.repositories.workflow_locks import lock_root, lock_workflow
+
+    authority, runs = workflow_authority_repo(), workflow_runs_repo()
+    parent_saved, child_saved = _save(svc), _save(svc)
+    parent_activation, child_activation = _activate(parent_saved), _activate(child_saved)
+    parent = _running_run(parent_activation)
+    consent = authority.grant_consent(
+        artifact_id=child_saved["artifact_id"],
+        person_user_id=OTHER,
+        connection_ref="calendar",
+        scope={},
+        expires_at=None,
+        succession_allowed=False,
+    )
+
+    def grant():
+        authority.grant_consent(
+            artifact_id=child_saved["artifact_id"],
+            person_user_id=THIRD,
+            connection_ref="calendar",
+            scope={},
+            expires_at=None,
+            succession_allowed=False,
+        )
+
+    def handover():
+        with pg_engine.begin() as conn:
+            workflows_repo().handover_in(conn, child_saved["artifact_id"], OTHER)
+
+    operations = [
+        lambda: runs.create_child_run(
+            parent_run_id=parent["id"], parent_invocation_key="c1", activation_id=child_activation["id"]
+        ),
+        lambda: authority.revoke_consent(consent["id"], OTHER),
+        grant,
+        lambda: workflows_repo().pause(child_saved["artifact_id"], "owner_request"),
+        handover,
+    ]
+    errors = _run_blocked(
+        pg_engine,
+        lambda conn: (lock_root(conn, parent["root_run_id"]), lock_workflow(conn, child_saved["artifact_id"])),
+        operations,
+    )
+    assert errors == []
+
+
+def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_not_consumed(svc, pg_engine):
     from src.repositories import workflow_approvals_repo
 
     approvals = workflow_approvals_repo()
     run = _running_run(_activate(_save(svc)))
     invocation, _ = _plan(run, approvals=1)
+    expires = datetime.now(UTC) + timedelta(seconds=3)
     approval, _ = approvals.request(
         root_run_id=run["root_run_id"],
         invocation_id=invocation["id"],
@@ -1011,7 +1073,7 @@ def test_an_approval_that_expires_while_its_row_is_locked_is_not_consumed(svc, p
         assignee_user_id=OTHER,
         owner_routed=False,
         approver_agent_id=None,
-        expires_at=datetime.now(UTC) + timedelta(seconds=2),
+        expires_at=expires,
     )
     approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
     outcome: list[bool] = []
@@ -1031,41 +1093,12 @@ def test_an_approval_that_expires_while_its_row_is_locked_is_not_consumed(svc, p
                 )
             )
 
+    worker = threading.Thread(target=consume)
     with pg_engine.begin() as holder:
         holder.execute(sa.text("SELECT id FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval["id"]})
-        worker = threading.Thread(target=consume)
         worker.start()
-        time.sleep(2.6)
-    worker.join()
+        _wait_until_blocked(pg_engine, 1)
+        assert datetime.now(UTC) < expires
+        time.sleep(max(0.0, (expires - datetime.now(UTC)).total_seconds()) + 0.3)
+    worker.join(timeout=30)
     assert outcome == [False]
-
-
-def test_granting_and_revoking_a_consent_never_deadlock(svc):
-    from src.repositories import workflow_authority_repo
-
-    authority = workflow_authority_repo()
-    saved = _save(svc)
-    errors: list[BaseException] = []
-    for _ in range(10):
-        consent = authority.grant_consent(
-            artifact_id=saved["artifact_id"],
-            person_user_id=OTHER,
-            connection_ref="calendar",
-            scope={},
-            expires_at=None,
-            succession_allowed=False,
-        )
-        errors += _contend(
-            lambda consent=consent: authority.revoke_consent(consent["id"], OTHER),
-            lambda: authority.grant_consent(
-                artifact_id=saved["artifact_id"],
-                person_user_id=OTHER,
-                connection_ref="calendar",
-                scope={},
-                expires_at=None,
-                succession_allowed=False,
-            ),
-        )
-        for live in authority.live_consents(saved["artifact_id"], datetime.now(UTC)):
-            authority.revoke_consent(live["id"], OTHER)
-    assert errors == []

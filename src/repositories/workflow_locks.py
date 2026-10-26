@@ -4,6 +4,38 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.workflows.errors import WorkflowError
+
+
+def lock_root(conn: Any, root_run_id: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended('workflow_root:' || CAST(:key AS TEXT), 0))"),
+        {"key": root_run_id},
+    )
+
+
+def lock_workflow(conn: Any, artifact_id: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended('workflow:' || CAST(:key AS TEXT), 0))"),
+        {"key": artifact_id},
+    )
+
+
+def root_of_run(conn: Any, run_id: str) -> str:
+    root = conn.execute(sa.text("SELECT root_run_id FROM workflow_runs WHERE id = :id"), {"id": run_id}).scalar()
+    if root is None:
+        raise WorkflowError("no such run")
+    return root
+
+
+def root_of_invocation(conn: Any, invocation_id: str) -> str:
+    root = conn.execute(
+        sa.text("SELECT root_run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
+    ).scalar()
+    if root is None:
+        raise WorkflowError("no such invocation")
+    return root
+
 
 def run_chain_ids(conn: Any, run_id: str) -> list[str]:
     return [
@@ -19,11 +51,7 @@ def run_chain_ids(conn: Any, run_id: str) -> list[str]:
     ]
 
 
-def lock_runs_shared(conn: Any, run_ids: list[str]) -> None:
-    conn.execute(
-        sa.text("SELECT id FROM workflow_runs WHERE id = ANY(CAST(:ids AS VARCHAR[])) ORDER BY id FOR SHARE"),
-        {"ids": run_ids},
-    ).all()
+def share_chain_workflows(conn: Any, run_ids: list[str]) -> None:
     conn.execute(
         sa.text(
             "SELECT artifact_id FROM workflows WHERE artifact_id IN (SELECT artifact_id FROM workflow_runs "
@@ -31,9 +59,3 @@ def lock_runs_shared(conn: Any, run_ids: list[str]) -> None:
         ),
         {"ids": run_ids},
     ).all()
-
-
-def lock_run_chain_shared(conn: Any, run_id: str) -> list[str]:
-    ids = run_chain_ids(conn, run_id)
-    lock_runs_shared(conn, ids)
-    return ids

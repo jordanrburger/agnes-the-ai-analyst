@@ -179,7 +179,7 @@ repositories already enforce.
 |---|---|
 | Activation of one workflow | Serialized by a row lock on `workflows`; the caller states the active activation it saw and the epoch, and loses with `activation_conflict` or `epoch_mismatch` otherwise; one active activation per workflow is also a unique index |
 | Saving a version | Serialized by the Artifact version allocator; `require_head` refuses a stale base with `409` |
-| Dispatch, cancel, approvals, nested runs, budget | One global lock order, listed below |
+| Dispatch, cancel, approvals, nested runs, budget, consents, pause | The workflow lock, then the root-run lock, listed below |
 | Budget | Advisory lock per root run |
 | Version, workflow, artifact | A version that was ever activated is never deleted; a workflow that was activated is never purged; trashing only pauses |
 | Runs | Retained as evidence; deleting a root run removes its whole tree (steps, invocations, attempts, receipts, approvals, reservations) by cascade. The retention period is a setting of the engine release |
@@ -188,20 +188,12 @@ repositories already enforce.
 
 ### Lock order
 
-Every transaction takes row locks in this order and never goes back: (1) the runs it touches, by id, together with their workflows by artifact id; (2) the invocation; (3) the approval; (4) the attempt and its receipt. Plain inserts that reference a run take their foreign-key lock only after the run locks of step 1. Consent writes take the workflow lock first.
+Two transaction-scoped advisory locks decide every ordering question; row locks taken after them need no further rule.
 
-| Method | Locks, in order |
-|---|---|
-| `request_cancel` | every run of the root tree (update), every invocation of the tree (update), then its in-flight attempts and their new receipts |
-| `claim_attempt` | the run chain from the invocation's run to the root and their workflows (share), the invocation (update), the approvals it consumes (update), then the new attempt |
-| `record_result`, `mark_sent`, `reconcile` | the run chain and workflows (share), the invocation (update), then the attempt or receipt |
-| `approvals.request` | the run chain and workflows (share), the invocation (share), then the new approval |
-| `approvals.decide` | the approval only |
-| `create_child_run` | the parent's run chain and workflows (share), then the new run |
-| `create_root_run`, `activate`, `grant_consent`, `revoke_consent` | the workflow (share or update), then the new activation, run or consent |
-| `budget.reserve` | the run chain and workflows (share), then the root's advisory lock, then the reservation |
-| `pause`, `handover`, epoch bumps | the workflow row only |
-| step runs, `plan_invocation`, `ensure_step_run`, `begin_step_attempt`, `complete_step` | single-row writes that hold no other lock while they wait |
+1. **Workflow lock**, keyed by the workflow's artifact id. Every write that changes a workflow's authority or definition state takes it first: consent grant and revoke, activation, pause, ownership handover and epoch bumps (so also the trash hook), and creating a nested run (for the child's workflow).
+2. **Root-run lock**, keyed by the root run id. Every write anywhere in a run tree takes it first: cancel, nested-run creation, step-run writes, run transitions, invocation planning, claim, mark-sent, record-result, reconcile, approval request, decision, expiry and cancellation, and budget reserve, settle, mark-unknown and release.
+
+An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
 ## Not built yet
 
