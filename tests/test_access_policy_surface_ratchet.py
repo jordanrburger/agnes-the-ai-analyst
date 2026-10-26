@@ -310,6 +310,12 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/query.py::_allowed_tables_for_gates": (
+        "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
+        "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
+        "bypass while their table visibility stayed whole; it returns ids only and reads or returns no row, "
+        "column or value, and every read it feeds (execute_query, run_remote_select_to_arrow) is COVERED"
+    ),
     "src/ingest/collection_lock.py::master_view_error": (
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
