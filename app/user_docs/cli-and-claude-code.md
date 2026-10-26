@@ -115,7 +115,7 @@ never lands in your shell history.
 | `agnes schema <table>` | Shows a table's columns and types |
 | `agnes describe <table> -n 5` | Shows the columns plus five sample rows |
 | `agnes query "SELECT …"` | Runs SQL and prints the result |
-| `agnes search "<term>"` | Searches everything: documents, knowledge, tables, metrics, glossary, plugins |
+| `agnes search "<term>"` | Searches everything: documents, knowledge, company decisions, tables, metrics, glossary, plugins |
 | `agnes pull` | Downloads fresh copies of your data |
 | `agnes update` | Brings the CLI, your workspace, plugins and data up to date |
 | `agnes version` | Shows your CLI version, the newest one on the server and how the last update went |
