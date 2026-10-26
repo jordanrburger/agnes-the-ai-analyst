@@ -858,7 +858,7 @@ describe('ArtifactsFiltersPage', () => {
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      expect(await screen.findByText(/Server down/)).toBeInTheDocument()
+      expect(await screen.findByText(/Could not open the editor/)).toBeInTheDocument()
       expect(assign).not.toHaveBeenCalled()
     })
   })
