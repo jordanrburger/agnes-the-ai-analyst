@@ -1091,10 +1091,13 @@ tags (`stable`, `rapid`, `daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`,
 `sha-*`, `dev-<slug>` and `dev-<prefix>-latest` tags, the `image-rich.yml`
 variants, and the `deprecated-*` markers; `rollback.yml` re-points `stable`
 and `rapid` in both. The two registries are not written atomically:
-- a run that fails part-way (a rollback whose mirror login failed, say) fails
-  red and can leave them apart until it is re-run, except a `vX.Y.Z` build,
-  which cannot be re-run once its GHCR tag exists and is fixed by cutting the
-  next version;
+- a run that fails part-way fails red and can leave them apart. Re-running a
+  rollback or a promotion with the same inputs brings the moved tags back
+  together. Re-running a `release.yml` branch or `main` build claims a new
+  CalVer tag, so it realigns the floating tags but leaves the first run's
+  CalVer tag missing from the registry it never reached. A `vX.Y.Z` build
+  cannot be re-run once its GHCR tag exists and is fixed by cutting the next
+  version;
 - two runs that publish the same floating tag at once (two `image-rich.yml`
   dispatches with the same channel and suffix) can each succeed and still
   leave that tag on different builds in the two registries, so dispatch rich
