@@ -6,7 +6,7 @@
   delivered, the outbound sender asks the support intake to move the report to
   a follow-up ticket (`op: "rebind"`, with the report's `issue_number`),
   records the new key, keeps the old one in the new `external_key_history`
-  field (migration `0398_issue_external_key_history`) and reopens the report;
+  field (migration `0399_issue_external_key_history`) and reopens the report;
   the reply then lands on the new ticket. The reporter's page, the admin drawer
   and `agnes issue show` show the earlier key ("follows AGNES-17"), the detail
   response carries `replies_open`, and the move is audited as
