@@ -51,11 +51,22 @@ def labels_of(finding: dict) -> list[str]:
     return ["Bug", "Fix", area]
 
 
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+LINEAR_ID = re.compile(r"^[A-Z]+-\d+$")
+
+
 def evidence_paths(run: Path, finding: dict) -> list[str]:
     charter = finding["charter"]
+    if not SAFE_ID.match(charter):
+        return []
+    root = (run / charter).resolve()
     paths = []
     for raw in finding.get("evidence") or []:
         rel = raw if raw.startswith(f"{charter}/") else f"{charter}/{raw}"
+        candidate = run / rel
+        if candidate.is_symlink() or not candidate.resolve().is_relative_to(root):
+            print(f"{finding['id']}: evidence path outside {charter}/ ignored: {raw}", file=sys.stderr)
+            continue
         paths.append(rel)
     return paths
 
@@ -191,7 +202,7 @@ def plan(args) -> list[dict]:
         members = [
             fid
             for fid in group["findings"]
-            if fid in all_findings and fid in plain_all and not is_reuse(mapping.get(fid, {}))
+            if SAFE_ID.match(fid) and fid in all_findings and fid in plain_all and not is_reuse(mapping.get(fid, {}))
         ]
         if len(members) < 2:
             continue
@@ -200,11 +211,16 @@ def plan(args) -> list[dict]:
     for fid, finding in sorted(all_findings.items()):
         if fid in merged or finding.get("status") in ("resolved", "not-a-bug", "duplicate"):
             continue
+        if not SAFE_ID.match(fid):
+            print(f"{fid!r}: not a finding id, skipped", file=sys.stderr)
+            continue
         plain = plain_all.get(fid)
         if not plain:
             print(f"{fid}: no plain-language text, skipped", file=sys.stderr)
             continue
         match = mapping.get(fid, {})
+        if match.get("match") and not LINEAR_ID.match(match["match"]):
+            raise SystemExit(f"{fid}: linear_map match {match['match']!r} is not an issue id")
         rel_paths = evidence_paths(run, finding)
         reuse = is_reuse(match)
         action = "comment" if reuse else "create"
