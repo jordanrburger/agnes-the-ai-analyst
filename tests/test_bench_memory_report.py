@@ -245,7 +245,7 @@ def test_a_failed_strict_judge_keeps_the_j_verdict() -> None:
 
 def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(tmp_path: Path, monkeypatch) -> None:
     import anthropic
-    import httpx
+    import httpx2
 
     from scripts.bench_memory import run
     from scripts.bench_memory.refusal import ProviderRefused
@@ -261,12 +261,12 @@ def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(t
     outcomes = iter(["ok", "ok", "limit", "ok"])
     requests: list[str] = []
 
-    def provider(request: httpx.Request) -> httpx.Response:
+    def provider(request: httpx2.Request) -> httpx2.Response:
         requests.append(request.url.path)
         if next(outcomes, "limit") == "limit":
-            return httpx.Response(400, json=usage_limit)
+            return httpx2.Response(400, json=usage_limit)
         text = json.dumps({"answer": "a cat", "verdict": "yes"})
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": f"msg_{len(requests)}",
@@ -285,7 +285,7 @@ def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(t
         anthropic,
         "Anthropic",
         lambda api_key: real_client(
-            api_key=api_key, max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(provider))
+            api_key=api_key, max_retries=0, http_client=httpx2.Client(transport=httpx2.MockTransport(provider))
         ),
     )
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))

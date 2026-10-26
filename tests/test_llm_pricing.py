@@ -49,6 +49,28 @@ class TestResolvePrice:
         assert DEFAULT_PRICE.output_per_mtok == max(p.output_per_mtok for p in mainstream.values())
 
 
+    @pytest.mark.parametrize(
+        ("runtime", "model", "priced_as", "input_rate"),
+        [
+            pytest.param(True, "gemini-2.5-flash", "gemini-2.5-flash", 0.3, id="runtime-prices-gemini"),
+            pytest.param(True, "mystery-model", None, DEFAULT_PRICE.input_per_mtok, id="runtime-unknown-stays-default"),
+            pytest.param(False, "gemini-2.5-flash", None, DEFAULT_PRICE.input_per_mtok, id="switch-off-stays-default"),
+        ],
+    )
+    def test_a_model_that_is_not_claude_is_priced_from_genai_prices_only_with_the_runtime(
+        self, monkeypatch, runtime, model, priced_as, input_rate
+    ):
+        from app import switches
+        from src.llm_pricing import resolve_price_key
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: runtime if name == "inprocess_llm_runtime" else real(name)
+        )
+
+        assert (resolve_price_key(model), resolve_price(model).input_per_mtok) == (priced_as, input_rate)
+
+
 class TestCostUsd:
     def test_uncached_input_and_output(self):
         assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == 2.0

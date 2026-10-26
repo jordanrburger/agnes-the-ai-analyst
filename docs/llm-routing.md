@@ -396,3 +396,51 @@ working unchanged.
 | Config migration breaks existing instances | Low | Backward compat shim for legacy config shape |
 | New `openai` dependency conflicts | Low | Standard package, declared in `pyproject.toml` |
 | Corporate Memory regression | Medium | Expanded behavior tests covering all current logic |
+
+## In-process LLM runtime
+
+Behind the `inprocess_llm_runtime` rollout switch (off by default, see
+[`feature-flags.md`](feature-flags.md)), every extractor the factory builds
+(`create_extractor`, `create_extractor_from_env_or_config`,
+`create_vertex_extractor`) and the personal
+artifact agent's wakes run on Pydantic AI inside the Agnes process instead of
+the provider SDK clients above. The `StructuredExtractor` contract, its retry,
+truncation and deadline semantics and its error types do not change:
+`connectors/llm/runtime.py` builds the model and maps provider errors,
+`connectors/llm/pydantic_ai_provider.py` is the extractor.
+
+| `ai.provider` | Model | Credentials |
+|---|---|---|
+| `anthropic` | a Claude id | the AI key (`ai/api_key`), else `ai.api_key` |
+| `vertex` | a Claude id, or a Gemini id (`gemini-…`) | Google ADC with `ai.vertex.project_id` and `region`; `model_regions` applies to both |
+| `google` | a Gemini id; `ai.model` is required | the AI key |
+| `openai` | an OpenAI id; `ai.model` is required | the AI key |
+| `openai_compat` | whatever the endpoint serves | the AI key, `ai.base_url` (allowlisted), `ai.structured_output` |
+
+`google` and `openai` exist only while the switch is on: with it off the
+factory refuses them with a message naming the switch, and `/admin/server-config`
+does not offer them.
+
+**Personal artifact agent.** A Claude `personal_agent.model` keeps the
+credentials it uses today, from `chat.llm` (API key, workload identity or
+Vertex). A model id that is not Claude is served by the `ai:` provider, so
+`personal_agent.model: gemini-2.5-flash` with `ai.provider: vertex` runs the
+wakes on Gemini in the instance's own Google Cloud project. The wake keeps its
+limits (model calls, tool calls, input and output tokens, deadline), its
+per-call budget reservation and its stop rules; every model request of the
+Pydantic AI run passes through one guard that applies them.
+
+**Usage and cost.** Calls land in the `llm_calls` ledger with the same four
+token kinds as before (`input_tokens` is the uncached remainder). A model that
+is not in the Claude price table (`src/llm_pricing.py`) is priced from the
+`genai-prices` snapshot bundled with the release while the switch is on; a
+model neither knows is priced at the default tier, as before. Usage pages that
+show an unpriced model as unknown (a Codex session) keep doing so.
+
+**Not covered.** Chat, Slack, the agent API and every other sandboxed agent run
+keep their engine ([`cloud-chat.md`](cloud-chat.md)). Server calls that still
+use the Anthropic SDK whatever the switch says: auto-titles and the chat
+readiness probe (they follow `chat.llm`), fact extraction (Batches API), scan
+OCR and image transcription, anonymization, agent avatars, and the store
+guardrails reviews and the telemetry question when they run on an Anthropic key
+(on Vertex they go through `create_vertex_extractor` and so the runtime).

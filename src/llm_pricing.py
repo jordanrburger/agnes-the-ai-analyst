@@ -31,6 +31,8 @@ approximation — the relative shape (cached vs uncached) still holds.
 from __future__ import annotations
 
 import difflib
+import functools
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -93,6 +95,34 @@ PRICES: dict[str, ModelPrice] = {
 #: naming it, so it is not the safe default for an unknown string.)
 DEFAULT_PRICE = PRICES["claude-opus-5"]
 
+_MTOK = 1_000_000
+
+logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=256)
+def _external_price(model: str) -> ModelPrice | None:
+    if not model or model.startswith(("claude", "anthropic")):
+        return None
+    try:
+        from genai_prices import Usage, calc_price
+
+        base = calc_price(Usage(input_tokens=_MTOK, output_tokens=_MTOK), model_ref=model)
+        read = calc_price(Usage(input_tokens=_MTOK, cache_read_tokens=_MTOK), model_ref=model)
+        write = calc_price(Usage(input_tokens=_MTOK, cache_write_tokens=_MTOK), model_ref=model)
+    except Exception:
+        logger.debug("no external price for model %s", model, exc_info=True)
+        return None
+    input_rate = float(base.input_price)
+    if input_rate <= 0:
+        return None
+    return ModelPrice(
+        input_rate,
+        float(base.output_price),
+        cache_write_multiplier=float(write.input_price) / input_rate,
+        cache_read_multiplier=float(read.input_price) / input_rate,
+    )
+
 
 def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
     """``(the PRICES key that matched, its rates)`` — ``(None, DEFAULT_PRICE)``
@@ -111,6 +141,24 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
         if key.startswith(known):
             return known, PRICES[known]
     return None, DEFAULT_PRICE
+
+
+def _runtime_price(model: str) -> ModelPrice | None:
+    from connectors.llm.runtime import runtime_enabled
+
+    if not runtime_enabled():
+        return None
+    return _external_price(model)
+
+
+def _priced(model: str | None) -> tuple[str | None, ModelPrice]:
+    key, price = _resolve(model)
+    if key is None and model:
+        external_key = model.strip().lower()
+        external = _runtime_price(external_key)
+        if external is not None:
+            return external_key, external
+    return key, price
 
 
 def known_model(model: str | None) -> bool:
@@ -155,7 +203,7 @@ def resolve_price(model: str | None) -> ModelPrice:
     ``claude-opus-4-8`` cannot be captured by a shorter ``claude-opus-4``
     style key if one is ever added.
     """
-    return _resolve(model)[1]
+    return _priced(model)[1]
 
 
 def resolve_price_key(model: str | None) -> str | None:
@@ -163,7 +211,7 @@ def resolve_price_key(model: str | None) -> str | None:
     :data:`DEFAULT_PRICE` — so a stored ``priced_as`` can say "this figure is
     a guess at the most expensive general-purpose tier", not pass as a
     measurement."""
-    return _resolve(model)[0]
+    return _priced(model)[0]
 
 
 def cost_usd(

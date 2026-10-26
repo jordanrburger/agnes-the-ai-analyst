@@ -1073,6 +1073,17 @@ ai:
 #     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
 #     region: "global"               # or "us-east5", "europe-west1", ...; env CLOUD_ML_REGION
 #   model: "claude-haiku-4-5-20251001"
+#
+# --- In-process LLM runtime (switch `inprocess_llm_runtime`, off by default) ---
+# With the switch on, provider "vertex" also serves Gemini ids (model: "gemini-2.5-flash"),
+# and two providers are added; both use the AI key and need an explicit model.
+# See docs/llm-routing.md#in-process-llm-runtime.
+# ai:
+#   provider: "google"               # Gemini API
+#   model: "gemini-2.5-flash"
+# ai:
+#   provider: "openai"               # OpenAI API
+#   model: "gpt-5-mini"
 
 # --- Maintained digests (optional, K4) ---
 # Admin-defined digest documents (title + standing instructions + source

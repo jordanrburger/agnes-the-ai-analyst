@@ -355,9 +355,11 @@ reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
-become USD. A model resolves by exact id, then by longest known prefix; an
-unknown model prices at `DEFAULT_PRICE`, the most expensive general-purpose
-tier, so a guess errs toward stopping sooner. Both budget surfaces (the
+become USD. A model resolves by exact id, then by longest known prefix; a
+model outside the Claude table that the bundled `genai-prices` snapshot knows
+prices at that snapshot's rates while the in-process LLM runtime is on (a
+Gemini or OpenAI model it runs); any other unknown model prices at `DEFAULT_PRICE`, the
+most expensive general-purpose tier, so a guess errs toward stopping sooner. Both budget surfaces (the
 agent `token_budget_monthly` and the chat quota/daily cap) share one
 definition of a chargeable token, stated by `budget_tokens()`: input + output +
 cache writes, with cache reads excluded. The ledger row is priced with the same
