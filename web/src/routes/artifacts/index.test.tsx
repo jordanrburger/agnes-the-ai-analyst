@@ -835,7 +835,6 @@ describe('ArtifactsFiltersPage', () => {
       await user.keyboard('{/Alt}')
       expect(assign).not.toHaveBeenCalled()
     })
-
   })
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
