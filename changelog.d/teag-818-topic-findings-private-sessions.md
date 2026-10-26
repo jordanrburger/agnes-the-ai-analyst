@@ -5,4 +5,5 @@
   private), it still counted toward its Topic's health, the taxonomy's
   conversation and placement counts, Impact, and Topic Findings, and its key
   could appear in a finding's evidence or a node's conversation list. Every
-  one of those reads now leaves it out.
+  one of those reads now leaves it out, including the evidence of a finding
+  detected before the session was made private.

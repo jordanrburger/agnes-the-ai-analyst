@@ -168,3 +168,10 @@ def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed
     assert tree["placement"]["placed"] == counts["theme"] == 15
     keys, total = taxonomy.node_conversations("invoices", limit=50)
     assert total == 3 and "inv_private" not in {row["thread_id"] for row in keys}
+
+    w._exec("INSERT INTO chat_sessions (id, user_email, surface) VALUES ('inv0', 'u1@x', 'web')")
+    w._exec("UPDATE chat_sessions SET private_since = :t WHERE id = 'inv0'", t=NOW)
+    later = next(
+        f for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"] if f["id"] == low["id"]
+    )
+    assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]

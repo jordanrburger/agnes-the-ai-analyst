@@ -85,6 +85,13 @@ def _evidence_sql(path_column: str, kind: str) -> sa.TextClause:
     )
 
 
+_VISIBLE_EVIDENCE = sa.text(
+    "SELECT k FROM (SELECT k, split_part(k, '/', 1) AS source, substr(k, length(split_part(k, '/', 1)) + 2) "
+    "AS thread_id FROM unnest(CAST(:keys AS text[])) AS k) e "
+    f"WHERE {not_private_sql('e')}"
+)
+
+
 def _signal_kinds(kind: str) -> list[str]:
     return [KNOWLEDGE_MISSING_KIND] if kind == RECURRING_MISSING_KNOWLEDGE else list(TEACHING_KINDS)
 
@@ -222,10 +229,18 @@ class SessionTopicFindingsPgRepository:
             n.c.status.label("node_status"),
         ).select_from(t.join(n, n.c.id == t.c.node_id))
 
+    def _visible(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        keys = sorted({key for row in rows for key in row.get("evidence") or []})
+        if not keys:
+            return rows
+        with self._engine.connect() as conn:
+            visible = {row.k for row in conn.execute(_VISIBLE_EVIDENCE, {"keys": keys})}
+        return [{**row, "evidence": [key for key in row.get("evidence") or [] if key in visible]} for row in rows]
+
     def get(self, finding_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(self._listing().where(self._table.c.id == finding_id)).mappings().first()
-        return dict(row) if row else None
+        return self._visible([dict(row)])[0] if row else None
 
     def findings(
         self,
@@ -249,7 +264,8 @@ class SessionTopicFindingsPgRepository:
             stmt = stmt.where(t.c.node_id == node_id)
         stmt = stmt.order_by(t.c.detected_at.desc(), t.c.id).limit(limit)
         with self._engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt).mappings()]
+            rows = [dict(row) for row in conn.execute(stmt).mappings()]
+        return self._visible(rows)
 
     def counts(self) -> dict[str, dict[str, int]]:
         t = self._table
