@@ -248,21 +248,29 @@ class _DataAppDiscussContext:
 
 
 def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
+    from fastapi import HTTPException
+
     from app.api.data_apps import (
         _feature_gate,
         _get_row_or_404,
+        _reject_linked,
+        _require_app_editor,
         _require_data_app_authoring,
-        _require_owner_or_admin,
     )
     from app.chat.session_principal_guard import deny_principal
+    from app.instance_config import get_data_app_discuss_chat_enabled
 
     deny_principal(user)
+
+    if not get_data_app_discuss_chat_enabled():
+        raise HTTPException(status_code=404, detail="data_app_discuss_chat_disabled")
 
     ctx = _DataAppDiscussContext(**context)
     _require_data_app_authoring(user)
     _feature_gate()
     row = _get_row_or_404(ctx.data_app_slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
+    _reject_linked(row)
     return (
         f"This conversation is about the data app with slug {ctx.data_app_slug} "
         f"(state: {row.get('state')}). Start by reading it with data_app_get."
@@ -494,14 +502,19 @@ def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
         from app.api.data_apps import (
             _feature_gate,
             _get_row_or_404,
+            _reject_linked,
+            _require_app_editor,
             _require_data_app_authoring,
-            _require_owner_or_admin,
         )
+        from app.instance_config import get_data_app_discuss_chat_enabled
 
+        if not get_data_app_discuss_chat_enabled():
+            return None
         _require_data_app_authoring(user)
         _feature_gate()
         row = _get_row_or_404(subject)
-        _require_owner_or_admin(user, row)
+        _require_app_editor(user, row)
+        _reject_linked(row)
     except Exception:
         logger.warning(
             "chat: could not summarise the subject %s of a %s session", subject, DATA_APP_DISCUSS_SLUG, exc_info=True

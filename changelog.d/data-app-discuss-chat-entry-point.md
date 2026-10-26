@@ -1,6 +1,6 @@
 ### Added
 
-- A data app's detail page offers **Discuss in Agnes**, opening a normal, full-tool chat conversation already seeded with which app it is about — the same entry point artifacts already have. The conversation shows a **Discussing: <app name>** line linking back to the app's detail page, the same way an artifact conversation names the artifact. Building or redeploying the app from that conversation still needs owner or Admin access, exactly as it does everywhere else.
+- A hosted data app's detail page offers **Discuss in Agnes**, behind an off-by-default rollout switch, opening a normal, full-tool chat conversation already seeded with which app it is about — the same entry point artifacts already have. The conversation shows a **Discussing: <app name>** line linking back to the app's detail page, the same way an artifact conversation names the artifact. The entry point and the conversation are both visible to anyone who can already edit the app — its owner, a collaborator, or an Admin whose reach extends to it — never only the owner or a global Admin, and never for a linked (externally hosted) app or for a caller without chat access.
 
 ### Removed
 

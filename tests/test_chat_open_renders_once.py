@@ -368,6 +368,14 @@ def _deep_link_init_body() -> str:
     return _slice(
         _chat(),
         "const _agentSlug = _takeAgentSlugFromUrl();",
+        "} else if (_dataAppSlug",
+    )
+
+
+def _data_app_deep_link_init_body() -> str:
+    return _slice(
+        _chat(),
+        "} else if (_dataAppSlug",
         "// Chat-driven onboarding",
     )
 
@@ -387,6 +395,19 @@ def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
     # Guarded by the SAME condition, not two independent `if`s.
     assert body.count("!currentChatId && !_hadInitialSession") == 1
     assert body.count("_agentSlug || _artifactId") == 1
+
+
+def test_data_app_deep_link_makes_a_single_new_chat_call():
+    """`?data_app=<slug>` is a separate, mutually exclusive branch (the
+    `else if` above only runs when neither an agent nor an artifact param
+    claimed the page first) — same one-call, one-guard shape as the
+    combined agent/artifact branch, just for its own param."""
+    body = _data_app_deep_link_init_body()
+    assert body.count("newChat(") == 1
+    call = body.index("newChat(")
+    call_args = body[call : body.index(")", call)]
+    assert "_dataAppSlug" in call_args
+    assert body.count("!currentChatId && !_hadInitialSession") == 1
 
 
 def test_new_chat_sidebar_refresh_failure_does_not_reject():

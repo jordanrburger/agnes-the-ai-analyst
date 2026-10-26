@@ -6957,6 +6957,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "data_app_discuss_chat_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
+            "hint": (
+                'The "Discuss in Agnes" header menu item on a data app\'s detail '
+                "page and the matching data-app-discuss chat profile. OFF by "
+                "default: new agent behavior on an existing managed surface."
+            ),
+        },
         "knowledge_search_relevance_floor": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_search_relevance_floor", False),
