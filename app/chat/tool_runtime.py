@@ -5,6 +5,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -12,29 +13,35 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RUNTIME_WORKSPACE = "workspace"
+RUNTIME_SANDBOX = "sandbox"
 RUNTIME_TOOLS = "tools"
-RUNTIMES = (RUNTIME_WORKSPACE, RUNTIME_TOOLS)
+RUNTIMES = (RUNTIME_SANDBOX, RUNTIME_TOOLS)
 RESULT_POLL_S = 2.0
 BINDING_RENEW_S = 60.0
+RUN_THREADS = 32
+
+_runs = ThreadPoolExecutor(max_workers=RUN_THREADS, thread_name_prefix="agent-tools")
+_inflight_lock = threading.Lock()
+_inflight: dict[str, int] = {}
 
 
 def tools_runtime_available() -> bool:
+    from app.chat.config import foundation_mcp_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.repositories import use_pg
 
-    return use_pg() and runtime_enabled()
+    return use_pg() and runtime_enabled() and foundation_mcp_enabled()
 
 
 def stored_runtime(agent: dict[str, Any] | None) -> str:
     value = (agent or {}).get("runtime")
-    return value if value in RUNTIMES else RUNTIME_WORKSPACE
+    return value if value in RUNTIMES else RUNTIME_SANDBOX
 
 
 def effective_runtime(agent: dict[str, Any] | None) -> str:
     if stored_runtime(agent) == RUNTIME_TOOLS and tools_runtime_available():
         return RUNTIME_TOOLS
-    return RUNTIME_WORKSPACE
+    return RUNTIME_SANDBOX
 
 
 def runs_in_process(agent: dict[str, Any] | None) -> bool:
@@ -81,6 +88,52 @@ def open_session(
     )
 
 
+def chat_config() -> Any:
+    from app.chat.config import load_chat_config
+    from app.secrets import _state_dir
+
+    return load_chat_config(_state_dir() / "instance.yaml")
+
+
+def take_slot(user_email: str, config: Any) -> Callable[[], None]:
+    from app.chat.config import concurrency_cap_for
+    from app.chat.manager import ConcurrencyCapHit
+
+    cap = concurrency_cap_for(config, user_email)
+    with _inflight_lock:
+        active = _inflight.get(user_email, 0)
+        if active >= cap:
+            raise ConcurrencyCapHit(
+                f"user {user_email} has {active} active tools runs; cap = {cap}", active=active, cap=cap
+            )
+        _inflight[user_email] = active + 1
+    released = threading.Event()
+
+    def release() -> None:
+        if released.is_set():
+            return
+        released.set()
+        with _inflight_lock:
+            left = _inflight.get(user_email, 1) - 1
+            if left > 0:
+                _inflight[user_email] = left
+            else:
+                _inflight.pop(user_email, None)
+
+    return release
+
+
+def admit(user_email: str, chat_id: str, prompt: str) -> Callable[[], None]:
+    from app.chat.manager import enforce_sender_limits
+    from app.chat.persistence import ChatRepository
+    from connectors.llm.runtime import run_coroutine
+
+    config = chat_config()
+    repo = ChatRepository(None)
+    run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt))
+    return take_slot(user_email, config)
+
+
 def tool_turn(
     agent: dict[str, Any], session_id: str, turn_id: str, prompt: str, caller_email: str, **ids: str | None
 ) -> ToolTurn:
@@ -103,15 +156,26 @@ def tool_turn(
 
 
 def record_prompt(turn: ToolTurn) -> None:
+    from app.chat.audit import write_audit
+    from app.chat.manager import _record_message_sent, emit_chat_message_event
+    from app.chat.types import Surface
     from src.repositories import chat_message_repo
 
-    chat_message_repo().append_message(
+    message = chat_message_repo().append_message(
         session_id=turn.session_id,
         role="user",
         content=turn.prompt,
         sender_email=turn.caller_email,
         turn_id=turn.turn_id,
     )
+    chars = len(turn.prompt)
+    write_audit(
+        user_email=turn.caller_email,
+        action="chat.user_message",
+        details={"session_id": turn.session_id, "chars": chars},
+    )
+    _record_message_sent(turn.session_id, Surface.API, turn.caller_email, getattr(message, "id", None), chars)
+    emit_chat_message_event(chat_id=turn.session_id, surface=Surface.API.value, sender=turn.caller_email)
 
 
 def memory_text(turn: ToolTurn) -> str:
@@ -231,6 +295,13 @@ def _run_and_record(turn: ToolTurn) -> TurnOutcome:
     return outcome
 
 
+def _run_released(turn: ToolTurn, release: Callable[[], None]) -> TurnOutcome:
+    try:
+        return _run_and_record(turn)
+    finally:
+        release()
+
+
 def crashed_outcome(turn: ToolTurn, exc: BaseException) -> TurnOutcome:
     from app.chat.tool_runtime_turn import TurnOutcome, model_for
 
@@ -273,9 +344,11 @@ async def run_one_shot(
         session = await asyncio.to_thread(open_session, user_email=user_email, agent=agent, origin=origin)
     chat_id = session.id
     turn_id = str(uuid.uuid4())
+    release: Callable[[], None] | None = None
     try:
         if on_session_created is not None:
             on_session_created(chat_id)
+        release = await asyncio.to_thread(admit, user_email, chat_id, prompt)
         if start_guard is not None:
             start_guard(chat_id)
         if bind_run is not None:
@@ -285,9 +358,11 @@ async def run_one_shot(
         turn = await asyncio.to_thread(tool_turn, agent, chat_id, turn_id, prompt, user_email, run_id=run_id)
         await asyncio.to_thread(record_prompt, turn)
     except (Exception, asyncio.CancelledError):
+        if release is not None:
+            release()
         await asyncio.to_thread(chat_session_repo().archive_session, chat_id)
         raise
-    task = asyncio.ensure_future(asyncio.to_thread(_run_and_record, turn))
+    task = asyncio.wrap_future(_runs.submit(_run_released, turn, release))
     done, _ = await asyncio.wait({task}, timeout=timeout_s)
     return run_result(turn, task.result() if done else None)
 
@@ -338,13 +413,23 @@ async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -
 
 def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: str | None = None) -> bool:
     from app.chat import agent_job_turns, agent_jobs, routing
-    from app.worker.kinds import _agent_response_origin
+    from app.chat.manager import ConcurrencyCapHit
+    from app.worker.kinds import CONCURRENCY_CAP_ERROR_PREFIX, _agent_response_origin
+    from app.worker.kinds_agent_run import _fail_unsent
+    from src.repositories import chat_session_repo
     from src.repositories.agent_job_protocol_pg import TERMINAL
     from src.repositories.agent_runs_pg import RunDispatchRefused
 
     repo = agent_jobs.protocol()
     job = {"id": claim.job_id, "payload_json": payload}
     session = open_session(user_email=payload["owner_email"], agent=agent, origin=_agent_response_origin(payload))
+    try:
+        release = admit(payload["owner_email"], session.id, payload["prompt"])
+    except (ConcurrencyCapHit, RuntimeError) as exc:
+        chat_session_repo().archive_session(session.id)
+        error = f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}" if isinstance(exc, ConcurrencyCapHit) else str(exc)
+        agent_jobs.finalize_job(job, None, "failed", error=error, lease_token=claim.lease_token)
+        return False
     turn_id = str(uuid.uuid4())
     owner = routing.this_gateway_id()
     try:
@@ -358,21 +443,32 @@ def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: st
         )
     except RunDispatchRefused as exc:
         logger.warning("agent_run %s: %s; the prompt was not sent", claim.job_id, exc)
+        release()
+        chat_session_repo().archive_session(session.id)
         agent_jobs.after_terminal(claim.job_id)
         return False
     if generation is None:
+        release()
+        chat_session_repo().archive_session(session.id)
         return False
-    turn = tool_turn(
-        agent, session.id, turn_id, payload["prompt"], payload["owner_email"], job_id=claim.job_id, run_id=run_id
-    )
-    record_prompt(turn)
+    try:
+        turn = tool_turn(
+            agent, session.id, turn_id, payload["prompt"], payload["owner_email"], job_id=claim.job_id, run_id=run_id
+        )
+        record_prompt(turn)
+    except Exception as exc:
+        logger.warning("agent_run %s: the prompt could not be recorded", claim.job_id, exc_info=True)
+        release()
+        _fail_unsent(repo, claim, session.id, turn_id, generation, "dispatch_failed", str(exc) or "dispatch_failed")
+        return False
     if repo.hand_off(claim.job_id, claim.lease_token, generation, owner, agent_job_turns.BINDING_LEASE_S) is None:
         binding = repo.get_binding(claim.job_id)
         if binding is None or binding["state"] == TERMINAL or binding["generation"] != generation:
+            release()
             return False
     threading.Thread(
         target=_run_bound,
-        args=(turn, int(generation), owner),
+        args=(turn, int(generation), owner, release),
         name=f"agent-tools-{claim.job_id[:12]}",
         daemon=True,
     ).start()
@@ -391,7 +487,7 @@ def _renew_binding(job_id: str, generation: int, owner: str, stop: threading.Eve
             logger.warning("agent_run %s: renewing the binding lease failed", job_id, exc_info=True)
 
 
-def _run_bound(turn: ToolTurn, generation: int, owner: str) -> None:
+def _run_bound(turn: ToolTurn, generation: int, owner: str, release: Callable[[], None]) -> None:
     from app.chat import agent_job_turns, agent_jobs
     from src.repositories.agent_job_protocol_pg import TURN_ERROR
 
@@ -432,4 +528,5 @@ def _run_bound(turn: ToolTurn, generation: int, owner: str) -> None:
         logger.warning("tool runtime: agent_run %s could not be settled; the sweep resolves it", job_id, exc_info=True)
     finally:
         stop.set()
+        release()
         agent_job_turns.admission.release(job_id)

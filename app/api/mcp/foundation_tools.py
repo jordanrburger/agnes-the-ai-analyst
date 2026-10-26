@@ -8431,7 +8431,7 @@ def register_foundation_tools(
         (null = unbounded), the four scope-mode fields
         (``plugins_mode``/``connections_mode``/``tables_mode``/
         ``memory_mode``, each ``"all"`` or ``"selected"``),
-        ``memory_write_mode``, ``runtime`` (``workspace`` or ``tools``) with
+        ``memory_write_mode``, ``runtime`` (``sandbox`` or ``tools``) with
         ``effective_runtime`` (what its unattended runs use right now),
         ``is_default``, ``created_at``. Mirrors ``GET /api/v1/agents`` and
         ``agnes agent list``.

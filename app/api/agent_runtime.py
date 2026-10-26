@@ -118,6 +118,7 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.tool_runtime import runs_in_process
 from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
@@ -991,7 +992,7 @@ async def _create_agent_response_impl(
                     _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
-            if manager is None:
+            if manager is None and not runs_in_process(agent):
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 

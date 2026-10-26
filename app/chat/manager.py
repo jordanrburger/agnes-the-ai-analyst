@@ -1785,8 +1785,8 @@ class ChatManager:
         """
         return daily_token_totals(self._repo, user_email)
 
+    @staticmethod
     def _record_daily_tokens(
-        self,
         user_email: str,
         tokens_in: int | None,
         tokens_out: int | None,
@@ -1813,7 +1813,7 @@ class ChatManager:
         tout = tokens_out or 0
         if not tin and not tout:
             return
-        key_in, key_out = self._daily_token_keys(user_email)
+        key_in, key_out = ChatManager._daily_token_keys(user_email)
         try:
             if tin:
                 coordination().incr(key_in, amount=tin, ttl_s=_DAILY_TOKENS_TTL_SEC)
@@ -9497,13 +9497,22 @@ class ChatManager:
 
         failure: dict | None = None
         if in_process is not None:
-            delegated = await tool_runtime.run_one_shot(
-                user_email=caller_email,
-                agent=in_process,
-                prompt=message,
-                timeout_s=_DELEGATION_TIMEOUT_S,
-                session=child,
-            )
+            try:
+                delegated = await tool_runtime.run_one_shot(
+                    user_email=caller_email,
+                    agent=in_process,
+                    prompt=message,
+                    timeout_s=_DELEGATION_TIMEOUT_S,
+                    session=child,
+                )
+            except ConcurrencyCapHit:
+                return {
+                    "status": "degraded",
+                    "reason": "concurrency_cap",
+                    "agent_slug": target_slug,
+                    "answer": None,
+                    "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
+                }
             answer, timed_out, failure = delegated["answer"], delegated["timed_out"], delegated["error"]
         else:
             from app.chat.headless import HeadlessSink, _wait_for_sink
@@ -11821,6 +11830,9 @@ class ChatManager:
 # (deploy/caddy/Caddyfile.mtier; docs/DEPLOYMENT.md -> chat HA -> LB routing
 # rule) — this producer path is the graceful-degradation fallback for
 # webhooks that land on an api replica anyway, not the primary route.
+
+
+record_daily_tokens = ChatManager._record_daily_tokens
 
 
 def daily_token_totals(repo: ChatRepository, user_email: str) -> tuple[int, int]:

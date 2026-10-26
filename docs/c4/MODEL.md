@@ -2101,7 +2101,7 @@ The artifact-companion profile (read-only, bound to one artifact version) and th
 
 *Component · Python, Pydantic AI*
 
-Runs a turn of an agent whose runtime is tools without a sandbox, behind the inprocess_llm_runtime switch: a Pydantic AI agent in this process with no shell or files, whose only tools are the Agnes MCP tools it reaches over the internal URL with the run session's own credential, so the agent's live authority, action policy and tool-call audit stay the server's. Tools that are not read-only ask the agent's unattended approvals; most tools load on demand through tool search; a guard on every model request applies cancel, pause, the deadline, max turns, the monthly token budget and the run budget and records llm_calls and llm_usage. Serves agent API, schedule, trigger and delegated runs; chats keep the sandbox.
+Runs a turn of an agent whose runtime is tools without a sandbox, behind the inprocess_llm_runtime switch: a Pydantic AI agent in this process with no shell or files, whose only tools are the Agnes MCP tools it reaches over the internal URL with the run session's own credential, so the agent's live authority, action policy and tool-call audit stay the server's. Tools that are not read-only ask the agent's unattended approvals; the sender's chat limits admit the run; most tools load on demand through tool search; a guard on every model request applies cancel, pause, the deadline, max turns, the monthly token budget and the run budget and records llm_calls and llm_usage. Serves agent API, schedule, trigger and delegated runs; chats keep the sandbox.
 
 - Uses:
   - → `apiMcp` MCP server — Calls the agent's Agnes MCP tools with the run session's credential [HTTP]

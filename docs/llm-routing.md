@@ -471,17 +471,17 @@ did before.
 its agent API, schedule, trigger and delegated runs on this runtime instead of
 a sandbox: a Pydantic AI agent in the Agnes process whose only tools are the
 Agnes MCP tools the agent reaches, under the same authority, action policy,
-unattended approvals and budgets as a sandboxed run. Its model is the agent's
-pinned model, else `chat.llm.model`, with the `chat.llm` credentials for a
-Claude model and the `ai:` provider for any other. Most tools load on demand
-through tool search, natively where the provider supports it (Anthropic,
-Vertex Claude, OpenAI Responses) and through a local search tool elsewhere.
+unattended approvals, chat limits and budgets as a sandboxed run. Its model is
+the agent's pinned model, else `chat.llm.model`, and must be a Claude model,
+served with the `chat.llm` credentials as in a sandbox; the `ai:` provider is
+never used for agent runs. Most tools load on demand through the provider's
+native tool search.
 Every call lands in `llm_calls` (workload `agent_api`), priced at write time like
 the rest of this runtime, and in `llm_usage`. Details:
-[`agents.md`](agents.md#agent-runtime-workspace-or-tools).
+[`agents.md`](agents.md#agent-runtime-sandbox-or-tools).
 
 **Not covered.** Chat, Slack, the session API and every agent run on the
-workspace runtime keep their engine ([`cloud-chat.md`](cloud-chat.md)). Server calls that still
+sandbox runtime keep their engine ([`cloud-chat.md`](cloud-chat.md)). Server calls that still
 use the Anthropic SDK whatever the switch says: auto-titles and the chat
 readiness probe (they follow `chat.llm`), fact extraction (Batches API), scan
 OCR and image transcription, anonymization, agent avatars, and the store

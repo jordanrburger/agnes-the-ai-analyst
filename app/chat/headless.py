@@ -33,7 +33,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Optional
 
 from app.chat import routing
 from app.chat.types import Surface
@@ -88,7 +88,7 @@ class HeadlessSink:
         #: a crashed runner, a budget cap. A turn can end with ``done`` after
         #: one and no answer at all; without this the caller could not tell
         #: that from a turn that simply answered nothing.
-        self.error: dict | None = None
+        self.error: Optional[dict] = None
 
     async def send_json(self, frame: dict) -> None:
         self.frames.append(frame)
@@ -140,8 +140,8 @@ async def _harvest_gate(manager: Any, chat_id: str) -> AsyncIterator[None]:
 async def _harvest_after_turn(
     manager,
     chat_id: str,
-    agent_id: str | None,
-    owner_user_id: str | None,
+    agent_id: Optional[str],
+    owner_user_id: Optional[str],
 ) -> None:
     """Best-effort artifact harvest for a one-shot turn that just completed
     (C4, V1b Task 5) — fired from :func:`_wait_for_sink` right after the
@@ -192,11 +192,11 @@ async def _harvest_after_turn(
 async def _wait_for_sink(
     manager,
     chat_id: str,
-    sink: HeadlessSink,
+    sink: "HeadlessSink",
     timeout_s: int,
     *,
-    agent_id: str | None = None,
-    owner_user_id: str | None = None,
+    agent_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> bool:
     """Await ``sink.done_event`` up to ``timeout_s``, always detaching the
     sink afterward. Returns ``True`` if the wait timed out.
@@ -219,7 +219,7 @@ async def _wait_for_sink(
     try:
         await asyncio.wait_for(sink.done_event.wait(), timeout=timeout_s)
         await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
-    except TimeoutError:
+    except asyncio.TimeoutError:
         timed_out = True
     finally:
         try:
@@ -261,12 +261,12 @@ async def run_one_shot(
     manager,
     *,
     user_email: str,
-    agent_id: str | None,
+    agent_id: Optional[str],
     prompt: str,
     timeout_s: int,
-    owner_user_id: str | None = None,
-    profile: str | None = None,
-    origin: str | None = None,
+    owner_user_id: Optional[str] = None,
+    profile: Optional[str] = None,
+    origin: Optional[str] = None,
     mandate: MandateSpec | None = None,
     mandate_id: str | None = None,
     start_guard: Callable[[str | None], None] | None = None,
@@ -431,7 +431,7 @@ async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Calla
     raise RunDispatchRefused(outcome)
 
 
-def _last_assistant_message(manager, chat_id: str) -> str | None:
+def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
     """Best-effort read of the most recent persisted assistant message for
     ``chat_id`` — the fallback path in :func:`await_completion` for a turn
     that already finished (and had its ``turn_buffer`` cleared) before the
@@ -529,8 +529,8 @@ async def await_completion(
     *,
     chat_id: str,
     timeout_s: int,
-    agent_id: str | None = None,
-    owner_user_id: str | None = None,
+    agent_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
     expected_turn_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume waiting on an ALREADY-RUNNING (or paused) session — no

@@ -83,7 +83,7 @@ class GraphModeChoice(StrEnum):
 
 
 class RuntimeChoice(StrEnum):
-    workspace = "workspace"
+    sandbox = "sandbox"
     tools = "tools"
 
 
@@ -317,7 +317,7 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
     typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
-    runtime = row.get("runtime") or "workspace"
+    runtime = row.get("runtime") or "sandbox"
     effective = row.get("effective_runtime") or runtime
     typer.echo(
         f"runtime:           {runtime}"
@@ -733,7 +733,7 @@ def create_agent(
     runtime: RuntimeChoice | None = typer.Option(
         None,
         "--runtime",
-        help="Where unattended runs execute: workspace (default, a sandbox) or tools (Agnes tools only)",
+        help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -800,7 +800,7 @@ def update_agent(
     runtime: RuntimeChoice | None = typer.Option(
         None,
         "--runtime",
-        help="Where unattended runs execute: workspace (a sandbox) or tools (Agnes tools only)",
+        help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

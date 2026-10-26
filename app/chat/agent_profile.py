@@ -984,7 +984,7 @@ TOOL_RUNTIME_RAILS = """
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
-This run has no workspace: no shell, no file system and no `agnes` CLI. Your
+This run has no sandbox: no shell, no file system and no `agnes` CLI. Your
 organization's data and the systems you work with are reachable only through
 the Agnes tools you were given, and nobody is watching the run, so you cannot
 ask a question. Finish with the best answer you can give, and say what you
@@ -1001,8 +1001,10 @@ Before answering anything that depends on that data:
 
 Never enumerate tables, columns or metrics from memory, and never claim you ran
 a command or wrote a file. An empty catalog means you hold no data grants: say
-so plainly. A tool that needs approval is refused in a run like this one: name
-the action you could not take.
+so plainly. Where a section below names an `agnes` command, call the tool of
+the same name instead (`agnes graph claims` is `graph_claims`). A tool that
+changes something runs only if the agent's owner approved it for unattended
+runs; when one is refused, name the action you could not take.
 """
 
 
@@ -1075,9 +1077,7 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning(
-            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
-        )
+        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
         return False, None
 
 
@@ -1158,3 +1158,5 @@ def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, share
     agent_id = str(agent_row["id"])
     reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
     return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
+
+

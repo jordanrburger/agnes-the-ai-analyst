@@ -10181,7 +10181,7 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
 `[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
 `[--connections-mode all|selected] [--tables-mode all|selected]`
-`[--memory-mode all|selected] [--graph-mode all|none] [--runtime workspace|tools] [--json]`. An empty description clears it;
+`[--memory-mode all|selected] [--graph-mode all|none] [--runtime sandbox|tools] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
@@ -10217,16 +10217,17 @@ token carrying the session's `chat_session_id`) is
 row carries `graph_mode`; on the frozen DuckDB app-state backend it reads `all`
 and setting `none` is `501 requires_postgres_backend`.
 
-`runtime` (create and update, `workspace` or `tools`, default `workspace`; any
+`runtime` (create and update, `sandbox` or `tools`, default `sandbox`; any
 other value is `400 invalid_mode`) is where the agent's unattended runs (this
-agent API, schedules, triggers, delegation) execute: `workspace` in a chat
-sandbox, `tools` inside the Agnes process with only the agent's Agnes MCP tools
-(see [`agents.md`](agents.md#agent-runtime-workspace-or-tools)). Changing it to
+agent API, schedules, triggers, delegation) execute: `sandbox` starts a chat
+sandbox per run, `tools` runs inside the Agnes process with only the agent's
+Agnes MCP tools (see [`agents.md`](agents.md#agent-runtime-sandbox-or-tools)). Changing it to
 `tools` is `409 tools_runtime_unavailable` while the `inprocess_llm_runtime`
-switch is off; sending the value an agent already has is accepted either way.
+switch or `chat.foundation_mcp_enabled` is off; sending the value an agent
+already has is accepted either way, and an explicit `null` is `400 invalid_mode`.
 Every agent row carries `runtime` and `effective_runtime`, the runtime its runs
-use right now (`workspace` whenever `tools` is set but cannot apply). On the
-frozen DuckDB app-state backend `runtime` reads `workspace` and setting `tools`
+use right now (`sandbox` whenever `tools` is set but cannot apply). On the
+frozen DuckDB app-state backend `runtime` reads `sandbox` and setting `tools`
 is `501 requires_postgres_backend`. `agnes agent create|update --runtime` sets
 it and `agnes agent show` prints it. Create and update both read a prompt from stdin with
 `--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,

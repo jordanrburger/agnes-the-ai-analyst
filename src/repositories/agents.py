@@ -59,7 +59,7 @@ def _refuse_graph_mode(graph_mode: str) -> None:
 
 
 def _refuse_runtime(runtime: str) -> None:
-    if runtime != "workspace":
+    if runtime != "sandbox":
         raise RequiresPostgresBackend("agents.runtime")
 
 
@@ -96,7 +96,7 @@ class AgentsRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
-        runtime: str = "workspace",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.

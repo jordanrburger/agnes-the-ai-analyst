@@ -18,7 +18,7 @@ API below, so the builder, the CLI and a script can never disagree. The code is
 | **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch server-side; no API reports it). | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
-| **Execution** | **Runs on** (the agent runtime, see [Agent runtime](#agent-runtime-workspace-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to the workspace. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
+| **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
 Writes in these sections need an interactive login, exactly like the API:
@@ -103,19 +103,21 @@ pre-filled chat, and every dispatch guard in action mode refuses (and retires
 its run) with `execution_retired`. The entry point remains
 `ChatManager.create_action_session`.
 
-## Agent runtime: workspace or tools
+## Agent runtime: sandbox or tools
 
 An agent's **runtime** (`agents.runtime`, Postgres only) says where its
-unattended runs execute: `workspace` (the default) starts a chat sandbox per
+unattended runs execute: `sandbox` (the default) starts a chat sandbox per
 run, `tools` runs the turn inside the Agnes process on the in-process LLM
 runtime ([`llm-routing.md`](llm-routing.md#in-process-llm-runtime)), with no
 sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
-`agnes agent create|update --runtime`, or **Runs on** in the builder's
+`agnes agent create|update --runtime`, or **Runtime** in the builder's
 Execution section; every agent row also reports `effective_runtime`, what its
 runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
-while the `inprocess_llm_runtime` switch is off or the instance runs the DuckDB
-app-state backend, and an agent already set to `tools` runs in the workspace
-while either holds.
+while the `inprocess_llm_runtime` switch or `chat.foundation_mcp_enabled` is
+off (`501 requires_postgres_backend` on the DuckDB app-state backend), and an
+agent already set to `tools` runs in a sandbox while either is off. Turning
+either off also stops a tools run in progress at its next tool call or model
+request.
 
 Which runs use it: the agent API (`POST /api/v1/agents/{slug}/responses`, both
 the synchronous call and a background or degraded job), schedules and triggers
@@ -131,33 +133,43 @@ A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
   foundation server gets for the same session. The server therefore resolves
   the live `AgentPrincipal` on every call, applies the action policy
   (`app/api/mcp_policy.py`) and the passthrough gates, closes the admin tools
-  and writes the `mcp.tool_call` audit, exactly as for a sandboxed run. There is
-  no shell, file system, web search, skill or plugin. When the agent reaches
-  more than a couple dozen tools, all but the core data tools load on demand
-  through tool search, which keeps the prompt small.
+  and writes the `mcp.tool_call` audit, exactly as for a sandboxed run. A
+  secret argument (a link password) is blanked in the transcript, as in a
+  chat. There is no shell, file system, web search, skill or plugin. When the
+  agent reaches more than a couple dozen tools, all but the core data tools
+  load on demand through tool search, which keeps the prompt small.
 - **Approvals.** A tool whose `readOnlyHint` is not true asks the agent's
   unattended approvals (the kai engine's naming, `agnes:<tool>`,
   `tool:<id>`, `source:<id>`); one nobody approved is refused to the model,
   audited as `chat.approval_decision` `unattended`, and closes the run
-  `needs_attention`, as in a sandbox. The prompt-free artifact writes stay
-  prompt-free.
-- **Limits.** The execution profile's max turns (else the tool-call budget plus
-  one), tool timeout and run budget, `chat.tool_calls_per_turn_budget`, and a
-  deadline of the tool timeout × the tool-call budget. Before every model
-  request a guard checks cancel and pause, the deadline, the turn count, the
-  monthly token budget (`budget_exhausted`) and the run budget
-  (`run_budget_exhausted`).
+  `needs_attention`, as in a sandbox. The artifact writes a chat lets through
+  without a card (a new private artifact, an edit of your own) need an approval
+  here too, as they do in a sandboxed agent API run.
+- **Limits.** The prompt passes the sender's chat limits first, as a sandboxed
+  run's message does: the message length, the daily spend cap and the hourly
+  message rate, and `chat.concurrency_per_user` counts the sender's tools runs
+  in progress in this process (a run over it is refused with the sandbox's
+  `concurrency_cap`). Every model call adds to the sender's daily spend. Then
+  the execution profile's max turns (else the tool-call budget plus one), tool
+  timeout and run budget, `chat.tool_calls_per_turn_budget`, and a deadline of
+  the tool timeout × the tool-call budget. Before every model request a guard
+  checks cancel and pause, the deadline, the turn count, the monthly token
+  budget (`budget_exhausted`) and the run budget (`run_budget_exhausted`);
+  cancel is also checked before every tool call. Runs execute on a dedicated
+  thread pool, never on the API's event loop executor.
 - **Records.** Every model call lands in `llm_calls` (workload `agent_api`)
   and `llm_usage`, so usage, cost and both budgets read it as before. The
   prompt and the answer (with its tool calls as `parts`) are the run session's
-  chat messages, so the Transcript link opens it; the run's end facts carry
-  engine `agnes-tools`, so its end reason reads normally.
+  chat messages, so the Transcript link opens it; the prompt is audited
+  (`chat.user_message`) and counted as a sent message, as in a chat. The
+  run's end facts carry engine `agnes-tools`, so its end reason reads normally.
 - **Prompt.** The persona, tone and the platform rails, with a rail of its own
   in place of the CLI and file-delivery rails, plus the session's memory (the
   same organisation rules, personal and agent notes a sandbox gets as files).
 - **Model.** The agent's pinned model, else `chat.llm.model`, else
   `claude-sonnet-5-5`, served with the chat credentials (API key, workload
-  identity or Vertex); a model that is not Claude goes to the `ai:` provider.
+  identity or Vertex). Claude models only, as in a sandbox: a run of an agent
+  pinned to another model ends with `model_unavailable`.
 
 ## CLI settings
 

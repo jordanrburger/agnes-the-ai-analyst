@@ -72,7 +72,7 @@ class AgentsPgRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
-        runtime: str = "workspace",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.

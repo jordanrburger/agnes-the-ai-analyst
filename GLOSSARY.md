@@ -1196,7 +1196,7 @@ An agent used as a colleague that works without anyone typing to it: it starts f
 _Avoid_: Background agent, bot, assistant (Agnes calls the thing a person talks to an agent), robot colleague
 
 **Agent Runtime**:
-Where an agent's unattended runs execute: its agent API calls, schedules, triggers and the requests another agent hands it. In the workspace, the default, every run starts a Chat Sandbox with a shell, files, skills and plugins. With tools only, a run starts at once inside Agnes and can use only the Agnes tools the agent reaches, with no shell or files; what it may reach, which tools need approval, its budgets, its run record and its transcript stay the same. Conversations with the agent always use the workspace. The owner chooses it per agent; tools only exists only where the in-process LLM runtime is turned on, and an agent set to it runs in the workspace while that is off.
+Where an agent's unattended runs (agent API calls, schedules, triggers, delegations) execute, chosen per agent by its owner: sandbox, the default, starts a Chat Sandbox per run; tools only runs it inside Agnes with just the Agnes tools the agent reaches, under the same authority, approvals, limits and records. Conversations always use a Chat Sandbox, and tools only exists only where the in-process LLM runtime is on.
 _Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
 **Agent Schedule**:

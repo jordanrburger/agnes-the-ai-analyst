@@ -52,8 +52,8 @@ from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.chat.tool_runtime import (
+    RUNTIME_SANDBOX,
     RUNTIME_TOOLS,
-    RUNTIME_WORKSPACE,
     RUNTIMES,
     effective_runtime,
     stored_runtime,
@@ -783,11 +783,13 @@ def _validate_runtime(runtime: str | None, current: str | None) -> None:
     if runtime not in _RUNTIME_VALUES:
         raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got '{runtime}'")
     if runtime == RUNTIME_TOOLS and current != RUNTIME_TOOLS and not tools_runtime_available():
+        if not use_pg():
+            raise RequiresPostgresBackend("agents.runtime")
         raise _err(
             409,
             "tools_runtime_unavailable",
-            "the tools runtime needs the in-process LLM runtime (switch inprocess_llm_runtime) "
-            "and the Postgres app-state backend; this agent keeps running in the workspace",
+            "the tools runtime needs the in-process LLM runtime (switch inprocess_llm_runtime); "
+            "this agent keeps running in a sandbox",
         )
 
 
@@ -1084,7 +1086,7 @@ async def create_agent(
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
-    runtime = payload.runtime or RUNTIME_WORKSPACE
+    runtime = payload.runtime or RUNTIME_SANDBOX
     _validate_runtime(runtime, None)
 
     from app.agent_avatar import new_agent_id
@@ -1377,7 +1379,8 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
             [
                 r
                 for r in rows
-                if r.get("owner_user_id") == uid or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
+                if r.get("owner_user_id") == uid
+                or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
             ],
             scope_by_agent,
         )
@@ -1975,6 +1978,8 @@ async def update_agent(
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "runtime" in updates and updates["runtime"] is None:
+        raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got null")
     _validate_runtime(updates.get("runtime"), stored_runtime(before))
     if "name" in updates and updates["name"] != before.get("name"):
         updates["name"] = _validated_agent_name(updates["name"])

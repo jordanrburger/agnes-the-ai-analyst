@@ -2604,7 +2604,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. On, "
             "an agent's owner may also set its runtime to tools: its agent API, schedule, trigger and delegated "
             "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
-            "in the workspace and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
+            "in a sandbox and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
             "Read on every call. Turn on only once every API process and worker runs this release."
         ),
     ),

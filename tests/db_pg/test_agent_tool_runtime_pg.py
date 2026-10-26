@@ -1,45 +1,67 @@
 from __future__ import annotations
 
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from typing import Any
 
+import jwt
 import pytest
-from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset
-from pydantic_ai.toolsets.abstract import ToolsetTool
 
 from tests.db_pg._personal_agent_wake_util import install_runtime_client, reply, text, tool
 
 pytestmark = pytest.mark.pg_only
 
 
-class FakeAgnes(AbstractToolset[None]):
-    def __init__(self, calls: list[str]) -> None:
-        self.calls = calls
+def _serve_mcp(tools: dict[str, bool]) -> tuple[ThreadingHTTPServer, SimpleNamespace]:
+    seen = SimpleNamespace(calls=[], sessions=set())
 
-    @property
-    def id(self) -> str:
-        return "agnes"
+    class Peer(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            token = self.headers.get("authorization", "").removeprefix("Bearer ")
+            seen.sessions.add(jwt.decode(token, options={"verify_signature": False})["chat_session_id"])
+            message = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            if "id" not in message:
+                self._send(202, b"")
+                return
+            params = message.get("params") or {}
+            if message["method"] == "initialize":
+                result = {
+                    "protocolVersion": params["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "agnes", "version": "test"},
+                }
+            elif message["method"] == "tools/list":
+                result = {
+                    "tools": [
+                        {"name": name, "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": read_only}}
+                        for name, read_only in tools.items()
+                    ]
+                }
+            else:
+                seen.calls.append(params["name"])
+                result = {"content": [{"type": "text", "text": "orders, customers, invoices"}], "isError": False}
+            self._send(200, json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode())
 
-    async def get_tools(self, ctx: Any) -> dict[str, ToolsetTool[None]]:
-        from app.chat.tool_runtime_turn import _ARGS_VALIDATOR
+        def do_GET(self) -> None:
+            self._send(405, b"")
 
-        tools = {"catalog": True, "artifact_publish": False}
-        return {
-            name: ToolsetTool(
-                toolset=self,
-                tool_def=ToolDefinition(
-                    name=name, parameters_json_schema={"type": "object"}, metadata={"read_only": read_only}
-                ),
-                max_retries=1,
-                args_validator=_ARGS_VALIDATOR,
-            )
-            for name, read_only in tools.items()
-        }
+        def do_DELETE(self) -> None:
+            self._send(200, b"")
 
-    async def call_tool(self, name: str, tool_args: dict, ctx: Any, tool: ToolsetTool[None]) -> Any:
-        self.calls.append(name)
-        return "orders, customers, invoices"
+        def _send(self, status: int, body: bytes) -> None:
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, seen
 
 
 def _auth(token: str) -> dict:
@@ -48,17 +70,16 @@ def _auth(token: str) -> dict:
 
 @pytest.fixture
 def env(seeded_app_both, monkeypatch):
-    from app.api import agent_runtime
-    from app.chat import tool_runtime_turn
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
     user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
     resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
-    calls: list[str] = []
-    monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
-    monkeypatch.setattr(tool_runtime_turn, "AgnesToolset", lambda url, session_id: FakeAgnes(calls))
-    return SimpleNamespace(client=seeded_app_both["client"], token=seeded_app_both["analyst_token"], calls=calls)
+    server, seen = _serve_mcp({"catalog": True, "artifact_create": False})
+    monkeypatch.setenv("AGNES_MCP_INTERNAL_URL", f"http://127.0.0.1:{server.server_port}")
+    yield SimpleNamespace(client=seeded_app_both["client"], token=seeded_app_both["analyst_token"], peer=seen)
+    server.shutdown()
+    server.server_close()
 
 
 def _agent(env, **extra) -> dict:
@@ -95,10 +116,10 @@ def test_a_tools_agent_answers_in_process_and_leaves_its_run_and_transcript(env,
     assert answered.status_code == 200, answered.text
     body = answered.json()
     assert body["answer"] == "There are three tables."
-    assert env.calls == ["catalog"]
-    assert len(requests) == 2
-    assert "## How this run works" in requests[0]["system"][0]["text"]
     session = body["session_id"]
+    assert env.peer.calls == ["catalog"]
+    assert env.peer.sessions == {session}
+    assert len(requests) == 2
     roles = [m.role for m in chat_message_repo().list_messages(session)]
     assert roles == ["user", "assistant"]
     parts = chat_message_repo().list_messages(session)[-1].parts
@@ -111,17 +132,17 @@ def test_a_tools_agent_answers_in_process_and_leaves_its_run_and_transcript(env,
 def test_a_write_tool_nobody_approved_is_refused_and_the_run_needs_its_owner(env, monkeypatch):
     install_runtime_client(
         monkeypatch,
-        [reply(tool("artifact_publish", "t1", artifact_id="a1")), reply(text("I could not publish it."))],
+        [reply(tool("artifact_create", "t1", title="Report", visibility="instance")), reply(text("I could not."))],
     )
     agent = _agent(env)
 
     answered = _ask(env, agent)
 
     assert answered.status_code == 200, answered.text
-    assert env.calls == []
+    assert env.peer.calls == []
     run = _run(env, agent)
     assert run["status"] == "needs_attention"
-    assert "artifact_publish" in (run.get("attention_reason") or "")
+    assert "artifact_create" in (run.get("attention_reason") or "")
 
 
 def test_an_exhausted_monthly_budget_stops_the_run_before_any_model_call(env, monkeypatch):

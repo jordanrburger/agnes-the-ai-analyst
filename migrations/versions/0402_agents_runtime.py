@@ -1,4 +1,4 @@
-"""agents.runtime: where an agent's unattended runs execute, workspace or tools
+"""agents.runtime: where an agent's unattended runs execute, sandbox or tools
 
 Revision ID: 0402_agents_runtime
 Revises: 0401_open_counts_for_every_item
@@ -19,8 +19,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("agents", sa.Column("runtime", sa.String(), server_default=sa.text("'workspace'"), nullable=False))
-    op.create_check_constraint("ck_agents_runtime", "agents", "runtime IN ('workspace', 'tools')")
+    op.add_column("agents", sa.Column("runtime", sa.String(), server_default=sa.text("'sandbox'"), nullable=False))
+    op.create_check_constraint("ck_agents_runtime", "agents", "runtime IN ('sandbox', 'tools')")
 
 
 def downgrade() -> None:

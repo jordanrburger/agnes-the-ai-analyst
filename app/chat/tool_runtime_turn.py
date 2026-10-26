@@ -241,6 +241,8 @@ class Transcript:
         self._calls: dict[str, dict[str, Any]] = {}
 
     def response(self, response: ModelResponse) -> None:
+        from app.chat.approval_actions import mask_secret_arguments
+
         for part in response.parts:
             if isinstance(part, TextPart) and part.content:
                 self.frames.append({"type": "token", "text": part.content})
@@ -251,6 +253,7 @@ class Transcript:
                     "tool": tool_label(part.tool_name),
                     "args": part.args_as_dict(),
                 }
+                mask_secret_arguments(frame, part.tool_name)
                 self._calls[part.tool_call_id] = frame
                 self.frames.append(frame)
 
@@ -297,13 +300,20 @@ class TurnState:
     def agent_id(self) -> str:
         return str(self.turn.agent["id"])
 
-    def approval(self, name: str, arguments: dict[str, Any]) -> str | None:
-        from app.chat.approval_policy import skips_prompt
+    def stop_now(self) -> TurnStopped | None:
+        from app.chat.agent_run_cancel import cancel_requested
+        from app.chat.tool_runtime import tools_runtime_available
+
+        if self.turn.run_id and cancel_requested(self.turn.run_id):
+            return TurnStopped("cancelled", "The run was cancelled.", local_cause="cancel_requested")
+        if not tools_runtime_available():
+            return TurnStopped("tools_runtime_off", "The tools runtime was turned off while the run was going.")
+        return None
+
+    def approval(self, name: str) -> str:
         from app.chat.audit import write_audit
         from app.chat.tool_approvals import approved_grant_key_for_frame
 
-        if skips_prompt(name, arguments, {"id": self.turn.caller_id, "email": self.turn.caller_email}):
-            return None
         request_id = uuid.uuid4().hex
         grant_key = approved_grant_key_for_frame(tool_label(name), self.agent_id, engine=True)
         if grant_key:
@@ -348,15 +358,18 @@ class UnattendedGate(WrapperToolset[None]):
         state = self.state
         call_id = ctx.tool_call_id or ""
         started = time.monotonic()
+        stop = await asyncio.to_thread(state.stop_now)
+        if stop is not None:
+            state.transcript.result(call_id, stop.message, True)
+            raise ToolFailed(stop.message)
         if state.tool_calls >= state.limits.max_tool_calls:
             message = "This run used up its tool calls. Answer with what you have."
             state.transcript.result(call_id, message, True)
             raise ToolFailed(message)
         state.tool_calls += 1
         if not (tool.tool_def.metadata or {}).get("read_only"):
-            decision = await asyncio.to_thread(state.approval, name, tool_args)
-            if decision is not None:
-                state.transcript.approval(call_id, decision)
+            decision = await asyncio.to_thread(state.approval, name)
+            state.transcript.approval(call_id, decision)
             if decision == "unattended":
                 state.unattended_denials += 1
                 state.unattended_denied_tool = name
@@ -395,12 +408,12 @@ class RunGuard(AbstractCapability[None]):
     def _refusal(self) -> TurnStopped | None:
         from app.api.broker_agent_policy import cached_month_total, check_budget, check_run_budget, run_budget_state
         from app.auth.run_identity import agent_run_block
-        from app.chat.agent_run_cancel import cancel_requested
         from src.repositories import agents_repo
 
         state, turn = self.state, self.state.turn
-        if turn.run_id and cancel_requested(turn.run_id):
-            return TurnStopped("cancelled", "The run was cancelled.", local_cause="cancel_requested")
+        stop = state.stop_now()
+        if stop is not None:
+            return stop
         agent = agents_repo().get_by_id(state.agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             return TurnStopped("agent_not_found", "The agent was deleted while it ran.")
@@ -435,8 +448,12 @@ class RunGuard(AbstractCapability[None]):
 
     def _record_usage(self, model: str, usage: dict[str, int]) -> None:
         from app.api.broker_agent_policy import usage_accumulator
+        from app.chat.manager import record_daily_tokens
 
         turn = self.state.turn
+        record_daily_tokens(
+            turn.caller_email, usage["input_tokens"], usage["output_tokens"], usage["cache_creation_tokens"]
+        )
         usage_accumulator.add(
             {
                 **usage,
@@ -556,6 +573,14 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
 
     model = model_for(turn.agent)
     state = TurnState(turn=turn, limits=limits, deadline=time.monotonic() + limits.deadline_s)
+    if not model.strip().lower().startswith("claude"):
+        return _outcome(
+            state,
+            model,
+            error_kind="model_unavailable",
+            error_message=f"{model} is not a Claude model, and an agent on the tools runtime runs Claude models only.",
+            end_facts=_facts(state, subtype="error_during_execution", stop=None, terminal=None, cause=None),
+        )
     try:
         spec = runtime_spec(model)
     except Exception as exc:

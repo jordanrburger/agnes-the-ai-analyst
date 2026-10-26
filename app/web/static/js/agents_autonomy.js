@@ -75,7 +75,7 @@
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
-      exec: { data: null, err: null, form: null, busy: false, msg: '', runtime: a.runtime === 'tools' ? 'tools' : 'workspace' },
+      exec: { data: null, err: null, form: null, busy: false, msg: '', runtime: a.runtime === 'tools' ? 'tools' : 'sandbox' },
       runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {}, cancel: {} }
     };
   }
@@ -164,7 +164,7 @@
     trigger_name_taken: 'This agent already has a trigger with that name — pick another.',
     trigger_not_found: 'That trigger no longer exists — reload the page.',
     agent_not_found: 'This agent no longer exists on the server — reload the page.',
-    tools_runtime_unavailable: 'Tools only is off on this instance, so this agent keeps running in the workspace.',
+    tools_runtime_unavailable: 'Tools only is off on this instance, so this agent keeps running in a sandbox.',
     // everyone
     not_available_to_agent_session: 'This can only be changed from an interactive login.'
   };
@@ -444,8 +444,8 @@
       sub: 'A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking.' },
     credentials: { title: 'Git access', note: 'which repositories it may clone and push',
       sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all.' },
-    execution: { title: 'Execution', note: 'how its runs are bounded',
-      sub: 'Sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
+    execution: { title: 'Execution', note: CONFIG.tools_runtime ? 'where its runs execute and how they are bounded' : 'how its runs are bounded',
+      sub: (CONFIG.tools_runtime ? 'Runtime, sandbox' : 'Sandbox') + ' image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
     runs: { title: 'Runs', note: 'what it did',
       sub: 'Every run of this agent, whatever started it — newest first.' }
   };
@@ -1066,17 +1066,17 @@
     var e = S.exec, f = e.form;
     if (!CONFIG.tools_runtime) {
       if (e.runtime !== 'tools') return '';
-      return '<div class="ag-field"><span>Runs on</span><div class="ag-readonly">Workspace</div>' +
-        '<span class="ag-hint">It is set to tools only, which is off on this instance, so its runs use the workspace.</span></div>';
+      return '<div class="ag-field"><span>Runtime</span><div class="ag-readonly">Sandbox</div>' +
+        '<span class="ag-hint">It is set to tools only, which is off on this instance, so its unattended runs use a sandbox.</span></div>';
     }
     var opt = function (v, label) {
       return '<option value="' + v + '"' + (f.runtime === v ? ' selected' : '') + '>' + esc(label) + '</option>';
     };
     var hint = f.runtime === 'tools'
-      ? 'Scheduled, triggered, API and delegated runs skip the sandbox: they start at once and can use only the tools this agent can reach, with no shell or files. Chats still use the workspace. The sandbox template and egress hosts do not apply to these runs.'
-      : 'Every run starts a sandbox with a shell, files, skills and plugins.';
-    return '<label class="ag-field"><span>Runs on</span><select data-aa-exec-field="runtime">' +
-      opt('workspace', 'Workspace (sandbox)') + opt('tools', 'Tools only (no sandbox)') + '</select>' +
+      ? 'Scheduled, triggered, API and delegated runs skip the sandbox: they start at once and can use only the tools this agent can reach, with no shell or files. Chats still use a sandbox. The sandbox template and egress hosts do not apply to these runs.'
+      : 'Each scheduled, triggered, API and delegated run starts a sandbox with a shell, files, skills and plugins, like a chat.';
+    return '<label class="ag-field"><span>Runtime <em>— unattended runs</em></span><select data-aa-exec-field="runtime">' +
+      opt('sandbox', 'Sandbox (shell and files)') + opt('tools', 'Tools only (no sandbox)') + '</select>' +
       '<span class="ag-hint">' + esc(hint) + '</span></label>';
   }
 
@@ -1112,7 +1112,9 @@
       // The native runner's SDK cannot time one tool call, so there the value
       // becomes a per-turn wall-clock allowance (value x tool-call budget).
       num('toolTimeout', 'Tool timeout', f.toolTimeout, pol.tool_timeout_s_ceiling, 'seconds',
-        'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
+        CONFIG.tools_runtime
+          ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
+          : 'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
       num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD',
         'Per session: a scheduled or triggered run is one session; a chat shares it across its messages.') +
       effectiveHtml() +
@@ -1538,7 +1540,7 @@
 
   function saveExecution(clear) {
     var e = S.exec, f = e.form, g = gen;
-    var runtime = clear ? 'workspace' : (f.runtime || e.runtime);
+    var runtime = clear ? 'sandbox' : (f.runtime || e.runtime);
     var body = {};
     if (!clear) {
       if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
@@ -1564,7 +1566,7 @@
       }, function (err) {
         if (!live(g)) return;
         e.form.runtime = e.runtime; e.busy = false;
-        e.msg = errMsg(err, 'The limits were saved, but where it runs could not be changed — try again.');
+        e.msg = errMsg(err, 'The limits were saved, but the runtime could not be changed — try again.');
         refresh('execution');
       });
     }).catch(function (err) {
@@ -1576,7 +1578,7 @@
   function saveRuntime(runtime) {
     if (runtime === S.exec.runtime) return Promise.resolve();
     return api(idUrl(S.agent, ''), { method: 'PUT', body: { runtime: runtime } }).then(function (row) {
-      S.exec.runtime = row && row.runtime === 'tools' ? 'tools' : 'workspace';
+      S.exec.runtime = row && row.runtime === 'tools' ? 'tools' : 'sandbox';
     });
   }
 
