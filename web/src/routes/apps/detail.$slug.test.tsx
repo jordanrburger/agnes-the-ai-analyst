@@ -494,13 +494,15 @@ describe('DataAppDetailPage', () => {
   })
 
   it('does not offer Stop app when the app is already stopped', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, state: 'stopped' }))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
   })
 
   it('shows the not-found state for a missing app', async () => {
@@ -510,12 +512,15 @@ describe('DataAppDetailPage', () => {
   })
 
   it('hides manage-only sections for a caller who is neither owner nor admin', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount({}, 'someone_else')
     await screen.findByText('My App')
     expect(screen.queryByRole('button', { name: 'Redeploy' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change sharing' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 

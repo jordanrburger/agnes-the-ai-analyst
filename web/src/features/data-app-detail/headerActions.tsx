@@ -107,11 +107,6 @@ export function useDataAppHeaderActions(
         .then(() => toast('Link copied', 'success'))
     },
   }
-  // Discuss in Agnes needs the SAME owner-or-Admin + authoring grant the
-  // chat profile itself re-checks (app/chat/profile_context.py
-  // `_data_app_discuss_context`), so it is only ever offered where
-  // `canManage` already gates every other build/edit action on this page —
-  // never to a viewer who would just get a 403 for clicking it.
   const discussItem: OverflowMenuItem = {
     label: 'Discuss in Agnes',
     href: `/chat?data_app=${encodeURIComponent(app.slug)}`,
