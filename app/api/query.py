@@ -48,6 +48,7 @@ from connectors.internal.access import (
     find_internal_refs,
     is_aggregate_table,
     is_internal_table,
+    is_switch_gated,
 )
 from src.access_policy import (
     PolicyError,
@@ -926,7 +927,7 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool, bool, list[str]]:
+) -> tuple[list[str], list[tuple], bool, bool, dict | None]:
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
@@ -994,7 +995,7 @@ def _execute_internal_statement(
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {exc}")
-    return columns, rows, truncated, is_admin, scoped_refs
+    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
 def _run_internal_query(
@@ -1013,7 +1014,7 @@ def _run_internal_query(
     user SQL, and writes an audit row. Errors are converted to 400 with
     a hint that points at ``agnes catalog`` for the registered ids.
     """
-    columns, rows, truncated, is_admin, scoped_refs = _execute_internal_statement(
+    columns, rows, truncated, is_admin, row_scope = _execute_internal_statement(
         request, user, conn, t0, internal_refs, timeout_s=timeout_s
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
@@ -1041,7 +1042,7 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
-        row_scope=_internal_row_scope(scoped_refs),
+        row_scope=row_scope,
     )
 
 
@@ -1049,6 +1050,8 @@ AUDIT_LOG_TABLE_ID = "agnes_audit"
 
 
 def internal_rows_unscoped(user, table_id: str, conn) -> bool:
+    if table_id in SHARED_USAGE_TABLE_IDS:
+        return False
     if table_id == AUDIT_LOG_TABLE_ID:
         return (
             isinstance(user, dict)
@@ -1060,11 +1063,7 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
 
 
 def internal_rows_shared(user, table_id: str, conn) -> bool:
-    return (
-        table_id in SHARED_USAGE_TABLE_IDS
-        and _usage_visible_to(user)
-        and not internal_rows_unscoped(user, table_id, conn)
-    )
+    return table_id in SHARED_USAGE_TABLE_IDS and _usage_visible_to(user)
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
@@ -1072,7 +1071,7 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 
 def _usage_visible_to(user) -> bool:
-    from app.switches import switch_value
+    from connectors.internal.registry import usage_visible_to_everyone
     from src.service_accounts import is_service_account, is_system_identity
 
     return (
@@ -1081,7 +1080,7 @@ def _usage_visible_to(user) -> bool:
         and bool(user.get("id"))
         and not is_service_account(user)
         and not is_system_identity(user)
-        and bool(switch_value("usage_visible_to_everyone"))
+        and usage_visible_to_everyone()
     )
 
 
@@ -1093,15 +1092,19 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
     ]
 
 
-def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
     ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
-    if not ids:
+    shared = list(dict.fromkeys(shared_refs or []))
+    notes = []
+    if ids:
+        names = ", ".join(f"'{i}'" for i in ids)
+        notes.append(f"rows in {names} are limited to your own rows — this is your slice, not the whole table")
+    if shared:
+        names = ", ".join(f"'{i}'" for i in shared)
+        notes.append(f"rows in {names} leave out the sessions other people marked private")
+    if not notes:
         return None
-    names = ", ".join(f"'{i}'" for i in ids)
-    return {
-        "policied_tables": ids,
-        "note": f"rows in {names} are limited to your own rows — this is your slice, not the whole table",
-    }
+    return {"policied_tables": ids + shared, "note": "; ".join(notes)}
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
@@ -2397,7 +2400,7 @@ def _catalog_request_prelude(
         parsed = local_gate.enforce()
         if isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                if is_aggregate_table(_rid):
+                if is_switch_gated(_rid):
                     raise HTTPException(
                         status_code=403,
                         detail=f"Table '{_rid}' is not available to chat and agent sessions.",
@@ -2422,14 +2425,14 @@ def _catalog_request_prelude(
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
         if dry_run:
-            *_planned, scoped_refs = _execute_internal_statement(
+            *_planned, row_scope = _execute_internal_statement(
                 request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
             )
             report = QueryDryRunResponse(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=_internal_row_scope(scoped_refs),
+                row_scope=row_scope,
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)

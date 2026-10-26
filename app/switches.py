@@ -2460,13 +2460,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
-            "per session: who, when it started and ended, active time, message and tool counts, main model and "
-            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
-            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
-            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
-            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
-            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
+            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
+            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
+            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
+            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
+            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
+            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
+            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
+            "Off: the table is hidden and a query on it is refused."
         ),
     ),
     Switch(

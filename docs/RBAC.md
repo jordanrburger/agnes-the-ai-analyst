@@ -99,13 +99,14 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
   only their own rows, an admin on a full-surface credential sees the
   unscoped table. There is no "grantee sees everyone" tier — granting the
-  package never widens row scope. The one instance-wide widening
-  is the `usage_visible_to_everyone` rollout switch: with it on, every
-  signed-in person reads everyone's rows of `agnes_sessions` except the
-  sessions another person marked private (never `agnes_telemetry`,
+  package never widens row scope. Everyone's sessions live in a separate
+  table, `agnes_sessions_everyone`, which exists only while the
+  `usage_visible_to_everyone` rollout switch is on: every signed-in person
+  reads every session there except the ones another person marked private,
+  while `agnes_sessions` keeps its own-rows scope (never `agnes_telemetry`,
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
-  principals, service accounts and system identities are not covered
-  ([`feature-flags.md`](feature-flags.md)).
+  principals get 403 on it and service accounts and system identities read
+  only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,

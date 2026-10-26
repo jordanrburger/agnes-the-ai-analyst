@@ -160,7 +160,8 @@ their own usage with `agnes query` instead of an admin page:
 
 | Table | Source | Row scope |
 |---|---|---|
-| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) / own rows plus everyone else's non-private sessions (anyone, with `usage_visible_to_everyone` on) |
+| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
+| `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
@@ -286,20 +287,27 @@ What this does not cover:
 The first five tables are filtered to the caller's own rows (a full-surface
 admin sees everyone; a `surface='stack'` admin credential sees its own rows).
 With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
-off by default), every signed-in person, on any credential surface, reads
-everyone's rows of `agnes_sessions`, and the `row_scope` note no longer names
-it. Another person's sessions marked private (`private_client_sessions`, set by
-`/agnes-private` and `agnes mark-private`) are filtered out in the Postgres read,
-matched on `session_id` or the session file's name; the caller's own private
-sessions stay. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+off by default), a further table, `agnes_sessions_everyone`, lists everyone's
+sessions to every signed-in person on any credential surface, admins included.
+It reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens; no session file, upload time or processor
+columns). Another person's sessions marked private (`private_client_sessions`,
+set by `/agnes-private` and `agnes mark-private`) are filtered out in the
+Postgres read, matched on `session_id` or the session file's name, and the
+`row_scope` note says so; the caller's own private sessions stay.
+`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
+query, artifact or dashboard written against it never starts counting other
+people. With the switch off the table is left out of the catalog and a query on
+it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
 `agnes_audit`, the issue tables, the two run tables and another person's
 personal-memory LLM calls are not covered, because they carry working
 directories, suggestion text, tool and MCP names, per-turn timing and per-call
 costs; chat-agent, co-session and channel principals, service accounts and
-system identities keep their usual scope. The switch widens rows, never the
-table: whoever should see usage data still needs the `agnes-usage` grant, so for
-"everyone sees everyone's sessions" grant the package to Everyone as well. A
-query by a non-admin over `agnes_sessions` then copies every visible session row
+system identities keep their usual scope (principals get 403 on the table).
+Whoever should see usage data still needs the `agnes-usage` grant, which the
+table joins on the first boot that registers it, so for "everyone sees
+everyone's sessions" grant the package to Everyone as well. A query over
+`agnes_sessions_everyone` copies every visible session row
 per request, as an admin's query already does, up to the 1,000,000-row
 materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
