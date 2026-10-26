@@ -1252,6 +1252,10 @@ the member conversations.
 - **Finish the chain before inviting people.** A person who signs in to an
   empty Library rarely comes back. Check the setup checklist on the
   [admin overview](/admin) first.
+- **Settle the address before people share links.** If the instance should
+  answer on your organization's own domain, move it there before anyone
+  shares an artifact or data app link; see [Admin guide: serving your
+  instance on your own domain](/documentation/admin-custom-domain).
 - **Start small.** Register the tables for one team's real questions, ship
   one well-described package, and grow from what people ask for.
 - **Prefer remote or server-only for very large or sensitive tables.** Only
