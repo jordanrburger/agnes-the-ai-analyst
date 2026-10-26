@@ -69,6 +69,7 @@ EXCLUDED_FROM_SWEEP = {
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
+    "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
 }
 
 
@@ -285,7 +286,15 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
-        (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/me/knowledge-repository",
+                (404,),
+                (200, 403),
+                off_code="knowledge_repository_disabled",
+            ),
+        ),
     ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
