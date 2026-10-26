@@ -902,7 +902,7 @@ class QueryDryRunResponse(BaseModel):
     row_scope: dict | None = None
 
 
-def _run_internal_query(
+def _execute_internal_statement(
     request: "QueryRequest",
     user: dict,
     conn: duckdb.DuckDBPyConnection,
@@ -910,18 +910,11 @@ def _run_internal_query(
     internal_refs: list[str],
     *,
     timeout_s: float | None = None,
-) -> "QueryResponse":
-    """Execute a SELECT against system.duckdb under per-request RBAC views.
-
-    Builds a fresh read-only connection, materialises one TEMP VIEW per
-    referenced internal table with the appropriate row filter, runs the
-    user SQL, and writes an audit row. Errors are converted to 400 with
-    a hint that points at ``agnes catalog`` for the registered ids.
-    """
+    plan_only: bool = False,
+) -> tuple[list[str], list[tuple], bool, bool, list[str]]:
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
-    audit_user_id, _audit_email = _identity_for_audit(user)
     filter_user = user
     # A Principal has no .get("id") — treat co-session / agent-session as non-admin
     # for internal row-level filter. build_filter_clause expects a dict
@@ -949,16 +942,41 @@ def _run_internal_query(
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
+            plan_only=plan_only,
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
         interrupted = HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}")
-        _audit_query_http_error(user, request.sql, interrupted, t0, action="query.internal", delegated=False)
+        _audit_query_http_error(
+            user, request.sql, interrupted, t0, action=_audit_action(plan_only, "query.internal"), delegated=False
+        )
         raise interrupted from exc
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
+    return columns, rows, truncated, is_admin, scoped_refs
 
+
+def _run_internal_query(
+    request: "QueryRequest",
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    t0: float,
+    internal_refs: list[str],
+    *,
+    timeout_s: float | None = None,
+) -> "QueryResponse":
+    """Execute a SELECT against system.duckdb under per-request RBAC views.
+
+    Builds a fresh read-only connection, materialises one TEMP VIEW per
+    referenced internal table with the appropriate row filter, runs the
+    user SQL, and writes an audit row. Errors are converted to 400 with
+    a hint that points at ``agnes catalog`` for the registered ids.
+    """
+    columns, rows, truncated, is_admin, scoped_refs = _execute_internal_statement(
+        request, user, conn, t0, internal_refs, timeout_s=timeout_s
+    )
+    audit_user_id, _audit_email = _identity_for_audit(user)
     serializable = [
         [str(v) if v is not None and not isinstance(v, (int, float, bool, str)) else v for v in row] for row in rows
     ]
@@ -2372,11 +2390,14 @@ def _catalog_request_prelude(
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
         if dry_run:
+            *_planned, scoped_refs = _execute_internal_statement(
+                request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
+            )
             report = QueryDryRunResponse(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=_internal_row_scope(_scoped_internal_refs(user, conn, internal_refs)),
+                row_scope=_internal_row_scope(scoped_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
