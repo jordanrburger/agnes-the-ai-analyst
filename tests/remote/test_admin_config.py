@@ -49,6 +49,7 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",

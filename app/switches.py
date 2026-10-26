@@ -1030,6 +1030,24 @@ SWITCHES: tuple[Switch, ...] = (
         description="Hosted user web apps (data apps). New feature — off by default.",
     ),
     Switch(
+        name="data_app_discuss_chat",
+        purpose="rollout",
+        issue=5669,
+        introduced="2026-10-26",
+        config_keys=("features", "data_app_discuss_chat_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
+            "the matching data-app-discuss chat profile). Off by default: new agent "
+            "behavior on an existing managed surface, staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="data_apps_allow_same_origin",
         purpose="config",
         config_keys=("data_apps", "allow_same_origin"),

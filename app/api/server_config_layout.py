@@ -2152,6 +2152,14 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.data_app_discuss_chat_enabled": {
+        "label": "Show Discuss in Agnes on data apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
+        "opening a chat seeded with that app. Off by default.",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
