@@ -154,13 +154,6 @@ class TestNoDeadEnds:
         assert "copy-access-request" in r.text
 
     def test_the_same_door_opens_for_a_memory_domain(self, seeded_app) -> None:
-        """A memory domain the caller cannot reach was a bare `access_denied`
-        printed verbatim — the machine string the package page stopped showing.
-
-        It is the same situation for the reader: it exists, an admin can share
-        it, and there is a sentence to send them. So it is the same page, with
-        the noun swapped.
-        """
         from src.repositories import memory_domains_repo
 
         memory_domains_repo().create(
