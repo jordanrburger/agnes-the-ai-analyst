@@ -132,6 +132,12 @@ function sourceFact(
             {reason}
           </span>
         ) : null}
+        {t.review_blocked ? (
+          <span className="agents-template__reason">
+            The store’s review flagged this template. It stays until an admin resolves it, and you
+            can’t delete it yourself.
+          </span>
+        ) : null}
         {t.pending_review ? (
           <span className="agents-template__reason">
             Your last change is being checked. People get it once that’s done.

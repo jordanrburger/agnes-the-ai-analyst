@@ -24,6 +24,7 @@ export interface AgentTemplateItem {
   source_agent_id?: string | null
   source_agent_name?: string | null
   pending_review?: boolean
+  review_blocked?: boolean
   avatar?: { colour: string; accessory: string; shape?: string } | null
 }
 
