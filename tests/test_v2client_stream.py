@@ -213,7 +213,6 @@ def test_long_calls_follow_agnes_query_timeout(target, invoke, response, env, ex
 
 
 def test_a_gzip_encoded_error_body_is_not_decoded_twice():
-    """A compressed 4xx body surfaces as the server's typed error."""
     import gzip
     import json
 
