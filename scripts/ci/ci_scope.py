@@ -63,6 +63,15 @@ IMPACTABLE_ROOTS = (
 )
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
+DOCKERFILE = "Dockerfile"
+DOCKER_BUILD_INPUTS = (
+    DOCKERFILE,
+    ".dockerignore",
+    ".github/workflows/ci.yml",
+    "docker-compose.ci.yml",
+    "scripts/smoke-test.sh",
+)
+_DOCKER_APP_PATH = re.compile(r"/app/([A-Za-z0-9_./-]+)")
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
@@ -506,6 +515,25 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
+def docker_build_inputs(repo_dir: Path) -> tuple[str, ...]:
+    text = (repo_dir / DOCKERFILE).read_text(encoding="utf-8").replace("\\\n", " ")
+    found: set[str] = set(DOCKER_BUILD_INPUTS)
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) > 2 and parts[0].upper() == "COPY" and not any(part.startswith("--from=") for part in parts):
+            sources = [part for part in parts[1:-1] if not part.startswith("--")]
+            found.update(source for source in sources if source not in (".", "./"))
+    for relative in _DOCKER_APP_PATH.findall(text):
+        if (repo_dir / relative).exists():
+            found.add(relative)
+    return tuple(sorted(found))
+
+
+def touches_docker_build(repo_dir: Path, paths: Iterable[str]) -> bool:
+    inputs = docker_build_inputs(repo_dir)
+    return any(path == entry or path.startswith(entry.rstrip("/") + "/") for path in paths for entry in inputs)
+
+
 def plan(
     repo_dir: Path,
     base_sha: str,
@@ -607,13 +635,19 @@ def main(argv: list[str] | None = None) -> int:
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
         )
+        try:
+            docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))
+        except (OSError, ValueError, RuntimeError):
+            docker_build = True
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+        docker_build = True
     print(f"scope={result.scope}")
     print(f"tests={' '.join(result.tests)}")
     print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
     print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
     print(f"web={'true' if result.web else 'false'}")
+    print(f"docker_build={'true' if docker_build else 'false'}")
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")
