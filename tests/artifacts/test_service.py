@@ -1021,6 +1021,17 @@ def test_presentation_defaults_to_available(svc):
     assert pub["presentation"] == "available"
 
 
+def test_readership_follows_the_instance_default_for_new_artifacts(svc, monkeypatch):
+    from app import switches
+
+    assert _create(svc)["readership_enabled"] is False
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "artifact_readership_default" else real(name)
+    )
+    assert _create(svc)["readership_enabled"] is True
+
+
 def test_an_author_deck_opens_as_a_presentation_by_default(svc):
     deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
     pub = _create(svc, content={"html": deck})

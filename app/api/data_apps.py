@@ -1146,6 +1146,12 @@ def _require_pg_for_size() -> None:
         raise RequiresPostgresBackend("data_app.size")
 
 
+def _usage_tracking_by_default() -> bool:
+    from app.switches import switch_value
+
+    return use_pg() and bool(switch_value("data_app_usage_tracking_default"))
+
+
 def _require_admin_for_size(user: dict, name: str) -> None:
     if not is_user_admin(user["id"]):
         raise HTTPException(status_code=403, detail="admin_required_for_app_size")
@@ -2967,12 +2973,18 @@ async def create_data_app(
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
 
+        usage_tracking = _usage_tracking_by_default()
+        if usage_tracking:
+            repo.set_usage_tracking(payload.slug, True)
+
         if payload.repo_mode == "internal":
             init_app_repo(payload.slug)
 
         create_params: dict[str, Any] = {"name": payload.name}
         if requested_size is not None:
             create_params["size"] = requested_size
+        if usage_tracking:
+            create_params["usage_tracking"] = True
         _audit(conn, user["id"], "data_app.create", f"data_app:{payload.slug}", create_params)
 
         public = get_public_url()

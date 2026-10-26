@@ -40,7 +40,7 @@ def world(tmp_path, monkeypatch, pg_engine):
     from src.repositories import data_apps_repo, users_repo
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    client, _admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, "allow_same_origin": True}}))
@@ -56,6 +56,7 @@ def world(tmp_path, monkeypatch, pg_engine):
         client=client,
         engine=pg_engine,
         app_id=app_id,
+        admin=_auth(admin_token),
         owner=_auth(create_access_token("owner1", "owner@test.com")),
         stranger=_auth(create_access_token("stranger1", "stranger@test.com")),
     )
@@ -108,6 +109,26 @@ def test_nothing_is_recorded_while_tracking_is_off_and_only_the_owner_reads_it(w
     assert world.client.get(f"/api/data-apps/{SLUG}/usage", headers=world.stranger).status_code == 403
     refused = world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.stranger)
     assert refused.status_code == 403
+
+
+def test_a_new_hosted_app_follows_the_instance_tracking_default(world, monkeypatch):
+    import sqlalchemy as sa
+
+    from app import switches
+    from src.repositories import data_apps_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "data_app_usage_tracking_default" else real(name)
+    )
+    created = world.client.post("/api/data-apps", json={"slug": "tracked-app", "name": "Tracked"}, headers=world.admin)
+    assert created.status_code == 201, created.text
+    assert data_apps_repo().get_by_slug("tracked-app")["usage_tracking"] is True
+    with world.engine.connect() as conn:
+        params = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'data_app.create' AND resource = 'data_app:tracked-app'")
+        ).scalar()
+    assert params["usage_tracking"] is True
 
 
 def test_unique_viewers_are_counted_per_person_across_days(world):

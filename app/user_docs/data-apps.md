@@ -301,9 +301,10 @@ never sets a secret's value: you type that yourself.
 
 An app's owner, its collaborators and admins can switch on **Usage tracking** for a hosted app,
 from the Usage section of the app's page or with `agnes app set <slug>
---usage-tracking`. It is off until you turn it on, and it needs the Postgres
-backend. While it is on, {{ brand }} counts an **open** each time a signed-in
-person loads one of the app's pages, at most once per person per 15 minutes.
+--usage-tracking`. It is off until you turn it on, unless your admin turned it on
+for every new app, and it needs the Postgres backend. While it is on, {{ brand }}
+counts an **open** each time a signed-in person loads one of the app's pages, at
+most once per person per 15 minutes.
 Images, scripts, background requests and the "starting" page of a sleeping app
 are not opens, and the app itself is not told anything.
 

@@ -1181,7 +1181,7 @@ def set_settings(
     usage_tracking: bool | None = typer.Option(
         None,
         "--usage-tracking/--no-usage-tracking",
-        help="Record who opens the app and how often (off by default; owner and Admins read it with `agnes app usage`)",
+        help="Record who opens the app and how often (off unless the instance turns it on for new apps; owner and Admins read it with `agnes app usage`)",
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
