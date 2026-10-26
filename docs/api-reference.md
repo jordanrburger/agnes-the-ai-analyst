@@ -4988,17 +4988,21 @@ chat conversation to the comment in the same request, with the same rules and
 refusals as `screenshot_file` on the report and the comment upload's size cap
 (`413 upload_too_large`); it counts toward the five files a comment may carry.
 
-Once the support tracker has closed a report's replies
+Once the support tracker has closed a report's ticket
 (`external_replies_closed`, set only by `/api/support/changes` below), both
 `POST /api/issues/{issue_id}/comments` and the comment upload route answer
 `409 replies_closed` with the message "This report is closed. If you still
-need help, report a new problem." The reporter and an admin are refused
-alike, and the CLI and MCP comment commands go through the same route. A
-comment stored before the flag arrived is still sent, without any file the
-reporter tries to upload onto it after the flag arrived. The refusal is
-decided under the report's row lock in the same transaction as the insert, so
-a reply cannot slip in while a closing push is being applied. Every issue row carries
-`external_replies_closed` (`false` unless a push set it).
+need help, report a new problem.", for the reporter and an admin alike, unless
+the rollout switch `issue_reply_follow_up` is on and the report has a ticket.
+Then the reply is accepted and, before it is delivered, the outbound sender
+moves the report to a follow-up ticket (`op: "rebind"`, see
+[`issue-reporting.md`](issue-reporting.md)); the earlier keys are kept in
+`external_key_history`. The refusal is decided under the report's row lock in
+the same transaction as the insert. Every issue row carries
+`external_replies_closed` (`false` unless a push set it) and
+`external_key_history` (oldest first, empty unless the report moved), and
+`GET /api/issues/{issue_id}` carries `replies_open`, whether a reply is
+accepted now.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -5016,9 +5020,9 @@ was decommissioned — left the report unresolvable on every surface, with SQL
 against the database as the only way out. It clears the whole external
 linkage on the report (`external_key`, `external_filed_at`,
 `external_updated_at`, `external_error`, `external_category`, and
-`external_replies_closed` back to `false`) and answers the
+`external_replies_closed` back to `false`, `external_key_history`) and answers the
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
-is deliberately untouched. `reason` is required and recorded on the audit
+is deliberately untouched, and `external_key_history` is cleared with the rest. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
 a convenience.
 
@@ -5360,7 +5364,7 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Also `id` (one exact artifact id, still subject to the caller's visibility), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin; with the rollout switch `open_counts` on, set on every row for every caller), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Also `id` (one exact artifact id, still subject to the caller's visibility), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
 - /api/artifacts/facets — `GET` the counts behind the list sidebar, under the same filters as `GET /api/artifacts`, including `report` (`view=instance` stays admin-only, `403 admin_required`): `{status: {draft, final, trashed}, topics: [{topic, count}] (top 20, per distinct artifact), owners: [{user_id, name, count}], agents: [{agent_id, name, count}], made_by_my_agents, my_labels: [{tag, count}] | null, total}`. The `status` counts ignore `status` and `include_trashed`; every other count honours all filters, so a count equals the total paging returns with that value added as a filter. `my_labels` is the caller's private labels over the visible, filtered rows and is `null` for an agent or shared-session credential. CLI `agnes artifact facets [--json]`, MCP `artifact_facets`.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
 - /api/artifacts/people — `GET` type-ahead search for the "Add person" sharing picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in human; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}`, restricted to active, non-service users and excluding the caller. Browser-only alongside `embed-codes` above — CLI/MCP grant flows take an email directly.
@@ -5667,6 +5671,14 @@ one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
 `user_id`, a guest by `guest_id`, a public-link visitor with neither as
 `anonymous: true` (a count, never a person). `GET …/reads` (manage) returns
 `{summary: {readers, anonymous, last_read_at, by_version}, recent: [...]}`.
+With the rollout switch `open_counts` on, the reader host records the read of every
+artifact whatever `readership_enabled` says, marking each row `named` when readership
+was on; `summary` counts every read, `recent` and the per-reader table list only named
+ones, the read webhook fires only for named ones, and `GET /api/artifacts` returns
+`opens_total` / `opens_unique` for every listed artifact to every caller. Independently
+of any switch, a signed-in reader's open writes the audit row `artifact.view` (who,
+when, client IP, version and route), at most once per person and artifact per 15
+minutes per server process; anonymous and view-as opens write none.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
 artifact) fires on a subset of `read`/`version`/`comment`/`expiry`
@@ -7488,7 +7500,7 @@ Linked rows come from two places, and which one a row came from is the
    admin `description` override is the one field it will not clobber.
 
 - /api/data-apps
-- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps, `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
+- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
 - /api/data-apps/compact-tables
@@ -7560,7 +7572,13 @@ last_opened_at}]}`; `daily` has one row per UTC day of the range, zero-filled, a
 and viewer, never individual requests, and are deleted with the app. `GET
 /api/data-apps` and `GET /{slug}` add `usage_tracking`; the list adds
 `opens_total` and `opens_unique` (all-time, `null` unless tracking is on and the
-caller is the owner or an Admin). CLI: `agnes app usage <slug> [--days N]
+caller is the owner or an Admin). With the rollout switch `open_counts` on, the proxy
+counts the opens of every hosted app whatever `usage_tracking` says (`named_opens`
+marks those recorded with tracking on): `summary` and `daily` count every open,
+`viewers` lists only named ones, and the list returns `opens_total` / `opens_unique`
+for every app to every caller who sees it. A signed-in visitor writes the audit row
+`data_app.access` at most once per person and app per 15 minutes per server process, on an app subdomain
+and under `/apps/<slug>/` alike. CLI: `agnes app usage <slug> [--days N]
 [--json]` and `agnes app set <slug> --usage-tracking/--no-usage-tracking`. MCP:
 `data_app_usage(slug, days)` and the `usage_tracking` argument of
 `data_app_set_settings`.
@@ -8621,7 +8639,9 @@ the caller's own repository from their own credential: there is no user id in
 the path, so nobody can address another person's. Agent tokens, chat-sandbox
 and connector tokens, service accounts and view-as answer `404`, as does an
 admin for anyone's repository but their own. Creating one needs membership of
-`knowledge_repository.include_groups`.
+`knowledge_repository.include_groups`. With the switch off, every route under
+`/api/me/knowledge-repository` answers `404 knowledge_repository_disabled` to
+any signed-in caller, and the git route below answers a plain-text `404`.
 
 - `GET /api/me/knowledge-repository` — clone address, size, last push, head,
   Local-Only Paths; `exists: false` with `can_create` when there is none.
@@ -10946,7 +10966,7 @@ Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows
 
 `POST /api/v1/agents/{agent_id}/template` — owner only, interactive session. Body `{name?, description?, access?: "private"|"everyone", group_ids?: [...]}`; `201` with one template in the list shape. Copies only the role, instructions, tone and greeting, never data, connections, memory, schedules or sharing. The template's Library name is derived from `name` and takes the next free `-2`, `-3`, ... suffix, also when several saves with one name run at once. Refusals: `400 default_agent_not_templatable`, `400 template_description_too_short` / `template_instructions_too_short` (each with the instance's `min`), `403 group_not_shareable`. CLI `agnes agent templates` / `agnes agent save-template`; MCP `agent_templates_list` / `agent_save_template`.
 
-`POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin, interactive session (every PAT is refused); `404` for anyone else. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins. Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`.
+`POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin, interactive session (every PAT is refused); `404` for anyone else. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins. Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge, tables and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `table`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`.
 
 `POST /api/v1/agents` with a stored template's id as `template_entity_id` counts one use of that template (`used_count`); built-ins are not counted.
 

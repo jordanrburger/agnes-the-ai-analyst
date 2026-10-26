@@ -367,8 +367,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (when its
-owner switched on usage tracking) and whose data it reads. A row's menu has
+owns it, with its state, when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -663,7 +664,9 @@ each person's SharePoint permissions in every case:
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
   name, description and the list of SharePoint folders it covers;
-- an admin who paused admin mode still reads everything;
+- an admin who paused admin mode still reads everything, unless **Paused admin
+  mode also applies to reads** is on in Instance settings, in which case they
+  read documents as their groups allow while the pause lasts;
 - a document whose SharePoint origin is not proven follows only the
   collection rule.
 

@@ -16080,7 +16080,7 @@
           },
           "proposal_markdown": {
             "description": "The replacement the assistant proposed in that turn. Never empty.",
-            "maxLength": 8000,
+            "maxLength": 20000,
             "title": "Proposal Markdown",
             "type": "string"
           },
@@ -16177,7 +16177,7 @@
             "title": "Comment Id"
           },
           "history": {
-            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -37878,7 +37878,7 @@
             "type": "integer"
           },
           "type": {
-            "description": "What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).",
+            "description": "What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).",
             "title": "Type",
             "type": "string"
           }
@@ -48021,6 +48021,14 @@
             ],
             "title": "External Key"
           },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
           "external_replies_closed": {
             "default": false,
             "title": "External Replies Closed",
@@ -48088,6 +48096,11 @@
               }
             ],
             "title": "Removed Attachment Ids"
+          },
+          "replies_open": {
+            "default": true,
+            "title": "Replies Open",
+            "type": "boolean"
           },
           "resolution_note": {
             "anyOf": [
@@ -48362,6 +48375,14 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
           },
           "external_replies_closed": {
             "default": false,
@@ -59972,7 +59993,7 @@
             "$ref": "#/components/schemas/DocumentSnapshot"
           },
           "history": {
-            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.",
+            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -60005,7 +60026,7 @@
             "description": "The selected text, when the person marked some. Untrusted input."
           },
           "summary_history": {
-            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.",
+            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 60000 characters; untrusted input. Not together with history.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -89555,7 +89576,7 @@
             "type": "integer"
           },
           "history": {
-            "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -89610,7 +89631,7 @@
             "type": "string"
           },
           "summary": {
-            "description": "One paragraph of plain text with inline bold or italics only. Empty when the model only answered.",
+            "description": "The summary as Markdown. Empty when the model only answered.",
             "title": "Summary",
             "type": "string"
           },
@@ -142948,7 +142969,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -159212,7 +159233,7 @@
     },
     "/api/data-apps/{slug}/usage": {
       "get": {
-        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app\nwith tracking off answers zeros. An open is one signed-in person loading\nthe app's page, counted at most once per person per 15 minutes.",
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes.",
         "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
         "parameters": [
           {

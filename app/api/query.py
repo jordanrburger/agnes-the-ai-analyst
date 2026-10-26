@@ -26,7 +26,7 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_unrestricted_admin, is_user_admin
+from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
@@ -48,6 +48,7 @@ from connectors.internal.access import (
     find_internal_refs,
     is_aggregate_table,
     is_internal_table,
+    is_switch_gated,
 )
 from src.access_policy import (
     PolicyError,
@@ -926,7 +927,7 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool, bool, list[str]]:
+) -> tuple[list[str], list[tuple], bool, bool, dict | None]:
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
@@ -994,7 +995,7 @@ def _execute_internal_statement(
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {exc}")
-    return columns, rows, truncated, is_admin, scoped_refs
+    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
 def _run_internal_query(
@@ -1013,7 +1014,7 @@ def _run_internal_query(
     user SQL, and writes an audit row. Errors are converted to 400 with
     a hint that points at ``agnes catalog`` for the registered ids.
     """
-    columns, rows, truncated, is_admin, scoped_refs = _execute_internal_statement(
+    columns, rows, truncated, is_admin, row_scope = _execute_internal_statement(
         request, user, conn, t0, internal_refs, timeout_s=timeout_s
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
@@ -1041,7 +1042,7 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
-        row_scope=_internal_row_scope(scoped_refs),
+        row_scope=row_scope,
     )
 
 
@@ -1049,6 +1050,8 @@ AUDIT_LOG_TABLE_ID = "agnes_audit"
 
 
 def internal_rows_unscoped(user, table_id: str, conn) -> bool:
+    if table_id in SHARED_USAGE_TABLE_IDS:
+        return False
     if table_id == AUDIT_LOG_TABLE_ID:
         return (
             isinstance(user, dict)
@@ -1060,11 +1063,7 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
 
 
 def internal_rows_shared(user, table_id: str, conn) -> bool:
-    return (
-        table_id in SHARED_USAGE_TABLE_IDS
-        and _usage_visible_to(user)
-        and not internal_rows_unscoped(user, table_id, conn)
-    )
+    return table_id in SHARED_USAGE_TABLE_IDS and _usage_visible_to(user)
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
@@ -1072,7 +1071,7 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 
 def _usage_visible_to(user) -> bool:
-    from app.switches import switch_value
+    from connectors.internal.registry import usage_visible_to_everyone
     from src.service_accounts import is_service_account, is_system_identity
 
     return (
@@ -1081,7 +1080,7 @@ def _usage_visible_to(user) -> bool:
         and bool(user.get("id"))
         and not is_service_account(user)
         and not is_system_identity(user)
-        and bool(switch_value("usage_visible_to_everyone"))
+        and usage_visible_to_everyone()
     )
 
 
@@ -1093,15 +1092,19 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
     ]
 
 
-def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
     ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
-    if not ids:
+    shared = list(dict.fromkeys(shared_refs or []))
+    notes = []
+    if ids:
+        names = ", ".join(f"'{i}'" for i in ids)
+        notes.append(f"rows in {names} are limited to your own rows — this is your slice, not the whole table")
+    if shared:
+        names = ", ".join(f"'{i}'" for i in shared)
+        notes.append(f"rows in {names} leave out the sessions other people marked private")
+    if not notes:
         return None
-    names = ", ".join(f"'{i}'" for i in ids)
-    return {
-        "policied_tables": ids,
-        "note": f"rows in {names} are limited to your own rows — this is your slice, not the whole table",
-    }
+    return {"policied_tables": ids + shared, "note": "; ".join(notes)}
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
@@ -2397,7 +2400,7 @@ def _catalog_request_prelude(
         parsed = local_gate.enforce()
         if isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                if is_aggregate_table(_rid):
+                if is_switch_gated(_rid):
                     raise HTTPException(
                         status_code=403,
                         detail=f"Table '{_rid}' is not available to chat and agent sessions.",
@@ -2422,14 +2425,14 @@ def _catalog_request_prelude(
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
         if dry_run:
-            *_planned, scoped_refs = _execute_internal_statement(
+            *_planned, row_scope = _execute_internal_statement(
                 request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
             )
             report = QueryDryRunResponse(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=_internal_row_scope(scoped_refs),
+                row_scope=row_scope,
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
@@ -2512,7 +2515,7 @@ def run_catalog_query(
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -3330,11 +3333,22 @@ from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
 def _bq_path_admin(user, sys_conn=None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
+    return is_unrestricted_admin(user, sys_conn)
 
-    return is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
+
+def _allowed_tables_for_gates(user, conn):
+    allowed = get_accessible_tables(user, conn)
+    if allowed is not None or not isinstance(user, dict):
+        return allowed
+    from app.auth.elevation import admin_bypass_paused
+    from src.rbac import _hidden_derived_ids
+
+    user_id = user.get("id") or ""
+    if not user_id or not admin_bypass_paused(user_id):
+        return allowed
+    rows = table_registry_repo().list_all()
+    hidden = _hidden_derived_ids(user_id, rows)
+    return [row["id"] for row in rows if row["id"] not in hidden]
 
 
 def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
@@ -3872,15 +3886,7 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     Extracted from ``_bq_guardrail_inputs``'s inline logic so the Databricks
     gate cannot drift from the BigQuery one.
     """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
-
-    return bool(
-        is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
-    )
+    return is_unrestricted_admin(user, sys_conn)
 
 
 def _policied_row_over_physical_source(
@@ -6309,7 +6315,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:
         bq_routing = _plan_bq_routing(sql or "", conn)

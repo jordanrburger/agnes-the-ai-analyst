@@ -540,6 +540,7 @@ class ArtifactRead(Base):
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'page'"))
+    named: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     read_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

@@ -36,7 +36,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, on artifacts you manage',
+  opens: 'How often it was opened, where you can see the count',
 }
 
 export type Layout = 'list' | 'grid'
