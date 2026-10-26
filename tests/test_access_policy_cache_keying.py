@@ -227,6 +227,8 @@ class TestCacheKeyCarriesCallerIdentity:
         assert elevated[3] is True and paused[3] is False
         assert elevated[:3] == paused[:3]
         assert elevated != paused
+        stack_token = policy_cache_identity({**admin, "credential_surface": "stack"}, table_id="orders")
+        assert stack_token[3] is False and stack_token != elevated
 
     def test_identity_differs_when_only_the_email_differs(self, policied_orders):
         """A policy binding `$user_email` makes the response depend on the
