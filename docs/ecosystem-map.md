@@ -328,7 +328,7 @@ button); the repo is cloned into `${DATA_DIR}/initial-workspace/`.
 |---------|----------|
 | `CLAUDE.md` fetched from `/api/welcome` (Jinja2-rendered) | `workspace/CLAUDE.md` shipped verbatim |
 | `.claude/settings.json` seeded with `{model: sonnet, permissions, hooks}` | Your repo's settings.json base wins for the model/permissions SEED; Agnes still re-asserts its own hooks + statusLine on top (both modes) |
-| Default `/update-agnes-plugins` command installed in the workspace and `/agnes-private` in the user's `~/.claude/commands/` | Your repo's commands, EXCEPT Agnes re-asserts its managed `/update-agnes-plugins` + `/agnes-private` in both modes |
+| Default `/update-agnes-plugins` command installed in the workspace and `/agnes-private` in the user's `~/.claude/commands/` (with `features.agnes_private_everywhere` on; in the workspace otherwise) | Your repo's commands, EXCEPT Agnes re-asserts its managed `/update-agnes-plugins` + `/agnes-private` in both modes |
 
 **What still happens regardless** (data-plane concerns, not skeleton):
 PAT verification, `agnes pull` of parquets + corporate-memory rules,

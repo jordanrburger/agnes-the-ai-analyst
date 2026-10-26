@@ -108,7 +108,8 @@ given or returned; which tools it used, and its usage, stay. See
 ### Going off the record in Claude Code
 
 To keep a Claude Code session from being uploaded, type this in the session.
-It works in any folder, not only in your workspace folder:
+It works in your workspace folder, and in any other folder when your
+administrator has turned that on:
 
 ```
 /agnes-private

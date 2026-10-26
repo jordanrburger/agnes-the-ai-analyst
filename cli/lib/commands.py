@@ -1,17 +1,3 @@
-"""Claude Code slash-command installer.
-
-Sibling to `cli/lib/hooks.py`. Where hooks live in
-`<workspace>/.claude/settings.json`, slash commands live as one
-markdown file per command in `<workspace>/.claude/commands/`. This
-module installs the Agnes-managed slash commands into a workspace.
-
-Design notes:
-- Templates ship inside the wheel under `cli/templates/commands/`.
-  `pyproject.toml` declares `cli` as a hatch wheel package, so
-  hatchling includes the markdown bodies during the build the same
-  way it ships `config/agnes_workspace_template.txt`.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -116,22 +102,41 @@ def _remove_workspace_copies_of_user_commands(workspace_commands_dir: Path) -> N
             (workspace_commands_dir / dest_name).unlink(missing_ok=True)
 
 
-def install_claude_commands(workspace: Path) -> None:
-    """Install the Agnes-managed slash commands.
+def _private_everywhere() -> bool:
+    from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, cached_server_features
 
-    Override-sentinel handling lives at the call site, not here. The
-    init-time caller (`cli/commands/init.py`, gated by `override_active`)
-    decides whether to skip this writer for admin-templated workspaces.
-    Future runtime callers can invoke us unconditionally.
-    """
+    try:
+        return AGNES_PRIVATE_EVERYWHERE in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _remove_user_copies_we_installed(workspace_commands_dir: Path) -> None:
+    from cli.lib.user_scope import user_commands_dir
+
+    commands_dir = user_commands_dir()
+    if workspace_commands_dir.resolve() == commands_dir.resolve():
+        return
+    for source_name, dest_name in _USER_SCOPE_COMMANDS:
+        target = commands_dir / dest_name
+        if holds_text(target, _template_body(source_name)):
+            with contextlib.suppress(OSError):
+                target.unlink()
+
+
+def install_claude_commands(workspace: Path) -> None:
     commands_dir = workspace / ".claude" / "commands"
     commands_dir.mkdir(parents=True, exist_ok=True)
 
-    for source_name, dest_name in _MANAGED_COMMANDS:
+    everywhere = _private_everywhere()
+    workspace_commands = _MANAGED_COMMANDS if everywhere else _MANAGED_COMMANDS + _USER_SCOPE_COMMANDS
+    for source_name, dest_name in workspace_commands:
         body = _template_body(source_name)
         dest = commands_dir / dest_name
         if not holds_text(dest, body):
             dest.write_text(body, encoding="utf-8")
 
-    if install_user_claude_commands():
+    if not everywhere:
+        _remove_user_copies_we_installed(commands_dir)
+    elif install_user_claude_commands():
         _remove_workspace_copies_of_user_commands(commands_dir)

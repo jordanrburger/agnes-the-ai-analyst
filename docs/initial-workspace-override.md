@@ -307,7 +307,7 @@ the workspace as on a default install.
 | `CLAUDE.md` fetched from `/api/welcome` (server-rendered Jinja2)       | `CLAUDE.md` comes verbatim from your repo (no Jinja2, no RBAC filtering)          |
 | `.claude/settings.json` seeded with `{model: sonnet, permissions: …}`  | Whatever your repo ships (or no file at all) — but Agnes still appends its CLI allow-rules (`Bash(agnes:*)`, `Bash(agnes *)`) to a recognized `permissions.allow` list afterwards; your allow/deny/ask entries are preserved. |
 | `install_claude_hooks(workspace)` installs SessionStart/End + statusLine + Agnes CLI permission allow-rules | **Agnes installs these too** — on top of your template, after extraction. Agnes owns its SessionStart (`agnes update`) / SessionEnd (`agnes push`) hooks, statusLine, and `Bash(agnes …)` allow-rules in both modes; Agnes-looking hook entries your repo ships are replaced (foreign entries and your permission entries are preserved). |
-| `install_claude_commands(workspace)` installs `/update-agnes-plugins` in the workspace and `/agnes-private` in the user's `~/.claude/commands/` | **Agnes installs these too**; your other `.claude/commands/` files are preserved. An `agnes-private.md` your repo ships under `.claude/commands/` is removed on the next update. |
+| `install_claude_commands(workspace)` installs `/update-agnes-plugins` in the workspace, and `/agnes-private` in the user's `~/.claude/commands/` when `features.agnes_private_everywhere` is on (in the workspace when it is off) | **Agnes installs these too**; your other `.claude/commands/` files are preserved. An `agnes-private.md` your repo ships under `.claude/commands/` is removed on the next update. |
 | `.claude/CLAUDE.local.md` stub written if absent                       | If your repo ships one, that wins; otherwise the file simply doesn't exist        |
 | `AGNES_WORKSPACE.md` rendered from `config/agnes_workspace_template.txt` | Your repo controls (or doesn't ship at all)                                       |
 | `--force` backs up `CLAUDE.md` to `CLAUDE.md.bak.<timestamp>`          | `--force` over an existing override workspace backs up your edited files to `<name>.bak.<timestamp>` via the 3-way merge before updating — no longer a blind overwrite. |
@@ -363,7 +363,7 @@ entries; foreign hook entries and a custom statusLine are preserved):
   `agnes push` a no-op for content.
 - **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
   the last update's problems and news).
-- **Slash commands** → `/update-agnes-plugins` (workspace), `/agnes-private` (user scope, `~/.claude/commands/`, so it works in every folder).
+- **Slash commands** → `/update-agnes-plugins` (workspace), `/agnes-private` (user scope, `~/.claude/commands/`, so it works in every folder, when `features.agnes_private_everywhere` is on; workspace otherwise).
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on
   Agnes CLI commands (your own allow/deny/ask entries are preserved).
@@ -440,7 +440,8 @@ SIGTERM can't truncate it.
 ### Slash commands
 
 Agnes installs its managed `/update-agnes-plugins` and `/agnes-private` slash
-commands automatically (both modes) — you do NOT ship them. `/agnes-private`
+commands automatically (both modes) — you do NOT ship them. With
+`features.agnes_private_everywhere` on, `/agnes-private`
 is installed in the analyst's user-level Claude Code commands directory
 (`~/.claude/commands/`) so it works in every folder; Claude Code does not
 support one command name at both levels, so a `workspace/.claude/commands/agnes-private.md`

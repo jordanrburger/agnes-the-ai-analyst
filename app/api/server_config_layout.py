@@ -2358,6 +2358,16 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.agnes_private_everywhere": {
+        "label": "Mark sessions private in any folder",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
+        "so people can keep any session's content out of live telemetry. Applied on each person's next "
+        "agnes update.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",

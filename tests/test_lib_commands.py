@@ -14,7 +14,16 @@ from cli.lib.commands import install_claude_commands
 def user_claude_dir(tmp_path_factory, monkeypatch) -> Path:
     claude_dir = tmp_path_factory.mktemp("claude-config")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    agnes_dir = tmp_path_factory.mktemp("agnes-config")
+    (agnes_dir / "config.yaml").write_text("server: http://localhost:9\n", encoding="utf-8")
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(agnes_dir))
     return claude_dir
+
+
+def _private_everywhere(on: bool) -> None:
+    from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, store_server_features
+
+    store_server_features({AGNES_PRIVATE_EVERYWHERE} if on else set())
 
 
 def _read_managed_command(workspace: Path) -> str:
@@ -94,10 +103,11 @@ def test_install_idempotent(tmp_path):
     assert [p.stat().st_mtime_ns for p in managed] == [1_000_000_000] * len(managed)
     # Exactly the managed files, no strays.
     cmd_dir_files = sorted(p.name for p in (tmp_path / ".claude" / "commands").iterdir())
-    assert cmd_dir_files == ["agnes-wallet.md", "update-agnes-plugins.md"]
+    assert cmd_dir_files == ["agnes-private.md", "agnes-wallet.md", "update-agnes-plugins.md"]
 
 
 def test_install_writes_agnes_private_slash_command_at_user_scope(tmp_path, user_claude_dir):
+    _private_everywhere(True)
     install_claude_commands(tmp_path)
     body = (user_claude_dir / "commands" / "agnes-private.md").read_text(encoding="utf-8")
     assert body.startswith("---"), body[:120]
@@ -130,6 +140,7 @@ def test_install_moves_agnes_private_from_the_workspace_to_user_scope(tmp_path, 
     user_custom = user_claude_dir / "commands" / "their-own.md"
     user_custom.parent.mkdir(parents=True)
     user_custom.write_text("theirs", encoding="utf-8")
+    _private_everywhere(True)
 
     install_claude_commands(tmp_path)
     install_claude_commands(tmp_path)
@@ -145,7 +156,25 @@ def test_install_keeps_the_workspace_copy_when_user_scope_is_not_writable(tmp_pa
     workspace_commands.mkdir(parents=True)
     (workspace_commands / "agnes-private.md").write_text("WORKSPACE COPY", encoding="utf-8")
     (user_claude_dir / "commands").write_text("a file where the commands directory should be", encoding="utf-8")
+    _private_everywhere(True)
 
     install_claude_commands(tmp_path)
 
     assert (workspace_commands / "agnes-private.md").read_text(encoding="utf-8") == "WORKSPACE COPY"
+
+
+def test_switch_off_keeps_agnes_private_in_the_workspace_and_removes_only_our_user_copy(tmp_path, user_claude_dir):
+    _private_everywhere(True)
+    install_claude_commands(tmp_path)
+    user_copy = user_claude_dir / "commands" / "agnes-private.md"
+    assert user_copy.exists()
+
+    _private_everywhere(False)
+    install_claude_commands(tmp_path)
+
+    assert not user_copy.exists()
+    assert (tmp_path / ".claude" / "commands" / "agnes-private.md").read_text(encoding="utf-8").startswith("---")
+
+    user_copy.write_text("a command the person wrote themselves", encoding="utf-8")
+    install_claude_commands(tmp_path)
+    assert user_copy.read_text(encoding="utf-8") == "a command the person wrote themselves"
