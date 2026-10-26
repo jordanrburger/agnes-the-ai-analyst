@@ -58,16 +58,6 @@ class TestTokenEndpoint:
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": ""})
         assert resp.status_code == 401
 
-    def test_token_missing_password_rejected_when_user_has_hash(self, client):
-        """Omitting password field (defaults to '') must be rejected when user has password_hash."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_wrong_password_rejected(self, client):
-        """Wrong password must be rejected with 401."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "wrongpass"})
-        assert resp.status_code == 401
-
     def test_token_correct_password_succeeds(self, client):
         """Correct password must issue a token."""
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "testpass123"})
@@ -76,16 +66,21 @@ class TestTokenEndpoint:
         assert "access_token" in data
         assert data["email"] == "pw@test.com"
 
-    def test_token_rejected_for_oauth_only_user(self, client):
-        """OAuth-only user (no password_hash) must not receive a token via /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
-        assert resp.status_code == 401
-        assert "external authentication" in resp.json()["detail"]
-
-    def test_token_unknown_user_rejected(self, client):
-        """Unknown email must return 401."""
-        resp = client.post("/auth/token", json={"email": "nobody@test.com", "password": "anything"})
-        assert resp.status_code == 401
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"email": "nobody@test.com"},
+            {"email": "pw@test.com", "password": "wrongpass"},
+            {"email": "pw@test.com"},
+            {"email": "ml@test.com", "password": "anything"},
+            {"email": "ml@test.com"},
+        ],
+    )
+    def test_token_failure_does_not_reveal_the_account(self, client, body):
+        resp = client.post("/auth/token", json=body)
+        baseline = client.post("/auth/token", json={"email": "ghost@test.com", "password": "anything"})
+        assert resp.status_code == baseline.status_code == 401
+        assert resp.json() == baseline.json()
 
 
 class TestPasswordAuth:
@@ -231,6 +226,18 @@ class TestEmailAuth:
             },
         )
         assert resp.status_code == 401
+
+    def test_signing_in_by_link_gives_an_older_account_its_default_agent(self, client):
+        from datetime import datetime, timezone
+
+        from src.repositories import agents_repo, users_repo
+
+        users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
+        token = "tok_older_account_12345"
+        users_repo().update(id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
+        resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
+        assert resp.status_code == 200
+        assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))
 
     def test_concurrent_verify_only_one_wins(self, client):
         """Two concurrent magic-link verifies — exactly one must succeed (M10)."""
@@ -1328,22 +1335,24 @@ class TestProviderEnumerationParity:
     places (registry, login page, doctor, admin lockout validator,
     availability probes) — they must agree on the provider set."""
 
-    def test_all_enumerations_agree_on_the_provider_set(self):
+    def test_all_enumerations_agree_on_the_provider_set(self, monkeypatch):
         import inspect
 
         import app.api.admin as admin_api
+        import app.auth.login_options as login_options
         import app.services.instance_doctor as doctor
-        import app.web.router as web_router
         from app.auth.provider_registry import _AVAILABILITY_PROBES, KNOWN_PROVIDERS, probe_providers
 
         assert {p["name"] for p in probe_providers()} == set(KNOWN_PROVIDERS)
         assert set(_AVAILABILITY_PROBES) == set(KNOWN_PROVIDERS) - {"password"}
 
-        login_src = inspect.getsource(web_router.login_page)
+        monkeypatch.setattr(login_options, "provider_allowed", lambda name: True)
+        monkeypatch.setattr(login_options, "_probe", lambda module, attr: "Probe")
+        assert {b["name"] for b in login_options.login_buttons("")} == set(KNOWN_PROVIDERS)
+
         doctor_src = inspect.getsource(doctor.check_login_door)
         save_src = inspect.getsource(admin_api._provider_available_after_save)
         for name in KNOWN_PROVIDERS:
-            assert f'provider_allowed("{name}")' in login_src, f"login_page misses {name}"
             assert f'"{name}"' in doctor_src, f"instance doctor misses {name}"
             assert f'"{name}"' in save_src, f"_provider_available_after_save misses {name}"
 

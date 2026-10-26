@@ -1,4 +1,5 @@
 import type { ExclusiveFacet } from '../../patterns'
+import type { StatusTone } from '../../patterns/statusWords'
 import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, ContractFields } from './types'
 
 export const OWNER_FACET: ExclusiveFacet = {
@@ -77,19 +78,11 @@ export function ageLabel(seconds: number | null | undefined): string {
   return AGE_PRESETS.find((p) => p.value === seconds)?.label ?? `${seconds} s`
 }
 
-export type StateTone = 'green' | 'amber-inverse' | 'gray-inverse' | 'red'
-
-export function stateBadge(state: string): { label: string; color: StateTone } {
-  if (state === 'approved') return { label: 'Approved', color: 'green' }
-  if (state === 'lapsed') return { label: 'Lapsed', color: 'amber-inverse' }
-  if (state === 'unavailable') return { label: 'Unavailable', color: 'red' }
-  return { label: 'Not approved', color: 'gray-inverse' }
-}
-
-export function fmtTime(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
+export function approvalStatus(state: string): { tone: StatusTone; label: string } {
+  if (state === 'approved') return { tone: 'ready', label: 'Approved' }
+  if (state === 'lapsed') return { tone: 'needs-you', label: 'Lapsed' }
+  if (state === 'unavailable') return { tone: 'unavailable', label: 'Unavailable' }
+  return { tone: 'draft', label: 'Not approved' }
 }
 
 export function approverLabel(block: ApprovalBlock): string {
@@ -109,6 +102,10 @@ export function asContractFields(
     Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
   return {
     time_column: typeof raw.time_column === 'string' ? raw.time_column : '',
+    time_column_cast:
+      raw.time_column_cast === 'DATE' || raw.time_column_cast === 'TIMESTAMP'
+        ? raw.time_column_cast
+        : '',
     required_predicates: strings(raw.required_predicates),
     dimensions: strings(raw.dimensions),
     grains: strings(raw.grains),
@@ -137,6 +134,7 @@ export function differingFields(a: ContractFields, b: ContractFields): (keyof Co
 
 export const FIELD_LABELS: Record<keyof ContractFields, string> = {
   time_column: 'Time column',
+  time_column_cast: 'Convert text to date',
   required_predicates: 'Required predicates',
   dimensions: 'Dimensions',
   grains: 'Grains',

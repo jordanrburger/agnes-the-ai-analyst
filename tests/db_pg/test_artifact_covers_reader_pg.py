@@ -10,22 +10,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT
 
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
 OWNER = "covers-owner"
 VIEWER = {"x-test-user": OWNER}
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
 
 def _image_url(color=(30, 90, 200)) -> str:
@@ -47,7 +36,7 @@ def config() -> dict:
 
 
 @pytest.fixture
-def world(pg_engine, config, monkeypatch):
+def world(pg_engine_at_head, config, monkeypatch):
     from app.artifacts import reader_auth
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
@@ -55,8 +44,7 @@ def world(pg_engine, config, monkeypatch):
     from src.repositories.artifacts_pg import ArtifactsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO users (id, email, name, created_at) VALUES (:id, :e, :n, now()) ON CONFLICT DO NOTHING"
@@ -64,8 +52,8 @@ def world(pg_engine, config, monkeypatch):
             {"id": OWNER, "e": "covers-owner@example.com", "n": "Dana Owner"},
         )
 
-    repo = ArtifactsPgRepository(pg_engine)
-    comments = ArtifactCommentsPgRepository(pg_engine)
+    repo = ArtifactsPgRepository(pg_engine_at_head)
+    comments = ArtifactCommentsPgRepository(pg_engine_at_head)
     store = FakeObjectStore()
     svc = ArtifactsService(
         repo=repo,
@@ -73,7 +61,7 @@ def world(pg_engine, config, monkeypatch):
         store=store,
         limits=artifacts_limits(),
         config=config,
-        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+        design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
 
     def make(*, visibility="public", password=None, title=None, html=None) -> dict:

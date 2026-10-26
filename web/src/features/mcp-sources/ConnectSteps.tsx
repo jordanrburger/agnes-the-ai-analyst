@@ -219,7 +219,7 @@ export function ToolCuration({ tools, selected, onChange }: ToolCurationProps) {
             >
               <span className="tw:flex tw:items-center tw:gap-2" style={{ flexWrap: 'wrap' }}>
                 {tool.name}
-                {!tool.readOnly && <Badge color="amber">writes</Badge>}
+                {!tool.readOnly && <Badge color="amber-inverse">writes</Badge>}
               </span>
             </Checkbox>
           </li>
@@ -332,8 +332,9 @@ export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
       <p style={NOTE}>
         An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
         your own account now to pick which tools are on and who can use them right away, or leave it
-        for later: anyone can connect from <a href="/me/connections">My Connections</a>, and you
-        finish tool selection and access from this source's page once someone has.
+        for later: anyone can connect from{' '}
+        <a href="/settings/connections">Settings › Connections</a>, and you finish tool selection
+        and access from this source's page once someone has.
       </p>
     </div>
   )

@@ -24,14 +24,23 @@ from services.session_processors.usage_lib import (
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
+from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
+    _ACTIVITY_BY_DAY,
+    _ACTIVITY_ROLLUP,
+    _activity_days,
+    _activity_params,
+    _activity_rows,
     _configured_bq_data_project,
     _merge_frequency,
     _merge_top_tables,
     _registry_identity_keys,
     _slow_actions_from_raw,
+    _top_skill_row,
 )
+from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +126,7 @@ _TOKENS_SUM = (
 #: facets.py` uses to decide which driver owns a file. Mirrors the DuckDB
 #: sibling.
 _CHAT_FILE_PREDICATE = "regexp_replace(session_file, '^.*/', '') = 'chat-' || session_id || '.jsonl'"
+_TURN_KEY = f"CASE WHEN {_CHAT_FILE_PREDICATE} THEN regexp_replace(session_file, '^.*/', '') ELSE session_file END"
 
 _SESSION_SORT_KEYS = {
     "started_at": "started_at",
@@ -237,17 +247,23 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
     }
 
 
+_INSERT_EVENT_SQL = sa.text(
+    f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) "
+    f"VALUES ({','.join(f':{c}' for c in _EVENT_COLS)}) ON CONFLICT (id) DO NOTHING"
+)
+
+
 def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
     if not rows:
         return
-    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    params = []
     for r in rows:
-        params = {c: r.get(c) for c in _EVENT_COLS}
-        if params.get("is_error") is None:
-            params["is_error"] = False
-        params["processor_version"] = processor_version
-        conn.execute(sa.text(sql), params)
+        row = {c: r.get(c) for c in _EVENT_COLS}
+        if row.get("is_error") is None:
+            row["is_error"] = False
+        row["processor_version"] = processor_version
+        params.append(row)
+    conn.execute(_INSERT_EVENT_SQL, params)
 
 
 class UsagePgRepository:
@@ -343,43 +359,161 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    _ACTIVE_SESSION_DAYS = f"""
+        shared_keys AS (
+            SELECT {_TURN_KEY} AS turn_key
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
+            GROUP BY 1
+            HAVING COUNT(*) > 1
+        ),
+        owned AS (
+            SELECT
+                user_id,
+                session_file AS session,
+                {_TURN_KEY} AS turn_key,
+                started_at,
+                ended_at,
+                user_messages,
+                distinct_tools,
+                COALESCE(input_tokens, 0) AS input_tokens,
+                COALESCE(output_tokens, 0) AS output_tokens,
+                COALESCE(cache_read_tokens, 0) AS cache_read_tokens,
+                COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens,
+                {_TOKENS_SUM} AS tokens
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL {{user_filter}}
+        ),
+        windowed AS (
+            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since
+        ),
+        turn_days AS (
+            SELECT
+                w.session,
+                r.day,
+                r.turns,
+                r.placed,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_creation_tokens
+            FROM windowed w
+            JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
+            UNION ALL
+            SELECT
+                w.session,
+                t.day,
+                t.turns,
+                t.placed,
+                t.input_tokens,
+                t.output_tokens,
+                t.cache_read_tokens,
+                t.cache_creation_tokens
+            FROM windowed w
+            CROSS JOIN LATERAL (
+                SELECT {TURN_DAY_AGGREGATES}
+                FROM usage_turns
+                WHERE usage_turns.session_file = w.turn_key
+                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+                GROUP BY 1
+            ) t
+            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
+        ),
+        turn_totals AS (
+            SELECT
+                session,
+                SUM(turns) AS turns,
+                SUM(placed) AS placed,
+                SUM(input_tokens) AS input_tokens,
+                SUM(output_tokens) AS output_tokens,
+                SUM(cache_read_tokens) AS cache_read_tokens,
+                SUM(cache_creation_tokens) AS cache_creation_tokens
+            FROM turn_days
+            GROUP BY session
+        ),
+        summaries AS (
+            SELECT
+                w.*,
+                CAST((w.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
+                GREATEST(
+                    CAST((w.started_at AT TIME ZONE 'UTC') AS DATE),
+                    LEAST(
+                        CAST((GREATEST(w.started_at, COALESCE(w.ended_at, w.started_at)) AT TIME ZONE 'UTC') AS DATE),
+                        CAST(:today AS DATE)
+                    )
+                ) AS end_day,
+                w.started_at >= :since AS in_window,
+                COALESCE(
+                    k.turn_key IS NULL
+                    AND tt.placed = tt.turns
+                    AND tt.input_tokens = w.input_tokens
+                    AND tt.output_tokens = w.output_tokens
+                    AND tt.cache_read_tokens = w.cache_read_tokens
+                    AND tt.cache_creation_tokens = w.cache_creation_tokens,
+                    FALSE
+                ) AS has_turns
+            FROM windowed w
+            LEFT JOIN turn_totals tt ON tt.session = w.session
+            LEFT JOIN shared_keys k ON k.turn_key = w.turn_key
+        ),
+        active AS (
+            SELECT
+                s.user_id,
+                s.session,
+                d.day,
+                d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens AS tokens
+            FROM turn_days d
+            JOIN summaries s ON s.session = d.session AND s.has_turns
+            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
+            UNION ALL
+            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END
+            FROM summaries s
+            CROSS JOIN LATERAL (
+                SELECT CAST(g AS DATE) AS day
+                FROM unnest(ARRAY(SELECT generate_series(
+                    CAST(GREATEST(s.start_day, CAST(:since_day AS DATE)) AS TIMESTAMP),
+                    CAST(s.end_day AS TIMESTAMP),
+                    INTERVAL '1 day'
+                ))) AS g
+            ) d
+            WHERE NOT s.has_turns
+        ),
+        active_sessions AS (
+            SELECT DISTINCT user_id, session FROM active
+        )
+    """
+
+    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
+        user_filter = "" if user_id is None else "AND user_id = :user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
+
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
-        """Mirrors ``UsageRepository.summary_active_days_by_user``. See that
-        docstring for the ``tools_used`` approximation and the two callers
-        (self strip / community leaderboard)."""
-        where = ["user_id IS NOT NULL", "started_at >= :since"]
-        params: dict = {"since": since}
-        if user_id is not None:
-            where.append("user_id = :user_id")
-            params["user_id"] = user_id
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    f"""SELECT
-                            user_id,
-                            COUNT(DISTINCT CAST((started_at AT TIME ZONE 'UTC') AS DATE)) AS active_days,
-                            COUNT(*) AS sessions,
-                            COALESCE(SUM(user_messages), 0) AS prompts,
-                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                            COALESCE(SUM(distinct_tools), 0) AS tools_used
-                        FROM usage_session_summary
-                        WHERE {" AND ".join(where)}
-                        GROUP BY user_id
-                        ORDER BY active_days DESC, sessions DESC"""
-                ),
-                params,
-            ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "active_days": int(r[1] or 0),
-                "sessions": int(r[2] or 0),
-                "prompts": int(r[3] or 0),
-                "prompted_sessions": int(r[4] or 0),
-                "tools_used": int(r[5] or 0),
-            }
-            for r in rows
-        ]
+        """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
+        a session with turn rows in ``usage_turns`` counts on each day it has a
+        turn in the window and contributes the tokens of those turns, so a
+        session that started before the window still counts for what it did
+        inside it. A summary's turns are the ones filed under its ``turn_key``
+        and are used only when they account for exactly the summary's tokens
+        (the rule ``_priced_contributions_sql`` prices by); a summary whose
+        turns do not (not yet backfilled, partly recorded, a shared key) falls
+        back to the DuckDB rule, and turns of a session with no summary do
+        not count. ``prompts`` and
+        ``prompted_sessions`` stay keyed on session start: ``usage_turns``
+        holds assistant turns only."""
+        ctes, params = self._active_session_days(since, user_id)
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
+            rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
+        return _activity_rows(rows)
+
+    def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
+        """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
+        days of :meth:`summary_active_days_by_user`."""
+        ctes, params = self._active_session_days(since, user_id)
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
+            rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
+        return _activity_days(rows)
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -754,20 +888,27 @@ class UsagePgRepository:
             rows = [tuple(r) for r in res.fetchall()]
         return cols, rows
 
-    def execute_readonly_select(self, sql: str) -> tuple[list[str], list[tuple]]:
+    def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.
 
         The caller MUST pass the statement through
         ``src.usage_ask.validate_select_only`` first — this method adds no
-        validation of its own. Uses ``exec_driver_sql`` (raw DBAPI
-        passthrough) so colons inside string/time literals in the
-        LLM-generated SQL are not mistaken for SQLAlchemy bind params.
-        Returns ``(columns, rows)``.
+        validation of its own. Returns ``(columns, rows)``.
         """
-        with self._engine.connect() as conn:
-            res = conn.exec_driver_sql(sql)
-            cols = list(res.keys())
-            rows = [tuple(r) for r in res.fetchall()]
+        try:
+            with bounded_statements(timeout_ms), self._engine.connect() as conn, conn.begin():
+                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+                cursor = conn.connection.driver_connection.cursor(name="usage_ask")
+                try:
+                    cursor.execute(sql, None)
+                    cols = [column.name for column in cursor.description]
+                    rows = [tuple(r) for r in cursor.fetchmany(max_rows)]
+                finally:
+                    cursor.close()
+        except Exception as exc:
+            if exceeded_statement_bound(exc):
+                raise TimeoutError(f"query exceeded {timeout_ms} ms") from exc
+            raise
         return cols, rows
 
     # ------------------------------------------------------------------
@@ -889,8 +1030,11 @@ class UsagePgRepository:
                     f"f.source = {corpus}",
                 ]
                 if facet_category:
-                    terms.append("f.task_category = :facet_category")
-                    params["facet_category"] = facet_category
+                    category_sql, category_params = category_filter_sql(
+                        facet_category, facet="f", param="facet_category"
+                    )
+                    terms.append(category_sql)
+                    params.update(category_params)
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
@@ -979,7 +1123,7 @@ class UsagePgRepository:
                 sa.text(
                     f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
                        FROM usage_session_summary WHERE {where_sql}
-                       ORDER BY {col} {direction}
+                       ORDER BY {col} {direction} NULLS LAST, session_file
                        LIMIT :lim OFFSET :off"""
                 ),
                 params,
@@ -1113,9 +1257,7 @@ class UsagePgRepository:
                 SELECT session_file,
                        primary_model,
                        {bucket_expr} AS bucket,
-                       CASE WHEN {_CHAT_FILE_PREDICATE}
-                            THEN regexp_replace(session_file, '^.*/', '')
-                            ELSE session_file END AS turn_key,
+                       {_TURN_KEY} AS turn_key,
                        COALESCE(input_tokens, 0) AS i,
                        COALESCE(output_tokens, 0) AS o,
                        COALESCE(cache_read_tokens, 0) AS cr,
@@ -1139,9 +1281,7 @@ class UsagePgRepository:
             ),
             dup AS (
                 SELECT turn_key FROM (
-                    SELECT CASE WHEN {_CHAT_FILE_PREDICATE}
-                                THEN regexp_replace(session_file, '^.*/', '')
-                                ELSE session_file END AS turn_key
+                    SELECT {_TURN_KEY} AS turn_key
                     FROM usage_session_summary
                 ) a
                 WHERE turn_key IN (SELECT turn_key FROM s)
@@ -1317,7 +1457,7 @@ class UsagePgRepository:
                 sa.text(
                     "SELECT username, COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since AND username IS NOT NULL "
-                    "GROUP BY username ORDER BY n DESC LIMIT 50"
+                    "GROUP BY username ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
@@ -1325,7 +1465,7 @@ class UsagePgRepository:
                 sa.text(
                     "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since AND primary_model IS NOT NULL "
-                    "GROUP BY primary_model ORDER BY n DESC LIMIT 30"
+                    "GROUP BY primary_model ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
@@ -1841,6 +1981,26 @@ class UsagePgRepository:
                 {"since": since, "lim": limit},
             ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
+
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT skill_name, COUNT(*) AS n,
+                              COUNT(DISTINCT user_id) AS users,
+                              COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
+                                                  THEN source || ':' || COALESCE(ref_id, '') END),
+                              MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
+                              MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
+                         FROM usage_events
+                         WHERE occurred_at >= :since AND skill_name IS NOT NULL
+                         GROUP BY skill_name
+                         HAVING COUNT(DISTINCT user_id) >= :min_users
+                         ORDER BY n DESC, skill_name LIMIT :lim"""
+                ),
+                {"since": since, "min_users": min_users, "lim": limit},
+            ).fetchall()
+        return [_top_skill_row(r) for r in rows]
 
     # ── per-user variants ─────────────────────────────────────────────
 

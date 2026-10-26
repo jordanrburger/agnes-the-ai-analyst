@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 
-def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
+def _assemble(columns, pk, fks_raw, uniques_raw, indexes_raw, checks_raw) -> Dict[str, Any]:
     cols = [
         {
             "name": c["name"],
@@ -35,15 +35,15 @@ def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
             "nullable": c["nullable"],
             "default": str(c.get("default")) if c.get("default") is not None else None,
         }
-        for c in inspector.get_columns(table, schema="public")
+        for c in columns
     ]
     cols.sort(key=lambda c: c["name"])
 
-    pk = inspector.get_pk_constraint(table, schema="public") or {}
+    pk = pk or {}
     pk_columns = sorted(pk.get("constrained_columns") or [])
 
     fks: List[Dict[str, Any]] = []
-    for fk in inspector.get_foreign_keys(table, schema="public") or []:
+    for fk in fks_raw or []:
         fks.append(
             {
                 "constrained_columns": sorted(fk.get("constrained_columns") or []),
@@ -54,17 +54,12 @@ def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
     fks.sort(key=lambda f: (f["referred_table"], tuple(f["constrained_columns"])))
 
     uniques: List[Dict[str, Any]] = []
-    for u in inspector.get_unique_constraints(table, schema="public") or []:
+    for u in uniques_raw or []:
         uniques.append({"columns": sorted(u.get("column_names") or [])})
     uniques.sort(key=lambda u: tuple(u["columns"]))
 
     indexes: List[Dict[str, Any]] = []
-    for idx in inspector.get_indexes(table, schema="public") or []:
-        # A functional/expression index (e.g. a COALESCE(...) element) has
-        # ``None`` at that position in ``column_names``; the PG dialect
-        # aligns a parallel ``expressions`` list with the raw SQL text for
-        # every element (plain columns included), so fall back to it
-        # per-position instead of sorting a list that mixes str and None.
+    for idx in indexes_raw or []:
         raw_cols = idx.get("column_names") or []
         exprs = idx.get("expressions") or raw_cols
         names = [c if c is not None else e for c, e in zip(raw_cols, exprs)]
@@ -77,7 +72,7 @@ def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
     indexes.sort(key=lambda i: (tuple(i["columns"]), i["unique"]))
 
     checks: List[Dict[str, Any]] = []
-    for ck in inspector.get_check_constraints(table, schema="public") or []:
+    for ck in checks_raw or []:
         checks.append({"sqltext": ck.get("sqltext")})
     checks.sort(key=lambda c: c.get("sqltext") or "")
 
@@ -91,6 +86,17 @@ def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
     }
 
 
+def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
+    return _assemble(
+        inspector.get_columns(table, schema="public"),
+        inspector.get_pk_constraint(table, schema="public"),
+        inspector.get_foreign_keys(table, schema="public"),
+        inspector.get_unique_constraints(table, schema="public"),
+        inspector.get_indexes(table, schema="public"),
+        inspector.get_check_constraints(table, schema="public"),
+    )
+
+
 def snapshot_schema(engine: Engine, exclude: tuple[str, ...] = ("alembic_version",)) -> Dict[str, Any]:
     """Return a deterministic, comparable snapshot of the PG ``public``
     schema. Excludes ``alembic_version`` by default because the row in
@@ -99,4 +105,21 @@ def snapshot_schema(engine: Engine, exclude: tuple[str, ...] = ("alembic_version
     """
     inspector = sa.inspect(engine)
     tables = sorted(t for t in inspector.get_table_names(schema="public") if t not in exclude)
-    return {t: _table_snapshot(inspector, t) for t in tables}
+    columns = inspector.get_multi_columns(schema="public")
+    pks = inspector.get_multi_pk_constraint(schema="public")
+    fks = inspector.get_multi_foreign_keys(schema="public")
+    uniques = inspector.get_multi_unique_constraints(schema="public")
+    indexes = inspector.get_multi_indexes(schema="public")
+    checks = inspector.get_multi_check_constraints(schema="public")
+    out: Dict[str, Any] = {}
+    for t in tables:
+        key = ("public", t)
+        out[t] = _assemble(
+            columns.get(key, []),
+            pks.get(key),
+            fks.get(key, []),
+            uniques.get(key, []),
+            indexes.get(key, []),
+            checks.get(key, []),
+        )
+    return out

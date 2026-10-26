@@ -10,6 +10,7 @@ import shutil as _shutil
 import sys
 import time as _time
 import weakref
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -21,6 +22,9 @@ import pytest
 # before any module-level code in app.auth.jwt caches the secret.
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+for _blas_env_var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env_var, "1")
+del _blas_env_var
 
 # Ensure DATA_DIR-derived directories exist for modules that read DATA_DIR
 # at import time (e.g. services/telegram_bot/config.py builds NOTIFICATIONS_DIR
@@ -54,6 +58,8 @@ if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_d
     os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
+os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
+os.environ["UV_TOOL_BIN_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools-bin")
 
 # ---------------------------------------------------------------------------
 # Local worker cap
@@ -375,9 +381,10 @@ def _sweep_leaked_scratch(session) -> None:
     tmp_root = Path(_tf.gettempdir())
     reaped: list[Path] = []
     try:
-        from tests.db_pg.pgserver_reaper import reap_orphaned_pgserver_dirs
+        from tests.db_pg.pgserver_reaper import pgdata_roots, reap_orphaned_pgserver_dirs
 
-        reaped.extend(reap_orphaned_pgserver_dirs(tmp_root))
+        for pg_root in pgdata_roots():
+            reaped.extend(reap_orphaned_pgserver_dirs(pg_root))
     except Exception:
         pass  # psutil missing, permissions, racing session — never break a run
     try:
@@ -577,7 +584,7 @@ def _guard_real_shell_config():
 # Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
 # `get_token()` withholds a token saved for another server, a leaked
 # AGNES_SERVER signs every later CLI test out.
-_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
 @pytest.fixture(autouse=True)
@@ -601,6 +608,13 @@ def _restore_silenced_logger_levels():
     yield
     for logger, level in zip(loggers, before, strict=True):
         logger.setLevel(level)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item):
+    dashboard = sys.modules.get("app.services.admin_dashboard")
+    if dashboard is not None and dashboard._setup_rail_refreshing.acquire(timeout=30):
+        dashboard._setup_rail_refreshing.release()
 
 
 @pytest.fixture(autouse=True)
@@ -751,6 +765,15 @@ def _reset_module_caches():
         _reset_audit_context()
     except ImportError:
         pass
+    try:
+        from app.coordination import factory as _coordination_factory
+        from app.services import activity_summary as _act
+
+        if _coordination_factory._instance is not None:
+            for _days in _act.PERIOD_DAYS_CHOICES:
+                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
+    except (ImportError, AttributeError):
+        pass
     yield
     try:
         from app.api import v2_catalog as _vc
@@ -841,23 +864,36 @@ def close_tmp_handles(basetemp: str) -> None:
             with _contextlib.suppress(Exception):
                 handler.close()
 
-    _db = sys.modules.get("src.db")
-    if _db is not None and any(
-        handle_outlives_tmp(p, basetemp)
-        for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
-    ):
-        _db.close_singleton_connections()
-        _db._system_db_path = None
-        _db._operational_db_path = None
-        _db._analytics_db_path = None
+    _dash = sys.modules.get("app.services.admin_dashboard")
+    if _dash is not None:
+        from app.api.health_probes import drain_budget_s
 
-    _dl = sys.modules.get("src.ducklake_session")
-    if _dl is not None and any(
-        element and str(element).startswith(prefix)
-        for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
-        for element in (key or ())
-    ):
-        _dl.close_ducklake_sessions()
+        refresh_bar = _dash.setup_rail_refresh_barred(drain_budget_s())
+    else:
+        refresh_bar = _contextlib.nullcontext(True)
+    with refresh_bar as refresh_barred:
+        if not refresh_barred:
+            raise RuntimeError(
+                "a background setup-rail refresh is still reading the DuckDB singletons; "
+                "refusing to close them under it"
+            )
+        _db = sys.modules.get("src.db")
+        if _db is not None and any(
+            handle_outlives_tmp(p, basetemp)
+            for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
+        ):
+            _db.close_singleton_connections()
+            _db._system_db_path = None
+            _db._operational_db_path = None
+            _db._analytics_db_path = None
+
+        _dl = sys.modules.get("src.ducklake_session")
+        if _dl is not None and any(
+            element and str(element).startswith(prefix)
+            for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
+            for element in (key or ())
+        ):
+            _dl.close_ducklake_sessions()
 
 
 @pytest.fixture(autouse=True)
@@ -967,25 +1003,6 @@ def create_mock_extract(extracts_dir: Path, source_name: str, tables: list[dict]
 
     conn.close()
     return db_path
-
-
-def write_test_parquet(path: str, data: list[dict]):
-    """Create a parquet file from list of dicts.
-
-    NB: every value is written as a string. This deliberately does NOT match
-    ``create_mock_extract`` above, which preserves Python scalar types so a
-    fixture can produce a non-VARCHAR column. Fixtures that care about column
-    type — anything exercising type-aware behaviour such as policy redaction —
-    want that helper, not this one.
-    """
-    conn = duckdb.connect()
-    selects = []
-    for row in data:
-        vals = ", ".join(f"'{v}' AS {k}" for k, v in row.items())
-        selects.append(f"SELECT {vals}")
-    union_sql = " UNION ALL ".join(selects)
-    conn.execute(f"COPY ({union_sql}) TO '{path}' (FORMAT PARQUET)")
-    conn.close()
 
 
 @pytest.fixture(scope="session")
@@ -1179,11 +1196,9 @@ def duckdb_backend_pinned(monkeypatch, tmp_path, shared_app):
     A test that asserts a DuckDB-only outcome — most commonly the typed
     ``501 requires_postgres_backend`` fail-clean shape on a PG-only
     repository — normally gets that for free, since the DEFAULT (no env,
-    no overlay) resolution is DuckDB. But two things a ``tests/db_pg/``
-    fixture leaves behind do NOT reset on their own within one worker
-    process: a stale ``instance.yaml`` overlay at the frozen ``src.
-    db_state_machine._OVERLAY_PATH``, and the effects of ``importlib.
-    reload(src.repositories)``. Request this fixture (rather than relying on
+    no overlay) resolution is DuckDB. But the effects of ``importlib.
+    reload(src.repositories)`` a ``tests/db_pg/`` fixture leaves behind do
+    NOT reset on their own within one worker process. Request this fixture (rather than relying on
     ambient env) whenever a test's correctness depends on resolving DuckDB.
 
     Depends on ``shared_app`` (not ``seeded_app``) so it composes with
@@ -1272,6 +1287,18 @@ def admin_user(seeded_app):
 
 
 @pytest.fixture
+def super_admin_on(monkeypatch):
+    import app.auth.super_admin as super_admin_module
+
+    def enable(emails: Sequence[str]) -> None:
+        settings = {"super_admin_enabled": True, "super_admins": list(emails)}
+        monkeypatch.setattr(super_admin_module, "access_settings", lambda: settings)
+        monkeypatch.setattr(super_admin_module, "use_pg", lambda: True)
+
+    return enable
+
+
+@pytest.fixture
 def bq_access():
     """Build a BqAccess with pluggable factories and override the FastAPI Depends.
 
@@ -1322,8 +1349,8 @@ from tests.fixtures.analyst_bootstrap import (  # noqa: E402,F401
     test_pat,
     test_pat_no_grants,
     web_session,
-    zero_grants_workspace,
 )
+from tests.fixtures.chat_response_guard import chat_responses_keep_every_field  # noqa: F401
 
 
 @pytest.fixture

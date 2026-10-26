@@ -21,7 +21,6 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,16 +28,10 @@ AGENT = "agent-builder"
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
+def repo(pg_engine_at_head):
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return ChatSessionPgRepository(pg_engine)
+    return ChatSessionPgRepository(pg_engine_at_head)
 
 
 def _builder(repo, *, user="owner@x", subject="agent-1", title="Agent builder · Untitled"):
@@ -414,7 +407,7 @@ def test_the_bound_lookup_skips_an_archived_row(repo):
 
 
 @pytest.mark.parametrize("stored", ["'[]'::jsonb", "'\"shr_abc\"'::jsonb", "'42'::jsonb", "'true'::jsonb"])
-def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine, stored):
+def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine_at_head, stored):
     """A discuss row whose ``profile_context`` holds JSON that is not an
     object must not read back as ``None`` — that is an UNBOUND Discuss
     conversation, which would then spawn without its artifact's gates. It
@@ -424,7 +417,7 @@ def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine, 
     from app.chat.profile_context import resolve_session_profile
 
     s = _bound_discuss(repo)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text(f"UPDATE chat_sessions SET profile_context = {stored} WHERE id = :id"), {"id": s.id})
     row = repo.get_session(s.id)
     assert row.profile_context is not None

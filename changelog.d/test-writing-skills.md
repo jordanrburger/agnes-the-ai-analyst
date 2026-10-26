@@ -1,4 +1,0 @@
-### Internal
-- The test policy adds basic coverage for a new or uncovered feature (a handful of tests: the main use case, one refusal, one boundary) to the named exceptions, keeps TDD for the tests it allows, and updates a broken test whose use case still holds instead of deleting it. Three dev skills apply it: `agnes-test-writing` (does this change need a test, and the few that do), `agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting an area's tests down).
-- `scripts/dev/mutation_probe.py` shows whether the tests that run a changed line catch a small injected bug; it is a diagnostic, never a target. `tests/_wait.py` gives tests `wait_until` in place of `time.sleep`.
-- `scripts/dev/sync_codex_kit.py` no longer writes a comment header into generated files; it records them with a digest in `.codex/generated-files.txt` and still never overwrites a file it did not write.

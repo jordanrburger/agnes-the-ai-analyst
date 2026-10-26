@@ -292,14 +292,12 @@ def test_cadence_gate_refreshes_when_stale(system_db, monkeypatch):
 
     assert db_mod.refresh_rolling_snapshot(force=True) is True
     snap_dir = _snapshot_dir(tmp_path)
-    mtime_before = snap_dir.stat().st_mtime
+    two_hours_ago = time.time() - 2 * 3600
+    os.utime(snap_dir, (two_hours_ago, two_hours_ago))
 
-    # Shrink the configured interval to (effectively) zero so the very next
-    # non-forced call sees the existing snapshot as stale.
-    monkeypatch.setattr(db_mod, "_rolling_snapshot_interval_hours", lambda: 1e-9)
-    time.sleep(0.01)
+    monkeypatch.setattr(db_mod, "_rolling_snapshot_interval_hours", lambda: 1.0)
     assert db_mod.refresh_rolling_snapshot() is True
-    assert snap_dir.stat().st_mtime >= mtime_before
+    assert snap_dir.stat().st_mtime > two_hours_ago + 3600
 
 
 def test_noop_on_postgres_backend(system_db, monkeypatch):

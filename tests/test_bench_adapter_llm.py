@@ -8,7 +8,7 @@ from scripts.bench_extraction.corpus import Document
 from scripts.bench_extraction.ontology import load_model, render_for_gliner
 from scripts.bench_extraction.registry import build_arm, load_registry
 
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 _DOC = Document(
     doc_id="document:aa",
     stable_id="",

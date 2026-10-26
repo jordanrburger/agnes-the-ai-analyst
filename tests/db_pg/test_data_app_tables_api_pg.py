@@ -25,6 +25,8 @@ import yaml
 
 from app.auth.jwt import create_access_token
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -621,6 +623,55 @@ class TestDelete:
         # `.locks/` deliberately survives: a waiter on the per-app lock holds the
         # old inode, and replacing the lock file would split the lock.
 
+    def test_delete_is_refused_while_the_table_is_in_a_data_package(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_app_tables_repo, data_packages_repo, table_registry_repo
+
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "table_in_data_packages"
+        assert [p["slug"] for p in detail["packages"]] == ["survey"]
+        assert table_registry_repo().get(view) is not None
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+
+        data_packages_repo().remove_table(pkg, view)
+        again = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert again.status_code == 204, again.text
+
+    def test_a_soft_deleted_package_does_not_block_the_delete(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_packages_repo
+
+        pkg = data_packages_repo().create(
+            name="Gone", slug="gone", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+        data_packages_repo().delete(pkg)
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 204, resp.text
+
     def test_an_admin_can_purge_an_orphaned_declaration(self, env):
         client = env["client"]
         client.put(
@@ -784,29 +835,31 @@ class TestLifecycleTablesOnPostgres:
         assert not (source_dir / "data").exists()
         assert not (source_dir / "extract.duckdb").exists()
 
-    def test_delete_leaves_tables_and_records_them_in_the_audit_row(self, env, fake_runner):
+    def test_delete_removes_the_tables_so_the_slug_can_be_reused(self, env, fake_runner):
         client = env["client"]
-        declare = client.put(
-            f"/api/data-apps/{env['slug']}/tables/answers",
-            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
-            headers=_auth(env["owner_token"]),
-        )
+        declare_url = f"/api/data-apps/{env['slug']}/tables/answers"
+        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
+        declare = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
         assert declare.status_code == 201, declare.text
         view = declare.json()["view"]
 
         resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
         assert resp.status_code == 204, resp.text
 
-        from src.repositories import data_app_tables_repo
+        from src.repositories import data_app_tables_repo, data_apps_repo, table_registry_repo
 
-        # Tables survive the app delete — an admin purges them separately.
-        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is None
+        assert table_registry_repo().get(view) is None
+
+        data_apps_repo().create(slug=env["slug"], name="Survey", owner_user_id="owner1")
+        again = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
+        assert again.status_code == 201, again.text
 
         from src.repositories import audit_repo
 
         rows, _ = audit_repo().query(action="data_app.delete", resource=f"data_app:{env['slug']}")
-        assert rows, "data_app.delete audit row missing"
-        assert rows[0]["params"]["tables_left_in_catalog"] == [view]
+        assert rows[0]["params"]["tables_deleted"] == [view]
+        assert rows[0]["params"]["tables_left_in_catalog"] == []
 
 
 class TestDeclareRobustness:
@@ -1092,6 +1145,50 @@ class TestDeleteRobustness:
         from src.data_apps.tables_service import TableLimits
 
         return TableLimits.from_config({})
+
+    def test_adding_a_package_member_waits_for_the_table_lock_a_delete_holds(self, env):
+        import threading
+
+        from src.data_apps import tables_service, tables_store
+        from src.repositories import data_packages_repo
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(decl["source_name"])
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+
+        order = []
+        holding = threading.Event()
+        release = threading.Event()
+
+        def hold_table_lock():
+            with tables_store.table_lock(source_dir, decl["view_name"]):
+                holding.set()
+                release.wait(timeout=10)
+                order.append("release")
+
+        threading.Thread(target=hold_table_lock, daemon=True).start()
+        assert holding.wait(timeout=5)
+
+        started = threading.Event()
+
+        def add_member():
+            started.set()
+            with tables_service.table_membership_guard(decl["view_name"]):
+                data_packages_repo().add_table(pkg, decl["view_name"], added_by="admin1")
+                order.append("added")
+
+        worker = threading.Thread(target=add_member, daemon=True)
+        worker.start()
+        assert started.wait(timeout=5)
+        release.set()
+        worker.join(timeout=10)
+        assert order == ["release", "added"]
 
     def test_delete_waits_for_the_app_lock_like_declare_does(self, env):
         import threading
@@ -1667,6 +1764,28 @@ class TestAppendRetrySafety:
 
         rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
         assert sorted(r["params"]["replayed"] for r in rows) == [False, False, True]
+
+    def test_the_same_idempotency_key_with_another_payload_conflicts(self, env):
+        client = env["client"]
+        url = f"/api/data-apps/{env['slug']}/tables/answers/rows"
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        first = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert first.status_code == 200, first.text
+        conflict = client.post(
+            url, json={"rows": [{"q1": "bob"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"] == {"error": "idempotency_key_conflict"}
+        replay = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert replay.status_code == 200 and replay.json()["replayed"] is True
 
     def test_an_invalid_idempotency_key_is_the_typed_422(self, env):
         self._declared(env)

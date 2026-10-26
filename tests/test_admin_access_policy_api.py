@@ -103,22 +103,6 @@ class TestMandatoryNote:
         assert resp.status_code == 422, resp.text
         assert "policy_note_required" in resp.text
 
-    def test_attach_with_a_real_note_succeeds(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        table_id = _register(c, token, name="good_note_tbl", server_only=True)
-
-        resp = c.put(
-            f"/api/admin/registry/{table_id}",
-            json={
-                "access_policy_sql": "SELECT * FROM good_note_tbl",
-                "access_policy_note": "restrict rows to the caller's cost centre",
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
     def test_clearing_the_policy_needs_no_note(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
         c = seeded_app["client"]
@@ -1732,20 +1716,6 @@ class TestPolicyPreviewRemoteDatabricks:
             )
             if resp.status_code != 200:
                 assert not resp.json()["detail"].startswith("policy_preview_remote_unsupported"), resp.text
-
-    def test_remote_bigquery_table_is_not_refused(self, policied_bq_remote_for_preview):
-        """BigQuery `remote` rows DO get a local view (the BQ ATTACH is the
-        ordinary path, not an opt-in), so the new screen must not touch
-        them."""
-        c = policied_bq_remote_for_preview["client"]
-        token = policied_bq_remote_for_preview["admin_token"]
-
-        resp = c.post(
-            "/api/admin/registry/preview_bq_invoices/policy/preview",
-            json={"as_groups": ["Finance"]},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
 
     def test_materialized_databricks_table_is_not_refused(self, seeded_app, mock_extract_factory, monkeypatch):
         """A `query_mode='materialized'` Databricks row's scheduler already

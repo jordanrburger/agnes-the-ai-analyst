@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 import re
 from dataclasses import dataclass
@@ -75,7 +77,7 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
         raise SuggestRefused(409, "memory_not_pending")
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise SuggestRefused(429, "memory_rate_limited")
     prepared = prepare_statement(content if content is not None else note["content"])

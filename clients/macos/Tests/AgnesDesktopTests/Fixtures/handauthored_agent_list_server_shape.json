@@ -1,0 +1,16 @@
+[
+  {"id": "a_default", "slug": "default", "name": "Default", "status": "ready", "role": "", "is_default": true,
+   "initials": "DE", "mine": false,
+   "card": {"status": "ready", "role": "", "slug": "default",
+            "counts": {"knowledge": 0, "tools": 0, "surfaces": 0, "schedules": 0},
+            "ownership": {"kind": "default", "owner_name": null},
+            "management": {"edit": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_default"},
+                           "delete": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_default"}}}},
+  {"id": "a_sales", "slug": "sales", "name": "Sales analyst", "status": "ready", "role": "Answers sales questions", "is_default": false,
+   "initials": "SA", "mine": true,
+   "card": {"status": "ready", "role": "Answers sales questions", "slug": "sales",
+            "counts": {"knowledge": 2, "tools": 3, "surfaces": 1, "schedules": 1},
+            "ownership": {"kind": "mine", "owner_name": null},
+            "management": {"edit": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_sales"},
+                           "delete": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_sales"}}}}
+]

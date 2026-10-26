@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.semantic_models import _can_read_model, _export_denied_message
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.semantic.annotation_review import AnnotationReviewError, submit_finding
 from src.semantic.effective import active_annotations_by_model, annotations_enabled, effective_row
@@ -84,6 +85,7 @@ def _error(exc: AnnotationReviewError) -> HTTPException:
 
 
 @router.post("/api/admin/semantic-findings", status_code=201, response_model=SemanticFindingOut)
+@refreshes_admin_queue
 def submit_semantic_finding(body: SemanticFindingIn, user: dict = Depends(require_admin)) -> SemanticFindingOut:
     """Submit a finding about one attribute of a source-owned semantic model.
 

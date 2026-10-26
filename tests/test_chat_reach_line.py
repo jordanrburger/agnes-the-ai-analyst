@@ -184,7 +184,7 @@ class TestWhatTheReachLineSays:
 
     def test_a_deleted_scope_does_not_read_as_never_assigned(self):
         got = paint(_block("scope_gone", []), is_admin=False)
-        assert got["text"].startswith("The data this agent was given is no longer available.")
+        assert got["text"].startswith("Some attached data is no longer available.")
         assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
         assert got["isNote"] is True
 
@@ -192,7 +192,7 @@ class TestWhatTheReachLineSays:
         """ "Unavailable right now" about a package that has never held a table
         tells the reader to wait for something that is not coming."""
         got = paint(_block("scope_empty", [_pkg("Pricing Experiments", "no_tables")]), is_admin=True)
-        assert "nothing in it yet" in got["text"]
+        assert "Its data has no tables yet." in got["text"]
         assert "unavailable" not in got["text"].lower()
 
     def test_a_revoked_scope_is_named_for_everyone(self):
@@ -235,7 +235,7 @@ class TestTheAdminSplitOnAFailingSource:
 
 class TestWhenNamingThemAllWouldBeAParagraph:
     def test_a_partly_degraded_agent_names_the_source_and_the_verb(self):
-        """"Unavailable" is one word for three unrelated things — the package is
+        """ "Unavailable" is one word for three unrelated things — the package is
         gone, your access is gone, or the source is down. It is the third, and
         the chip says which, in the same words as the all-blocked sentence."""
         got = paint(
@@ -417,8 +417,7 @@ def test_the_glyph_and_the_question_share_one_line_box():
     landing = css[css.index("#chat-suggested {") :]
     assert "--cld-row-line:" in landing, "the shared line box is gone"
     assert "align-items: flex-start" in landing, (
-        "the landing row is back on `baseline`, which lifts a text-less icon "
-        "box by the descender space"
+        "the landing row is back on `baseline`, which lifts a text-less icon box by the descender space"
     )
     for rule in ("height: var(--cld-row-line)", "line-height: var(--cld-row-line)"):
         assert rule in landing, f"the icon and the title no longer share one line box: {rule}"
@@ -484,18 +483,14 @@ class TestTheTwoGrantStories:
         assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
 
     def test_what_the_agent_cannot_inherit_is_worded_as_the_asymmetry(self):
-        got = paint(
-            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=True
-        )
+        got = paint(_block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=True)
         assert "This agent can't reach Support Ops, though you can" in got["text"]
         assert "no longer have access" not in got["text"]
         assert got["links"] == [{"href": "/admin/access", "label": "Check access"}]
 
     def test_a_member_gets_the_sentence_and_no_false_door(self):
         """Their fix is a stack subscription, which has no web surface."""
-        got = paint(
-            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=False
-        )
+        got = paint(_block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=False)
         assert "though you can" in got["text"]
         assert got["links"] == []
 
@@ -509,3 +504,25 @@ class TestTheTwoGrantStories:
             is_admin=True,
         )
         assert "This agent can't reach its data, though you can" in got["text"]
+
+
+def paint_connections(issues) -> dict:
+    src = CHAT.read_text(encoding="utf-8")
+    script = "\n".join(
+        [
+            _FAKE_DOM,
+            _slice(src, "function _paintConnectionIssues(reach, issues) {"),
+            _slice(src, "function _listNames(items) {"),
+            "const el = mkEl('p');",
+            "_paintConnectionIssues(el, %s);" % json.dumps(issues),
+            """console.log(JSON.stringify({
+                 text: text(el),
+                 isNote: el.classList.contains('is-note'),
+                 links: el.children.filter(c => c.href).map(c => ({href: c.href, label: c._text})),
+               }));""",
+        ]
+    )
+    return _node(script)
+
+
+NOTION_HREF = "/library?view=connections&sel=mcp_source%3Anotion"

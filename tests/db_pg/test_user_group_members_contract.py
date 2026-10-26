@@ -19,8 +19,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -49,18 +47,10 @@ def _make_duckdb_repos(tmp_path):
     )
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
     """Run migrations on the per-test PG engine, then return PG repos."""
-    from pathlib import Path
-    from alembic.config import Config
 
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -82,7 +72,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     """Yields ``(ug_repo, members_repo, users_repo, raw_conn_or_None, backend)``."""
     backend = request.param
     if backend == "duckdb":
@@ -91,7 +81,8 @@ def repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        ug, members, users, _ = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        ug, members, users, _ = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield ug, members, users, None, backend
 
 

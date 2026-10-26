@@ -650,12 +650,6 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
     """The store's reads are blocking network calls. Run inline they stall the
     event loop for the whole transfer, so every other request on that loop
     waits behind one download.
-
-    Driven on ONE event loop on purpose: `TestClient` gives each request its
-    own portal (and therefore its own loop), so it cannot observe loop
-    blocking at all — the route is awaited directly instead, with a plain
-    ticker task as the thing that must keep running while the download is
-    parked inside its first (gated) chunk read.
     """
     import threading
     from types import SimpleNamespace
@@ -664,23 +658,31 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
 
     session_id = _create_session(env, monkeypatch)
     key = f"agent-artifacts/{session_id}/big.csv"
+    parked = threading.Event()
     release = threading.Event()
-    store = _StreamingFakeStore({key: b"x" * 64}, chunk_size=8, before_first_chunk=release)
+    released_by_loop = threading.Event()
+    watchdog_fired = threading.Event()
+
+    class _Gate:
+        def wait(self, timeout=None):
+            parked.set()
+            return release.wait(timeout)
+
+    store = _StreamingFakeStore({key: b"x" * 64}, chunk_size=8, before_first_chunk=_Gate())
     monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
     artifact_id = _seed_artifact(session_id, env["agent_id"], object_key=key)
 
     principal = SimpleNamespace(session=SimpleNamespace(id=session_id))
 
+    def _watchdog():
+        if parked.wait(5) and not released_by_loop.wait(3):
+            watchdog_fired.set()
+            release.set()
+
+    watchdog = threading.Thread(target=_watchdog)
+    watchdog.start()
+
     async def _run():
-        ticks = 0
-
-        async def _ticker():
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.005)
-                ticks += 1
-
-        ticker = asyncio.create_task(_ticker())
         response = await agent_sessions.download_session_artifact(
             artifact_id,
             False,
@@ -691,21 +693,20 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
             return b"".join([chunk async for chunk in response.body_iterator])
 
         consumer = asyncio.create_task(_collect())
-        # Let the body reach its first (gated) chunk read and sit there.
-        before = ticks
-        await asyncio.sleep(0.1)
-        parked_ticks = ticks - before
-        assert not consumer.done(), "the body finished before it could be observed parked"
-        assert parked_ticks > 0, "the event loop was blocked by the download's object-store read"
-
+        assert await asyncio.to_thread(parked.wait, 5)
+        still_parked = not consumer.done()
+        released_by_loop.set()
         release.set()
-        body = await consumer
-        ticker.cancel()
-        return body, parked_ticks
+        return await consumer, still_parked
 
-    body, parked_ticks = asyncio.run(_run())
+    try:
+        body, still_parked = asyncio.run(_run())
+    finally:
+        release.set()
+        watchdog.join(timeout=10)
+    assert not watchdog_fired.is_set(), "the event loop was blocked by the download's object-store read"
+    assert still_parked
     assert body == b"x" * 64
-    assert parked_ticks >= 1
 
 
 def test_download_artifact_sanitizes_filename_in_header(env, monkeypatch):

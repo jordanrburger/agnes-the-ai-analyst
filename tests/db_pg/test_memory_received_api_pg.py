@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 
 import pytest
@@ -46,7 +48,7 @@ def test_a_person_lists_dismisses_and_restores_what_they_receive(world):
 
 
 def test_an_item_outside_the_callers_audience_is_404(world):
-    item_id = world.approve("Payroll closes on the 25th.", domains=["md_finance"], audience="group:Finance")
+    item_id = world.approve("Payroll closes on the 25th.", domains=["md_finance"], audience=f"group:{world.groups['Finance']}")
     headers = world.headers("sales1")
     assert world.client.put(f"/api/memory/received/{item_id}/dismissal", headers=headers).status_code == 404
     report = world.client.post(f"/api/memory/received/{item_id}/reports", json={"note": "wrong"}, headers=headers)
@@ -79,14 +81,14 @@ def test_a_report_becomes_one_correction_and_then_a_proposal_against_the_item(wo
     response = world.client.post(url, json={"note": note}, headers=world.headers("fin1"))
     assert response.status_code == 202, response.text
 
-    signals = memory_signals_repo().list_signals(kind="user_corrected", limit=10)
+    signals = memory_signals_repo().list_signals(kind="user_corrected", limit=10, reader=MemoryReader.organisation())
     assert [(s["origin"], s["source"], s["thread_id"], s["user_id"]) for s in signals] == [
         ("item_report", "memory_item", item_id, "fin1")
     ]
     assert "returns@example.com" not in signals[0]["statement"]
 
     run_improvement(_UpdateTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
-    proposals = [p for p in improvement_proposals_repo().list(limit=10) if p["status"] != "applied"]
+    proposals = [p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"]
     assert [(p["action"], p["target_id"]) for p in proposals] == [("update", item_id)]
 
     for _ in range(4):
@@ -106,7 +108,7 @@ def test_two_people_filing_the_same_report_are_two_supporters(world):
         assert response.status_code == 202, response.text
 
     run_improvement(_UpdateTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
-    proposals = [p for p in improvement_proposals_repo().list(limit=10) if p["status"] != "applied"]
+    proposals = [p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"]
     assert [p["support_distinct_users"] for p in proposals] == [2]
 
 
@@ -142,4 +144,4 @@ def test_only_conversations_count_as_teaching_an_item(world):
         ],
     )
     item_id = decide(proposal["id"], decision="approve", actor_id="admin1")["item"]["id"]
-    assert memory_items_repo().conversation_counts([item_id]) == {item_id: 1}
+    assert memory_items_repo().conversation_counts([item_id], reader=MemoryReader.organisation()) == {item_id: 1}

@@ -7,6 +7,7 @@ for structured output: json_schema -> json_object -> prompt-based JSON.
 import json
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,9 +18,11 @@ from connectors.llm.deadline import call_with_deadline
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
+    LLMModelNotFoundError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -186,6 +189,8 @@ class OpenAICompatExtractor:
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         """Extract structured JSON using an OpenAI-compatible API.
 
@@ -237,6 +242,8 @@ class OpenAICompatExtractor:
                     strategy,
                     system,
                     deadline=deadline,
+                    max_attempts=max_attempts,
+                    before_attempt=before_attempt,
                 )
             except LLMUnsupportedError:
                 logger.info(
@@ -270,6 +277,8 @@ class OpenAICompatExtractor:
         system: str | None = None,
         *,
         deadline: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         """Execute extraction with a specific structured output strategy.
 
@@ -280,8 +289,11 @@ class OpenAICompatExtractor:
         no-timeout path unchanged.
         """
         last_exception: Exception | None = None
+        attempts = MAX_RETRIES if max_attempts is None else max(1, min(MAX_RETRIES, max_attempts))
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, attempts + 1):
+            if before_attempt is not None:
+                before_attempt()
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()
@@ -309,7 +321,7 @@ class OpenAICompatExtractor:
                 raise
             except (LLMRateLimitError, LLMTimeoutError) as e:
                 last_exception = e
-                if attempt < MAX_RETRIES:
+                if attempt < attempts:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()
@@ -415,6 +427,10 @@ class OpenAICompatExtractor:
                 else:
                     response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
+                if response.choices[0].finish_reason == "length":
+                    raise LLMTruncatedError(
+                        f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}"
+                    )
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e
         except openai.InternalServerError as e:
@@ -428,6 +444,8 @@ class OpenAICompatExtractor:
             raise LLMRateLimitError(f"OpenAI-compat rate limited at {self._safe_url}") from e
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
             raise LLMTimeoutError(f"OpenAI-compat connection error at {self._safe_url} ({type(e).__name__})") from e
+        except openai.NotFoundError as e:
+            raise LLMModelNotFoundError(f"model {self._model!r} not available at {self._safe_url} (HTTP 404)") from e
         except openai.BadRequestError as e:
             # json_schema format not supported by this endpoint
             error_msg = str(e).lower()
@@ -438,10 +456,6 @@ class OpenAICompatExtractor:
             raise LLMFormatError(f"Bad request at {self._safe_url} ({type(e).__name__})") from e
 
         choice = response.choices[0]
-
-        # Check for truncation - raise and let outer retry loop handle it
-        if choice.finish_reason == "length":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}")
 
         # Check for refusal
         content = choice.message.content

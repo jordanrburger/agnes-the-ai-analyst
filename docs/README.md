@@ -27,8 +27,9 @@ Using the platform to analyze data.
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
   web dialog attaches automatically, privacy, `agnes issue …` /
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
-- [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
-  macOS desktop MVP with local CLI-path/version health
+- [`../clients/macos/README.md`](../clients/macos/README.md) — the native,
+  CLI-backed macOS client for end users: the web's rail, chat, Library,
+  Agents, capabilities, theme and Expert mode
 - [`cli-chat-jsonl.md`](cli-chat-jsonl.md) — `agnes chat --jsonl`: the
   machine-readable session protocol for desktop/editor clients
 
@@ -51,7 +52,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
+- [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
+- [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md) — runbook: enabling Maintainer access for a person and revoking it
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
@@ -65,7 +68,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
-- [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md) — the current implementation, code-verified: SharePoint document → chunks → fact graph, where SharePoint ACLs are and are not enforced, preconditions for mirroring, and the known gaps
+- [`sharepoint-document-access.md`](sharepoint-document-access.md) — SharePoint document-level access: the collection and document read models, who may read a document, freshness and membership latency, the switching runbook, connection removal and troubleshooting
+- [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md) — **superseded** by `sharepoint-document-access.md`; the implementation as of 2026-09-25, code-verified: SharePoint document → chunks → fact graph, where SharePoint ACLs are and are not enforced, preconditions for mirroring, and the known gaps
 - [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
 - [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
@@ -96,6 +100,8 @@ Deploying, configuring, and running an Agnes instance.
   surfaces with the full Agnes harness.
 - [`chat-keyless-auth.md`](chat-keyless-auth.md) — keyless LLM auth for chat via
   Workload Identity Federation (no static `ANTHROPIC_API_KEY`); opt-in.
+- [`native-runtime-workspace-transfer.md`](native-runtime-workspace-transfer.md) —
+  preparing existing Kai conversations for native mode, validation and recovery.
 - [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
   `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
   real engine lives outside this repo); scenarios, compose profile, limits.
@@ -111,7 +117,7 @@ Working on the Agnes codebase.
 - [`diagrams/`](diagrams/) — the architecture figures: three layered views (platform, analyst loop, query routing) and five [C4](https://c4model.com/) views (context, containers, and components for the application, data plane and agent runtime), all generated by [`../scripts/dev/gen_architecture_diagrams.py`](../scripts/dev/gen_architecture_diagrams.py)
 - [`architecture.md`](architecture.md) — detailed architecture reference (module map, extract.duckdb contract, components)
 - [`product/vision.md`](product/vision.md) — product vision and design envelope (MVP draft): observed facts plus the open product decisions V1–V11
-- [`../CLAUDE.md`](../CLAUDE.md) — project instructions for AI agents working in this repo
+- [`../CLAUDE.md`](../CLAUDE.md) — hard rules and a routing map for AI agents changing this repo
 - [`codex-development.md`](codex-development.md) — developing Agnes with Codex: trust, hooks in worktrees, the generated kit layer, known gaps
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
@@ -119,6 +125,7 @@ Working on the Agnes codebase.
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
 - [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
+- [`container-images.md`](container-images.md) — the private registries every image comes from, how a bumped version reaches them, the approved manual-copy procedure and the references still to migrate
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
 - [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.

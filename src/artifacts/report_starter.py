@@ -32,7 +32,7 @@ class UnknownStarter(_Coded):
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 _GROUPS = (
-    (STATUS_SECTION, (*_KPIS, _CHART), "Key numbers and the trend chart"),
+    (STATUS_SECTION, ('<div class="agnes-grid">', *_KPIS, "</div>", _CHART), "Key numbers and the trend chart"),
     (VERIFICATION_SECTION, (_TABLE, _PROVENANCE), "The detail table and the provenance line"),
 )
 

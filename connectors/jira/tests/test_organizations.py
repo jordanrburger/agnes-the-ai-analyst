@@ -1051,8 +1051,9 @@ class TestDevinReviewRoundTwo:
         from app.worker import kinds
 
         stats = {"skipped_reason": "jira_not_configured"}
-        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats):
-            kinds._run_jira_org_refresh({})  # must not raise
+        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats) as refresh:
+            assert kinds._run_jira_org_refresh({}) is None
+        refresh.assert_called_once_with()
 
     def test_cli_survives_missing_credentials(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """`load_config` validates creds and raises; the documented run must still report

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
+import { toastShown } from '../../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -270,10 +271,7 @@ describe('StoreLintPage', () => {
     })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(screen.getByRole('button', { name: 'Audit now' }))
-    expect(await screen.findByText('Audit failed: failed_to_list_skills')).toHaveClass(
-      'toast',
-      'error',
-    )
+    await toastShown('Audit failed: failed_to_list_skills', 'error')
     expect(screen.queryByText(/^Audited /)).toBeNull()
   })
 
@@ -308,6 +306,6 @@ describe('StoreLintPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/store/lint-findings': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load findings: boom')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load findings: boom', 'error')
   })
 })

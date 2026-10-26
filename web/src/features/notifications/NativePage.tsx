@@ -132,7 +132,7 @@ export function NativePage({
   const pane = useMemo(() => {
     return createRouter({
       routeTree: main.routeTree,
-      context: main.options.context,
+      context: { ...main.options.context, embedded: true },
       defaultPreload: false,
       defaultPendingComponent: PaneSkeleton,
       defaultPendingMs: 0,

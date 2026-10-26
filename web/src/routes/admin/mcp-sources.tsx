@@ -1,12 +1,12 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
 import { duplicateNames } from '../../features/mcp-sources/duplicates'
-import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
+import { emptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
   searchText,
@@ -48,7 +48,6 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
@@ -66,14 +65,14 @@ function MCPSourcesRoute() {
 
   useEffect(() => {
     if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
-  }, [sources.error, toast])
+  }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   const refreshAfterConnect = () =>
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
   const openCatalog = useCallback(() => {
     openedInApp.current = true
-    void navigate({ search: { add: 1 } })
+    void navigate({ resetScroll: false, search: { add: 1 } })
   }, [navigate])
   const closeCatalog = useCallback(() => {
     if (openedInApp.current) {
@@ -81,7 +80,7 @@ function MCPSourcesRoute() {
       router.history.back()
       return
     }
-    void navigate({ search: {}, replace: true })
+    void navigate({ resetScroll: false, search: {}, replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'
@@ -157,7 +156,7 @@ function MCPSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading MCP sources…',
-          empty: <EmptyMessage onConnect={openCatalog} />,
+          empty: emptyMessage(openCatalog),
           nothingFound: `No matches for "${filter}"`,
           failed: sources.error ? 'Failed to load: ' + sources.error.message : undefined,
         },
@@ -185,7 +184,6 @@ function MCPSourcesRoute() {
         notify={toast}
         onChanged={refreshAfterConnect}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

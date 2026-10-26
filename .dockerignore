@@ -19,6 +19,7 @@ build/
 .idea
 node_modules/
 tests/
+formal/
 docs/
 # ...except the starter design-system bundles: they are documentation AND
 # the payload of POST /api/admin/design-systems/import-examples, which the
@@ -34,6 +35,7 @@ docs/
 !docs/curated-marketplace-format.md
 dev_docs/
 infra/
+scripts/backlog/
 server/
 docs/ZS_PADAK_*
 web/node_modules/
@@ -41,3 +43,6 @@ web/storybook-static/
 web/gates/output/
 app/web/static/spa/
 web/src/routeTree.gen.ts
+clients/macos/.build/
+clients/macos/dist/
+**/gha-creds-*.json

@@ -1,5 +1,3 @@
-version: 1
-
 definitions:
   purpose: "One rule set for every issue in this repository, read by the agnes-backlog skill (it lints its own drafts before showing them) and by the backlog checker (it checks every new or edited issue). Changing a rule is a PR to this file, reviewed like code."
   severity:
@@ -111,7 +109,7 @@ kinds:
         check: review
         rule: "Says where it was seen: instance and build, or main @ sha."
   feature:
-    required_sections: [Why, Acceptance criteria, Out of scope, Open questions, Related]
+    required_sections: [Why, Acceptance criteria, Feature switch, Out of scope, Open questions, Related]
     rules:
       - id: F1-why
         severity: error
@@ -131,6 +129,11 @@ kinds:
         severity: warning
         check: lint
         rule: "If the work belongs to an active feature in features.yml, it carries that feature:* label."
+      - id: F5-feature-switch
+        severity: error
+        check: lint
+        rule: "Has a '## Feature switch' section holding exactly one line: 'New rollout switch: <name>', 'Existing switch: <name>' or 'Not needed: <reason>'. <name> is the switch's registry name (Switch.name in app/switches.py, e.g. agent_topics), not its config key; the reason comes from the not-a-feature list in docs/feature-flags.md."
+        pattern: '\A(?:(?:New rollout switch|Existing switch): `?[a-z][a-z0-9_]*`?|Not needed: \S.{2,})\Z'
   task:
     required_sections: [Goal, Done when, Related]
     rules:
@@ -180,11 +183,11 @@ kinds:
       - id: I1-registry
         severity: error
         check: lint
-        rule: "Listed in features.yml with owner and status, and carries its feature:* label."
-      - id: I2-owner
-        severity: error
+        rule: "Listed in features.yml with a status, and carries its feature:* label."
+      - id: I2-assignee
+        severity: warning
         check: lint
-        rule: "Has an assignee who is the feature owner."
+        rule: "Has at least one assignee; whoever is assigned owns the feature."
       - id: I3-children
         severity: warning
         check: lint

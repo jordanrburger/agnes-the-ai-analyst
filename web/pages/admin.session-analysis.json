@@ -1,7 +1,15 @@
 {
   "path": "/admin/session-analysis",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Session analysis",
+    "chrome": "admin",
+    "admin": true,
+    "requires": "transcript_access",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -48,14 +48,16 @@ def test_restricted_principal_cannot_act_on_its_own_humans_design_system(monkeyp
     assert exc.value.detail["error"] == "principal_not_supported"
 
 
-def test_plain_admin_user_still_passes(monkeypatch):
-    monkeypatch.setattr(ds, "is_user_admin", lambda uid: True)
-    ds._require_owner({"id": "admin1", "is_admin": True}, {"owner_user_id": "someone-else"})  # no raise
-
-
-def test_plain_owner_passes(monkeypatch):
-    monkeypatch.setattr(ds, "is_user_admin", lambda uid: False)
-    ds._require_owner({"id": "u1"}, {"owner_user_id": "u1"})  # no raise
+@pytest.mark.parametrize(
+    ("is_admin", "user", "owner"),
+    [
+        pytest.param(True, {"id": "admin1", "is_admin": True}, "someone-else", id="plain-admin"),
+        pytest.param(False, {"id": "u1"}, "u1", id="plain-owner"),
+    ],
+)
+def test_a_plain_admin_or_owner_passes(monkeypatch, is_admin, user, owner):
+    monkeypatch.setattr(ds, "is_user_admin", lambda uid: is_admin)
+    assert ds._require_owner(user, {"owner_user_id": owner}) is None
 
 
 def test_plain_non_owner_is_refused(monkeypatch):

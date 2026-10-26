@@ -149,8 +149,8 @@ describe('IndexPage — search', () => {
       )
     }
     render(<Harness />)
-    expect(screen.getByText('No matches')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    const state = screen.getByText('No matches').closest('[data-state-kind]') as HTMLElement
+    fireEvent.click(within(state).getByRole('button', { name: 'Clear search' }))
     expect(screen.getByText('alpha')).toBeInTheDocument()
     expect(screen.getByText('beta')).toBeInTheDocument()
   })
@@ -207,6 +207,48 @@ describe('IndexPage — primary action', () => {
     const link = screen.getByRole('link', { name: 'New row' })
     expect(link).toHaveAttribute('href', '/admin/rows/new')
   })
+
+  it('empty-state-next-step: an empty collection offers the primary action', () => {
+    const onClick = vi.fn()
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: [] })}
+        primaryAction={{ label: 'New row', onClick }}
+      />,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'New row' }).at(-1)!)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('empty-state-next-step: nothing found offers clearing the search', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, searchText: (r: Row) => r.name }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
+
+  it('empty-state-next-step: a server search with no results offers clearing it', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: value ? [] : ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, server: true as const }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
 })
 
 describe('IndexPage — filter slot', () => {
@@ -233,6 +275,24 @@ describe('IndexPage — the page header carries the primary action', () => {
     const button = screen.getByRole('button', { name: 'New row' })
     expect(button.closest('.page-header__actions')).not.toBeNull()
     expect(button.closest('.index-toolbar')).toBeNull()
+  })
+
+  it('repeats it in the empty state unless the body sets emptyAction to null', () => {
+    const query = { isPending: false, isError: false, data: [] }
+    const { unmount } = render(
+      <IndexPage {...baseProps(query)} primaryAction={{ label: 'New row', onClick: () => {} }} />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(2)
+    unmount()
+    const props = baseProps(query)
+    render(
+      <IndexPage
+        {...props}
+        body={{ ...props.body, emptyAction: null }}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(1)
   })
 
   it('draws no toolbar when the page has only a primary action', () => {

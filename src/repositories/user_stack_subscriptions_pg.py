@@ -15,8 +15,6 @@ Implementation differences vs. DuckDB:
 
 from __future__ import annotations
 
-from typing import List
-
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
@@ -127,7 +125,7 @@ class UserStackSubscriptionsPgRepository:
             ).first()
         return row is not None
 
-    def list_for_user(self, user_id: str, resource_type: str) -> List[str]:
+    def list_for_user(self, user_id: str, resource_type: str) -> list[str]:
         """Resource ids the user is subscribed to within a single type.
 
         Newest-subscription-first ordering, matching the DuckDB sibling
@@ -145,7 +143,7 @@ class UserStackSubscriptionsPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def list_for_user_with_dates(self, user_id: str) -> List[dict]:
+    def list_for_user_with_dates(self, user_id: str) -> list[dict]:
         """Every subscription of the user, across resource types, with its
         ``subscribed_at`` timestamp — the "Added" metadata the My Stack
         inventory table renders. Newest first (matches the DuckDB sibling).
@@ -162,7 +160,7 @@ class UserStackSubscriptionsPgRepository:
             ).all()
         return [{"resource_type": r[0], "resource_id": r[1], "subscribed_at": r[2]} for r in rows]
 
-    def list_users_subscribed_to(self, resource_type: str, resource_id: str) -> List[str]:
+    def list_users_subscribed_to(self, resource_type: str, resource_id: str) -> list[str]:
         """All users subscribed to a given (type, id).
 
         Distinct user_ids; ordering follows the DuckDB sibling (no
@@ -178,3 +176,20 @@ class UserStackSubscriptionsPgRepository:
                 {"resource_type": resource_type, "resource_id": resource_id},
             ).all()
         return [r[0] for r in rows]
+
+    def list_users_subscribed_to_many(self, resource_type: str, resource_ids: list[str]) -> dict[str, list[str]]:
+        ids = [str(r) for r in dict.fromkeys(resource_ids) if r]
+        out: dict[str, list[str]] = {r: [] for r in ids}
+        if not ids:
+            return out
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT resource_id, user_id FROM user_stack_subscriptions "
+                    "WHERE resource_type = :resource_type AND resource_id = ANY(:ids)"
+                ),
+                {"resource_type": resource_type, "ids": ids},
+            ).all()
+        for resource_id, user_id in rows:
+            out[str(resource_id)].append(user_id)
+        return out

@@ -1,0 +1,13 @@
+{
+  "files": [
+    "features/artifacts-filters/ArtifactExamples.tsx",
+    "features/artifacts-filters/ContentSystems.tsx",
+    "features/artifacts-filters/NewArtifactDialog.tsx",
+    "features/artifacts-filters/WatchChannelDialog.tsx",
+    "features/catalog-table-detail/SamplePreviewModal.tsx",
+    "features/data-app-detail/collaborators.tsx",
+    "features/knowledge-digests/EditDigestModal.tsx",
+    "features/notifications/RowMenu.tsx",
+    "features/share-dialog/ShareDialog.tsx"
+  ]
+}

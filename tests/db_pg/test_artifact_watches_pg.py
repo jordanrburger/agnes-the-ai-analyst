@@ -17,6 +17,8 @@ import sqlalchemy as sa
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OWNER = "wt-owner"
 READER = "wt-reader"
 OTHER = "wt-other"
@@ -195,7 +197,9 @@ def test_testing_a_url_channel_posts_one_signed_test(env, monkeypatch):
     import src.artifacts.watches as w
 
     sent = []
-    monkeypatch.setattr(w, "post_signed", lambda url, key, body: sent.append((url, key, body)) or 204)
+    monkeypatch.setattr(
+        w, "post_signed", lambda url, key, body, extra_headers=None: sent.append((url, key, body)) or 204
+    )
     made = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     result = w.test_channel(READER, "hook")
     assert result["ok"] is True and result["status_code"] == 204
@@ -318,7 +322,9 @@ def _capture_posts(monkeypatch, ok=True):
 
     posts = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or ok)
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or ok
+    )
     return posts
 
 
@@ -357,7 +363,7 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
 
     sent = []
 
-    def _capture(url, key, ip, body):
+    def _capture(url, key, ip, body, extra_headers=None):
         raw = json.dumps(body).encode()
         sent.append((raw, wd.sign(key, raw)))
         return True
@@ -374,6 +380,51 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
     raw, header = sent[0]
     expected = "sha256=" + hmac.new(ch["secret"].encode(), raw, hashlib.sha256).hexdigest()
     assert hmac.compare_digest(header, expected)
+
+
+def test_a_url_digest_carries_the_auth_header_and_is_held_back_when_it_cannot_be_opened(env, monkeypatch, caplog):
+    from cryptography.fernet import Fernet
+
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    credential = "Bearer synthetic-test-credential-4722"
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    seen = []
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or True
+    )
+    pub = _artifact(env)
+    ch = w.create_channel(
+        READER,
+        name="hook",
+        target_kind="url",
+        url="https://example.com/hook",
+        auth_header={"name": "Authorization", "value": credential},
+    )
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+    assert seen == [{"Authorization": credential}]
+
+    _new_version(env, pub["id"], "# x\n\nv3\n", 2)
+    repo = artifact_watches_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_watch_channels SET url = 'https://example.com/moved' WHERE id = :id"),
+            {"id": ch["id"]},
+        )
+    with pytest.raises(RuntimeError) as exc:
+        deliver_digest({"channel_id": ch["id"]})
+
+    row = repo.get_channel(ch["id"])
+    assert len(seen) == 1 and row["pending_count"] == 1
+    assert row["last_error"] == "auth header could not be decrypted"
+    assert credential not in str(exc.value) and credential not in caplog.text
 
 
 def test_revoked_access_and_trash_are_skipped_and_recorded(env, monkeypatch):
@@ -486,7 +537,9 @@ def test_a_retried_digest_resends_the_same_event_id(env, monkeypatch):
     answers = iter([False, True, True])
     posts: list[dict] = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or next(answers))
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers)
+    )
     a, b = _artifact(env), _artifact(env, title="Expenses")
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     for pub in (a, b):
@@ -519,7 +572,7 @@ def test_a_concurrent_delivery_never_resends_a_batch_in_flight(env, monkeypatch)
     posts: list[dict] = []
     nested: list[BaseException] = []
 
-    def _post(url, key, ip, body):
+    def _post(url, key, ip, body, extra_headers=None):
         posts.append(body)
         if len(posts) == 1:
             try:

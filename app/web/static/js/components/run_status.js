@@ -7,8 +7,6 @@
  * Schedules tab called it "Failed", and a dismissal on one page left the
  * other's count stale. Both pages load this file and draw through it.
  *
- *   runStatus.badgeHtml("failed")   -> '<span class="badge badge--danger">Failed</span>'
- *   runStatus.badgeEl("needs_input") -> <span class="badge badge--warn">Needs input</span>
  *   runStatus.setAttentionCount(3)  -> the rail badge, the Schedules tab's count
  *                                      and the Agents row's spoken label, all 3
  *   runStatus.refreshAttentionCount() -> re-read the count from the server, then set it
@@ -20,37 +18,115 @@
 (function () {
   "use strict";
 
-  var TONE = {
-    succeeded: "success",
-    failed: "danger",
-    running: "info",
-    queued: "info",
-    needs_input: "warn",
-    needs_attention: "warn",
-    cancelled: "muted",
-    expired: "warn",
+  var SHAPE = {
+    "needs-you": "triangle-alert",
+    stuck: "triangle-alert",
+    failed: "octagon-alert",
+    running: "loader-circle",
   };
 
+  var COLOR = {
+    "needs-you": "warning",
+    stuck: "warning",
+    failed: "destructive",
+    running: "info",
+    ready: "success",
+  };
+
+  var WORDS = {
+    "needs-you": "Needs you",
+    failed: "Failed",
+    stuck: "Running too long",
+    running: "Running",
+    found: "Found something",
+    "nothing-new": "Nothing new",
+    ready: "Ready",
+    scheduled: "Hasn't run yet",
+    stopped: "Stopped",
+    paused: "Paused",
+    draft: "Draft",
+    unavailable: "Unavailable",
+  };
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function sentence(word) {
+    var text = String(word || "")
+      .replace(/_/g, " ")
+      .trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function outcome(status, reportKind) {
+    if (status === "running") return { tone: "running", label: WORDS.running };
+    if (status === "queued") return { tone: "running", label: "Queued" };
+    if (status === "cancelled") return { tone: "stopped", label: WORDS.stopped };
+    if (status === "failed" || status === "error" || reportKind === "problem") {
+      return { tone: "failed", label: WORDS.failed };
+    }
+    if (
+      status === "needs_input" ||
+      status === "needs_attention" ||
+      status === "expired" ||
+      reportKind === "question"
+    ) {
+      return { tone: "needs-you", label: WORDS["needs-you"] };
+    }
+    if (reportKind === "none") return { tone: "nothing-new", label: WORDS["nothing-new"] };
+    var finished = status === "succeeded" || status === "completed";
+    if (finished && reportKind === null) return { tone: "found", label: "Finished" };
+    if (finished || reportKind === "findings") return { tone: "found", label: WORDS.found };
+    return { tone: "stopped", label: sentence(status) };
+  }
+
   function label(status) {
-    return String(status || "").replace(/_/g, " ").replace(/^./, function (c) {
-      return c.toUpperCase();
-    });
+    return outcome(status).label;
   }
 
   function tone(status) {
-    return TONE[status] || "muted";
+    return outcome(status).tone;
   }
 
-  function badgeEl(status) {
-    var el = document.createElement("span");
-    el.className = "badge badge--" + tone(status);
-    el.textContent = label(status);
-    return el;
+  function mark(markTone, word, opts) {
+    var o = opts || {};
+    var shape = SHAPE[markTone];
+    var glyph = shape
+      ? '<svg class="ds-icon status-mark__shape' +
+        (markTone === "running" ? " status-mark__spin" : "") +
+        '" aria-hidden="true"><use href="#' +
+        shape +
+        '"/></svg>'
+      : markTone === "found"
+        ? '<span class="status-mark__dot" aria-hidden="true"></span>'
+        : "";
+    return (
+      '<span class="status-mark' +
+      (o.klass ? " " + o.klass : "") +
+      '" data-tone="' +
+      markTone +
+      '" data-color="' +
+      (COLOR[markTone] || "neutral") +
+      '"' +
+      (o.title ? ' title="' + esc(o.title) + '"' : "") +
+      (o.attrs || "") +
+      ">" +
+      glyph +
+      '<span class="status-mark__label">' +
+      esc(word || WORDS[markTone] || "") +
+      "</span></span>"
+    );
   }
 
-  function badgeHtml(status) {
-    var span = badgeEl(status);
-    return span.outerHTML;
+  function markHtml(status, reportKind) {
+    var o = outcome(status, reportKind);
+    return mark(o.tone, o.label);
   }
 
   function setAttentionCount(n) {
@@ -93,11 +169,12 @@
   }
 
   window.runStatus = {
-    TONE: TONE,
+    WORDS: WORDS,
+    outcome: outcome,
     tone: tone,
     label: label,
-    badgeEl: badgeEl,
-    badgeHtml: badgeHtml,
+    mark: mark,
+    markHtml: markHtml,
     setAttentionCount: setAttentionCount,
     refreshAttentionCount: refreshAttentionCount,
   };

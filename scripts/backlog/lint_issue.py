@@ -35,6 +35,7 @@ REQUIRED_SECTIONS_ID = "required-sections"
 RULE_SECTIONS = {
     "B2-cause": "Cause",
     "F2-ears": "Acceptance criteria",
+    "F5-feature-switch": "Feature switch",
     "T1-done-when": "Done when",
     "P1-sweep-table": "Sweep result",
     "P2-children": "Sweep result",
@@ -155,7 +156,6 @@ class Allowlist:
 @dataclass(frozen=True)
 class Feature:
     slug: str
-    owner: str | None
     status: str | None
     epic: int | None
 
@@ -444,24 +444,17 @@ def check_registry(rule: Rule, ctx: Context) -> Verdict:
     feature = _initiative_feature(ctx)
     if feature is None:
         return FAIL, "not listed in features.yml (no entry with this epic or a matching feature:* label)"
-    missing = [name for name, value in (("owner", feature.owner), ("status", feature.status)) if not value]
-    if missing:
-        return FAIL, f"features.yml entry {feature.slug} has no " + " or ".join(missing)
+    if not feature.status:
+        return FAIL, f"features.yml entry {feature.slug} has no status"
     if FEATURE_PREFIX + feature.slug not in ctx.issue.labels:
         return FAIL, f"missing label {FEATURE_PREFIX}{feature.slug}"
     return PASS, f"listed in features.yml as {feature.slug}"
 
 
-def check_owner(rule: Rule, ctx: Context) -> Verdict:
-    if ctx.features is None:
-        return NOT_APPLICABLE, "no features.yml was given (--features)"
-    feature = _initiative_feature(ctx)
-    if feature is None or not feature.owner:
-        return FAIL, "feature owner is unknown: no features.yml entry with an owner"
-    owner = feature.owner.lstrip("@").casefold()
-    if owner not in {assignee.casefold() for assignee in ctx.issue.assignees}:
-        return FAIL, f"feature owner @{owner} is not an assignee"
-    return PASS, f"assigned to the feature owner @{owner}"
+def check_assignee(rule: Rule, ctx: Context) -> Verdict:
+    if not ctx.issue.assignees:
+        return FAIL, "no assignee: whoever is assigned owns the feature"
+    return PASS, "assigned to " + ", ".join(f"@{login}" for login in ctx.issue.assignees)
 
 
 def check_initiative_children(rule: Rule, ctx: Context) -> Verdict:
@@ -637,13 +630,14 @@ CHECKERS: dict[str, Checker] = {
     "B2-cause": check_section_pattern,
     "F2-ears": check_section_min_matches,
     "F4-feature-label": check_feature_label,
+    "F5-feature-switch": check_section_pattern,
     "T1-done-when": check_task_items,
     "P1-sweep-table": check_sweep_table,
     "P2-children": check_sweep_children,
     "S1-parent": check_parent,
     "S3-area-consistent": check_area_consistent,
     "I1-registry": check_registry,
-    "I2-owner": check_owner,
+    "I2-assignee": check_assignee,
     "I3-children": check_initiative_children,
 }
 POST_CHECKERS: dict[str, PostChecker] = {"C7-readiness": check_readiness}
@@ -654,6 +648,7 @@ REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
     "C13-agent-footer": ("applies_if",),
     "B2-cause": ("pattern",),
     "F2-ears": ("pattern", "min_matches"),
+    "F5-feature-switch": ("pattern",),
     "T1-done-when": ("pattern", "min_matches"),
 }
 
@@ -846,12 +841,10 @@ def load_features(path: Path) -> tuple[Feature, ...]:
         if not isinstance(entry, dict) or not isinstance(entry.get("slug"), str):
             raise LintConfigError(f"{path}: every feature entry needs a slug")
         slug = entry["slug"]
-        owner = entry.get("owner")
         status = entry.get("status")
         features.append(
             Feature(
                 slug,
-                str(owner) if owner else None,
                 str(status) if status else None,
                 _parse_epic(entry.get("epic"), path, slug),
             )
@@ -1061,13 +1054,23 @@ def _parse_fields(parser: argparse.ArgumentParser, values: Sequence[str]) -> dic
     return fields
 
 
+def _read_title_file(parser: argparse.ArgumentParser, value: str) -> str:
+    path = Path(value)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        parser.error(f"--title-file cannot be read: {path} ({exc.__class__.__name__})")
+    return text.removesuffix("\n")
+
+
 def issue_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Issue:
     body_path = Path(args.body_file)
     if not body_path.is_file():
         parser.error(f"--body-file not found: {body_path}")
+    title = args.title if args.title is not None else _read_title_file(parser, args.title_file)
     issue_type = args.type or (args.kind.capitalize() if args.kind in TYPED_KINDS else None)
     return Issue(
-        title=args.title,
+        title=title,
         body=body_path.read_text(encoding="utf-8"),
         issue_type=issue_type,
         labels=_split_list(args.labels),
@@ -1086,10 +1089,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rules", required=True, type=Path, help="Path to the rules.yml contract.")
     parser.add_argument("--allowed-labels", type=Path, help="labels.yml allowlist; without it C4/C12/S3 report n/a.")
-    parser.add_argument("--features", type=Path, help="features.yml registry; without it F4/I1-I3 report n/a.")
+    parser.add_argument(
+        "--features",
+        type=Path,
+        help="features.yml registry; without it F4, I1 and I3 report n/a (I2-assignee needs only the issue).",
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--issue", type=int, help="Issue number to fetch with gh (read-only).")
     source.add_argument("--title", help="Issue title (file input).")
+    source.add_argument("--title-file", help="File holding the issue title, one trailing newline dropped (file input).")
     parser.add_argument("--repo", help="owner/name for --issue; defaults to the repository gh resolves here.")
     parser.add_argument("--body-file", help="File holding the issue body (file input).")
     parser.add_argument("--kind", choices=KINDS, help="Kind of the issue (file input).")
@@ -1123,7 +1131,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.repo is not None:
             parser.error("--repo applies only to --issue")
         if args.body_file is None or args.kind is None:
-            parser.error("file input needs --title, --body-file and --kind")
+            parser.error("file input needs --title or --title-file, --body-file and --kind")
         if args.sub_issues < 0:
             parser.error("--sub-issues must not be negative")
 

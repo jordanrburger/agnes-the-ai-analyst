@@ -102,11 +102,16 @@ def kind(request, monkeypatch):
     return request.param
 
 
-def _skip_for_bound_discuss(kind: str, flip: str) -> None:
-    if kind == "bound_discuss" and flip == "version_gone":
-        pytest.skip("a bound Discuss conversation follows the head — no version is bound")
-    if kind == "bound_discuss" and flip == "binding_missing":
-        pytest.skip("a Discuss row with no binding is an UNBOUND Discuss conversation, not a refused one")
+_COMPANION_ONLY_FLIPS = {"version_gone", "binding_missing"}
+
+
+def _kind_flip(flips: list[str]) -> list[tuple[str, str]]:
+    return [
+        (kind, flip)
+        for kind in sorted(_KINDS)
+        for flip in flips
+        if kind == "companion" or flip not in _COMPANION_ONLY_FLIPS
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +163,8 @@ def world(monkeypatch):
 
     monkeypatch.setattr(manager_mod, "log_safe", lambda **kw: state["audits"].append(kw))
     monkeypatch.setattr(
-        agent_profile, "materialize_memories", lambda row, sdir, readers: state["memories"].append(row["id"])
+        "app.chat.session_memory.write_agent_notes",
+        lambda session, sdir, owner=None: state["memories"].append(session.agent_id),
     )
     monkeypatch.setattr(agent_profile, "record_snapshot", lambda *a, **k: None)
     return state
@@ -281,13 +287,12 @@ def test_a_plain_session_with_the_same_default_agent_still_gets_its_memories(man
 
 
 @pytest.mark.parametrize(
-    "flip",
-    ["level", "switch", "chat_enabled", "pin_changed", "agent_deleted", "version_gone", "binding_missing"],
+    ("kind", "flip"),
+    _kind_flip(["level", "switch", "chat_enabled", "pin_changed", "agent_deleted", "version_gone", "binding_missing"]),
+    indirect=["kind"],
 )
 def test_spawn_refuses_instead_of_falling_back_to_plain_chat(manager, world, flip, kind):
     from app.chat.artifact_companion import CompanionRefused
-
-    _skip_for_bound_discuss(kind, flip)
 
     async def _run():
         binding = BINDING
@@ -338,11 +343,11 @@ def test_attach_refuses_a_companion_whose_context_cannot_render(manager, world):
 
 
 @pytest.mark.parametrize(
-    "flip", ["level", "switch", "chat_enabled", "pin_changed", "pin_cleared", "agent_deleted", "version_gone"]
+    ("kind", "flip"),
+    _kind_flip(["level", "switch", "chat_enabled", "pin_changed", "pin_cleared", "agent_deleted", "version_gone"]),
+    indirect=["kind"],
 )
 def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manager, world, flip, kind):
-    _skip_for_bound_discuss(kind, flip)
-
     async def _run():
         s = await _companion_session(manager)
         ws = FakeWS()
@@ -979,5 +984,51 @@ def test_on_the_native_provider_the_live_fingerprint_still_drives_the_respawn(ma
             assert _denials(world) == []
         finally:
             await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.chat.types import SessionState
+
+    session = SimpleNamespace(
+        id="chat_act1",
+        user_email="u@x",
+        agent_id="a1",
+        profile="agent-action",
+        profile_context={"agent_id": "a1"},
+        is_co_session=False,
+        sandbox_id="sbx-1",
+        runner_pid=42,
+        relay_protocol_version=None,
+    )
+
+    async def _run():
+        manager._provider.enforces_action_mode = True
+        manager._workdir_mgr._data_dir = tmp_path
+        workspace = manager._workdir_mgr.prepare_action_session_dir(session.id, "# Action\n")
+        (workspace / "work" / "escape").symlink_to(tmp_path)
+        manager._durable.prepare = AsyncMock(return_value=None)
+        manager._refuse_cancelled_respawn = AsyncMock(return_value=None)
+        manager._repo.clear_sandbox_ref = Mock()
+        manager._destroy_old_sandbox = AsyncMock()
+        manager._spawn_live = AsyncMock(return_value="fresh")
+        assert await manager._resume_from_row(session) == "fresh"
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+
+        manager._destroy_old_sandbox.reset_mock()
+        manager._known_protocol_sessions.add(session.id)
+        manager._repo.get_session = Mock(return_value=session)
+        manager._revoke_native_tickets = Mock()
+        manager._respawn_fresh = AsyncMock()
+        paused = SimpleNamespace(chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock())
+        await manager._resume_live(paused)
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+        manager._respawn_fresh.assert_awaited_once()
 
     asyncio.run(_run())

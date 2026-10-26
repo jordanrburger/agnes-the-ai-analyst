@@ -364,6 +364,7 @@ class El {
       const s = part.trim();
       const attr = /^\[([a-z-]+)/.exec(s);
       if (attr) return this.hasAttribute(attr[1]);
+      if (s[0] === ".") return this.classList.contains(s.slice(1));
       return this.tagName === s.toUpperCase();
     });
   }
@@ -406,6 +407,7 @@ function build(spec) {
 const html = new El("html");
 if (cfg.htmlClass !== undefined) html.setAttribute("class", cfg.htmlClass);
 const head = html.appendChild(new El("head"));
+(cfg.head || []).forEach((k) => head.appendChild(build(k)));
 const body = html.appendChild(build({ tag: "body", kids: cfg.body }));
 const script = new El("script");
 if (cfg.presentation) script.setAttribute("data-presentation", cfg.presentation);
@@ -437,6 +439,13 @@ global.window = {
   removeEventListener: (t, f) => off(winListeners, t, f),
   dispatchEvent: (ev) => fire(winListeners, ev),
 };
+if (cfg.ownEngine) {
+  window.getComputedStyle = (el) => {
+    if (el.style.getPropertyValue("display") === "block") return { display: "block" };
+    const hidden = (el.classList.contains("slide") && !el.classList.contains("active")) || el.classList.contains("wrap-hidden");
+    return { display: hidden ? "none" : "block" };
+  };
+}
 const docState = cfg.historyState === undefined ? null : cfg.historyState;
 global.history = {
   state: docState,
@@ -473,6 +482,7 @@ function snapshot() {
     chromeHidden: chrome ? chrome.hidden : null,
     focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
     hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
+    forced: html.descendants().filter((d) => d.style.getPropertyValue("display") === "block").map(describe),
     textSpans: html.querySelectorAll("[data-agnes-slide-text]").length,
     bodyText: body.childNodes.filter((c) => c.nodeType === 3).map((c) => c.nodeValue),
     hash: window.location.hash,
@@ -586,6 +596,40 @@ def test_present_js_auto_starts_only_at_initial_load():
 
     (available,) = _present(_slides("s1", "s2"), presentation="available")
     assert available["presenting"] is False
+
+
+def test_present_js_leaves_a_deck_with_its_own_slide_engine_alone():
+    deck = _slides("s1", "s2")
+    deck[0]["cls"] = "slide active"
+    (loaded,) = _present(deck, presentation="start", ownEngine=True)
+    assert loaded["presenting"] is False
+
+    (entered,) = _present(deck, hash="#present=2", ownEngine=True)
+    assert entered["presenting"] is True and entered["counter"] == "2 / 2"
+    assert entered["forced"] == ["s2"]
+
+    _, left = _present(deck, hash="#present=2", ownEngine=True, steps=[("click", "Exit")])
+    assert left["forced"] == []
+    assert left["fitted"]["s2"]["style"] is None
+
+
+def test_present_js_ignores_slide_marks_in_the_head():
+    both_active = [dict(s, cls="slide active") for s in _slides("s1", "s2")]
+    head = [{"tag": "meta", "cls": "slide"}]
+    (loaded,) = _present(both_active, presentation="start", ownEngine=True, head=head)
+    assert loaded["presenting"] is True
+
+
+def test_present_js_handles_a_slide_inside_a_hidden_wrapper():
+    wrapped = [
+        {"tag": "div", "cls": "wrap-hidden", "id": "w", "kids": _slides("s1", "s2")},
+    ]
+    (loaded,) = _present(wrapped, presentation="start", ownEngine=True)
+    assert loaded["presenting"] is False
+
+    (entered,) = _present(wrapped, hash="#present=2", ownEngine=True)
+    assert entered["presenting"] is True
+    assert sorted(entered["forced"]) == ["s2", "w"]
 
 
 def test_status_badge_moves_to_the_top_right_corner_while_presenting():

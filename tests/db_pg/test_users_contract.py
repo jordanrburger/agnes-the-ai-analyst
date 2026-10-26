@@ -14,8 +14,6 @@ from datetime import datetime, timedelta, timezone
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -31,18 +29,8 @@ def _make_duckdb_repo(tmp_path):
     return UserRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -54,7 +42,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def users_repo(request, tmp_path, pg_engine, monkeypatch):
+def users_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -63,7 +51,8 @@ def users_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo, None, backend
 
 
@@ -272,7 +261,10 @@ def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     """No matching row is a legitimate no-op on both backends (e.g. a stale
     cookie for an already-deleted user posting the logout form)."""
     repo, _, _ = users_repo
+    _make_user(repo)
     repo.revoke_sessions("no-such-user")
+    assert repo.get_by_id("no-such-user") is None
+    assert repo.get_by_id("user-1").get("session_revoked_before") is None
 
 
 def test_delete_removes_user(users_repo):
@@ -301,6 +293,35 @@ def test_set_and_get_by_slack_user_id(users_repo):
     bound = repo.get_by_slack_user_id("U999")
     assert bound is not None
     assert bound["id"] == "user-1"
+
+
+def test_rebind_slack_user_id_moves_the_identity(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    repo.rebind_slack_user_id("user-2", "U999")
+
+    assert repo.get_by_id("user-1")["slack_user_id"] is None
+    assert repo.get_by_slack_user_id("U999")["id"] == "user-2"
+
+
+def test_slack_user_id_never_resolves_a_second_account(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    if backend == "pg":
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999")["id"] == "user-1"
+    else:
+        repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999") is None
 
 
 # ---------------------------------------------------------------------------
@@ -1100,7 +1121,7 @@ def test_set_and_read_artifact_audience(users_repo):
 
 
 def test_an_empty_audience_is_not_the_same_as_none(users_repo):
-    """"Serves no group" is a real, narrower value than "may not back an
+    """ "Serves no group" is a real, narrower value than "may not back an
     artifact"; the audience check reads the two differently."""
     repo, _, backend = users_repo
     if backend != "pg":

@@ -18,7 +18,7 @@ tests assert both outcomes explicitly rather than skipping the DuckDB half.
 
 from __future__ import annotations
 
-import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -40,12 +40,36 @@ def _env(state_backend, tmp_path, monkeypatch):
     return state_backend
 
 
-def _mint_and_seed_user(user_id: str = "u1", email: str = "u1@example.com") -> str:
+def _clock_shifted(seconds: float) -> type[datetime]:
+    class _Shifted(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=seconds)
+
+    return _Shifted
+
+
+def _token_issued_ago(user_id: str, email: str, seconds: float) -> str:
     from app.auth.jwt import create_access_token
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.auth.jwt.datetime", _clock_shifted(-seconds))
+        return create_access_token(user_id, email)
+
+
+def _revoke_sessions_ago(user_id: str, seconds: float) -> None:
+    from src.repositories import users_repo
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("src.repositories.users_pg.datetime", _clock_shifted(-seconds))
+        users_repo().revoke_sessions(user_id)
+
+
+def _mint_and_seed_user(user_id: str = "u1", email: str = "u1@example.com", issued_ago: float = 0) -> str:
     from src.repositories import users_repo
 
     users_repo().create(id=user_id, email=email, name="U")
-    return create_access_token(user_id, email)
+    return _token_issued_ago(user_id, email, issued_ago)
 
 
 def test_live_session_token_resolves_on_both_backends(_env):
@@ -66,16 +90,10 @@ def test_revoke_sessions_effect_differs_by_backend(_env):
     from app.auth.pat_resolver import resolve_token_to_user
     from src.repositories import users_repo
 
-    tok = _mint_and_seed_user()
+    tok = _mint_and_seed_user(issued_ago=2)
     user, reason = resolve_token_to_user(None, tok)
     assert reason is None and user is not None
 
-    # The comparison floors both sides to whole seconds (see pat_resolver's
-    # `session_revoked_before` check) so a same-SECOND re-login is not
-    # spuriously rejected — realistic here too: a real session's `iat` is
-    # from whenever the user originally logged in, essentially never the
-    # same wall-clock second as the later logout click.
-    time.sleep(1.1)
     users_repo().revoke_sessions("u1")
 
     user2, reason2 = resolve_token_to_user(None, tok)
@@ -92,18 +110,9 @@ def test_a_fresh_login_after_revoke_still_works(_env):
     re-login (e.g. right after clicking Logout) must not be locked out."""
     from app.auth.jwt import create_access_token
     from app.auth.pat_resolver import resolve_token_to_user
-    from src.repositories import users_repo
 
-    old_tok = _mint_and_seed_user()
-    # The comparison floors both sides to whole seconds, so the OLD token's
-    # `iat` must land in an earlier second than the revoke call — realistic
-    # (a real session was minted well before the later logout click).
-    time.sleep(1.1)
-    users_repo().revoke_sessions("u1")
-
-    # Ensure the new token's floored `iat` (whole-second precision) lands in
-    # a later second than the revoke call.
-    time.sleep(1.1)
+    old_tok = _mint_and_seed_user(issued_ago=4)
+    _revoke_sessions_ago("u1", 2)
     new_tok = create_access_token("u1", "u1@example.com")
 
     old_user, old_reason = resolve_token_to_user(None, old_tok)
@@ -179,13 +188,11 @@ def _seed_password_user(user_id: str, email: str, password: str) -> None:
 
 
 def _csrf_token(client, session_token: str) -> str:
-    import re
-
     resp = client.get("/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
     assert resp.status_code == 200, resp.text
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, resp.text
-    return m.group(1)
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return token
 
 
 def test_password_change_revokes_other_sessions_but_mints_a_working_one(_env):
@@ -195,17 +202,10 @@ def test_password_change_revokes_other_sessions_but_mints_a_working_one(_env):
     CURRENT caller must not be locked out by their own request: the response
     mints a fresh session cookie, created after the floor, that keeps
     working on both backends."""
-    from app.auth.jwt import create_access_token
-
     client = _client()
     _seed_password_user("pw-change-1", "pwchange@example.com", "orig-password-123")
 
-    # Stands in for a different device/tab holding a copy of the
-    # about-to-be-superseded session. `iat` is whole-second floored, so it
-    # must land in an earlier second than the revoke call below — same
-    # reasoning as test_a_fresh_login_after_revoke_still_works above.
-    old_token = create_access_token("pw-change-1", "pwchange@example.com")
-    time.sleep(1.1)
+    old_token = _token_issued_ago("pw-change-1", "pwchange@example.com", 2)
 
     csrf = _csrf_token(client, old_token)
     resp = client.post(
@@ -238,15 +238,13 @@ def test_reset_confirm_revokes_prior_sessions(_env):
     session token for the account is cut on PG."""
     from datetime import datetime, timezone
 
-    from app.auth.jwt import create_access_token
     from app.auth.token_hash import hash_token
     from src.repositories import users_repo
 
     client = _client()
     _seed_password_user("pw-reset-1", "pwreset@example.com", "orig-password-123")
 
-    old_token = create_access_token("pw-reset-1", "pwreset@example.com")
-    time.sleep(1.1)
+    old_token = _token_issued_ago("pw-reset-1", "pwreset@example.com", 2)
 
     users_repo().update(
         id="pw-reset-1",

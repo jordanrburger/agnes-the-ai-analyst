@@ -19,11 +19,12 @@ Storage only: who may write, see or move a thread is decided by
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 #: The thread lifecycle (``src.models.artifacts.COMMENT_STATUSES``).
 STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
@@ -91,6 +92,8 @@ class ArtifactCommentsPgRepository:
         author_user_id: str | None = None,
         mention_user_ids: list[str] | tuple[str, ...] = (),
         origin: str = "comment",
+        events: list[dict[str, Any]] | None = None,
+        in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -120,6 +123,9 @@ class ArtifactCommentsPgRepository:
                 .one()
             )
             mentions = self._insert_mentions(conn, thread_id, thread_id, mention_user_ids, author_user_id)
+            self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=mentions)
+            if in_transaction is not None:
+                in_transaction(conn)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
@@ -202,6 +208,7 @@ class ArtifactCommentsPgRepository:
         status_note: str | None = None,
         by: str | None = None,
         expected_status: str | None = None,
+        events: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Move a thread to ``status``.
 
@@ -240,15 +247,19 @@ class ArtifactCommentsPgRepository:
                 ),
                 params,
             ).rowcount
+            if changed:
+                self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=[])
         if not changed:
             return None
         return self.get_thread(thread_id)
 
-    def delete_thread(self, thread_id: str) -> bool:
+    def delete_thread(self, thread_id: str, *, events: list[dict[str, Any]] | None = None) -> bool:
         with self._engine.begin() as conn:
             deleted = conn.execute(
                 sa.text("DELETE FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).rowcount
+            if deleted:
+                self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=[])
         return bool(deleted)
 
     def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only: bool = True) -> int:
@@ -278,6 +289,8 @@ class ArtifactCommentsPgRepository:
         body: str,
         author_user_id: str | None = None,
         mention_user_ids: list[str] | tuple[str, ...] = (),
+        events: list[dict[str, Any]] | None = None,
+        in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
@@ -307,6 +320,9 @@ class ArtifactCommentsPgRepository:
                 .one()
             )
             mentions = self._insert_mentions(conn, thread_id, reply_id, mention_user_ids, author_user_id)
+            self._write_events(conn, events, thread_id=thread_id, comment_id=reply_id, mentions=mentions)
+            if in_transaction is not None:
+                in_transaction(conn)
         reply = dict(row)
         reply["mentions"] = mentions
         return reply
@@ -381,6 +397,46 @@ class ArtifactCommentsPgRepository:
             )
 
     # -- helpers --------------------------------------------------------
+    @staticmethod
+    def _write_events(
+        conn: Any,
+        events: list[dict[str, Any]] | None,
+        *,
+        thread_id: str,
+        comment_id: str,
+        mentions: list[dict[str, Any]],
+    ) -> None:
+        if not events:
+            return
+        from src.personal_agent.notices import open_notice
+        from src.repositories import artifact_events_repo
+
+        repo = artifact_events_repo()
+        for event in events:
+            if event["kind"] == "mention":
+                for mention in mentions:
+                    event_id = repo.insert(
+                        conn,
+                        {
+                            **event,
+                            "target_user_id": mention["user_id"],
+                            "source_ref": mention["id"],
+                            "thread_id": thread_id,
+                            "comment_id": comment_id,
+                        },
+                    )
+                    open_notice(
+                        conn,
+                        user_id=mention["user_id"],
+                        event_id=event_id,
+                        kind="mention",
+                        artifact_id=event["artifact_id"],
+                        actor_user_id=event.get("actor_user_id"),
+                        mention_id=mention["id"],
+                    )
+            else:
+                repo.insert(conn, {**event, "thread_id": thread_id, "comment_id": comment_id})
+
     @staticmethod
     def _insert_mentions(
         conn: Any, thread_id: str, target_id: str, user_ids: Any, mentioned_by: str | None

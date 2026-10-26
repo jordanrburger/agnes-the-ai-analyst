@@ -44,12 +44,6 @@ def test_default_favicon_renders_orb_on_base_login(web_client):
     assert _favicon_link(resp.text) == _static_url("img/agnes-orb.png")
 
 
-def test_default_favicon_renders_orb_on_base_ds(web_client):
-    from app.web.router import _static_url
-
-    resp = web_client.get("/first-time-setup")
-    assert resp.status_code == 200
-    assert _favicon_link(resp.text) == _static_url("img/agnes-orb.png")
 
 
 def test_configured_data_uri_favicon_renders_verbatim(web_client, monkeypatch):
@@ -60,12 +54,6 @@ def test_configured_data_uri_favicon_renders_verbatim(web_client, monkeypatch):
     assert _favicon_link(resp.text) == data_uri
 
 
-def test_configured_absolute_url_favicon_renders_verbatim(web_client, monkeypatch):
-    url = "https://cdn.example.com/favicon.ico"
-    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", url)
-    resp = web_client.get("/first-time-setup")
-    assert resp.status_code == 200
-    assert _favicon_link(resp.text) == url
 
 
 def test_configured_static_path_favicon_resolved_through_static_url(web_client, monkeypatch):

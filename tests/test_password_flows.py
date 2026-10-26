@@ -99,61 +99,16 @@ def _seed_admin() -> str:
 # ---- GET pages ----
 
 
-class TestResetGet:
-    def test_renders_form_with_params(self, app_client, fresh_db):
+class TestPasswordPagesGet:
+    @pytest.mark.parametrize("path", ["/auth/password/reset", "/auth/password/setup"])
+    def test_serves_the_shell(self, app_client, fresh_db, path):
         _seed_user("reset-me@test.com")
-        resp = app_client.get("/auth/password/reset", params={"email": "reset-me@test.com", "token": "abc"})
+        resp = app_client.get(path, params={"email": "reset-me@test.com", "token": "abc"})
         assert resp.status_code == 200
-        assert "Reset Your Password" in resp.text
-        # Hidden inputs with email + token are rendered
-        assert 'name="email"' in resp.text
-        assert 'value="reset-me@test.com"' in resp.text
-        assert 'value="abc"' in resp.text
+        assert 'id="agnes-spa"' in resp.text
 
-    def test_renders_request_form_without_params(self, app_client, fresh_db):
-        """No token → the 'enter your email' request form, not a redirect.
-
-        The login page's Forgot Password link lands here; before this page
-        existed the only way to request a reset was a hidden-email POST from
-        the login form, which silently submitted an empty address."""
-        resp = app_client.get("/auth/password/reset")
-        assert resp.status_code == 200
-        assert 'name="email"' in resp.text
-        assert 'action="/auth/password/reset"' in resp.text
-        # It's the request form, not the set-new-password form.
-        assert 'name="confirm_password"' not in resp.text
-
-    def test_email_without_token_renders_request_form(self, app_client, fresh_db):
-        resp = app_client.get("/auth/password/reset", params={"email": "someone@test.com"})
-        assert resp.status_code == 200
-        assert 'name="confirm_password"' not in resp.text
-        assert 'value="someone@test.com"' in resp.text
-
-
-class TestSetupGet:
-    def test_renders_form_with_params(self, app_client, fresh_db):
-        _seed_user("new@test.com")
-        resp = app_client.get("/auth/password/setup", params={"email": "new@test.com", "token": "xyz"})
-        assert resp.status_code == 200
-        assert "Set Up Your Account" in resp.text
-        assert 'value="new@test.com"' in resp.text
-        assert 'value="xyz"' in resp.text
-
-    def test_does_not_leak_user_existence_via_name_prefill(self, app_client, fresh_db):
-        """GET /setup must render the same form whether the email exists or not,
-        so an attacker can't enumerate users by watching the name field."""
-        _seed_user("alice@test.com")  # seeded with name="alice" (derived from email)
-        r_known = app_client.get("/auth/password/setup", params={"email": "alice@test.com", "token": "anything"})
-        r_unknown = app_client.get("/auth/password/setup", params={"email": "ghost@test.com", "token": "anything"})
-        assert r_known.status_code == 200 and r_unknown.status_code == 200
-        # Seeded user's display name must NOT be pre-filled in the name input.
-        assert 'value="alice"' not in r_known.text
-        # The two responses should differ only by URL-reflected values (email).
-        for body in (r_known.text, r_unknown.text):
-            assert 'name="name"' in body  # the blank name input is always there
-
-    def test_redirects_without_params(self, app_client, fresh_db):
-        resp = app_client.get("/auth/password/setup")
+    def test_setup_redirects_without_params(self, app_client, fresh_db):
+        resp = app_client.get("/auth/password/setup", follow_redirects=False)
         assert resp.status_code == 302
 
 
@@ -190,15 +145,6 @@ class TestResetRequest:
         assert 'name="email"' in resp.text
         assert 'action="/auth/password/reset"' in resp.text
 
-    def test_login_page_links_to_reset_page(self, app_client, fresh_db):
-        """Forgot Password is a plain link to the request page — not a POST
-        of a hidden email field that submits empty when the user clicks it
-        before typing their address into the sign-in form."""
-        resp = app_client.get("/login/password")
-        assert resp.status_code == 200
-        assert 'href="/auth/password/reset"' in resp.text
-        assert 'id="reset-email"' not in resp.text
-
 
 # ---- POST /auth/password/reset/confirm ----
 
@@ -223,7 +169,7 @@ class TestResetConfirm:
             },
         )
         assert resp.status_code == 302
-        assert "password_reset" in resp.headers["location"]
+        assert not resp.headers["location"].startswith("/login")
         u = _get_user("r1@test.com")
         assert u["reset_token"] is None
         # New password must verify
@@ -764,35 +710,6 @@ class TestInviteEmailDelivery:
         assert data["invite_url"]
         assert data["invite_email_sent"] is False
 
-    def test_admin_users_page_has_clipboard_fallback(self, app_client, fresh_db):
-        """The copy button JS must include a fallback for non-secure contexts
-        (plain HTTP) where navigator.clipboard may be undefined (#681)."""
-        token = _seed_admin()
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        # Clipboard API used with fallback for non-secure contexts
-        assert "navigator.clipboard" in body
-        assert "execCommand" in body
-
-    def test_invite_modal_shows_no_smtp_warning(self, app_client, fresh_db):
-        """The invite modal must display a prominent note when email transport
-        is not configured (#681)."""
-        token = _seed_admin()
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        # The invite modal must have the transport-note element
-        assert "invite-transport-note" in body
-        # And the JS that populates it for the no-SMTP case
-        assert "Email transport" in body
-
 
 def _age_row(user_id: str, minutes: int) -> None:
     """Push a row's `created_at` back, so the two variants have a definite
@@ -931,14 +848,18 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
         )
         assert r.status_code == 200, r.text
 
-    def test_unknown_address_still_404s_on_setup(self, app_client, fresh_db):
-        """The token scan must not turn "no such account" into "bad token" —
-        the two are reported differently on this endpoint."""
-        r = app_client.post(
+    def test_unknown_address_answers_like_a_bad_token_on_setup(self, app_client, fresh_db):
+        _seed_user("known@example.com")
+        unknown = app_client.post(
             "/auth/password/setup",
             json={"email": "nobody@example.com", "token": "x", "password": "brand-new-password"},
         )
-        assert r.status_code == 404
+        known = app_client.post(
+            "/auth/password/setup",
+            json={"email": "known@example.com", "token": "x", "password": "brand-new-password"},
+        )
+        assert unknown.status_code == known.status_code == 400
+        assert unknown.json() == known.json()
 
 
 class TestADeactivatedIdentityShadowsEveryVariant:

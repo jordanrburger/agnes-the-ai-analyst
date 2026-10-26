@@ -48,16 +48,31 @@ class TestUploadSessions:
         assert resp.status_code == 400
         assert "filename" in resp.text.lower()
 
-    def test_upload_session_empty_content(self, seeded_app):
+    def test_upload_session_without_conversation_is_not_stored(self, seeded_app):
+        from app.utils import get_data_dir
+
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/upload/sessions",
-            files={"file": ("empty.jsonl", io.BytesIO(b""), "application/jsonl")},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200
-        assert resp.json()["size"] == 0
+        bodies = {
+            "empty.jsonl": b"",
+            "meta.jsonl": b'{"type":"last-prompt"}\n{"type":"cost-state"}\n',
+            "other.jsonl": b'{"type":"last-prompt"}\n{"type":"message"}\n',
+        }
+        answers = {
+            name: c.post(
+                "/api/upload/sessions",
+                files={"file": (name, io.BytesIO(body), "application/jsonl")},
+                headers=_auth(token),
+            )
+            for name, body in bodies.items()
+        }
+        stored = get_data_dir() / "user_sessions" / "admin1"
+
+        assert all(r.status_code == 200 for r in answers.values())
+        assert answers["empty.jsonl"].json()["skipped"] == "no_conversation"
+        assert answers["meta.jsonl"].json()["skipped"] == "no_conversation"
+        assert not (stored / "empty.jsonl").exists() and not (stored / "meta.jsonl").exists()
+        assert (stored / "other.jsonl").read_bytes() == bodies["other.jsonl"]
 
     def test_upload_session_analyst_allowed(self, seeded_app):
         """Analyst users can also upload sessions."""

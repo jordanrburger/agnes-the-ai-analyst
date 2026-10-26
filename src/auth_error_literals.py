@@ -39,14 +39,22 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "pat_revoked": "Token revoked",
     "pat_expired": "Token expired",
     "pat_mismatch": "Token mismatch",
-    "pat_scope_forbidden": "git_scope_token_not_allowed",
+    "pat_scope_forbidden": "Token scope does not allow this request",
     "invalid_token": "Invalid or expired token",
     "no_token": "Invalid or expired token",
     "agent_pat_wrong_surface": "Agent token not valid on this surface",
     "agent_pat_agent_deleted": "Agent deleted",
     "agent_owner_deactivated": "Agent owner deactivated",
+    "agent_paused": "Agent paused",
+    "task_yielded": "This run has finished its task",
     "pat_parent_revoked": "Token revoked",
+    "pat_parent_expired": "Token expired",
     "session_revoked": "Session revoked — please sign in again",
+    "channel_capability_not_allowed": "channel_capability_not_allowed",
+    "channel_turn_not_running": "channel_turn_not_running",
+    "channel_scope_not_shared": "channel_scope_not_shared",
+    "channel_sealed": "channel_sealed",
+    "chat_channels_disabled": "chat_channels_disabled",
 }
 
 #: Reasons (keys of ``AUTH_DETAIL_BY_REASON``) where re-running
@@ -67,6 +75,7 @@ REAUTH_FIXES_IT_REASONS: frozenset[str] = frozenset(
         "invalid_token",
         "no_token",
         "pat_parent_revoked",
+        "pat_parent_expired",
         "session_revoked",
     }
 )

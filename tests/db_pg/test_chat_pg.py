@@ -25,20 +25,13 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -1115,7 +1108,7 @@ def test_session_responses_carry_agent_id_on_postgres(engine, monkeypatch):
         provider=provider,
         workdir_mgr=workdirs,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=3),
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(u: dict = Depends(get_current_user)) -> dict:
@@ -1263,7 +1256,7 @@ def test_a_second_builder_session_releases_the_first(engine, monkeypatch):
         provider=provider,
         workdir_mgr=workdirs,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=5),
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
 
     async def _run():

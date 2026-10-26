@@ -1,7 +1,14 @@
 {
   "path": "/admin/data-packages/new",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New data package",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

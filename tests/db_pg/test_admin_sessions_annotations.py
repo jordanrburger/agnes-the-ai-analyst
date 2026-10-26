@@ -60,17 +60,14 @@ def _put(client, token, session_dir: str, name: str, **body):
 
 
 def _rows(client, token, **params) -> list[dict]:
-    resp = client.get(
-        "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, **params}
-    )
+    resp = client.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, **params})
     assert resp.status_code == 200, resp.text
     return resp.json()["rows"]
 
 
 class TestWritingAnAnnotation:
+    @pytest.mark.pg_only
     def test_a_tag_and_a_note_ride_the_listing_row(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d1/s.jsonl", "s1")
 
@@ -86,9 +83,8 @@ class TestWritingAnAnnotation:
         assert row["annotation"]["updated_by_email"]
         assert row["annotation"]["updated_at"]
 
+    @pytest.mark.pg_only
     def test_a_later_write_leaves_untouched_fields_alone(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d2/s.jsonl", "s2")
         _put(c, token, "d2", "s.jsonl", tags=["billing"], note="keep me")
@@ -98,10 +94,9 @@ class TestWritingAnAnnotation:
         assert body["tags"] == ["billing"], "rating a session must not drop somebody else's tags"
         assert body["note"] == "keep me"
 
+    @pytest.mark.pg_only
     def test_null_clears_where_absent_leaves_alone(self, seeded_app_both):
         """Two different intentions that a single "empty" would conflate."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d3/s.jsonl", "s3")
         _put(c, token, "d3", "s.jsonl", note="temporary", rating="good")
@@ -110,26 +105,23 @@ class TestWritingAnAnnotation:
         assert body["note"] is None
         assert body["rating"] == "good"
 
+    @pytest.mark.pg_only
     def test_an_empty_body_is_refused_rather_than_stamped(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d4/s.jsonl", "s4")
         assert _put(c, token, "d4", "s.jsonl").status_code == 422
 
+    @pytest.mark.pg_only
     def test_the_vocabularies_are_closed(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d5/s.jsonl", "s5")
         assert _put(c, token, "d5", "s.jsonl", rating="excellent").status_code == 422
         assert _put(c, token, "d5", "s.jsonl", review_state="maybe").status_code == 422
 
+    @pytest.mark.pg_only
     def test_a_path_segment_cannot_become_a_path(self, seeded_app_both):
         """The key is built from URL segments, so it is validated, not
         trusted — and nothing that fails the check reaches storage."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from fastapi import HTTPException
 
         import app.api.admin_sessions as mod
@@ -149,9 +141,8 @@ class TestWritingAnAnnotation:
         assert r.status_code >= 400, r.text
         assert session_annotations_repo().get("d6/../escape.jsonl") is None
 
+    @pytest.mark.pg_only
     def test_deleting_is_not_the_same_as_clearing(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d7/s.jsonl", "s7")
         _put(c, token, "d7", "s.jsonl", review_state="reviewed")
@@ -164,9 +155,8 @@ class TestWritingAnAnnotation:
 
 
 class TestTheFiltersAndTheQueue:
+    @pytest.mark.pg_only
     def test_the_tag_filter_matches_whole_tags(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("f1/a.jsonl", "f1a")
         _seed_session("f1/b.jsonl", "f1b")
@@ -175,9 +165,8 @@ class TestTheFiltersAndTheQueue:
 
         assert [r["session_file"] for r in _rows(c, token, tag="billing")] == ["f1/a.jsonl"]
 
+    @pytest.mark.pg_only
     def test_unreviewed_is_its_own_state(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("f2/untouched.jsonl", "f2a")
         _seed_session("f2/tagged.jsonl", "f2b")
@@ -189,9 +178,8 @@ class TestTheFiltersAndTheQueue:
         assert unreviewed == {"f2/untouched.jsonl", "f2/tagged.jsonl"}
         assert {r["session_file"] for r in _rows(c, token, review="reviewed")} == {"f2/done.jsonl"}
 
+    @pytest.mark.pg_only
     def test_the_queue_is_fed_by_the_extractions_own_flags(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         from src.repositories import session_facets_repo
 
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
@@ -223,9 +211,8 @@ class TestTheFiltersAndTheQueue:
         _put(c, token, "f3", "flagged.jsonl", review_state="reviewed")
         assert {r["session_file"] for r in _rows(c, token, review="needs_review")} == set()
 
+    @pytest.mark.pg_only
     def test_the_kpis_honour_the_same_filter(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("f4/a.jsonl", "f4a")
         _seed_session("f4/b.jsonl", "f4b")
@@ -236,10 +223,9 @@ class TestTheFiltersAndTheQueue:
         ).json()
         assert body["sessions_total"] == 1
 
+    @pytest.mark.pg_only
     def test_the_search_carries_the_annotation_too(self, seeded_app_both, tmp_path, monkeypatch):
         """A searched row renders with the same code as a listed one."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sessions"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("f5/needle.jsonl", "f5-needle")
@@ -257,18 +243,14 @@ class TestItFailsCleanWithoutPostgres:
         if seeded_app_both["backend"] != "duckdb":
             pytest.skip("this is the DuckDB half of the contract")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        body = c.get(
-            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}
-        ).json()
+        body = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}).json()
         assert body["annotations"] == {"available": False, "reason": "requires_postgres"}
 
     def test_a_filter_refuses_with_the_typed_501(self, seeded_app_both):
         if seeded_app_both["backend"] != "duckdb":
             pytest.skip("this is the DuckDB half of the contract")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        r = c.get(
-            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
-        )
+        r = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"})
         assert r.status_code == 501
         assert r.json()["error"] == "requires_postgres_backend"
 
@@ -289,9 +271,8 @@ class TestAnEmailReachesTheSameSessionAsItsDirectory:
     e-mail-keyed annotation that could never join to a row: stored,
     acknowledged, and invisible forever."""
 
+    @pytest.mark.pg_only
     def test_annotating_by_email_lands_on_the_listing_row(self, seeded_app_both, tmp_path, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         root = tmp_path / "sessions"
         (root / "alice").mkdir(parents=True)
         (root / "alice" / "s.jsonl").write_text("{}\n")
@@ -307,11 +288,10 @@ class TestAnEmailReachesTheSameSessionAsItsDirectory:
         row = next(x for x in _rows(c, token) if x["session_file"] == "alice/s.jsonl")
         assert row["annotation"]["tags"] == ["billing"]
 
+    @pytest.mark.pg_only
     def test_the_second_spelling_updates_the_first_row(self, seeded_app_both, tmp_path, monkeypatch):
         """Otherwise one session collects two annotations and the page shows
         whichever the join happens to find."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         root = tmp_path / "sessions"
         (root / "bob").mkdir(parents=True)
         (root / "bob" / "t.jsonl").write_text("{}\n")
@@ -325,11 +305,10 @@ class TestAnEmailReachesTheSameSessionAsItsDirectory:
         assert second["session_file"] == "bob/t.jsonl"
         assert second["tags"] == ["first"], "the e-mail spelling must find the row the directory made"
 
+    @pytest.mark.pg_only
     def test_a_session_whose_file_is_gone_can_still_be_annotated(self, seeded_app_both, tmp_path, monkeypatch):
         """The fallback is the segment as typed: losing a reviewer's note to
         a retention prune would be worse than an orphan."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "empty"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         r = _put(c, token, "vanished", "gone.jsonl", note="kept anyway")
@@ -344,30 +323,26 @@ class TestTagInputIsEitherHonouredOrRefused:
     not, and a 200 carrying a tag set nobody asked for is how a client ends
     up believing in a tag that was never stored."""
 
+    @pytest.mark.pg_only
     def test_an_over_long_tag_is_refused_not_truncated(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("t1/s.jsonl", "t1")
         assert _put(c, token, "t1", "s.jsonl", tags=["x" * 100]).status_code == 422
 
+    @pytest.mark.pg_only
     def test_too_many_tags_are_refused_not_dropped(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("t2/s.jsonl", "t2")
         assert _put(c, token, "t2", "s.jsonl", tags=[f"t{i}" for i in range(20)]).status_code == 422
 
+    @pytest.mark.pg_only
     def test_a_non_string_tag_is_refused_not_skipped(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("t3/s.jsonl", "t3")
         assert _put(c, token, "t3", "s.jsonl", tags=["ok", 7]).status_code == 422
 
+    @pytest.mark.pg_only
     def test_lossless_normalization_still_happens_quietly(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("t4/s.jsonl", "t4")
         body = _put(c, token, "t4", "s.jsonl", tags=["  Billing ", "BILLING", "escalation"]).json()
@@ -375,11 +350,10 @@ class TestTagInputIsEitherHonouredOrRefused:
 
 
 class TestTheTagFilterFindsWhatTheWriteStored:
+    @pytest.mark.pg_only
     def test_a_mixed_case_filter_matches_the_normalized_tag(self, seeded_app_both):
         """`--tag Billing` matched nothing: tags are stored lowercased and
         the filter is exact."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("t5/s.jsonl", "t5")
         _put(c, token, "t5", "s.jsonl", tags=["billing"])
@@ -399,9 +373,8 @@ class TestTwoReviewersEditingAtOnce:
     edited. One that did not — a one-shot `agnes admin sessions annotate` —
     sends nothing and keeps last-write-wins, deliberately."""
 
+    @pytest.mark.pg_only
     def test_a_write_onto_a_newer_version_is_refused(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/one.jsonl", "cc-one")
 
@@ -423,9 +396,8 @@ class TestTwoReviewersEditingAtOnce:
         row = next(x for x in _rows(c, token) if x["session_file"] == "cc/one.jsonl")
         assert row["annotation"]["note"] == "second reviewer"
 
+    @pytest.mark.pg_only
     def test_the_matching_version_goes_through(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/two.jsonl", "cc-two")
         first = _put(c, token, "cc", "two.jsonl", note="mine").json()
@@ -438,12 +410,11 @@ class TestTwoReviewersEditingAtOnce:
         assert second.status_code == 200, second.text
         assert second.json()["note"] == "mine"
 
+    @pytest.mark.pg_only
     def test_expecting_a_row_that_was_deleted_is_also_a_conflict(self, seeded_app_both):
         """Deleted while the dialog was open is as much a surprise as
         changed, and answering 200 would resurrect a row somebody removed
         on purpose."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/three.jsonl", "cc-three")
         opened = _put(c, token, "cc", "three.jsonl", note="doomed").json()
@@ -457,21 +428,19 @@ class TestTwoReviewersEditingAtOnce:
         assert late.status_code == 409
         assert late.json()["detail"]["current"] is None
 
+    @pytest.mark.pg_only
     def test_a_caller_that_asserts_nothing_still_writes(self, seeded_app_both):
         """The CLI's one-shot write is a deliberate act, not a stale form."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/four.jsonl", "cc-four")
         _put(c, token, "cc", "four.jsonl", note="whatever was there")
         assert _put(c, token, "cc", "four.jsonl", note="overwritten on purpose").status_code == 200
 
+    @pytest.mark.pg_only
     def test_the_first_write_races_too(self, seeded_app_both):
         """Most sessions have NO annotation, so two reviewers opening one
         both have no version to assert — without a way to say "expect
         nothing", the commonest case is the one that races unchecked."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/five.jsonl", "cc-five")
 
@@ -486,9 +455,8 @@ class TestTwoReviewersEditingAtOnce:
         assert late.status_code == 409, late.text
         assert late.json()["detail"]["current"]["note"] == "got here first"
 
+    @pytest.mark.pg_only
     def test_expecting_nothing_on_an_empty_session_writes(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("cc/six.jsonl", "cc-six")
         r = c.put(
@@ -503,9 +471,8 @@ class TestRemovingAnAnnotationTakesTheSameContract:
     """Review of #2688: the save asserted its version, the delete did not,
     so a stale dialog could still remove somebody else's newer work."""
 
+    @pytest.mark.pg_only
     def test_deleting_a_version_that_moved_on_is_refused(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("dd/one.jsonl", "dd-one")
         opened = _put(c, token, "dd", "one.jsonl", note="mine").json()
@@ -522,9 +489,8 @@ class TestRemovingAnAnnotationTakesTheSameContract:
         row = next(x for x in _rows(c, token) if x["session_file"] == "dd/one.jsonl")
         assert row["annotation"]["note"] == "theirs, written after"
 
+    @pytest.mark.pg_only
     def test_deleting_the_version_in_hand_goes_through(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("dd/two.jsonl", "dd-two")
         saved = _put(c, token, "dd", "two.jsonl", note="mine").json()
@@ -535,10 +501,9 @@ class TestRemovingAnAnnotationTakesTheSameContract:
         )
         assert r.status_code == 204, r.text
 
+    @pytest.mark.pg_only
     def test_asserting_nothing_still_deletes(self, seeded_app_both):
         """`agnes admin sessions annotate --remove` is a deliberate act."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("dd/three.jsonl", "dd-three")
         _put(c, token, "dd", "three.jsonl", note="whatever")
@@ -550,16 +515,14 @@ class TestAnUnreadableTagVocabularyIsDeclared:
     reads as "nobody has tagged anything" — an invitation to tag something,
     where the truth is that the filter beside it cannot be trusted."""
 
+    @pytest.mark.pg_only
     def test_a_healthy_read_says_so(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         body = c.get("/api/admin/sessions/facets", headers=_h(token), params={"since_minutes": 1440}).json()
         assert body["tags_read_failed"] is False
 
+    @pytest.mark.pg_only
     def test_a_failed_read_is_flagged_not_served_as_empty(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         import app.api.admin_sessions as mod
 
         real = mod.session_annotations_repo
@@ -585,11 +548,10 @@ class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
     first — the exact loss the assertion exists to prevent. The conditions
     now ride inside the statement, so the database decides."""
 
+    @pytest.mark.pg_only
     def test_the_repository_refuses_a_stale_version_itself(self, seeded_app_both):
         """Tested at the repo, because that is where the race lived: the
         API's check could pass for both callers."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from src.repositories import session_annotations_repo
         from src.repositories.session_annotations_pg import AnnotationVersionMismatch
 
@@ -599,13 +561,11 @@ class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
 
         # A writer still holding the FIRST version is refused by the UPDATE.
         with pytest.raises(AnnotationVersionMismatch):
-            store.upsert("race/one.jsonl", note="stale", actor_id="u3",
-                         expected_updated_at=first["updated_at"])
+            store.upsert("race/one.jsonl", note="stale", actor_id="u3", expected_updated_at=first["updated_at"])
         assert store.get("race/one.jsonl")["note"] == "second"
 
+    @pytest.mark.pg_only
     def test_expect_absent_is_decided_by_the_unique_index(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from src.repositories import session_annotations_repo
         from src.repositories.session_annotations_pg import AnnotationVersionMismatch
 
@@ -615,20 +575,17 @@ class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
             store.upsert("race/two.jsonl", note="thought it was empty", actor_id="u2", expect_absent=True)
         assert store.get("race/two.jsonl")["note"] == "got here first"
 
+    @pytest.mark.pg_only
     def test_the_matching_version_writes(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from src.repositories import session_annotations_repo
 
         store = session_annotations_repo()
         saved = store.upsert("race/three.jsonl", note="mine", actor_id="u1")
-        again = store.upsert("race/three.jsonl", rating="good", actor_id="u1",
-                             expected_updated_at=saved["updated_at"])
+        again = store.upsert("race/three.jsonl", rating="good", actor_id="u1", expected_updated_at=saved["updated_at"])
         assert again["rating"] == "good" and again["note"] == "mine"
 
+    @pytest.mark.pg_only
     def test_delete_carries_the_predicate_into_the_statement(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from src.repositories import session_annotations_repo
         from src.repositories.session_annotations_pg import AnnotationVersionMismatch
 
@@ -640,10 +597,9 @@ class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
             store.delete("race/four.jsonl", expected_updated_at=first["updated_at"])
         assert store.get("race/four.jsonl") is not None
 
+    @pytest.mark.pg_only
     def test_an_unconditional_write_still_overwrites(self, seeded_app_both):
         """The one-shot CLI path is a deliberate act, not a stale form."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         from src.repositories import session_annotations_repo
 
         store = session_annotations_repo()
@@ -658,9 +614,8 @@ class TestTagLengthIsJudgedOnWhatGetsStored:
     was stored at half its length — a 200 carrying a different tag, which
     is the contract the reject-or-honor rule exists to keep."""
 
+    @pytest.mark.pg_only
     def test_a_tag_that_expands_when_lowercased_is_refused(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("uni/one.jsonl", "uni-one")
         # 40 raw characters, 80 once lowercased.
@@ -668,9 +623,8 @@ class TestTagLengthIsJudgedOnWhatGetsStored:
         assert r.status_code == 422, r.text
         assert "normalized" in r.json()["detail"]
 
+    @pytest.mark.pg_only
     def test_a_tag_that_fits_after_lowercasing_is_stored_whole(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("uni/two.jsonl", "uni-two")
         tag = "İ" * 15  # 30 code points lowercased — inside the limit
@@ -698,9 +652,8 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
     an unparseable value is a malformed one, and a malformed assertion is
     refused rather than silently downgraded to "no assertion"."""
 
+    @pytest.mark.pg_only
     def test_an_empty_version_is_refused_not_treated_as_absent(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("stale/one.jsonl", "stale-1")
         assert _put(c, token, "stale", "one.jsonl", note="mine").status_code == 200
@@ -712,33 +665,29 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
         row = next(r for r in rows if r["session_file"] == "stale/one.jsonl")
         assert row["annotation"]["note"] == "mine"
 
+    @pytest.mark.pg_only
     def test_a_null_version_is_refused_too(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("stale/two.jsonl", "stale-2")
         _put(c, token, "stale", "two.jsonl", note="mine")
-        assert _put(c, token, "stale", "two.jsonl", note="theirs",
-                    expected_updated_at=None).status_code == 422
+        assert _put(c, token, "stale", "two.jsonl", note="theirs", expected_updated_at=None).status_code == 422
 
+    @pytest.mark.pg_only
     def test_omitting_the_field_still_means_last_write_wins(self, seeded_app_both):
         """The CLI asserts nothing on purpose — a one-shot `annotate` is a
         deliberate act, not a stale form — and must keep working."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("stale/three.jsonl", "stale-3")
         _put(c, token, "stale", "three.jsonl", note="mine")
         assert _put(c, token, "stale", "three.jsonl", note="theirs").status_code == 200
 
+    @pytest.mark.pg_only
     def test_a_malformed_expect_absent_is_refused_not_coerced(self, seeded_app_both):
         """The sibling of the version bug, in the same three lines: `bool()`
         turned `null`, `0`, `""` and `[]` into `False`, which is exactly what
         "no assertion" looks like. Two reviewers open an unannotated session,
         A saves, B's client sends `"expect_absent": null`, and B replaces A's
         note with a 200."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("absent/one.jsonl", "absent-1")
         assert _put(c, token, "absent", "one.jsonl", note="A got here first").status_code == 200
@@ -749,45 +698,41 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
         row = next(r for r in _rows(c, token) if r["session_file"] == "absent/one.jsonl")
         assert row["annotation"]["note"] == "A got here first"
 
+    @pytest.mark.pg_only
     def test_expect_absent_false_is_a_well_formed_no_assertion(self, seeded_app_both):
         """`false` is not malformed — it says "I am not claiming absence" —
         and must keep working like omitting the field."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("absent/two.jsonl", "absent-2")
         _put(c, token, "absent", "two.jsonl", note="first")
-        assert _put(c, token, "absent", "two.jsonl", note="second",
-                    expect_absent=False).status_code == 200
+        assert _put(c, token, "absent", "two.jsonl", note="second", expect_absent=False).status_code == 200
 
+    @pytest.mark.pg_only
     def test_expect_absent_true_still_guards_the_first_write(self, seeded_app_both):
         """The assertion has not been weakened — only malformed values are
         now refused instead of being read as silence."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("absent/three.jsonl", "absent-3")
         _put(c, token, "absent", "three.jsonl", note="A")
         conflict = _put(c, token, "absent", "three.jsonl", note="B", expect_absent=True)
         assert conflict.status_code == 409, conflict.text
 
+    @pytest.mark.pg_only
     def test_two_contradictory_assertions_are_refused(self, seeded_app_both):
         """`expect_absent` and a version claim different things about the
         same row; honouring one silently discards the other."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("stale/four.jsonl", "stale-4")
         first = _put(c, token, "stale", "four.jsonl", note="mine").json()
-        resp = _put(c, token, "stale", "four.jsonl", note="theirs",
-                    expect_absent=True, expected_updated_at=first["updated_at"])
+        resp = _put(
+            c, token, "stale", "four.jsonl", note="theirs", expect_absent=True, expected_updated_at=first["updated_at"]
+        )
         assert resp.status_code == 422, resp.text
 
+    @pytest.mark.pg_only
     def test_the_delete_half_has_the_same_rule(self, seeded_app_both):
         """The sibling the review did not name: `?expected_updated_at=` read
         as falsy turned a malformed assertion into an unconditional delete."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("stale/five.jsonl", "stale-5")
         _put(c, token, "stale", "five.jsonl", note="mine")
@@ -802,9 +747,7 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
         assert row["annotation"]["note"] == "mine", "the malformed assertion must not delete"
 
         # Asserting nothing at all still deletes unconditionally.
-        assert c.delete(
-            "/api/admin/sessions/stale/five.jsonl/annotation", headers=_h(token)
-        ).status_code == 204
+        assert c.delete("/api/admin/sessions/stale/five.jsonl/annotation", headers=_h(token)).status_code == 204
 
 
 class TestTheTagFilterBoundsWhatAWriteBounds:
@@ -815,9 +758,8 @@ class TestTheTagFilterBoundsWhatAWriteBounds:
     40-character tag became unfilterable the moment a caller put a space
     around it. The read was refusing what the write had accepted."""
 
+    @pytest.mark.pg_only
     def test_a_maximum_length_tag_is_filterable_with_whitespace_around_it(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         longest = "b" * MAX_TAG_LENGTH
         _seed_session("tagcap/one.jsonl", "tagcap-1")
@@ -827,20 +769,18 @@ class TestTheTagFilterBoundsWhatAWriteBounds:
         rows = _rows(c, token, tag=f"  {longest}  ")
         assert [r["session_file"] for r in rows] == ["tagcap/one.jsonl"]
 
+    @pytest.mark.pg_only
     def test_internal_whitespace_is_collapsed_before_the_cap(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("tagcap/two.jsonl", "tagcap-2")
         assert _put(c, token, "tagcap", "two.jsonl", tags=["needs a look"]).status_code == 200
         rows = _rows(c, token, tag="Needs    a   look")
         assert [r["session_file"] for r in rows] == ["tagcap/two.jsonl"]
 
+    @pytest.mark.pg_only
     def test_a_tag_too_long_once_normalized_is_still_refused(self, seeded_app_both):
         """The cap moved, it did not disappear — and the message says the
         bound is on the normalized value, since that is the surprising part."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         resp = c.get(
             "/api/admin/sessions/list",
@@ -850,9 +790,8 @@ class TestTheTagFilterBoundsWhatAWriteBounds:
         assert resp.status_code == 422, resp.text
         assert "normalized" in str(resp.json()["detail"])
 
+    @pytest.mark.pg_only
     def test_a_whitespace_only_tag_is_refused_rather_than_matching_nothing(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         resp = c.get(
             "/api/admin/sessions/list",
@@ -861,11 +800,10 @@ class TestTheTagFilterBoundsWhatAWriteBounds:
         )
         assert resp.status_code == 422, resp.text
 
+    @pytest.mark.pg_only
     def test_search_and_kpis_carry_the_same_rule(self, seeded_app_both):
         """All three read the tag through `_annotation_filter_terms`, so the
         rule cannot drift between them."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_annotations is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         longest = "d" * MAX_TAG_LENGTH
         for path, params in (
@@ -906,9 +844,7 @@ class TestAMalformedFilterIsMalformedOnBothBackends:
 
     def test_a_whitespace_only_tag_is_422_on_both_too(self, seeded_app_both):
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        resp = c.get(
-            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "   "}
-        )
+        resp = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "   "})
         assert resp.status_code == 422, resp.text
 
     def test_a_VALID_filter_still_reports_the_backend_cannot_serve_it(self, seeded_app_both):
@@ -916,8 +852,6 @@ class TestAMalformedFilterIsMalformedOnBothBackends:
         if seeded_app_both["backend"] == "pg":
             pytest.skip("the refusal under test is the DuckDB one")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        resp = c.get(
-            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
-        )
+        resp = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"})
         assert resp.status_code == 501, resp.text
         assert resp.json()["error"] == "requires_postgres_backend"

@@ -660,12 +660,14 @@ def test_truncated_pdf_never_raises_an_unexpected_error(tmp_path):
     """Every prefix of a valid PDF either parses or fails as a PdfiumError."""
     good = build_pdf([[("Alpha", 72, 700, 12), ("Beta", 220, 700, 12)]])
     path = tmp_path / "cut.pdf"
+    refused = 0
     for cut in range(1, len(good), 29):
         path.write_bytes(good[:cut])
         try:
             reconstruct_pdf(path)
         except pdfium.PdfiumError:
-            pass
+            refused += 1
+    assert refused > 0
 
 
 @pytest.mark.parametrize(

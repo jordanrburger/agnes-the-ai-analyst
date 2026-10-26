@@ -151,7 +151,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     # this window is judged against the same instant, so a long tick cannot
     # let a report qualify part-way through the scan it would have failed at
     # the start.
-    from app.services.support_sender import _SCREENSHOT_GIVE_UP_SECONDS
+    from app.services.support_sender import _IMMEDIATE_SEND_GRACE_SECONDS, _SCREENSHOT_GIVE_UP_SECONDS
 
     screenshot_deadline = datetime.now(UTC) - timedelta(seconds=_SCREENSHOT_GIVE_UP_SECONDS)
     # An absent cutover means "mirror no report" (`support_config.cutover_at`,
@@ -170,6 +170,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
             cutover_at=cutover,
             limit=_REPORT_BATCH,
             screenshot_deadline=screenshot_deadline,
+            min_age_seconds=_IMMEDIATE_SEND_GRACE_SECONDS,
         )
     )
     for row in pending_reports:

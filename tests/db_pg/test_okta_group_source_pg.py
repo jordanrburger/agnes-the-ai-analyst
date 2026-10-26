@@ -334,6 +334,54 @@ def test_okta_admin_group_grants_no_admin(okta_org, alice):
     assert "okta:00gA" in names and "Admin" not in names
 
 
+ADMIN_GROUP = "00gADM"
+
+
+@pytest.fixture
+def admin_org(okta_org, settings, pg_instance):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")
+    settings["admin_group"] = ADMIN_GROUP
+    okta_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP"), (ADMIN_GROUP, "agnes-admins", "OKTA_GROUP")])
+    return okta_org
+
+
+def _held(user_id: str) -> set[tuple[str, str]]:
+    from src.repositories import user_group_members_repo
+
+    return {(r["name"], r["source"]) for r in user_group_members_repo().list_groups_with_meta_for_user(user_id)}
+
+
+def test_member_of_the_admin_group_gets_admin_until_the_source_is_turned_off(admin_org, alice):
+    from src.repositories import group_sync_state_repo
+
+    assert _refresh(alice) == "applied"
+    assert _held(alice["id"]) == {
+        ("okta:00g1", SOURCE),
+        (f"okta:{ADMIN_GROUP}", SOURCE),
+        ("Admin", SOURCE),
+    }
+    assert group_sync_state_repo().purge_source(SOURCE) == 3
+    assert _held(alice["id"]) == set()
+
+
+def test_only_the_configured_group_id_maps_to_admin(admin_org, alice, settings):
+    admin_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP")])
+    _refresh(alice)
+    assert ("Admin", SOURCE) not in _held(alice["id"])
+
+    admin_org.set_groups("00u1", [("00gX", "Admin", "OKTA_GROUP")])
+    _refresh(alice)
+    assert _held(alice["id"]) == {("okta:00gX", SOURCE)}
+
+    admin_org.set_groups("00u1", [(ADMIN_GROUP, "agnes-admins", "OKTA_GROUP")])
+    settings["admin_group"] = ""
+    _refresh(alice)
+    assert _held(alice["id"]) == {(f"okta:{ADMIN_GROUP}", SOURCE)}
+
+
 def test_foreign_group_with_same_key_is_not_adopted(okta_org, alice):
     from src.repositories import user_groups_repo
 

@@ -38,6 +38,7 @@ Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 
 from __future__ import annotations
 import fcntl
+import functools
 import logging
 import os
 from enum import StrEnum
@@ -172,8 +173,35 @@ def validate_transition(current: BackendState, target: BackendState) -> None:
         )
 
 
-_OVERLAY_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "instance.yaml"
-_LOCK_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "db-migration.lock"
+_OVERLAY_PATH: Path | None = None
+_LOCK_PATH: Path | None = None
+
+
+@functools.lru_cache(maxsize=16)
+def _state_dir_for(data_dir: str) -> Path:
+    return Path(data_dir) / "state"
+
+
+@functools.lru_cache(maxsize=16)
+def _state_file_for(data_dir: str, name: str) -> Path:
+    return _state_dir_for(data_dir) / name
+
+
+def _state_dir() -> Path:
+    return _state_dir_for(os.environ.get("DATA_DIR", "/data"))
+
+
+def _overlay_path() -> Path:
+    if _OVERLAY_PATH is not None:
+        return _OVERLAY_PATH
+    return _state_file_for(os.environ.get("DATA_DIR", "/data"), "instance.yaml")
+
+
+def _lock_path() -> Path:
+    if _LOCK_PATH is not None:
+        return _LOCK_PATH
+    return _state_file_for(os.environ.get("DATA_DIR", "/data"), "db-migration.lock")
+
 
 # Process-lifetime memoization of the parsed overlay.
 #
@@ -203,7 +231,7 @@ _LOCK_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "db-migration
 # ``/admin/server-config`` save that touches only e.g. ``data_source``
 # creates instance.yaml with no ``database`` key, and pre-fix that was
 # indistinguishable from an explicit DuckDB declaration.
-_STATE_CACHE: "tuple[BackendState, str | None, bool] | None" = None
+_STATE_CACHE: "tuple[Path, tuple[BackendState, str | None, bool]] | None" = None
 
 
 def reset_backend_state_cache() -> None:
@@ -229,16 +257,17 @@ def _read_backend_state_full() -> tuple[BackendState, str | None, bool]:
     lifetime, not once per public accessor.
     """
     global _STATE_CACHE
+    overlay = _overlay_path()
     cached = _STATE_CACHE
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == overlay:
+        return cached[1]
 
-    if not _OVERLAY_PATH.exists():
+    if not overlay.exists():
         result: "tuple[BackendState, str | None, bool]" = (BackendState.DUCKDB, None, False)
-        _STATE_CACHE = result
+        _STATE_CACHE = (overlay, result)
         return result
     try:
-        data = yaml.safe_load(_OVERLAY_PATH.read_text()) or {}
+        data = yaml.safe_load(overlay.read_text()) or {}
     except yaml.YAMLError as e:
         # B2-NEW: pre-fix this silently returned DUCKDB. The bash fallback
         # writer could leave a malformed overlay (URL with YAML-special
@@ -254,7 +283,7 @@ def _read_backend_state_full() -> tuple[BackendState, str | None, bool]:
         logger.warning(
             "instance.yaml YAML parse failed (path=%s, err=%s); "
             "failing safe to (DUCKDB, None) — investigate the overlay",
-            _OVERLAY_PATH,
+            overlay,
             e,
         )
         return BackendState.DUCKDB, None, False
@@ -273,7 +302,7 @@ def _read_backend_state_full() -> tuple[BackendState, str | None, bool]:
     except ValueError:
         state = BackendState.DUCKDB
     result = (state, db.get("url"), declared)
-    _STATE_CACHE = result
+    _STATE_CACHE = (overlay, result)
     return result
 
 
@@ -335,10 +364,11 @@ def write_backend_state(target: BackendState, *, url: "str | None" = ...) -> Non
     All other top-level keys (logging, auth, feature flags) are
     preserved; only the ``database`` subkey is touched.
     """
-    _OVERLAY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    overlay = _overlay_path()
+    overlay.parent.mkdir(parents=True, exist_ok=True)
 
-    if _OVERLAY_PATH.exists():
-        data = yaml.safe_load(_OVERLAY_PATH.read_text()) or {}
+    if overlay.exists():
+        data = yaml.safe_load(overlay.read_text()) or {}
     else:
         data = {}
 
@@ -353,7 +383,7 @@ def write_backend_state(target: BackendState, *, url: "str | None" = ...) -> Non
         db["url"] = url
     data["database"] = db
 
-    tmp = _OVERLAY_PATH.with_suffix(".yaml.tmp")
+    tmp = overlay.with_suffix(".yaml.tmp")
     tmp.write_text(yaml.safe_dump(data, default_flow_style=False, sort_keys=True))
     # 0600 on the TEMP file, before the rename. This used to chmod the
     # destination afterwards, which leaves the real path observable at the
@@ -363,7 +393,7 @@ def write_backend_state(target: BackendState, *, url: "str | None" = ...) -> Non
     # entirely. The overlay's other writers (app/api/admin.py,
     # app/api/initial_workspace.py) follow the same order.
     os.chmod(tmp, 0o600)
-    os.replace(tmp, _OVERLAY_PATH)
+    os.replace(tmp, overlay)
 
     # Invalidate the parse-once cache so an in-process write is
     # observed by the next read — most write_backend_state callers are the
@@ -376,27 +406,20 @@ class MigrationInProgressError(RuntimeError):
 
 
 class MigrationLock:
-    """Non-blocking flock at _LOCK_PATH.
-
-    Usage:
-        with MigrationLock():
-            # exclusive section
-            ...
-    """
-
     def __init__(self) -> None:
         self.held = False
         self._fd: int | None = None
 
     def __enter__(self) -> Self:
-        _LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self._fd = os.open(str(_LOCK_PATH), os.O_CREAT | os.O_WRONLY, 0o600)
+        lock_path = _lock_path()
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fd = os.open(str(lock_path), os.O_CREAT | os.O_WRONLY, 0o600)
         try:
             fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
             os.close(self._fd)
             self._fd = None
-            raise MigrationInProgressError(f"Migration already in progress (lock held at {_LOCK_PATH})") from e
+            raise MigrationInProgressError(f"Migration already in progress (lock held at {lock_path})") from e
         self.held = True
         return self
 

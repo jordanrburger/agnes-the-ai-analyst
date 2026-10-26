@@ -760,8 +760,8 @@ class TestUpdateAccessTier:
             data={"access": "everyone"},
             cookies=intruder_cookies,
         )
-        assert r.status_code == 403
-        assert r.json()["detail"] == "not_owner"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_no_op_when_access_already_matches(self, web_client):
         """Idempotent: re-asserting the current tier costs nothing extra."""
@@ -2270,7 +2270,6 @@ class TestStoreBundle:
 
 class TestInstallCycle:
     def test_install_uninstall_and_count(self, web_client):
-        # Owner uploads, two other users install, install_count = 2.
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         r = web_client.post(
             "/api/store/entities",
@@ -2588,36 +2587,8 @@ class TestMarketplaceBundle:
 
 
 class TestWebPages:
-    def test_store_upload_page_renders(self, web_client):
-        _, cookies = _create_user(web_client, "page2@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "Upload" in r.text
 
-    def test_upload_banner_absent_when_guardrails_off(self, web_client, monkeypatch):
-        """Guardrails OFF: publication runs on the inline tier alone and
-        nothing is parked, so the "stays hidden until an admin reviews it"
-        warning would be a lie here. It must not render.
-        """
-        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
-        _, cookies = _create_user(web_client, "page-noreview-off@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "no-llm-review-warning" not in r.text
-        assert "Automated review is not available on this instance." not in r.text
 
-    def test_upload_banner_present_when_guardrails_on_but_llm_not_ready(self, web_client, monkeypatch):
-        """Guardrails ON, no LLM provider configured: the real create path
-        fail-closes at `pending_llm` with no review scheduled, so the
-        warning is accurate and must render.
-        """
-        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
-        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
-        _, cookies = _create_user(web_client, "page-noreview-on@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "no-llm-review-warning" in r.text
-        assert "Automated review is not available on this instance." in r.text
 
     def test_marketplace_flea_detail_page_renders(self, web_client):
         """v32+: /store/{id} was deleted; /marketplace/flea/{id} is the
@@ -2643,9 +2614,6 @@ class TestWebPages:
         assert "Page Skill" in det.text
         # Entity id (slug-equivalent for routing) survives in detail URL.
         assert eid in det.text
-        # Confirm the legacy URL is gone (404, not 200).
-        legacy = web_client.get(f"/store/{eid}", cookies=cookies)
-        assert legacy.status_code == 404
 
 
 class TestMyStackOptout:
@@ -3149,6 +3117,77 @@ class TestCreateFromMarkdown:
         text = skill_md.read_text()
         assert "name: md-first-skill-by-alice" in text  # synthesized + suffixed
         assert _OK_DESC.split()[0] in text  # description landed in frontmatter
+
+    def _installed(self, user_id, entity_id):
+        from src.repositories import user_store_installs_repo
+
+        return user_store_installs_repo().is_installed(user_id, entity_id)
+
+    @pytest.mark.parametrize("plugins_destination", [True, False])
+    def test_a_private_skill_is_on_for_its_author_once_saved(self, web_client, monkeypatch, plugins_destination):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: plugins_destination)
+        user_id, cookies = _create_user(web_client, "own@x.com")
+        r = self._publish(web_client, cookies, access="private")
+        assert r.status_code == 201, r.text
+        assert self._installed(user_id, r.json()["id"]) is plugins_destination
+
+    def test_a_skill_waiting_for_review_is_not_on_yet(self, web_client, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+        user_id, cookies = _create_user(web_client, "wait@x.com")
+        r = self._publish(web_client, cookies, access="everyone")
+        assert r.status_code == 201, r.text
+        assert self._installed(user_id, r.json()["id"]) is False
+
+    def test_an_approved_first_version_is_added_for_its_author(self, web_client, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+        user_id, cookies = _create_user(web_client, "late@x.com")
+        entity_id = self._publish(web_client, cookies, access="everyone").json()["id"]
+        from src.repositories import store_entities_repo
+
+        store_entities_repo().set_visibility(entity_id, "approved")
+        from app.api.store import add_for_author
+
+        assert add_for_author(entity_id) is True
+        assert self._installed(user_id, entity_id) is True
+        assert add_for_author(entity_id) is False
+
+    def test_pitch_fields_round_trip_through_edit(self, web_client):
+        _, cookies = _create_user(web_client, "pitch@x.com")
+        r = self._publish(
+            web_client,
+            cookies,
+            what_it_does="Turns interview notes into themes.",
+            try_asking="Summarise this week's interviews by theme.",
+        )
+        assert r.status_code == 201, r.text
+        entity_id = r.json()["id"]
+        got = web_client.get(f"/api/store/entities/{entity_id}/markdown", cookies=cookies).json()
+        assert got["what_it_does"] == "Turns interview notes into themes."
+        assert got["try_asking"] == "Summarise this week's interviews by theme."
+        r = web_client.put(
+            f"/api/store/entities/{entity_id}/from-markdown",
+            json={
+                "name": "md-first-skill",
+                "description": _OK_DESC,
+                "skill_md": got["skill_md"],
+                "what_it_does": "Groups notes by theme.",
+                "try_asking": "",
+            },
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        got = web_client.get(f"/api/store/entities/{entity_id}/markdown", cookies=cookies).json()
+        assert got["what_it_does"] == "Groups notes by theme."
+        assert got["try_asking"] == ""
+
+    def test_what_it_does_over_limit_is_rejected(self, web_client):
+        _, cookies = _create_user(web_client, "pitch-long@x.com")
+        r = self._publish(web_client, cookies, what_it_does="x" * 121)
+        assert r.status_code == 422
+        assert r.json()["detail"] == "what_it_does_too_long"
 
     def test_keeps_existing_frontmatter(self, web_client):
         _, cookies = _create_user(web_client, "bob@x.com")

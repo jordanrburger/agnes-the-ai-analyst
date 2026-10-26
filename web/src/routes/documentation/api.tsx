@@ -1,0 +1,47 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { ProseView } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
+import { documentationApi } from '../../features/documentation/api'
+import type { DocumentationPage } from '../../features/documentation/types'
+
+export const Route = createFileRoute('/documentation/api')({
+  component: ApiReferenceRoute,
+})
+
+function ApiReferenceRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => documentationApi(api), [api])
+  const reference = useQuery({
+    queryKey: ['documentation-api-reference'],
+    queryFn: () => client.apiReference(),
+  })
+
+  return (
+    <ProseView<DocumentationPage>
+      query={reference}
+      header={(doc) => ({
+        eyebrow: `Documentation · ${doc.section}`,
+        title: doc.title,
+        subtitle: (
+          <>
+            {doc.summary} Interactive reference: <a href="/docs">Swagger UI</a> ·{' '}
+            <a href="/redoc">ReDoc</a>
+          </>
+        ),
+        back: { href: '/documentation', label: 'All documentation' },
+      })}
+      source={(doc) => doc.markdown}
+      loading="Loading the API reference…"
+      failed={<StateView state="failed" message="Failed to load the API reference." />}
+      notFound={
+        <StateView
+          state="not_found"
+          message="The API reference is missing from this deployment."
+          action={<a href="/documentation">Browse documentation</a>}
+        />
+      }
+    />
+  )
+}

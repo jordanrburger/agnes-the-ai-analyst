@@ -1468,7 +1468,7 @@ git push
 **Files:** none changed unless a defect is found.
 
 - [ ] **Step 1: Start the two processes** through the Claude Code browser preview: `preview_start {name: "kai-engine-stub"}` then `preview_start {name: "agnes-dev-kai"}` (both in `.claude/launch.json`). Confirm in `preview_logs` of the app: `ChatManager started (provider=kai-agent, engine=http://127.0.0.1:3000`.
-- [ ] **Step 2: Grant chat** to `Everyone` (the skill `local-chat-ui` gives the two curl commands).
+- [ ] **Step 2: Grant chat** to `Everyone` (the skill `verify-agnes-app`, `features/web-chat.md`, gives the two curl commands).
 - [ ] **Step 3: Open `/agents?new=1`**, type `builder`, and verify with `read_page` + a screenshot: tokens stream into the busy row; no half-open fence is ever visible; after `assistant_message` the reply shows WITHOUT the trailer; the configuration panel shows `Finance helper`, the role, a concise tone; the header says unsaved; Save persists (reload → the name is there).
 - [ ] **Step 4: Type `askuser`**: a question card appears with two options; pick `Finance team`, Answer; the card disappears, the reply resumes and ends with the tone set to formal in the panel.
 - [ ] **Step 5: Hand edit**: change the role by hand, send another message; `read_network_requests` shows the WebSocket frame carrying `(Edited by hand since your last reply: role → …)`.

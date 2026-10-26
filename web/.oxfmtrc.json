@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": false,
+  "singleQuote": true,
+  "printWidth": 100,
+  "trailingComma": "all",
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "node_modules/",
+    "gates/output/",
+    "pages/",
+    "gates/config.json",
+    "src/routeTree.gen.ts",
+    "src/api/schema.d.ts",
+    "src/api/chatFrames.d.ts",
+    "pnpm-lock.yaml",
+    "storybook-static/"
+  ]
+}

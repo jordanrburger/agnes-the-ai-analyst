@@ -80,9 +80,10 @@ A worktree the Claude Code harness creates under `.claude/worktrees/` gets the
 main checkout's `.venv` symlinked by the `SessionStart` hook
 (`scripts/dev/worktree-link-shared.sh`). If it is still missing — the main
 checkout has no `.venv` either, or the worktree predates the hook — run that
-script on the worktree, or create the venv with the Setup commands in
-`CLAUDE.md`, before running a lane. A stub `.venv` with no `bin/` (left by an
-earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The post-edit quality hook
+script on the worktree, or create the venv with the install line in
+`CONTRIBUTING.md` → *Dependencies — `uv.lock` is what ships*, before running a
+lane. A stub `.venv` with no `bin/` (left by an earlier `uv run`) blocks the
+link: `rm -rf .venv` in the worktree first. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
@@ -129,6 +130,10 @@ change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
 `app/main.py`, `pyproject.toml`) gets a sample of every area from CI on the PR
 and the full suite in the merge queue without asking. "I want to be sure" is not a reason — CI is already computing that
 answer, in parallel, for free.
+
+A change a user can see — a page, a CLI command, an API response — is also
+verified by running it: the `verify-agnes-app` skill launches a disposable
+instance, drives the feature through its map and keeps the evidence for the PR.
 
 ## Gate 4 — review (judgment only)
 

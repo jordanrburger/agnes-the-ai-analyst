@@ -1,0 +1,135 @@
+version: 0.2.0
+date: 2026-10-17
+status: synthetic
+
+purpose: >
+  Schema of the synthetic consulting-firm corpus the extraction bench and the
+  ontology import run against (the planted corpus under
+  tests/fixtures/eval/planted_corpus_small). Every name in that corpus is
+  invented. Store-agnostic: everything serializes to JSONL (nodes + edges).
+
+conventions:
+  id: "<type>:<kebab-slug>"
+  document_id: "document:<sha256-16>"
+  merge_keys:
+    node: id
+    edge: [src, type, dst]
+  evidence:
+    rule: >
+      Every edge MUST carry evidence: a list of {doc_id, quote} where quote is
+      VERBATIM from the source document, never paraphrased.
+      Nodes SHOULD carry evidence for any non-obvious attribute.
+    shape: [{doc_id: string, quote: string}]
+  entity_resolution: >
+    Merge on exact normalized slug only. A probable-but-unsure match is NEVER
+    auto-merged: emit both nodes plus a "possible_duplicate_of" edge with
+    evidence, for human review.
+
+node_types:
+
+  person:
+    description: Anyone named in the corpus, firm staff, client staff, sponsor contacts.
+    attrs:
+      name: {type: string, required: true}
+      org: {type: string}
+      title: {type: string}
+      availability_note: {type: string}
+
+  engagement:
+    description: One unit of delivered/contracted work (an SOW, a project).
+    attrs:
+      name: {type: string, required: true}
+      sow_date: {type: date}
+      start_date: {type: date}
+      end_date: {type: date}
+      duration: {type: string}
+      price_usd: {type: number}
+      price_note: {type: string}
+      execution_credit_usd: {type: number}
+      status: {type: string, enum: [proposed, active, completed, unknown]}
+      sharepoint_folder: {type: string}
+      summary: {type: string}
+
+  client:
+    description: The target company the work was for.
+    attrs:
+      name: {type: string, required: true}
+      revenue_usd_estimate: {type: number}
+      ownership: {type: string}
+
+  sponsor:
+    description: The investment firm (or parent) that sourced or owns the client.
+    attrs:
+      name: {type: string, required: true}
+      type: {type: string, enum: [private_equity, corporate_parent, other]}
+
+  industry:
+    description: Sector vocabulary. Kept coarse, so questions can group by sector.
+    attrs:
+      name: {type: string, required: true}
+      parent: {type: string}
+
+  service_offering:
+    description: The kind of work, such as a due diligence or a platform build.
+    attrs:
+      name: {type: string, required: true}
+
+  skill:
+    description: A capability a person demonstrably has. Shared node; the
+      person-specific proof lives on the has_skill EDGE (see evidence rule).
+    attrs:
+      name: {type: string, required: true}
+      category: {type: string, enum: [tool, domain, method]}
+
+  tool:
+    description: Technology used on an engagement.
+    attrs:
+      name: {type: string, required: true}
+      vendor: {type: string}
+
+  document:
+    description: A file in the corpus. The citation target that every fact traces to.
+    attrs:
+      doc_id: {type: string, required: true}
+      name: {type: string, required: true}
+      path: {type: string, required: true}
+      mime: {type: string}
+      modified: {type: datetime}
+      doc_type: {type: string, enum: [sow, deliverable, notes, email, feedback, other]}
+
+  finding:
+    description: A stated outcome tied to an engagement, such as a headline
+      finding, a takeaway or client feedback in the client's own words.
+    attrs:
+      finding_type: {type: string, required: true,
+                     enum: [headline, takeaway, lesson, client_feedback, risk]}
+      text: {type: string, required: true}
+
+edge_types:
+
+  worked_on:        {src: person, dst: engagement, attrs: {role: string, period: string}}
+  for_client:       {src: engagement, dst: client}
+  owned_by:         {src: client, dst: sponsor}
+  of_type:          {src: engagement, dst: service_offering}
+  in_industry:      {src: client, dst: industry}
+  has_skill:        {src: person, dst: skill}
+  used_tool:        {src: engagement, dst: tool}
+  uses_technology:  {src: client, dst: tool}
+  has_finding:      {src: engagement, dst: finding}
+  part_of:          {src: document, dst: engagement}
+  evidenced_by:     {src: "*", dst: document, attrs: {quote: string}}
+  possible_duplicate_of: {src: "*", dst: "*", attrs: {reason: string}}
+
+serialization:
+  nodes_jsonl: '{"id","type","attrs":{...},"evidence":[{"doc_id","quote"}]}'
+  edges_jsonl: '{"src","type","dst","attrs":{...},"evidence":[{"doc_id","quote"}]}'
+  loader_note: >
+    Postgres mapping: three tables (documents, nodes, edges), attrs/evidence as
+    JSONB, merge keys as above. Nothing in this schema assumes a query language.
+
+change_policy: >
+  Attribute additions are free. New node/edge TYPES bump the minor version and
+  require re-extraction of affected documents.
+
+out_of_scope:
+  - Structured metrics such as utilization by business unit, which belong to the semantic layer, not the graph.

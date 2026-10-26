@@ -19,10 +19,23 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
-Apps are also listed next to your other resources: open
-[Library](/library) to find the apps you own and the ones shared with you.
-Opening one's row shows its detail page, where you open the app and, as its
-owner, deploy, stop it, read its logs and change who can see it.
+An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
+
+The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
+
+A good description is how people and agents find an app: search in
+[Artifacts](/apps), or ask your agent, which searches names and
+descriptions. Apps live in [Artifacts](/apps) next to your pages:
+choose **Filter → Kind → App** to see only apps, the ones you own and the ones
+shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
+from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+can replace it with a cover image under **Cover image** on the app's page.
+Clicking a running app opens it in a new tab. An app that isn't published yet,
+has failed or is stopped opens its detail page instead, and the row's **⋯**
+menu always reaches it (**Open settings** for owners, **Open details** for
+everyone else). On the detail page you open the app and, as its owner, deploy,
+stop it, read its logs and change who can see it. If Artifacts is turned off
+on your instance, apps have their own [Apps](/apps) page instead.
 
 ## Who can build one
 
@@ -30,7 +43,8 @@ Anyone can **use** an app that has been shared with them. **Building**
 (creating, deploying and changing hosted apps) is a separate permission that
 your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
-authoring access.
+authoring access. Admins give it to a group in [Access](/admin/access) under
+**Grant access**, item **Build apps**.
 
 ## Building an app with {{ brand }}
 
@@ -63,14 +77,16 @@ re-describing which one you mean.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-the [Library](/library)), or ask {{ brand }} in chat.
+[Artifacts](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 
 | Mode | What viewers see |
 |---|---|
-| **Owner** (default) | Data fetched with *your* access. Sharing the app publishes whatever it shows, even to people who could not query that data themselves. |
-| **Viewer** | Each person sees only what they are allowed to see — and never more than you. Available on instances that support it. |
+| **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
+| **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
+
+On the app's page the **Data identity** field has an (i) icon with the same explanation, and {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -99,22 +115,247 @@ exactly the rows the person viewing it may read, so publish Viewer apps only
 from authors you trust. An admin viewing {{ brand }} as someone else cannot
 open such an app's data in that person's name.
 
+## Working together on an app
+
+An app has one owner. The owner can also name **collaborators**, people or
+groups who may change the app too. Open the app's **Share** dialog and use the
+**Can edit** section: add a person by email or pick a group. Sharing to **Can
+open** only lets people use the app; **Can edit** lets them build it.
+
+| | Owner | Admin | Collaborator | Viewer |
+|---|---|---|---|---|
+| Open and use the app | yes | yes | yes | yes |
+| Deploy, stop, roll back, read logs | yes | yes | yes | no |
+| Settings, variables, secrets, files, tables | yes | yes | yes | no |
+| Delete the app | yes | yes | no | no |
+| Change who can open it | yes | yes | yes | no |
+| Add or remove collaborators | yes | yes | yes | no |
+| Change the data identity (whose data the app reads) | yes | yes | no | no |
+| Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
+
+A collaborator's name does not replace the owner's: the app still belongs to
+its owner, who is shown as the owner. Apps you collaborate on appear under
+**My work**.
+
+If the app runs as its owner (see *Sharing an app* above), a
+collaborator's code can read everything the owner can and show it to the app's
+viewers. {{ brand }} therefore asks the owner to confirm before adding a
+collaborator to such an app. Switch the app to viewer identity first if you
+do not want that. Removing a collaborator takes effect immediately.
+
+## Managing an app from its page
+
+Everything above can also be done from the app's own page, so
+you do not need a terminal. Open the app and, as its owner or an admin, you get
+a set of tabs next to the app's state:
+
+- **Settings** holds the idle timeout, sleep mode, environment variables, the
+  app's size (shown to you, set by an administrator), the data identity and
+  the description. When a change needs a redeploy, the page says so
+  and offers a **Redeploy now** button.
+- **Secrets** lists the names of the app's secrets and when each changed, never
+  a value. Add or replace one (the value field hides what you type and is cleared
+  after saving) or delete one. A secret reaches the app after its next deploy.
+- **Deployments** lists every deploy, newest first, with its outcome and who
+  started it. Open one (**Details**) to read a summary, the deploy check's
+  findings and its log, add a note, approve it or revoke its approval, or
+  choose **Roll back** on an earlier approved production deployment.
+- **Data** lists the app's own tables with their columns, row count and size,
+  and gives you the query to read one from your terminal. Declaring and adding
+  rows stays with the app.
+- **Files** lists the files the app stores, previews images, lets you upload
+  (choose a file or drop it on the page), copy a file's address and delete it.
+  It tells you when your admin has not set up file storage yet.
+- **Logs** shows the latest lines of the app's output.
+
+Next to the state, the page shows whether the app is ready and lets you refresh
+that; **Deploy**, **Stop** and **Delete** sit above the tabs, and Delete asks you
+to type the app's name first. A section that needs the Postgres backend, or a file
+store your admin has not set up, says so instead of showing an error. Someone the
+app is only shared with sees the app's details but none of these tabs, and a
+linked app (below) has no tabs because nothing runs here.
+
+An admin's list shows every app on the instance, with owner and state; the ones
+the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list --view mine` and `--view shared` narrow it to the apps the admin
+owns, collaborates on or was given access to.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
 Rows are only ever added, never changed or deleted, and every row is
 stamped with when it was submitted and by whom. The app's owner (and
-admins) can then query the collected rows like any other table — in chat,
+collaborators and admins) can then query the collected rows like any other table — in chat,
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
+Find the tables your apps collect in the Library, or with `agnes catalog`.
+
+A table cannot be deleted while it is a member of a data package: the delete
+is refused and names the packages you can see. Ask a package manager to remove
+the table from those packages first, then delete it.
+
+An admin can add a collected table to a data package, so it can be shared with
+groups like any other table. It is a server-only table: people who receive the
+package query it on the server, and `agnes pull` does not copy it to laptops.
+The app writes the table, so its columns can change under the package.
+
+Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
+is shared with, and the tables it collected, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
+you remove it from the package.
+
+## Query speed
+
+When an app runs the same query again for the same reader while the data it reads is
+unchanged, {{ brand }} reuses the earlier result, and identical queries that arrive at
+the same time share one run. A reused result is never shown to a different reader, and
+it is dropped as soon as a table the query reads changes. Queries over tables that
+live at the source (live queries) are not reused, only shared while running. An admin sets
+how long a result is kept in [Server config](/admin/server-config) under Data apps
+(`query_cache_seconds`, default 60 seconds, 0 turns it off). A change to a reader's access
+can take that long to apply to a result that was already reused. Queries from the CLI and
+from chat are not affected.
+
+## Storing files: images and documents
+
+An app that lets people upload pictures or documents — a small content
+site, a product catalogue — can keep them in {{ brand }} too. The files
+belong to the app and are deleted with it. They are shown back by the app
+at its own address, so only people who may open the app can see them, and
+they appear even while the app is asleep.
+
+Only common, safe kinds are accepted: PNG, JPEG, GIF, WebP, AVIF and ICO
+pictures, SVG drawings, PDF, plain text, CSV, Markdown and JSON. Each file
+must really be what it says it is, and there are limits on the size of a
+file (10 MB by default), the number of files and the total size. Pictures
+display inline; the other kinds download rather than open, so an uploaded
+file can never run as a page. Ask {{ brand }} to set this up when you build
+the app ("let editors upload a cover image").
+
+By default a browser asks {{ brand }} for an app's file again every time, so a
+replaced file shows up at once. In the **Files** section of the app's page you
+can let browsers keep files for a while instead: pick a time from 10 minutes to
+2 hours, or choose **Custom** and enter minutes or seconds, up to 24 hours. A
+longer time saves requests, but a file you replace can look old for that long.
+
+App files work once your admin has set up a file store, which is done once in
+[Server configuration](/admin/server-config) under Data apps (see the
+[admin guide](/documentation/admin-guide)). Until then the Files section and
+the cover image on an app's page, `agnes app files` and the {{ brand }} tools
+say that file storage is not set up on this instance; ask your admin, nothing
+is lost.
+
+## Deployment history and rolling back
+
+Every time an app is deployed, {{ brand }} keeps a record: which version
+(commit) went out, who started it, whether it worked, and the last lines of the
+app's log from that moment, so you can see why a deploy failed without the app
+running. A deploy that was refused or failed is recorded too. Only the app's
+owner and admins see this history. Every succeeded deployment starts as
+**Not approved**; only an **Approved** version can be rolled back to. To keep
+anyone from rolling back to a bad version, simply do not approve it, or add a
+**note** to it (up to 500 characters, for example "first version, do not roll
+back"); a note stays on its row and is shown in the table and in the details.
+Approved a version by mistake? Choose **Revoke approval**; you can approve it
+again later. If a new version
+misbehaves, roll back to an earlier approved version; the app is redeployed on
+that code and the rollback is recorded as a deployment of its own. A version
+can only be rolled back to while its commit still exists in the app's
+repository. The
+history keeps the most recent deployments of each app (50 by default; an admin
+can change it) and goes away when the app is deleted. It is available when your
+{{ brand }} runs on the Postgres backend.
+
+## Settings, secrets and environment variables
+
+An app's owner (or an admin) can change how a hosted app runs after it was
+created, without touching its code. How long an idle app waits before it goes to
+sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Plain
+environment variables and the app's size become part of the container, so they
+apply on the app's next deploy; {{ brand }} tells you when a redeploy is
+needed.
+
+An app's **size** decides how much memory and processor it gets. There are four
+sizes: Xsmall (512 MiB memory, half a CPU), Small (1 GiB, 1 CPU), Medium (2 GiB,
+2 CPUs) and Large (4 GiB, 4 CPUs). A new app is Small unless an administrator changed the instance default. You can always see the
+size of your app on its Settings tab, but only an administrator can change it
+(`agnes app set <slug> --size medium`), so ask one if your app needs more.
+
+Anything sensitive, such as an API key for another system, is a **secret**, not
+an environment variable. A secret is stored encrypted, can be set or replaced
+but never read back, and reaches the app as an environment variable of the same
+name on its next deploy. Environment variables are not hidden: the owner and
+admins can read them, so never put a key in one. Names starting with `AGNES_`
+belong to the platform and are refused, as are the proxy variables such as `HTTP_PROXY`. A name uses letters, digits and underscores, does not start with a digit and has at most 64 characters; the command checks it before it asks the server.
+
+```bash
+agnes app set <slug> --idle-timeout 900 --sleep-mode pause
+agnes app set <slug> --env REGION=eu --unset-env OLD_FLAG
+agnes app secrets set <slug> WEATHER_API_KEY    # asks for the value, input is hidden
+agnes app secrets ls <slug>                     # names only, never values
+agnes app secrets unset <slug> WEATHER_API_KEY
+agnes app deploy <slug>                         # apply env and secret changes
+```
+
+The chat assistant can change plain settings and remove a secret for you, but it
+never sets a secret's value: you type that yourself.
+
+## Seeing how often an app is used
+
+An app's owner, its collaborators and admins can switch on **Usage tracking** for a hosted app,
+from the Usage section of the app's page or with `agnes app set <slug>
+--usage-tracking`. It is off until you turn it on, and it needs the Postgres
+backend. While it is on, {{ brand }} counts an **open** each time a signed-in
+person loads one of the app's pages, at most once per person per 15 minutes.
+Images, scripts, background requests and the "starting" page of a sleeping app
+are not opens, and the app itself is not told anything.
+
+The Usage section shows the number of opens, how many different people opened
+the app, when it was last opened, a day-by-day count and who opened it. Only
+the owner, collaborators and admins see these numbers, and the same two numbers appear on the
+app in the Artifacts list (turn on the **Opens** column under **Display**). {{ brand }} keeps one counter per app, day and person, not
+a log of every visit, and deletes the counters with the app. Turning tracking
+off stops counting and keeps what was already counted. Tell the people who use
+your app that opens are recorded under their name while it is on.
+
+```bash
+agnes app set <slug> --usage-tracking      # start counting (--no-usage-tracking stops)
+agnes app usage <slug> --days 14           # opens, unique viewers, per day and per person
+```
+
+The chat assistant can switch tracking on or off and read the numbers for you.
+
+## Seeing what an app's queries cost
+
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+
+Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+
+The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
+
+```bash
+agnes app query-cost <slug> --period last_7_days   # also: today, yesterday, last_30_days, last_90_days
+```
+
+The chat assistant can read the same numbers for you.
+
+On BigQuery, each of the app's jobs also carries a `data_app` label with the app's name, so the cost can be read in your Google Cloud billing export as well.
 
 ## Sleeping and waking
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
 by itself once it is ready, running the version you last published. Keep
-anything that must last — such as submitted answers — in app-owned tables
-(above), not inside the app itself.
+anything that must last — such as submitted answers or uploaded pictures — in
+app-owned tables or files (above), not inside the app itself.
+
+An always-on internal app, or an internal app using pause mode, restarts briefly
+about once a year to renew its credentials. A pause-mode app loses its in-memory
+state during that restart. A draft, an external-repo app, or an app whose live branch has a commit
+that was never deployed must be redeployed within a year or its data access stops. Existing credentials keep working until
+they are replaced.
 
 ## Linking an app that runs elsewhere
 
@@ -122,6 +363,14 @@ You can also list an app that is hosted somewhere else — a BI report, a
 static site, an existing internal tool — so it appears in the Library with a
 description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
+
+When a connected MCP server lists apps of its own, an admin can catalog all
+of them at once on [Linked apps](/admin/linked-apps): choose the server, read
+its app list (and, if {{ brand }} guessed the wrong columns, name which ones
+carry the app id, URL and name), turn off the apps that should stay out, pick
+the groups that get the rest, and publish them to the Library. Reading the
+list catalogs the apps but shares nothing; only the groups you grant see
+them. Reading again later keeps the apps you turned off turned off.
 
 ## Best practices
 
@@ -138,25 +387,38 @@ linked app; it only records where it lives and who may find it.
   before you publish.
 - **Think about who sees what** before sharing: owner mode publishes your
   view of the data.
-- **Never put passwords or keys in the app.** If an app needs to reach
-  another system, ask your admin how that should be done.
+- **Never put passwords or keys in the app's code or its environment
+  variables.** Store them as secrets (above); the app reads them as
+  environment variables.
 
 ## For technical users: CLI
 
 ```bash
 agnes app list                                  # apps you can see
+agnes app list sales dashboard                  # find apps by name or description
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
 agnes app deploy <slug>                         # deploy the latest commit
 agnes app deploy <slug> --wait                  # ...and wait until the app is serving
 agnes app logs <slug>
+agnes app deployments ls <slug>                 # deploy history, newest first
+agnes app deployments show <slug> <id> --log    # what the app logged for that deploy
+agnes app deployments approve <slug> <id>       # allow rolling back to it
+agnes app deployments unapprove <slug> <id>     # revoke that approval
+agnes app deployments note <slug> <id> "do not roll back to this"   # --clear removes it
+agnes app deployments rollback <slug> <id>      # redeploy that deployment's version
 agnes app stop <slug>
+agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience
 agnes app share <slug> --private
 agnes app set-identity <slug> viewer            # or: owner
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
+agnes app files ls <slug>                       # the files the app stores
+agnes app files put <slug> logo.png --as brand/logo.png
+agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin
+agnes app collaborators add <slug> --user ana@example.com   # owner, collaborator or admin (--confirm-owner-data-access in owner mode)
 ```
 
 `agnes app deploy` reports what actually happened. **running** means the app
@@ -170,4 +432,24 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.
+you a URL with an embedded push credential valid for 24 hours and limited
+to this app's repository. A local agnes MCP server signed in with a personal
+access token, and the browser, also return an embedded credential; one minted
+by a personal access token is revoked with that token.
+
+Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
+so no push credential is handed to the conversation. An MCP client connected
+through OAuth (a connector) gets a repository URL without an embedded
+credential; a client configured with a personal access token gets the 24-hour
+credential instead. Git asks for credentials: the username can be anything,
+and the password is your Agnes personal access token, optionally stored in
+your git credential helper. You can also run `agnes app git-credential <slug>`
+in a terminal. Never paste your token into chat.
+
+## When the host is full
+
+An administrator can enable a shared host memory reserve for data apps and chat
+sandboxes. When the host cannot safely admit another app, starting or replacing
+it is refused. Existing running apps are kept. Ask your administrator to review
+host capacity or stop unused workloads before retrying; a paused chat can still
+occupy memory.

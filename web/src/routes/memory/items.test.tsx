@@ -34,6 +34,7 @@ function item() {
     statement: 'The returns window is thirty days.',
     domain_ids: ['md_company'],
     domain_names: ['Company'],
+    scope: 'all',
     audience: 'all',
     evidence_count: 3,
     dismissed,

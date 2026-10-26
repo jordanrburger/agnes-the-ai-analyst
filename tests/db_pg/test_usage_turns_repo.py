@@ -15,9 +15,14 @@ double-count a user's tokens.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
+
+from src.repositories.usage_pg import UsagePgRepository
+from tests._wait import wait_until
 
 
 @pytest.fixture
@@ -552,3 +557,144 @@ def test_replace_for_session_file_in_rolls_back_with_the_callers_transaction(rep
             repo.replace_for_session_file_in(conn, "u1/s1.jsonl", [], surface="claude_code")
             raise RuntimeError("abort")
     assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")] == ["t1"]
+
+
+_ROLLUP = (
+    "SELECT session_file, user_id, day, turns, placed, input_tokens, output_tokens, cache_read_tokens, "
+    "cache_creation_tokens FROM usage_turn_days ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST"
+)
+_FROM_TURNS = (
+    "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COUNT(*), COUNT(occurred_at), "
+    "CAST(SUM(input_tokens) AS bigint), CAST(SUM(output_tokens) AS bigint), CAST(SUM(cache_read_tokens) AS bigint), "
+    "CAST(SUM(cache_creation_tokens) AS bigint) FROM usage_turns GROUP BY 1, 2, 3 ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST"
+)
+
+
+def _rollup_matches_turns(engine) -> list:
+    with engine.connect() as conn:
+        rolled = [tuple(r) for r in conn.execute(sa.text(_ROLLUP))]
+        assert rolled == [tuple(r) for r in conn.execute(sa.text(_FROM_TURNS))]
+    return rolled
+
+
+def test_the_day_rollup_follows_every_write_to_usage_turns(repo, pg_engine_with_schema):
+    day = datetime(2026, 8, 31, 23, 30, tzinfo=UTC)
+    repo.insert_batch(
+        [
+            _turn(turn_uuid="t1", occurred_at=day),
+            _turn(turn_uuid="t2", occurred_at=day + timedelta(hours=1)),
+            _turn(turn_uuid="t3", occurred_at=None),
+            _turn(turn_uuid="t4", user_id=None),
+            _turn(session_file="u2/s2.jsonl", user_id="u2", turn_uuid="t1"),
+        ]
+    )
+    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 5
+    repo.supersede_for_session_file(
+        "u1/s1.jsonl",
+        [_turn(turn_uuid="t5", processor_version=11)],
+        surface="claude_code",
+        processor_version=11,
+        user_id="u1",
+    )
+    _rollup_matches_turns(pg_engine_with_schema)
+    with pg_engine_with_schema.begin() as conn:
+        repo.replace_for_session_file_in(
+            conn,
+            "u2/s2.jsonl",
+            [_turn(session_file="u2/s2.jsonl", user_id="u2", turn_uuid="t9")],
+            surface="claude_code",
+        )
+    _rollup_matches_turns(pg_engine_with_schema)
+    repo.delete_for_session_files(["u1/s1.jsonl"])
+    _rollup_matches_turns(pg_engine_with_schema)
+    repo.insert_batch([_turn(turn_uuid="t6")])
+    assert repo.delete_for_user("u2") == 1
+    assert [r[0] for r in _rollup_matches_turns(pg_engine_with_schema)] == ["u1/s1.jsonl"]
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+    assert repo.rebuild_turn_days(batch_size=1) == 1
+    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 1
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turns"))
+    assert repo.rebuild_turn_days() == 0
+    assert _rollup_matches_turns(pg_engine_with_schema) == []
+
+
+def test_a_write_to_a_session_another_transaction_is_rolling_up_waits_for_it(repo, pg_engine_with_schema):
+    def waiting_on_the_rollup_lock() -> bool:
+        with pg_engine_with_schema.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                ).scalar_one()
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pg_engine_with_schema.begin() as conn:
+            repo.replace_for_session_file_in(conn, "u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code")
+            later = pool.submit(repo.insert_batch, [_turn(turn_uuid="t2")])
+            wait_until(waiting_on_the_rollup_lock)
+        assert later.result(timeout=30) == 1
+    assert [r[3] for r in _rollup_matches_turns(pg_engine_with_schema)] == [2]
+
+
+def test_activity_reads_the_same_whether_or_not_a_session_is_rolled_up(repo, pg_engine_with_schema):
+    usage = UsagePgRepository(pg_engine_with_schema)
+    now = datetime.now(UTC) - timedelta(minutes=5)
+
+    def summary(session_file: str, session_id: str, user_id: str, tokens: int, started: datetime) -> None:
+        usage.upsert_summary(
+            {
+                "session_file": session_file,
+                "session_id": session_id,
+                "username": user_id,
+                "user_id": user_id,
+                "started_at": started,
+                "ended_at": now,
+                "user_messages": 1,
+                "distinct_tools": 2,
+                "input_tokens": tokens,
+            },
+            processor_version=13,
+        )
+
+    def turns(session_file: str, user_id: str | None, days_ago: list[int]) -> None:
+        repo.insert_batch(
+            [
+                _turn(
+                    session_file=session_file,
+                    user_id=user_id,
+                    turn_uuid=f"{session_file}-{i}",
+                    input_tokens=10,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_creation_tokens=0,
+                    occurred_at=now - timedelta(days=d),
+                )
+                for i, d in enumerate(days_ago)
+            ]
+        )
+
+    summary("u1/long.jsonl", "long", "u1", 30, now - timedelta(days=40))
+    turns("u1/long.jsonl", "u1", [40, 3, 0])
+    summary("u2/short.jsonl", "short", "u2", 20, now - timedelta(days=1))
+    turns("u2/short.jsonl", None, [1, 0])
+    summary("u1/chat-x.jsonl", "x", "u1", 10, now - timedelta(days=2))
+    summary("u2/chat-x.jsonl", "x", "u2", 10, now - timedelta(days=2))
+    turns("chat-x.jsonl", "u1", [2])
+
+    def reads() -> tuple:
+        since = datetime.combine((now - timedelta(days=29)).date(), datetime.min.time(), tzinfo=UTC)
+        board = usage.summary_active_days_by_user(since)
+        return (
+            board,
+            [usage.summary_active_days_by_user(since, user_id=u) for u in ("u1", "u2")],
+            usage.summary_activity_by_day("u1", since),
+        )
+
+    rolled_up = reads()
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+    assert reads() == rolled_up
+    board, strips, _ = rolled_up
+    assert [next(r for r in board if r["user_id"] == u) for u in ("u1", "u2")] == [s[0] for s in strips]

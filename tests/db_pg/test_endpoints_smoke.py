@@ -118,6 +118,60 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestDataAppFilesSecretsSmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/data-app-files-secrets/access_key"
+            assert c.put(path, json={"value": "AKIA-sensitive-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["access_key"]["has_value"] is True
+            assert rows["secret_key"]["has_value"] is False
+            assert "AKIA-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            again = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert {row["name"]: row["has_value"] for row in again.json()["secrets"]}["access_key"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestDataAppSecretsSmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import instance_config
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        _reset_ephemeral_key_for_tests()
+        instance_config._instance_config = None
+        try:
+            data_apps_repo().create(slug="secretsapp", name="Secrets App", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            base = "/api/data-apps/secretsapp/secrets"
+            assert c.put(f"{base}/API_KEY", json={"value": "sensitive-value-123"}, headers=h).status_code == 200
+            listing = c.get(base, headers=h)
+            assert listing.status_code == 200, listing.text
+            assert [row["name"] for row in listing.json()["secrets"]] == ["API_KEY"]
+            assert "sensitive-value-123" not in listing.text
+            assert c.put(f"{base}/AGNES_TOKEN", json={"value": "x"}, headers=h).status_code == 422
+            assert c.delete(f"{base}/API_KEY", headers=h).status_code == 200
+            assert c.get(base, headers=h).json() == {"secrets": []}
+        finally:
+            instance_config._instance_config = None
+            _reset_ephemeral_key_for_tests()
+
+
 class TestVoiceSecretsSmoke:
     def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
@@ -189,6 +243,16 @@ class TestPreferredLanguageSmoke:
         assert write.status_code == 200 and write.json() == {"language": "cs"}
         assert c.get("/api/me/preferences/language", headers=h).json() == {"language": "cs"}
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
+
+
+class TestArtifactCommentEmailsSmoke:
+    def test_closed_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/artifact-comment-emails", headers=h)
+        write = c.put(
+            "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
+        )
+        assert (read.status_code, write.status_code) == (409, 409)
 
 
 class TestPhonePinSmoke:
@@ -487,7 +551,7 @@ class TestMemoryReviewSmoke:
                 assert r.json()["error"] == "requires_postgres_backend"
                 continue
             assert r.status_code == 200, r.text
-            assert r.json() == {key: []}
+            assert r.json()[key] == []
 
     def test_unknown_ids(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -502,6 +566,13 @@ class TestMemoryReviewSmoke:
             assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_merge_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -2327,11 +2398,15 @@ class TestStoreSmoke:
     def test_guardrails(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
-        assert set(r.json()) == {
+        assert set(r.json()) >= {
             "min_description_chars",
             "min_command_description_chars",
             "min_distinct_words",
             "min_body_chars",
+            "guardrails_enabled",
+            "llm_review_ready",
+            "title_acronyms",
+            "owner_username",
         }
 
     def test_owners(self, seeded_app_both):
@@ -2472,7 +2547,7 @@ class TestMcpBuilderSmoke:
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
         r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
-        assert "mcp-builder-view" in r.text
+        assert 'id="agnes-spa"' in r.text
 
     def test_the_old_new_linked_app_path_redirects(self, seeded_app_both):
         """There is no separate create step for a linked app any more:
@@ -2952,7 +3027,9 @@ class TestLibraryConnectionsSmoke:
         assert rows[0]["connection"] == {
             "scope": "per_user",
             "state": "sign_in_needed",
-            "connect_path": "/me/connections",
+            "connect_path": "/settings/connections",
+            "catalog_slug": None,
+            "catalog_name": None,
         }
 
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
@@ -3144,6 +3221,17 @@ class TestAdminDashboardSmoke:
         r = seeded_app_both["client"].get("/api/admin/dashboard/signals")
         assert r.status_code in (401, 403)
 
+    def test_overview_returns_setup_chain_and_queues(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/dashboard/overview",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["needs_you"], list)
+        assert body["setup"]["total"] == len(body["setup"]["steps"])
+        assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
@@ -3194,9 +3282,6 @@ class TestPrivacyPageSmoke:
     def test_answers_without_credentials(self, seeded_app_both):
         r = seeded_app_both["client"].get("/privacy", follow_redirects=False)
         assert r.status_code == 200
-        r = seeded_app_both["client"].get("/_legacy/privacy", follow_redirects=False)
-        assert r.status_code == 200
-        assert "Where your data goes" in r.text
 
 
 class TestUpgradeFreezeSmoke:
@@ -3871,8 +3956,8 @@ class TestWalletPurchases:
             assert r.status_code == 501
             assert r.json()["error"] == "requires_postgres_backend"
             return
-        assert r.status_code == 503
-        assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+        assert r.status_code == 404
+        assert r.json() == {"error": "wallet_disabled", "detail": "the wallet is switched off on this instance"}
         from src.repositories import wallet_repo
 
         at = datetime(2026, 10, 3, tzinfo=UTC)
@@ -3938,9 +4023,8 @@ class TestAdminWalletCatalog:
         assert refresh.status_code == 409, refresh.text
         assert refresh.json()["detail"]["code"] == "wallet_disabled"
 
+    @pytest.mark.pg_only
     def test_refresh_enqueues_once_and_dedupes(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("wallet catalog is Postgres-only")
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         first = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
@@ -3955,9 +4039,8 @@ class TestAdminWalletCatalog:
         assert job["kind"] == "wallet-catalog-sync"
         assert job["idempotency_key"] == "wallet-catalog-sync"
 
+    @pytest.mark.pg_only
     def test_status_reports_the_last_failure(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("wallet catalog is Postgres-only")
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
         from src.repositories import wallet_repo
 
@@ -4215,10 +4298,9 @@ class TestAgentRunsSmoke:
         assert by_admin.status_code == 200, by_admin.text
         assert by_admin.json()["state"] == "stopped"
 
+    @pytest.mark.pg_only
     def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
         env = seeded_app_both
-        if env["backend"] == "duckdb":
-            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
         from src.repositories import agent_runs_repo, agent_schedules_repo
@@ -4318,10 +4400,9 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
         assert r.status_code == 404, r.text
 
+    @pytest.mark.pg_only
     def test_an_unknown_run_is_a_404_on_pg(self, seeded_app_both):
         env = seeded_app_both
-        if env["backend"] == "duckdb":
-            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         self._seed_agent(env)
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
@@ -4482,7 +4563,15 @@ class TestAdminAgentsInventorySmoke:
         r = client.get("/api/admin/agents", headers=_admin_headers(s))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners", "approvals_enabled", "pending_total"}
+        assert set(body) == {
+            "rows",
+            "total",
+            "leaver_count",
+            "leaver_tokens",
+            "owners",
+            "approvals_enabled",
+            "pending_total",
+        }
         row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
         assert row["owner_state"] == "active"
         assert row["owner_email"] == "smoke-agent-owner@test.com"
@@ -4532,6 +4621,30 @@ class TestAgentEffectiveToolsetSmoke:
             ).status_code
             == 403
         )
+
+
+class TestAdminTablesOverviewSmoke:
+    def test_overview_reports_a_packaged_tables_delivery(self, seeded_app_both, registered_table_both):
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        pkg = client.post(
+            "/api/admin/data-packages",
+            json={"slug": "tables-overview-smoke", "name": "TablesOverviewSmoke"},
+            headers=headers,
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        add = client.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=headers)
+        assert add.status_code in (200, 201), add.text
+
+        r = client.get("/api/admin/tables/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        delivery = r.json()["delivery"][table_id]
+        assert delivery["packages"] == [{"id": pkg_id, "name": "TablesOverviewSmoke"}]
+        assert delivery["people"] == 0
+        assert client.get("/api/admin/tables/overview", headers=_analyst_headers(s)).status_code == 403
 
 
 class TestDataPackageOverviewSmoke:
@@ -5094,6 +5207,22 @@ class TestTelemetryIngestAdminSmoke:
         for r in reads:
             assert r.status_code == 200, r.text
         assert put.status_code == 404 and delete.status_code == 404
+
+    def test_quiet_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
+        admin = c.get("/api/admin/telemetry/quiet", headers=_admin_headers(s))
+        mine = c.get("/api/me/telemetry", headers=_analyst_headers(s))
+        if s["backend"] == "duckdb":
+            for r in (admin, mine):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        assert admin.status_code == 200 and admin.json()["members"] == [], admin.text
+        assert mine.status_code == 200 and mine.json()["quiet"] is False, mine.text
 
 
 class TestUiPreviewsSmoke:

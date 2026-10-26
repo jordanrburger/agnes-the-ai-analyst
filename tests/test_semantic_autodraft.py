@@ -73,22 +73,12 @@ class TestClearPendingForDocument:
                 }
             ]
         }
-        clear_pending_for_document(document)  # must not raise
+        from src.repositories import table_registry_repo
 
-    def _pg_path_clears(self, monkeypatch):
-        import src.repositories as repos
+        before = table_registry_repo().list_all()
 
-        real = repos.table_registry_repo()
-        cleared = []
+        clear_pending_for_document(document)
 
-        class _Recording:
-            def __getattr__(self, attr):
-                return getattr(real, attr)
+        assert table_registry_repo().list_all() == before
+        assert {row["id"] for row in before} >= {"orders", "customers"}
 
-            def clear_semantic_draft_pending(self, table_id):
-                cleared.append(table_id)
-
-        recording = _Recording()
-        monkeypatch.setattr(repos, "use_pg", lambda: True)
-        monkeypatch.setattr(repos, "table_registry_repo", lambda: recording)
-        return cleared

@@ -73,8 +73,14 @@ class TestStoreEntities:
     def test_different_owners_same_name_ok(self, db_conn):
         _make_user(db_conn, user_id="u1", email="u1@x")
         _make_user(db_conn, user_id="u2", email="u2@x")
-        _create_entity(db_conn, owner_id="u1", owner_username="u1", name="shared")
-        _create_entity(db_conn, owner_id="u2", owner_username="u2", name="shared")
+        from src.repositories.store_entities import StoreEntitiesRepository
+
+        first = _create_entity(db_conn, owner_id="u1", owner_username="u1", name="shared")
+        second = _create_entity(db_conn, owner_id="u2", owner_username="u2", name="shared")
+        repo = StoreEntitiesRepository(db_conn)
+        assert first != second
+        assert (repo.get(first)["owner_username"], repo.get(first)["name"]) == ("u1", "shared")
+        assert (repo.get(second)["owner_username"], repo.get(second)["name"]) == ("u2", "shared")
 
     def test_list_with_filters(self, db_conn):
         from src.repositories.store_entities import StoreEntitiesRepository

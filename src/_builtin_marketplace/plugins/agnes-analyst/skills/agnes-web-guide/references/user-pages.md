@@ -7,29 +7,33 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions.
-- `/chats` — every conversation the user has had: search, filter, sort,
-  rename, pin, bulk cleanup. "Where did our conversation from last week go?"
+- `/chats` — every conversation the user has had: tabs (Active, Pinned,
+  Shared, Archived, All), search, filter, ordering under Display, rename,
+  pin, bulk cleanup. "Where did our conversation from last week go?"
   → here. *Archive* (also the only removal the "⋮" menu offers in the rail
   and on `/chat`) takes a conversation out of the list but keeps it:
-  *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
+  the *Archived* tab shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
-- `/library` — the browse surface for everything the user can have or
-  already has. What it holds depends on the instance's
-  `named_browse_destinations` switch. **Switch off (default):** one page for
-  uploaded files & artifacts, data packages, corporate-memory domains,
-  marketplace plugins, recipes, skills, agent templates and items shared with
-  them; the navigation's **Marketplace**, **Data Packages** and **Memory**
-  entries (when shown) open this page — Marketplace with the *Not added
-  yet* filter applied (and the heading says so), the other two scrolled to
-  their band. **Switch on:** the Library holds only the user's files,
-  generated outputs, collections and hosted data apps; the other kinds live
-  on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: an *Agents use it* toggle narrows
-  the list to what they subscribed to, the *Not added yet* filter (in the
-  Filter menu) shows what they could add, and each row's *Add to my agents*
-  button subscribes it. The *+ Add*
-  menu is for creating things — build a skill/plugin/agent template, new
-  data package (admin), upload a file. Rows open detail pages:
+- `/library` — what the agents know: data, files, memory and definitions.
+  Tabs **Data**, **Files** and **Memory**, with **Definitions** as a link to
+  the side; it opens on the first tab that holds something (usually Data). A
+  search with no matches on one tab lists the tabs that have matches, plus
+  Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
+  connections are on `/plugins`, hosted apps on `/apps`, agent templates in
+  the Agents page's *Templates* view. What the Library holds depends
+  on the instance's `named_browse_destinations` switch. **Switch off
+  (default):** everything above, and an old `/library?view=skills`,
+  `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
+  `/plugins`. **Switch on:** the Library holds only the
+  user's files, generated outputs, collections and hosted data apps; the
+  other kinds live on the three named pages below, an old
+  `/library?section=…` link forwards to the right one, and a connection link
+  (`/library?view=connections…`) opens Settings › Connections. Either way: the
+  *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
+  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *Add*
+  menu is the same on every tab: upload files, and for admins connect a data
+  source and new data package (Files also has *New folder*).
+  Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
@@ -46,8 +50,24 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
+- `/plugins` — what the agents can do, in three tabs: **Skills** (the
+  default), **Plugins** (bundles of skills) and **Connections** (other tools;
+  some need the user's own sign-in). Each row has one button: *Add* / *Added*
+  for a skill or plugin (*Always on* when an admin requires it), *Sign in* /
+  *Reconnect* for a connection that runs as the user (it opens the sign-in
+  panel; a plugin's panel lists the skills it includes). Rows stay in place
+  whether added or not; *Filter → Agents use it*
+  narrows to what is added. Each skill or plugin carries a mark: *Verified*
+  (published or checked by the organization), *You*, or the author's name;
+  verified ones come first. Connections group into *Needs your sign-in* and
+  *Ready to use*. The header button follows the tab: *Build a skill*, *Build a
+  plugin*, or (admins) *Connect a tool*. A row opens a details panel
+  (a connection's panel is where the user signs in). The *Add* menu builds a
+  skill (opens `/skills`) and, for admins, connects a tool
+  (`/admin/mcp-sources?add=1`). "Where do I sign in to Linear?" or "where do I
+  find a skill to add?" → here.
 - `/marketplace` — (only when `named_browse_destinations` is on; otherwise
-  it forwards to the Library) skills, plugins and agent templates in one
+  it forwards to Plugins) skills, plugins and agent templates in one
   place, under two tabs: **Verified** — published or verified by the
   organisation — and **Community** — shared by other users. "Where do I find
   a skill / plugin to add?" → here. *Build your own* opens the builder at
@@ -65,7 +85,18 @@ user sees there, and when to send them.
   The old address `/corporate-memory` forwards to `/memory` (switch on) or
   to the Library's Memory band, and shows the Memory listing's empty state
   when no domain has anything for the user.
-- `/agents` — the agent builder: create a named, scoped agent over the
+- `/agents` — the user's agents as a list; picking one opens the
+  conversation with it beside the list. The *Needs you* view lists agents
+  with a scheduled run that failed, asked a question or is stuck; the
+  *Scheduled* view lists agents with schedules by their next run (Late, Due
+  now, Running now). Scheduled runs show up as cards in the agent's
+  conversation with one next step (Run again, Answer, Allow the tool it
+  needed, Run details). The agent's panel has a *Runs* tab: its schedules,
+  each with Run now, and its run history, filterable by schedule; a run opens
+  there with what happened and its transcript. A run stuck for over an hour
+  can be stopped on the agent or dismissed on the run. Run outcomes need the
+  Postgres app-state backend.
+- `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -75,15 +106,9 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
-- `/agents/schedules` — the second tab on `/agents`: every schedule the user
-  owns, across all of their agents, with when each next runs and how its
-  last run went. Opening a row shows that schedule's recent runs — what
-  each one concluded, what it cost, how long it took, and a link into the
-  conversation it produced. A failed run shows why it failed and has no
-  conversation to open (it never got that far). Schedules can be paused and
-  resumed here; editing and deleting them stays in the builder. Run
-  outcomes need the Postgres app-state backend — on an instance without it
-  the page says so rather than showing an empty column.
+- `/agents/schedules` — an old address that now opens `/agents`; there is
+  no separate schedules page. Editing and deleting schedules stays in the
+  builder.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -96,21 +121,22 @@ user sees there, and when to send them.
   the list (versions, sharing, tags, settings); ticking several offers bulk
   actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
   title opens *What can artifacts do?*, six situations with a prompt to copy;
-  *My watches* opens `/me/artifact-watches`. Its *Design systems* tab
-  (`/artifacts?view=design-systems`) lists the versioned token/component
-  bundles every signed-in user can browse; selecting one opens its details
-  beside the list (a prompt for the agent, *Use in new artifact*, the style
-  guide). It has *New design system* (a prompt
-  for building one with an agent, or an empty one) and, for admins, the
-  starter systems to add. Its *Content systems* tab
-  (`/artifacts?view=content-systems`) lists the ways to compose and write a
-  document, in two groups: *Document types* (how it is composed) and *Writing
-  styles* (how its sentences are written), built-in and Store ones. Selecting
+  *My watches* opens `/me/artifact-watches`. Its *Systems* tab
+  (`/artifacts?view=systems`; the old `view=design-systems` and
+  `view=content-systems` links open it too) lists three collapsible groups.
+  *Design systems* are the versioned token/component bundles every signed-in
+  user can browse; selecting one opens its details beside the list (a prompt
+  for the agent, *Use in new artifact*, the style guide). *Document types*
+  (how a document is composed) and *Writing styles* (how its sentences are
+  written) are the content systems, built-in and Store ones. The tab's *New*
+  menu has *New design system* (a prompt for building one with an agent, or
+  an empty one) and *Add content system*; admins also get *Add examples*
+  (the starter design systems and the worked examples). Selecting
   one opens its details beside the list (good fit / not a fit, outline or
   limits, *Copy chat prompt*, *Use in new artifact*), with a full guide at
   `/artifacts/content-systems/{slug}` (a worked example only for built-in
-  document types, not Store ones). The tab also has *Add content system* (a
-  prompt to give an agent) and, for admins, *Add worked examples*. An
+  document types, not Store ones). *Add content system* opens a prompt to
+  give an agent. An
   artifact's full page is `/artifacts/{id}`, opened from its details or its
   row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
@@ -127,6 +153,15 @@ user sees there, and when to send them.
   Editor turned chat on for that artifact. *Select: Text* stages a
   highlighted passage as a chip that rides along with the next question;
   `?v=N` asks about an older version (a new conversation per version).
+- `/artifacts/{id}/actions/{action_id}` — the action page of a report that
+  declares actions, opened from the report's own action button in a new tab
+  (only when the instance switch for report actions is on). It shows the agent
+  and the tools it may call, then the frozen task and numbers after *Prepare*;
+  *Confirm and run* starts the agent, and the page follows the run, shows the one
+  change the agent asks to make with every detail and takes *Allow* or *Deny*.
+  The finished run (and its link) is reopened from the inbox notice at
+  `?run=<run id>`. A report opened at an older version gets a "report changed"
+  notice with a link to the latest.
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.
@@ -165,31 +200,37 @@ user sees there, and when to send them.
 - `/admin/studio` — the Studio authoring surface for corporate-memory
   content. Despite the URL prefix it is open to every signed-in user — but
   **hidden by default** (`studio.enabled`): it redirects home unless the
-  instance turned it back on, and the Library's builders (`/library` →
-  "+ New") are the supported way in.
+  instance turned it back on, and the builders (`/plugins` → *Add*) are
+  the supported way in.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile (including the editable display name), API tokens,
-  group memberships, and (for admins) the admin-mode toggle. When voice
-  calls are on, *Phone numbers* registers a number by a verification call
-  (a phone call to an agent is accepted only from one of them) and lists
-  *Recent phone calls* with *I did not make this call*.
-- `/auth/password/change` — self-serve password change (user menu →
-  *Change password*); only present when password sign-in is enabled.
-- `/me/connections` — the user's own data-source and MCP connections.
-- `/me/activity` — the Activity center (a rail row when
+- `/settings` — Settings, one place for personal things, with a side nav:
+  `/settings/profile` (name, email, password, member since, role, linked
+  identity), `/settings/notifications` (notification channels and, when voice
+  calls are on, *Phone numbers* — a phone call to an agent is accepted only
+  from a registered one — plus *Recent phone calls* with *I did not make this
+  call*), `/settings/connections`, `/settings/memory`, `/settings/access`
+  (group memberships, effective access, table rules and, for admins, the
+  admin-mode switch) and `/settings/api` (personal access tokens and
+  session troubleshooting).
+- `/auth/password/change` — self-serve password change (Settings › Profile →
+  *Change password*); only for password accounts, not SSO.
+- `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
-  active days with per-team participation; it never shows anyone's prompt
-  text.
-- `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+  tokens used (then prompts, then active days) with per-team
+  tokens and participation; it never shows anyone's prompt text. When the
+  admin has also turned on `activity_skills`, it adds a Skills section: the
+  most used skills with their author (only skills at least 3 people used in
+  the period), and new and updated skills per week with the top contributors.
+- `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
-- `/me/issues` — the reports they've filed with "Report a problem" (rail foot
-  button or account menu): status, replies and age at a glance, and a detail
+- `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
+  *My reports*): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
@@ -207,12 +248,26 @@ user sees there, and when to send them.
   release's first 15 changes with the rest behind "Show more", breaking and
   removed changes labelled; changes not yet in a numbered release open the
   page as "This build". Linked from the version in the page footer and from
-  the account menu ("What's new"). Send anyone asking "what's new / what
+  the Help menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
+- `/features` — **Agnes features** (Help menu), shown only when the instance
+  turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
+  *Documentation*. Plain-language product tour: an overview of every feature
+  area, one page per area under `/features` (chat, company data, metrics,
+  company knowledge, agents, artifacts, data apps, skills and plugins, your
+  own tools, governance, the experimental agent wallet) and one technical
+  article. Each capability shows whether it is on for this instance. Send
+  anyone asking "what can Agnes do / which tool should I use / is X available
+  here" to the overview, then the feature page.
+- `/features/whats-new` — the timeline of what changed in Agnes, by feature
+  area, last 30 days by default with other periods, theme and highlight
+  filters and a weekly histogram; each entry links to the feature page that
+  explains it. Same switch as `/features`. `/whats-new` stays the formal
+  changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
-  (`features.news_enabled`) — it redirects home, and the account menu shows no
+  (`features.news_enabled`) — it redirects home, and the Help menu shows no
   News item, unless the instance turned it back on.
-- `/documentation` — the product's user documentation (account menu →
+- `/documentation` — the product's user documentation (Help menu →
   *Documentation*): getting started, asking good questions, finding data,
   metrics, connecting tools, the CLI, agents, skills, privacy,
   troubleshooting and an admin guide, with a search box. Each page lives at

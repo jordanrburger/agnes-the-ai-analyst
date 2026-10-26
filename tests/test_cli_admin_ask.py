@@ -17,6 +17,7 @@ import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
+import typer
 
 from tests._cli import CliRunner
 
@@ -68,27 +69,6 @@ def _make_admin_test_client():
     return c
 
 
-def _make_non_admin_test_client():
-    from fastapi.testclient import TestClient
-    from app.main import app
-    from app.auth.jwt import create_access_token
-    from src.repositories.users import UserRepository
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        uid = str(uuid.uuid4())
-        UserRepository(conn).create(id=uid, email="analyst@ask.test", name="analyst")
-        token = create_access_token(user_id=uid, email="analyst@ask.test")
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = TestClient(app)
-    c.cookies.set("access_token", token)
-    return c
-
-
 def _make_post_factory(test_client, monkeypatch_env_key="sk-fake"):
     """Return a get_client factory whose .post() delegates to the FastAPI TestClient."""
 
@@ -117,20 +97,9 @@ def cli_admin(monkeypatch, fresh_db):
     import cli.commands.admin_ask as mod
     monkeypatch.setattr(mod, "get_client", factory)
 
-    return CliRunner(), mod.app
-
-
-@pytest.fixture
-def cli_non_admin(monkeypatch, fresh_db):
-    """CliRunner + admin_ask app wired to a non-admin TestClient."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-fake")
-    test_client = _make_non_admin_test_client()
-    factory = _make_post_factory(test_client)
-
-    import cli.commands.admin_ask as mod
-    monkeypatch.setattr(mod, "get_client", factory)
-
-    return CliRunner(), mod.app
+    app = typer.Typer()
+    app.command()(mod.ask)
+    return CliRunner(), app
 
 
 # ---------------------------------------------------------------------------

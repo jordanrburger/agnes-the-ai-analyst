@@ -153,6 +153,7 @@ def _web_markdown(messages: list) -> str:
 "use strict";
 function _toolLabel(tool) {{ return tool; }}
 function _brandName() {{ return "Agnes"; }}
+function _speakerName() {{ return "Agnes"; }}
 function stripNextActionsFence(s) {{ return s; }}
 function formatToolCall(tc) {{ return tc && tc.tool ? {{ label: tc.tool, tool: tc.tool, argsJson: "{{}}" }} : null; }}
 global.fetch = async () => ({{ ok: true, json: async () => {json.dumps(messages)} }});

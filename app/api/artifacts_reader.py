@@ -38,6 +38,7 @@ import json
 import logging
 import mimetypes
 import re
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +115,7 @@ from src.artifacts.secrets import (
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
 from src.audit_helpers import log_safe
+from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +148,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
     "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "when.js": ("artifacts/when.js", "application/javascript; charset=utf-8"),
     "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "agnes-components.js": ("artifacts/agnes-components.js", "application/javascript; charset=utf-8"),
@@ -381,8 +384,9 @@ def _host() -> str:
 
 
 def _host_origin() -> str:
-    host = _host()
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(_host())
 
 
 def _service():
@@ -892,6 +896,12 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     }
 
 
+def _version_time(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value or "")
+
+
 def _version_payload(
     row: dict,
     head_version: int | None,
@@ -909,7 +919,7 @@ def _version_payload(
         "base_version": row.get("base_version"),
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
-        "created_at": str(row.get("created_at") or ""),
+        "created_at": _version_time(row.get("finalized_at") or row.get("reserved_at")),
         "author": _author_label(row, names or {}) if row.get("author_user_id") else None,
         # Purely informational: does the version list need the "queries
         # changed" badge and its diff link?
@@ -1465,7 +1475,9 @@ def static_font_asset(path: str) -> Response:
     same-origin response header can satisfy.
     """
     if path == "fonts.css":
-        candidate = _FONTS_ROOT / "fonts.css"
+        from app.switches import switch_value
+
+        candidate = _FONTS_ROOT / ("fonts.css" if switch_value("artifact_web_editor") else "fonts-base.css")
         media_type = "text/css; charset=utf-8"
     elif _FONT_WOFF2_RE.match(path):
         candidate = _FONTS_ROOT / path
@@ -1483,6 +1495,8 @@ def static_font_asset(path: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
+    if path == "fonts.css":
+        response.headers["cache-control"] = "public, max-age=300"
     response.headers["access-control-allow-origin"] = "*"
     return response
 
@@ -1797,6 +1811,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # the status bar's own "may_finalize" resolves through -- and never for
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
+    edit_url: str | None = None
+    edit_label: str | None = None
     if ctx.actor is not None and not ctx.read_only:
         from app.artifacts.access import at_least
 
@@ -1804,6 +1820,14 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             origin = main_origin()
             if origin:
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
+                from app.artifacts.edit_entry import edit_entry
+
+                entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                if entry is not None and entry.state == "edit":
+                    edit_url = manage_url + "?edit=1"
+                    edit_label = (
+                        f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                    )
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1818,27 +1842,35 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        edit_url=edit_url,
+        edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
     )
     return ("\n" + tag).encode("utf-8")
 
 
-def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+NUMBERS_DATA_MODES = ("shared", "viewer")
+
+
+def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None) -> bool:
     from app.instance_config import get_metric_governance_enabled
 
-    if not get_metric_governance_enabled():
+    if not get_metric_governance_enabled() or not signed_in:
         return False
-    pub = ctx.artifact
-    if ctx.actor is None or (pub.get("data_mode") or "none") != "shared":
+    if (artifact.get("data_mode") or "none") not in NUMBERS_DATA_MODES:
         return False
-    head = pub.get("head_version")
-    if head is None:
+    number = artifact.get("head_version") if version is None else version
+    if number is None:
         return False
     from src.repositories import artifacts_repo
 
-    version = artifacts_repo().get_version(ctx.artifact_id, int(head))
-    return bool((version or {}).get("queries_metrics"))
+    row = artifacts_repo().get_version(artifact["id"], int(number))
+    return bool((row or {}).get("queries_metrics"))
+
+
+def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+    return verifiable_numbers_capability(ctx.artifact, signed_in=ctx.actor is not None)
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
@@ -1869,6 +1901,17 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             ctx.artifact,
             actor=ctx.actor,
             attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
+        )
+        reader_email = (ctx.actor or {}).get("email")
+        reader_key = product_events.person_id_for(reader_email) if reader_email else "anon"
+        product_events.record(
+            "artifact.opened",
+            actor=ctx.actor,
+            actor_kind="anonymous" if ctx.actor is None else None,
+            object_id=ctx.artifact_id,
+            client_kind="web" if ctx.actor is None else None,
+            source_ref=("artifact_read", f"{ctx.artifact_id}:{reader_key}:{int(time.time() // 900)}"),
+            attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
 
@@ -1999,9 +2042,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         binding=ctx.binding,
     )
     ttl = data_token_ttl(ctx.binding)
-    tag = pages.live_data_script_tag(
-        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown
-    )
+    tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -2156,6 +2197,17 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     return b"".join(parts) if parts else None
 
 
+def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
+    try:
+        from src.artifacts.follows import follow_on_open
+
+        follow_on_open(
+            headers=request.headers, actor=ctx.actor, user=ctx.user, artifact=ctx.artifact, read_only=ctx.read_only
+        )
+    except Exception:
+        log.warning("following on open failed for artifact=%s", ctx.artifact_id, exc_info=True)
+
+
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
@@ -2164,6 +2216,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
     stream = _open_document(ctx, pub["head_version"], source="page")
+    _follow_on_open(ctx, request)
     return _document_response(
         stream,
         request=request,
@@ -2306,6 +2359,74 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     apply_content_headers(response, asset_origin=asset_origin_for(request))
     apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
     return response
+
+
+@router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
+    from src.artifacts.page_design import render_page
+    from src.artifacts.working_copies import page_title
+    from src.repositories import artifacts_repo
+
+    row = _preview_code_row(c, working_copy_id)
+    if row is None:
+        raise NotFound("no such preview")
+    parent = main_origin()
+    title = row["title"] or ""
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        if artifact is not None:
+            title = page_title(row["markdown"], title, artifact["title"]) or ""
+    svc = _service()
+    built = render_page(
+        row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
+    )
+    svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
+    page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
+    response = Response(content=page, media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request))
+    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=False), parent_origin=parent)
+    return response
+
+
+def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
+    from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import code_binding_user
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import preview_code_key
+    from src.artifacts.working_copies import switch_on
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    if not code or len(code) > 256:
+        return None
+    raw = coordination().kv_delete(preview_code_key(code))
+    if not raw:
+        return None
+    try:
+        ticket = json.loads(raw)
+        revision = int(ticket.get("revision"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if (
+        not switch_on()
+        or str(ticket.get("host") or "") != _host()
+        or str(ticket.get("parent") or "") != main_origin()
+        or str(ticket.get("working_copy_id") or "") != working_copy_id
+        or not ticket.get("user_id")
+    ):
+        return None
+    user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
+    if user is None:
+        return None
+    row = artifact_working_copies_repo().get(working_copy_id)
+    if row is None or row["owner_user_id"] != str(ticket["user_id"]) or int(row["revision"]) != revision:
+        return None
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        level = effective_level(user, artifact) if artifact else None
+        if artifact is None or level is None:
+            return None
+    return row
 
 
 #: Documents above this size are previewed without a highlight: a block diff
@@ -2504,10 +2625,16 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     )
     stream = _open_document(ctx, int(number), source="review")
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
+    forms_tail = b""
+    if ctx.artifact.get("form_responses"):
+        forms_tail = (
+            "\n"
+            + pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
+        ).encode("utf-8")
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)) + forms_tail,
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
@@ -2880,9 +3007,7 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(
-                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
-            ),
+            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id),
         }
     )
     apply_chrome_headers(response)
@@ -2966,7 +3091,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 mentions=mentions,
             )
         _audit_comment(
-            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+            ctx,
+            "artifact.comment.create",
+            thread["id"],
+            kind=thread["kind"],
+            mentions=len(thread.get("mentions") or []),
         )
         return thread
 
@@ -3123,10 +3252,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         # view-as session on a shared snapshot (read-only by design), nor a
         # page whose viewer data is held.
         manifest["can_refresh"] = False
-        manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+        manifest["next_allowed_at"] = None
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
+    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
     return _data_json(manifest)
 
 
@@ -3389,24 +3519,36 @@ NUMBERS_ROW_LIMIT = 20
 NUMBERS_COLUMN_LIMIT = 8
 
 
+def _pending_item(query: Any, mode: str) -> dict:
+    return {
+        "name": query.name,
+        "columns": [],
+        "rows": [],
+        "total_rows": 0,
+        "pending": True,
+        "mode": mode,
+        "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+    }
+
+
 def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     from src.source_access.refusals import SourceAccessRefusal
 
     artifact = ctx.artifact
-    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0}
+    mode = artifact.get("data_mode") or "none"
+    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0, "mode": mode}
     try:
-        snapshot = live.snapshot(artifact, query.name)
+        snapshot = live.snapshot(artifact, query.name, viewer=ctx.user if mode == "viewer" else None)
     except (ArtifactError, SourceAccessRefusal) as exc:
         message = exc.message if isinstance(exc, ArtifactError) else "these numbers cannot be shown to you"
         item["error"] = message
         item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
         return item
     if snapshot is None:
-        item["error"] = "no result yet"
-        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
-        return item
+        return _pending_item(query, mode)
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")
+    item["refreshed_at"] = snapshot.get("refreshed_at")
     columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
     rows = snapshot.get("rows") or []
     item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
@@ -3416,10 +3558,95 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     origin = main_origin()
     if metric_id and origin:
         item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
-    item["detail"] = live.verification_detail(
-        artifact, query.name, ctx.user, item["verification"].get("result_id")
-    )
+    item["detail"] = live.verification_detail(artifact, query.name, ctx.user, item["verification"].get("result_id"))
     return item
+
+
+def _held_items(live: Any, artifact: dict, message: str) -> list[dict]:
+    return [
+        {
+            "name": query.name,
+            "columns": [],
+            "rows": [],
+            "total_rows": 0,
+            "mode": "viewer",
+            "error": message,
+            "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+        }
+        for query in live.manifest(artifact).queries
+    ]
+
+
+def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str) -> dict:
+    from src.source_access.refusals import SourceAccessRefusal
+
+    unavailable = {
+        "name": "result",
+        "columns": [],
+        "rows": [],
+        "total_rows": 0,
+        "mode": "viewer",
+        "error": "no such result, or it is not available to you",
+        "verification": verified_metrics.unavailable(None, datetime.now(UTC)),
+    }
+    try:
+        held = live.viewer_inspection_gate(ctx.artifact, ctx.user, request)
+        if held is not None:
+            return {**unavailable, "error": held}
+        found = live.get_viewer_result(ctx.artifact, result_id, ctx.user, http_request=request)
+    except SourceAccessRefusal:
+        return unavailable
+    except ArtifactError:
+        return runs.viewer_numbers_item(ctx.artifact, result_id, ctx.user) or unavailable
+    query = live.manifest(ctx.artifact).get(str(found["query"]))
+    item = {
+        **unavailable,
+        "name": str(found["query"]),
+        "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+    }
+    if found["state"] != "ready":
+        item["error"] = found["reason"]
+        return item
+    evidence = found.get("evidence")
+    item["verification"] = verified_metrics.evaluate(
+        query,
+        mode="viewer",
+        row={"evidence": evidence, "result_id": result_id, "truncated": found.get("truncated")},
+        has_object=True,
+        now=datetime.now(UTC),
+    )
+    item["error"] = None
+    item["exact"] = True
+    item["refreshed_at"] = found.get("computed_at")
+    if verified_metrics.withholds_rows(item["verification"]):
+        item["error"] = item["verification"]["reason"]
+        return item
+    columns = list(found.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
+    rows = found.get("rows") or []
+    item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
+    item["rows"] = [list(row)[:NUMBERS_COLUMN_LIMIT] for row in rows[:NUMBERS_ROW_LIMIT]]
+    item["total_rows"] = len(rows)
+    metric_id = item["verification"].get("metric_id")
+    origin = main_origin()
+    if metric_id and origin:
+        item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
+    item["detail"] = live.evidence_detail(evidence, ctx.user)
+    return item
+
+
+def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str | None) -> list[dict]:
+    if result_id:
+        return [_viewer_result_item(live, runs, ctx, request, result_id)]
+    artifact = ctx.artifact
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        held = live.viewer_inspection_gate(artifact, ctx.user, request)
+    except (ArtifactError, SourceAccessRefusal):
+        held = "these numbers cannot be shown to you"
+    if held is not None:
+        return _held_items(live, artifact, held)
+    return [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
@@ -3435,7 +3662,7 @@ def numbers(
     Needs a signed-in reader session: an anonymous caller, and the data
     token the document's own script holds, are refused. SQL and the tables it
     read are shown only to a reader who may read every one of those tables."""
-    from app.instance_config import get_metric_governance_enabled
+    from app.instance_config import get_instance_brand_short, get_metric_governance_enabled
     from src.artifacts.audience import require_audience
 
     if not get_metric_governance_enabled():
@@ -3451,17 +3678,59 @@ def numbers(
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
     artifact = ctx.artifact
     items: list[dict] = []
-    if (artifact.get("data_mode") or "none") == "shared":
+    data_mode = artifact.get("data_mode") or "none"
+    if data_mode == "shared":
         require_audience(artifact)
         if result:
             items = [runs.numbers_item(artifact, result, ctx.user)]
         else:
             items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+    elif data_mode == "viewer":
+        items = _viewer_numbers(live, runs, ctx, request, result)
+    for item in items:
+        item.setdefault("mode", data_mode)
+        if result:
+            item["result_id"] = result
     response = HTMLResponse(
-        pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
+        pages.numbers_page(
+            ctx.share_id,
+            str(artifact["title"]),
+            items,
+            base_url=_host_origin(),
+            brand=get_instance_brand_short(),
+            request={
+                "origin": main_origin(),
+                "artifact_id": artifact["id"],
+                "version": artifact.get("head_version"),
+            },
+        ),
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/actions/{action_id}", dependencies=[Depends(_require_host_scope)])
+def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) -> Response:
+    """Sends the reader to the trusted action page on the main site; the document only ever links here."""
+    from src.artifacts import actions
+
+    if not actions.enabled() or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", action_id) or not main_origin():
+        raise ArtifactError("not_found", 404, "no such page")
+    target = f"{main_origin()}/artifacts/{quote(str(ctx.artifact['id']), safe='')}/actions/{action_id}"
+    results = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if re.fullmatch(r"r\.[A-Za-z_][A-Za-z0-9_]{0,31}", key) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)
+    ][:16]
+    served = request.query_params.get("v", "")
+    if re.fullmatch(r"\d{1,9}", served):
+        results.append(("v", served))
+    if results:
+        target += "?" + "&".join(f"{quote(key, safe='.')}={quote(value, safe='')}" for key, value in results)
+    response = RedirectResponse(target, status_code=303)
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["referrer-policy"] = "no-referrer"
     return response
 
 
@@ -3559,41 +3828,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
 
 def _design_bundle(ref: str, number: int | None) -> tuple[dict, dict, dict]:
-    """``(meta, version_row, bundle)`` for one design-system version.
-
-    The bundle is the blob the registration wrote; it is re-parsed here rather
-    than re-validated, because a stored bundle passed validation once and its
-    version is immutable.
-    """
+    from src.artifacts.page_design import load_version
     from src.repositories import design_systems_repo
 
-    repo = design_systems_repo()
-    meta = repo.get(ref)
-    if meta is None:
-        raise NotFound("no such design system")
-    selected = number if number is not None else meta.get("head_version")
-    if selected is None:
-        raise NotFound("this design system has no version")
-    version = repo.get_version(meta["id"], int(selected))
-    if version is None:
-        raise NotFound(f"no such design-system version: v{selected}")
-    raw = _service().store.get_bytes(version["bundle_key"])
-    if raw is None:
-        raise NotFound("the stored bundle is missing from the object store")
-    return meta, version, json.loads(raw.decode("utf-8"))
+    return load_version(design_systems_repo(), _service().store, ref, number)
 
 
 def _token_sets(bundle: dict):
-    from app.instance_config import artifacts_limits
-    from src.artifacts.designs import DesignLimits
-    from src.artifacts.tokens import validate_document
+    from src.artifacts.page_design import token_sets
 
-    limits = DesignLimits.from_config(artifacts_limits()["design_systems"])
-    modes = bundle.get("modes") or {}
-    base, dark, _warnings = validate_document(
-        bundle.get("tokens") or {}, modes.get("dark"), limits=limits.token_limits()
-    )
-    return base, dark
+    return token_sets(bundle)
 
 
 @router.get("/ds", dependencies=[Depends(_require_host_scope)])

@@ -1,24 +1,10 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import type { ProposalSummary } from './types'
+import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
+import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const LOCALE = 'en-GB'
-
-function parse(iso: string | null | undefined): Date | null {
-  if (!iso) return null
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)
-  const date = new Date(hasZone || !iso.includes('T') ? iso : `${iso}Z`)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-export function formatDay(iso: string | null | undefined): string {
-  const date = parse(iso)
-  return date
-    ? date.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })
-    : ''
-}
 
 export const WAITING_STATUSES: readonly string[] = [
   'drafted',
@@ -28,16 +14,17 @@ export const WAITING_STATUSES: readonly string[] = [
 ]
 
 export const STATUS_LABELS: Record<string, string> = {
-  drafted: 'Checks queued',
-  evaluating: 'Checking',
+  drafted: 'Waiting',
+  evaluating: 'Waiting',
   unverified: 'Waiting',
-  verified: 'Waiting, verified',
+  verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
+  merged: 'Merged',
 }
 
 export const ACTION_LABELS: Record<string, string> = {
-  create: 'New item',
+  create: 'Add',
   update: 'Update',
   retire: 'Retire',
   resolve_conflict: 'Resolve conflict',
@@ -46,6 +33,20 @@ export const ACTION_LABELS: Record<string, string> = {
 export const TARGET_LABELS: Record<string, string> = {
   memory: 'Memory',
   semantic_model: 'Semantic layer',
+  source_gap: 'Source gap',
+}
+
+export const GAP_KIND_LABELS: Record<string, string> = {
+  fix: 'Fix to make',
+  knowledge: 'Knowledge',
+}
+
+export function gapDestination(
+  route: { to: string; owner_name?: string | null } | null | undefined,
+): string {
+  if (!route) return ''
+  if (route.to === 'metric_owner') return `Metric owner · ${route.owner_name || 'unnamed'}`
+  return 'Admins'
 }
 
 export const SIGNAL_LABELS: Record<string, string> = {
@@ -54,19 +55,36 @@ export const SIGNAL_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
   knowledge_missing: 'Missing knowledge',
   explicit_capture: 'Suggested',
+  reviewer: 'Reviewer',
+  legacy_item: 'Carried over',
+  recheck: 'Re-check',
+  signal: 'Signal',
 }
 
-export const CHECK_LABELS: Record<string, string> = {
-  verified: 'Checks pass',
-  unverified: 'Checks inconclusive',
-  running: 'Checking',
-  abandoned: 'Checks stopped',
+const EVIDENCE_VERBS: Record<string, string> = {
+  user_taught: 'Taught',
+  user_corrected: 'Corrected',
+  source_gap: 'Source gap found',
+  knowledge_missing: 'Knowledge missing',
+  explicit_capture: 'Suggested',
+  signal: 'Noted',
+  reviewer: 'Added by a reviewer',
+  legacy_item: 'Carried over',
+  recheck: 'Re-checked',
+}
+
+const REVIEWER_KIND = 'reviewer'
+
+export function statusTone(status: string): StatusTone {
+  if (status === 'applied' || status === 'verified') return 'ready'
+  if (status === 'rejected' || status === 'merged') return 'stopped'
+  if (status === 'drafted' || status === 'evaluating') return 'running'
+  return 'needs-you'
 }
 
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
-  if (status === 'verified') return 'blue-inverse'
+  if (status === 'rejected' || status === 'merged') return 'gray-inverse'
   return 'orange-inverse'
 }
 
@@ -75,29 +93,294 @@ export function label(map: Record<string, string>, value: string | null | undefi
   return map[value] ?? value
 }
 
-export function narrowAudienceHint(
-  proposal: Pick<ProposalSummary, 'audience_hint'>,
-): string | null {
-  const hint = proposal.audience_hint
-  return hint && hint !== 'org-wide' ? hint : null
-}
-
 export function percent(rate: number | null | undefined): string {
   return rate === null || rate === undefined ? '–' : `${Math.round(rate * 100)}%`
 }
 
-export function CheckBadge({ proposal }: { proposal: Pick<ProposalSummary, 'evaluation'> }) {
-  const evaluation = proposal.evaluation
-  if (!evaluation) return null
-  const color: BadgeColor =
-    evaluation.status === 'verified'
-      ? 'green-inverse'
-      : evaluation.status === 'running'
-        ? 'blue-inverse'
-        : 'gray-inverse'
-  return (
-    <Badge variant="pill" color={color} title={evaluation.reason ?? undefined}>
-      {label(CHECK_LABELS, evaluation.status)}
-    </Badge>
+const countOf = (count: number, singular: string, pluralForm = `${singular}s`): string =>
+  `${count} ${count === 1 ? singular : pluralForm}`
+
+const listInWords = (parts: readonly string[]): string =>
+  parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+
+const lowerFirst = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`
+
+export function proposalChange(
+  proposal: Pick<ProposalSummary, 'action' | 'target_kind'>,
+  showTarget: boolean,
+): string {
+  const action =
+    proposal.target_kind === 'semantic_model' ? 'Edit' : label(ACTION_LABELS, proposal.action)
+  return showTarget ? `${label(TARGET_LABELS, proposal.target_kind)} · ${action}` : action
+}
+
+type EvidenceCounts = Pick<ProposalSummary, 'evidence_people' | 'evidence_conversations'>
+
+export const evidenceCountsText = ({
+  evidence_people: people = 0,
+  evidence_conversations: conversations = 0,
+}: EvidenceCounts): string =>
+  [
+    people > 0 ? countOf(people, 'person', 'people') : '',
+    conversations > 0 ? countOf(conversations, 'conversation') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
+  kind === REVIEWER_KIND && addedBy.length > 0
+    ? `Added by ${listInWords(addedBy)}`
+    : (EVIDENCE_VERBS[kind] ?? kind)
+
+export const whyText = (
+  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by'>,
+): string => {
+  const kinds = Object.entries(proposal.signal_kinds ?? {})
+    .sort(
+      (a, b) =>
+        Number(a[0] === REVIEWER_KIND) - Number(b[0] === REVIEWER_KIND) ||
+        b[1] - a[1] ||
+        a[0].localeCompare(b[0]),
+    )
+    .map(([kind]) => kind)
+  if (kinds.length === 0) return 'No evidence yet'
+  const phrases = kinds.map((kind) => evidencePhrase(kind, proposal.evidence_added_by ?? []))
+  const what = listInWords([phrases[0] ?? '', ...phrases.slice(1).map(lowerFirst)])
+  if (kinds.every((kind) => kind === REVIEWER_KIND)) return what
+  return [what, evidenceCountsText(proposal)].filter(Boolean).join(' · ')
+}
+
+export type SharedWith = ProposalSummary['shared_with']
+
+const DOMAIN_CATALOG_LIMIT = 200
+
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  const complete = domains.length > 0 && domains.length < DOMAIN_CATALOG_LIMIT
+  return complete && !domains.some((domain) => domain.id === id)
+}
+
+export function domainLabel(domains: readonly Domain[], id: string): string {
+  const known = domains.find((d) => d.id === id)
+  if (known) return known.name
+  return isUnknownDomain(domains, id) ? 'Unknown domain' : 'Domain'
+}
+
+export function accessPath(domainId: string): string {
+  return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
+}
+
+export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
+  verified: 'Verified',
+  unverified: 'Not verified',
+  failing: 'Failing',
+}
+
+export type NextStepAction =
+  | { kind: 'link'; label: string; href: string }
+  | { kind: 'requeue' | 'reject' | 'approve' | 'edit'; label: string }
+
+const EDIT_STATEMENT: NextStepAction = { kind: 'edit', label: 'Edit statement' }
+
+export interface NextStep {
+  label: string
+  detail?: string
+  href?: string
+  action?: NextStepAction
+  secondaryAction?: NextStepAction
+}
+
+export function nextStep(
+  proposal: Pick<
+    ProposalSummary,
+    | 'status'
+    | 'evaluation'
+    | 'shared_with'
+    | 'directive_findings'
+    | 'retargeted_from'
+    | 'target_kind'
+    | 'check_wait'
+  >,
+  domains: readonly Domain[],
+  canOpenAccess = true,
+): NextStep | null {
+  if (!WAITING_STATUSES.includes(proposal.status)) return null
+  const shared = proposal.shared_with
+  if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
+    const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+    const first = known[0]
+    if (first === undefined)
+      return {
+        label: 'Pick an existing domain',
+        detail:
+          'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
+      }
+    const names = known.map((id) => domainLabel(domains, id)).join(', ')
+    if (!canOpenAccess)
+      return {
+        label: `Ask an admin to share ${domainLabel(domains, first)}`,
+        detail: `Ask an admin to share ${names} with a group on Access, or only admins receive this.`,
+      }
+    return {
+      label: `Share ${domainLabel(domains, first)} first`,
+      detail: `Share ${names} with a group on Access, or only admins receive this.`,
+      href: accessPath(first),
+      action: {
+        kind: 'link',
+        label: `Share ${domainLabel(domains, first)}`,
+        href: accessPath(first),
+      },
+    }
+  }
+  if (proposal.directive_findings.length > 0)
+    return {
+      label: 'Rewrite it as a statement',
+      detail:
+        'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
+      action: { kind: 'approve', label: 'Edit and approve' },
+      secondaryAction: EDIT_STATEMENT,
+    }
+  if (proposal.target_kind !== 'memory')
+    return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
+  const check = checkState(proposal)
+  if (check.failed)
+    return {
+      label: 'Reject, or edit and re-check',
+      detail:
+        'The checks say it does not help: reject it, or edit the statement and run the checks again.',
+      action: { kind: 'reject', label: 'Reject' },
+      secondaryAction: EDIT_STATEMENT,
+    }
+  if (check.kind === 'could_not_check') {
+    if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
+      return {
+        label: 'Wait for the checks, or decide now',
+        detail: `${checkWaitText(proposal.check_wait)} You can also decide without them.`,
+      }
+    if (check.retriable)
+      return {
+        label: 'Run the checks again',
+        detail: `${checkText(check)}. Run the checks again from the proposal page, or decide without them.`,
+        action: { kind: 'requeue', label: 'Re-run checks' },
+      }
+    return {
+      label: 'Decide without checks',
+      detail: `${checkText(check)}. The checks cannot answer this one; read the evidence and decide.`,
+    }
+  }
+  if (proposal.retargeted_from)
+    return {
+      label: 'Confirm it belongs in memory',
+      detail:
+        'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
+      action: { kind: 'approve', label: 'Approve' },
+    }
+  if (isPending(check))
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
+  return {
+    label: 'Ready to approve',
+    detail: 'The checks passed. Read the statement and approve it.',
+    action: { kind: 'approve', label: 'Approve' },
+  }
+}
+
+export type DecisionWarningCode =
+  | 'check_failed'
+  | 'check_incomplete'
+  | 'check_pending'
+  | 'directive'
+  | 'admins_only'
+
+export interface DecisionWarning {
+  code: DecisionWarningCode
+  text: string
+}
+
+export function decisionWarnings(
+  proposal: Pick<
+    ProposalSummary,
+    'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
+  >,
+): DecisionWarning[] {
+  const warnings: DecisionWarning[] = []
+  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
+  if (proposal.directive_findings.length > 0)
+    warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
+  const shared = proposal.shared_with
+  if (
+    proposal.target_kind === 'memory' &&
+    shared.kind === 'admins_only' &&
+    shared.unshared_domains.length > 0
   )
+    warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
+  return warnings
+}
+
+function checkWarnings(proposal: CheckSubject): DecisionWarning[] {
+  const check = checkState(proposal)
+  if (check.failed)
+    return [
+      {
+        code: 'check_failed',
+        text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+      },
+    ]
+  if (check.kind === 'could_not_check')
+    return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
+  if (isPending(check))
+    return [
+      {
+        code: 'check_pending',
+        text:
+          check.kind === 'queued'
+            ? 'The checks are queued and have not run.'
+            : 'The checks are still running.',
+      },
+    ]
+  return []
+}
+
+export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {
+  check_failed: (n) => `${n} failed their checks`,
+  check_incomplete: (n) => `${n} could not be checked`,
+  check_pending: (n) => `${n} have not finished checking`,
+  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  admins_only: (n) => `${n} will reach only admins`,
+}
+
+export const JOB_LABELS: Record<string, string> = {
+  'session-facets': 'Conversation analysis',
+  'corporate-memory-improve': 'Improvement agent',
+  'corporate-memory-check': 'Memory checks',
+  'corporate-memory-recheck': 'Memory re-checks',
+}
+
+export const COST_PURPOSE_LABELS: Record<string, string> = {
+  memory_signal: 'Finding signals in conversations',
+  memory_improvement: 'Improvement agent writing proposals',
+  memory_check_draft: 'Writing memory checks',
+  memory_check_run: 'Running memory checks',
+  memory_check_grade: 'Grading memory check answers',
+  personal_signal_pass: 'Finding personal notes',
+  personal_capture_gate: 'Deciding which personal notes to keep',
+  personal_capture_covered: 'Checking notes a conversation already saved',
+}
+
+export const OTHER_MEMORY_WORK = 'Other memory work'
+
+function spaced(id: string): string {
+  return id.replace(/[_-]+/g, ' ')
+}
+
+export function jobLabel(kind: string): string {
+  return JOB_LABELS[kind] ?? spaced(kind)
+}
+
+export function purposeLabel(purpose: string | null | undefined): string {
+  if (!purpose) return OTHER_MEMORY_WORK
+  return COST_PURPOSE_LABELS[purpose] ?? spaced(purpose)
 }

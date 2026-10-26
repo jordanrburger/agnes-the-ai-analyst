@@ -151,7 +151,10 @@ def test_a_rate_limited_image_is_skipped_as_infra(config) -> None:
 )
 def test_anything_but_a_rate_limit_is_not_skipped(config, row: dict) -> None:
     config()
-    cc.skip_if_vision_rate_limited("chart.png", row)
+    try:
+        cc.skip_if_vision_rate_limited("chart.png", row)
+    except pytest.skip.Exception as skipped:
+        pytest.fail(f"a row that is not rate-limited was skipped: {skipped}")
 
 
 def test_retry_config_has_defaults_and_env_overrides(config) -> None:

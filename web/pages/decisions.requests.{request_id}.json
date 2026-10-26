@@ -1,0 +1,15 @@
+{
+  "path": "/decisions/requests/{request_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Decision request",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false,
+    "entity": "decision_request"
+  }
+}

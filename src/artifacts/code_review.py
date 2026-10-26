@@ -250,8 +250,11 @@ def _version_hold(artifact: dict, num: int, repo: Any, *, schedule: bool) -> dic
     version = repo.get_version(str(artifact["id"]), num)
     if version is None or version.get("state") != "live":
         return _hold("pending")
+    from src.artifacts.owner_only_data import owner_only_chat_live_data
     from src.artifacts.viewer_authors import version_author_approved
 
+    if owner_only_chat_live_data(artifact, version):
+        return None
     if not version_author_approved(version):
         return {"state": "author_not_approved", "error": AUTHOR_HOLD[0], "message": AUTHOR_HOLD[1]}
     state = version.get("code_review_state")
@@ -854,6 +857,40 @@ def available_models() -> dict:
         "default_model": getattr(extractor, "_model", None),
         "current_model": current,
         "models": live if live is not None else fallback,
+        "source": "provider" if live is not None else "curated",
+    }
+
+
+def available_chat_models() -> dict:
+    from types import SimpleNamespace
+
+    from app.instance_config import get_value
+    from src.llm_client_select import build_messages_client, instance_credentials
+
+    from src.personal_agent.settings import setting
+
+    current = str(get_value("personal_agent", "model", default="") or "")
+    wake_default = str(setting("model"))
+    curated = {
+        "provider": None,
+        "default_model": wake_default,
+        "current_model": current,
+        "models": _curated_models(),
+        "source": "curated",
+    }
+    try:
+        credentials = instance_credentials()
+        client, _ = build_messages_client(
+            wake_default, credentials, timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0
+        )
+    except Exception:  # noqa: BLE001 - "no provider" is an answer
+        return curated
+    provider = "vertex" if credentials.vertex is not None else "anthropic"
+    live = _live_models(SimpleNamespace(_client=client), provider)
+    return {
+        **curated,
+        "provider": provider,
+        "models": live if live is not None else curated["models"],
         "source": "provider" if live is not None else "curated",
     }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { logoPlateBackground, useLogoPlate } from './logoPlate'
 
 export interface LogoOrMonogramProps {
   name: string
@@ -14,6 +15,9 @@ export function hueFor(seed: string): (typeof HUES)[number] {
   for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
   return HUES[hash % HUES.length] ?? 'data'
 }
+
+export const monogramInk = (hue: string): string =>
+  `color-mix(in srgb, var(--ds-kind-${hue}) 85%, var(--ds-text-primary))`
 
 export function monogram(name: string): string {
   const [first, second] = name.trim().split(/\s+/).filter(Boolean)
@@ -33,21 +37,30 @@ const BOX = {
 
 export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const { plate, onLoad } = useLogoPlate(src)
   if (src && failedSrc !== src) {
     const glyph = Math.round(size * 0.6)
     return (
       <span
         aria-hidden
         data-logo="image"
+        data-logo-plate={plate ?? undefined}
         style={{
           ...BOX,
           width: size,
           height: size,
-          background: 'var(--ds-surface)',
+          background: logoPlateBackground(plate),
           border: '1px solid var(--ds-border)',
         }}
       >
-        <img src={src} alt="" width={glyph} height={glyph} onError={() => setFailedSrc(src)} />
+        <img
+          src={src}
+          alt=""
+          width={glyph}
+          height={glyph}
+          onLoad={onLoad}
+          onError={() => setFailedSrc(src)}
+        />
       </span>
     )
   }
@@ -64,7 +77,7 @@ export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramPro
         fontWeight: 700,
         letterSpacing: '0.02em',
         background: `var(--ds-kind-${hue}-soft)`,
-        color: `var(--ds-kind-${hue})`,
+        color: monogramInk(hue),
       }}
     >
       {monogram(name)}

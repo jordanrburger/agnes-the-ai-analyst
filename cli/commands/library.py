@@ -271,7 +271,7 @@ def library_list(
 def library_show(
     kind: str = typer.Argument(
         ...,
-        help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template | mcp_source",
+        help="data_package | memory_domain | files | data_app | data_app_table | recipe | skill | plugin | mcp_source",
     ),
     item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
@@ -303,6 +303,15 @@ def library_show(
             typer.echo(f"{key:14s}: {value}")
         elif isinstance(value, list) and value:
             typer.echo(f"{key:14s}: {len(value)}")
+    if row.get("kind") == "data_app_table":
+        for column in detail.get("columns") or []:
+            typer.echo(f"  {column.get('name')}  {column.get('type')}")
+    if row.get("kind") == "data_package":
+        for table in detail.get("tables") or []:
+            name = table.get("display_name") or table.get("name") or table["id"]
+            label = name if name == table["id"] else f"{name}  {table['id']}"
+            state = table.get("sync_state")
+            typer.echo(f"  {label}  ({state})" if state else f"  {label}")
     if row.get("kind") == "mcp_source":
         for tool in detail.get("tools") or []:
             marker = "changes data" if tool.get("mutating") else "read-only"
@@ -436,13 +445,12 @@ def library_upload(
         False, "--json", help="Emit the {row, detail, access} envelope `agnes library show` emits"
     ),
 ):
-    """Upload a file to your Library — yours alone, and your agents can search it.
+    """Upload a file to your Library. Your agents can search it, and a CSV or Excel file also becomes a table.
 
     This is NOT the chat composer's "Attach a file" (spec §5.10): that puts
-    a file into one conversation's workspace. This stores it as your own
-    artifact, visible in Library -> Artifacts (web's "+ Add -> Upload a
-    file" modal). No new endpoint: it composes the same two calls that
-    modal itself posts to (`POST /api/collections` then `POST
+    a file into one conversation's workspace. This stores it as a file in
+    your Library (the web's + Add, Upload a file). No new endpoint: it
+    composes the same two calls that modal itself posts to (`POST /api/collections` then `POST
     /api/collections/{id}/files`, already exercised by `agnes collections
     create`/`upload`) and reads the resulting row back through `GET
     /api/library/{kind}/{id}` (5.2), so `--json` prints the exact

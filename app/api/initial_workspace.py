@@ -38,6 +38,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
+from app.auth.super_admin import require_super_admin
 from app.secrets import persist_overlay_token
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
@@ -52,6 +53,7 @@ from src.initial_workspace import (
 from src.repositories import (
     audit_repo,
 )
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, initial_workspace_default_schedule
 
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,7 @@ class AdminInitialWorkspaceResponse(BaseModel):
     branch: Optional[str] = None
     has_token: bool = False
     sync_schedule: Optional[str] = None
+    sync_schedule_default: str = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
     last_synced_at: Optional[str] = None
     last_commit_sha: Optional[str] = None
     last_error: Optional[str] = None
@@ -308,19 +311,19 @@ def _audit(
 
 
 def _section_to_admin_response(section: dict, file_count: int = 0) -> AdminInitialWorkspaceResponse:
+    default_schedule = initial_workspace_default_schedule()
     if not section.get("url"):
-        return AdminInitialWorkspaceResponse(configured=False)
+        return AdminInitialWorkspaceResponse(configured=False, sync_schedule_default=default_schedule)
     token_env = section.get("token_env") or ""
     has_token = bool(token_env) and bool(os.environ.get(token_env, ""))
+    schedule = section.get("sync_schedule")
     return AdminInitialWorkspaceResponse(
         configured=True,
         url=section.get("url"),
         branch=section.get("branch"),
         has_token=has_token,
-        # Normalize the cleared marker ("" in the overlay — distinct from a
-        # null/absent key so the scheduler can tell "disabled" from "never
-        # configured") back to null for the API: externally, empty == disabled.
-        sync_schedule=section.get("sync_schedule") or None,
+        sync_schedule=schedule if isinstance(schedule, str) else None,
+        sync_schedule_default=default_schedule,
         last_synced_at=section.get("last_synced_at"),
         last_commit_sha=section.get("last_commit_sha"),
         last_error=section.get("last_error"),
@@ -365,6 +368,10 @@ async def admin_post(
     url = (body.url or "").strip()
     if not url:
         raise HTTPException(status_code=422, detail="url is required")
+    registered = _read_section()
+    repoints_bound_token = bool(registered.get("token_env") and url != registered.get("url"))
+    if body.token is not None or repoints_bound_token:
+        await run_in_threadpool(require_super_admin, user, conn)
     if not url.startswith("https://"):
         # Match the marketplace contract: HTTPS only. file://, ssh://, http://
         # are rejected outright at this layer rather than letting `git clone`

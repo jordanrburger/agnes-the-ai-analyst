@@ -27,6 +27,7 @@ INTERRUPTION_NOTICES = {
         "Any background tasks it had started were stopped. "
         'Send "continue" to pick up where it left off.'
     ),
+    "subprocess_crashed": "The sandbox stopped at this point. Everything above is what ran before it stopped.",
 }
 
 

@@ -105,7 +105,11 @@ def test_0073_noops_gracefully_when_agent_scope_is_absent(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS agent_scope CASCADE"))
 
-    command.upgrade(cfg, _THIS)  # must not raise
+    command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == _THIS
+        assert not sa.inspect(conn).has_table("agent_scope")
 
 
 def test_0073_downgrade_drops_the_column(pg_engine):

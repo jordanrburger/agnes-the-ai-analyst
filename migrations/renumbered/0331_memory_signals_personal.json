@@ -1,0 +1,21 @@
+{
+  "apply": [
+    "0331_data_app_files_deployments",
+    "0332_data_app_deploy_approval",
+    "0333_data_app_deployment_notes",
+    "0334_data_app_usage",
+    "0335_data_app_collaborators",
+    "0336_data_apps_files_cache_ttl",
+    "0337_agent_conversations",
+    "0338_report_action_dispatches",
+    "0339_tool_read_only_hint",
+    "0340_agent_conversation_delivery",
+    "0341_agent_topics",
+    "0342_standing_instructions",
+    "0343_standing_instr_lineage",
+    "0344_company_decision_usage",
+    "0345_chat_channels",
+    "0346_session_taxonomy"
+  ],
+  "stamp": "0347_memory_signals_personal"
+}

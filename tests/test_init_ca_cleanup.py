@@ -112,10 +112,14 @@ def test_cleanup_swallows_powershell_failures(monkeypatch):
     OSError handler silently absorbs the exception."""
     from cli.commands.init import _cleanup_stale_ca_env_vars
 
-    with patch("cli.commands.init._is_windows_host", return_value=True), \
-         patch("cli.commands.init.subprocess.run", side_effect=FileNotFoundError("powershell.exe not on PATH")):
-        # Must not raise.
+    monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/agnes-ca-bundle.pem")
+    with (
+        patch("cli.commands.init._is_windows_host", return_value=True),
+        patch("cli.commands.init.subprocess.run", side_effect=FileNotFoundError("powershell.exe not on PATH")) as run,
+    ):
         _cleanup_stale_ca_env_vars()
+    assert run.call_count == 1
+    assert "SSL_CERT_FILE" not in os.environ
 
 
 def test_is_windows_host_reflects_sys_platform(monkeypatch):

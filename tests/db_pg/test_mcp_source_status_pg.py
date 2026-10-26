@@ -32,8 +32,6 @@ def vault(monkeypatch):
 
 @pytest.fixture
 def pg(seeded_app_both, vault):
-    if seeded_app_both["backend"] != "pg":
-        pytest.skip("mcp_source_status is Postgres-only")
     return seeded_app_both
 
 
@@ -131,6 +129,7 @@ def test_the_backfill_takes_the_earliest_create_and_the_purchase(pg_engine):
     assert "src_unknown" not in got
 
 
+@pytest.mark.pg_only
 def test_record_creator_writes_once(pg):
     _source()
     _repo().record_creator("src_a", "user", "admin1")
@@ -139,6 +138,7 @@ def test_record_creator_writes_once(pg):
     assert _row()["created_by_display"] == "admin@test.com"
 
 
+@pytest.mark.pg_only
 def test_an_observation_first_then_the_creator_fills_it(pg):
     _source()
     _repo().record_observation("src_a", _fp(), T0, "reachable")
@@ -147,6 +147,7 @@ def test_an_observation_first_then_the_creator_fills_it(pg):
     assert _row()["last_outcome"] == "reachable"
 
 
+@pytest.mark.pg_only
 def test_an_older_observation_written_late_does_not_win(pg):
     _source()
     _repo().record_observation("src_a", _fp(), T0 + timedelta(minutes=5), "reachable")
@@ -157,6 +158,7 @@ def test_an_older_observation_written_late_does_not_win(pg):
     assert row["last_error_at"] == T0
 
 
+@pytest.mark.pg_only
 def test_a_success_after_a_failure_keeps_the_error(pg):
     _source()
     _repo().record_observation("src_a", _fp(), T0, "unreachable", FAILED)
@@ -167,6 +169,7 @@ def test_a_success_after_a_failure_keeps_the_error(pg):
     assert (row["last_error_class"], row["last_error_message"]) == ("ConnectError", "refused")
 
 
+@pytest.mark.pg_only
 def test_a_failure_after_a_success_updates_the_error_and_keeps_the_ok_time(pg):
     _source()
     _repo().record_observation("src_a", _fp(), T0, "reachable")
@@ -178,6 +181,7 @@ def test_a_failure_after_a_success_updates_the_error_and_keeps_the_ok_time(pg):
     assert (row["last_outcome"], row["last_error_class"]) == ("timeout", "ReadTimeout")
 
 
+@pytest.mark.pg_only
 def test_reset_clears_observations_and_keeps_the_creator(pg):
     _source()
     _repo().record_creator("src_a", "user", "admin1")
@@ -189,6 +193,7 @@ def test_reset_clears_observations_and_keeps_the_creator(pg):
     assert row["config_fingerprint"] == "new-fp"
 
 
+@pytest.mark.pg_only
 def test_a_call_started_before_the_reset_is_dropped(pg):
     _source()
     reset_at = T0 + timedelta(minutes=1)
@@ -202,6 +207,7 @@ def test_a_call_started_before_the_reset_is_dropped(pg):
     assert _row()["last_outcome"] == "reachable"
 
 
+@pytest.mark.pg_only
 def test_a_fingerprint_format_change_never_freezes_existing_checks(pg):
     _source()
     _repo().record_observation("src_a", "fingerprint-from-the-previous-release", T0, "reachable", started_at=T0)
@@ -212,6 +218,7 @@ def test_a_fingerprint_format_change_never_freezes_existing_checks(pg):
     assert row["last_checked_at"] == later
 
 
+@pytest.mark.pg_only
 def test_reset_for_after_a_token_rotation_rejects_the_in_flight_old_token_call(pg):
     from datetime import datetime, timezone
 
@@ -229,6 +236,7 @@ def test_reset_for_after_a_token_rotation_rejects_the_in_flight_old_token_call(p
     assert _row()["last_outcome"] is None
 
 
+@pytest.mark.pg_only
 def test_deleting_the_source_cascades_and_a_late_observation_is_swallowed(pg, caplog):
     from src.repositories import mcp_sources_repo
 
@@ -242,6 +250,7 @@ def test_deleting_the_source_cascades_and_a_late_observation_is_swallowed(pg, ca
     assert any("could not record the last check" in r.getMessage() for r in caplog.records)
 
 
+@pytest.mark.pg_only
 def test_a_real_call_through_the_client_is_recorded(pg):
     from connectors.mcp.client import call_tool_async
 
@@ -252,6 +261,7 @@ def test_a_real_call_through_the_client_is_recorded(pg):
     assert _row()["last_outcome"] == "reachable"
 
 
+@pytest.mark.pg_only
 def test_creating_a_source_records_the_admin(pg):
     r = pg["client"].post(
         "/api/admin/mcp-sources",
@@ -299,6 +309,7 @@ def keboola_connection(pg, monkeypatch):
     return conn_id
 
 
+@pytest.mark.pg_only
 def test_enabling_chat_tools_records_the_enabling_admin_once(pg, keboola_connection):
     from src.keboola_chat_tools import derived_source_id
 
@@ -314,6 +325,7 @@ def test_enabling_chat_tools_records_the_enabling_admin_once(pg, keboola_connect
     assert row["last_outcome"] is None
 
 
+@pytest.mark.pg_only
 def test_storing_a_new_connection_token_resets_the_chat_tools_source(pg, keboola_connection):
     from unittest.mock import patch
 
@@ -339,6 +351,7 @@ def test_storing_a_new_connection_token_resets_the_chat_tools_source(pg, keboola
     assert _row(source_id)["created_by_id"] == "admin1"
 
 
+@pytest.mark.pg_only
 def test_resyncing_the_chat_tools_source_after_a_stack_change_resets_it(pg, keboola_connection):
     from app.api.admin_source_connections import _resync_derived_chat_tools
     from src.keboola_chat_tools import derived_source_id
@@ -361,6 +374,7 @@ def test_resyncing_the_chat_tools_source_after_a_stack_change_resets_it(pg, kebo
     assert _row(source_id)["created_by_id"] == "admin1"
 
 
+@pytest.mark.pg_only
 def test_purchase_provisioning_records_the_buying_agent_and_funder(pg, monkeypatch):
     from src.wallet import access_provision
 
@@ -401,6 +415,7 @@ def test_purchase_provisioning_records_the_buying_agent_and_funder(pg, monkeypat
     assert payload["funded_by"] == {"id": "analyst1", "display": "analyst@test.com"}
 
 
+@pytest.mark.pg_only
 def test_sync_projection_resets_observations(pg, monkeypatch):
     _source("src_bought")
     _repo().record_observation("src_bought", None, T0, "unreachable", FAILED)
@@ -412,6 +427,7 @@ def _observed(source_id: str = "src_a") -> None:
     _repo().record_observation(source_id, _fp(source_id), T0, "unreachable", FAILED)
 
 
+@pytest.mark.pg_only
 def test_changing_the_url_resets_observations(pg):
     _source()
     _observed()
@@ -423,6 +439,7 @@ def test_changing_the_url_resets_observations(pg):
     assert _row()["config_fingerprint"] == _fp()
 
 
+@pytest.mark.pg_only
 def test_changing_only_the_name_or_hint_keeps_observations(pg):
     _source()
     _observed()
@@ -435,6 +452,7 @@ def test_changing_only_the_name_or_hint_keeps_observations(pg):
     assert _row()["last_outcome"] == "unreachable"
 
 
+@pytest.mark.pg_only
 def test_setting_or_clearing_the_secret_resets_observations(pg):
     _source(auth_method="bearer")
     _observed()
@@ -447,6 +465,7 @@ def test_setting_or_clearing_the_secret_resets_observations(pg):
     assert _row()["last_outcome"] is None
 
 
+@pytest.mark.pg_only
 def test_registering_an_oauth_client_resets_observations(pg, monkeypatch):
     from app.api import admin_mcp
 
@@ -468,6 +487,7 @@ def test_registering_an_oauth_client_resets_observations(pg, monkeypatch):
     assert _row()["last_outcome"] is None
 
 
+@pytest.mark.pg_only
 def test_list_and_detail_carry_last_check_and_creator(pg):
     from app.api.admin_mcp import MCPSourceSummary
 
@@ -503,6 +523,7 @@ def test_on_duckdb_the_fields_say_unavailable_and_nothing_501s(seeded_app_both):
     assert tested.json()["last_check"]["available"] is False
 
 
+@pytest.mark.pg_only
 def test_a_test_blocked_by_url_policy_records_nothing(pg, monkeypatch):
     monkeypatch.setenv("AGNES_MCP_SOURCE_URL_STRICT", "true")
     _source(url="http://169.254.169.254/mcp")
@@ -513,12 +534,14 @@ def test_a_test_blocked_by_url_policy_records_nothing(pg, monkeypatch):
     assert _row().get("last_checked_at") is None
 
 
+@pytest.mark.pg_only
 def test_a_test_of_a_disabled_source_is_blocked(pg):
     _source(enabled=False)
     body = pg["client"].post("/api/admin/mcp-sources/src_a/test", headers=_h(pg["admin_token"])).json()
     assert (body["checked"], body["blocked_reason"]) == (False, "disabled")
 
 
+@pytest.mark.pg_only
 def test_a_test_reaching_an_unreachable_host_returns_the_fresh_last_check(pg, monkeypatch):
     monkeypatch.setattr("app.api.admin_mcp._source_url_verdict", _no_verdict)
     _source(url=refused_url())
@@ -546,6 +569,7 @@ def _passthrough_tool(source_id: str = "src_a") -> None:
     )
 
 
+@pytest.mark.pg_only
 def test_the_rest_passthrough_names_the_broken_connection(pg):
     _source(name="crm_tools", url=refused_url())
     _repo().record_observation("src_a", _fp(), T0, "reachable")
@@ -560,6 +584,7 @@ def test_the_rest_passthrough_names_the_broken_connection(pg):
     assert f"Last successful call: {T0.isoformat()}." in detail
 
 
+@pytest.mark.pg_only
 def test_the_mcp_tool_gives_the_same_wording(pg):
     from mcp.server.mcpserver import MCPServer
 

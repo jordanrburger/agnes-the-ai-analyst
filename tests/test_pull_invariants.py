@@ -44,43 +44,8 @@ from cli.lib.pull_sync import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Fake server-side state — deterministic parquet bytes per (id, md5)
-# ---------------------------------------------------------------------------
-
-
-def _fake_parquet_bytes(table_id: str, md5_hint: str) -> bytes:
-    """Return a unique blob per (id, md5). Not real parquet — the sync
-    layer only inspects file md5 + path; the actual decoder is unused in
-    invariant tests."""
-    return f"FAKE-PARQUET|id={table_id}|md5={md5_hint}".encode("utf-8")
-
-
-def _make_fetcher(md5_index: Dict[str, str]):
-    """Returns a (url, dest_path) fetcher closure. ``md5_index`` maps
-    table_id → the md5 we want the freshly-written file to compute to.
-    """
-
-    def _fetch(url: str, dest: Path) -> None:
-        # URL shape (legacy): ``/api/data/{id}/download``
-        tid = url.rstrip("/").rsplit("/", 2)[-2]
-        md5 = md5_index.get(tid, "")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        body = _fake_parquet_bytes(tid, md5)
-        dest.write_bytes(body)
-
-    return _fetch
-
-
 def _md5_of(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
-
-
-def _bundle_fetcher_factory(domain_bodies: Dict[str, bytes]):
-    def _fetch(slug: str) -> bytes:
-        return domain_bodies.get(slug, b"")
-
-    return _fetch
 
 
 # ---------------------------------------------------------------------------
@@ -335,10 +300,6 @@ def test_pull_invariants_property(tmp_path, seed):
     rng = random.Random(seed)
     table_pool = [f"tbl_{c}" for c in "abcdef"]
     version_clock: Dict[str, int] = {}
-
-    # Each domain slug has a per-version body, keyed by md5.
-    def _bundle_for(slug: str) -> Dict[bytes, bool]:
-        return {}
 
     # The bundle fetcher returns the body matching the manifest's current md5.
     # For simplicity we generate fresh bytes per call — the sync layer hashes

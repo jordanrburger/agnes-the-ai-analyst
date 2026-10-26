@@ -125,13 +125,13 @@ class TestPayload:
         ]
         body, _ = self._get(seeded_app, rows)
         by_id = {s["session_id"]: s for s in body["sessions"]}
-        assert by_id["s-sonnet"]["cost_usd"] == 3.0
+        assert by_id["s-sonnet"]["cost_usd"] == 2.0
         assert by_id["s-opus"]["cost_usd"] == 5.0
-        assert body["totals"]["cost_usd"] == 8.0
+        assert body["totals"]["cost_usd"] == 7.0
 
     def test_cached_reads_are_priced_as_cached(self, seeded_app):
         """The term a hand-built model overcharges ~10x. 10M cached reads on
-        Sonnet 5 is $3, not $30."""
+        Sonnet 5 is $2, not $20."""
         rows = [
             {
                 "session_id": "s1",
@@ -147,7 +147,7 @@ class TestPayload:
             }
         ]
         body, _ = self._get(seeded_app, rows)
-        assert body["totals"]["cost_usd"] == 3.0
+        assert body["totals"]["cost_usd"] == 2.0
         assert body["totals"]["cached_input_share"] == 1.0
 
     def test_unrecorded_cache_is_reported_as_unavailable_not_as_zero(self, seeded_app):
@@ -219,9 +219,9 @@ class TestPayload:
         ]
         body, _ = self._get(seeded_app, rows)
         priced = body["sessions"][0]["priced_as"]
-        assert priced["input_per_mtok"] == 3.0
-        assert priced["cache_read_per_mtok"] == 0.3
-        assert priced["cache_write_per_mtok"] == 3.75
+        assert priced["input_per_mtok"] == 2.0
+        assert priced["cache_read_per_mtok"] == 0.2
+        assert priced["cache_write_per_mtok"] == 2.5
 
 
 class TestCompletionTiming:

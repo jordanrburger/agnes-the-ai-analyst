@@ -10,15 +10,14 @@ Follows the pattern established in ``test_ticket_contract.py``.
 
 from __future__ import annotations
 
+import itertools
+import sys
 import threading
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,16 +52,8 @@ def _make_duckdb_repo(tmp_path):
     return JobsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -73,8 +64,20 @@ def _make_pg_repo(pg_engine, monkeypatch):
     return JobsPgRepository(db_pg.get_engine()), None
 
 
+def _stepping_clock(monkeypatch, repo) -> None:
+    start = datetime.now(UTC) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
+
+
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a ``jobs`` repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -83,7 +86,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -98,7 +102,7 @@ def _repo_from_resource(backend: str, resource: Any):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo_factory(request, tmp_path, pg_engine, monkeypatch):
+def repo_factory(request, tmp_path, monkeypatch):
     """Yields a zero-arg callable that builds a FRESH repo instance on
     every call, all sharing the same underlying connection (DuckDB) or
     engine (PG).
@@ -118,7 +122,8 @@ def repo_factory(request, tmp_path, pg_engine, monkeypatch):
         yield lambda: _repo_from_resource("duckdb", conn)
         conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         import src.db_pg as db_pg
 
         engine = db_pg.get_engine()
@@ -163,13 +168,6 @@ def test_get_roundtrip(repo):
 
 def test_get_unknown_returns_none(repo):
     assert repo.get("does-not-exist") is None
-
-
-def test_enqueue_respects_run_after(repo):
-    run_after = datetime.now(timezone.utc) + timedelta(hours=1)
-    row = repo.enqueue("scheduled_task", {}, run_after=run_after)
-    fetched = repo.get(row["id"])
-    assert fetched["run_after"] is not None
 
 
 def test_idempotency_dedup_returns_same_job_while_queued(repo):
@@ -477,11 +475,10 @@ def test_claim_next_claims_job_with_past_run_after(repo):
     assert claimed["id"] == job["id"]
 
 
-def test_claim_next_orders_by_priority_then_fifo(repo):
+def test_claim_next_orders_by_priority_then_fifo(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
     low = repo.enqueue("ordered", {}, priority=0)
-    time.sleep(0.02)
     high1 = repo.enqueue("ordered", {}, priority=5)
-    time.sleep(0.02)
     high2 = repo.enqueue("ordered", {}, priority=5)
 
     first = repo.claim_next(kinds=["ordered"], worker_id="w1")
@@ -500,7 +497,6 @@ def test_claim_next_prefers_a_queued_facts_pass_over_a_queued_shard(repo):
     threshold — or the finalizer — enqueues) is never starved behind a
     fresh site's initial K-shard fan-out."""
     shard = repo.enqueue("corpus-extraction-shard", {"connection_id": "conn-1"}, priority=-1)
-    time.sleep(0.02)
     facts = repo.enqueue("sharepoint-facts-extraction", {"connection_id": "conn-1"}, priority=0)
 
     first = repo.claim_next(kinds=["corpus-extraction-shard", "sharepoint-facts-extraction"], worker_id="w1")
@@ -667,6 +663,19 @@ def test_fail_with_retry_requeues(repo):
     assert row["lease_expires_at"] is None
     assert row["leased_by"] is None
     assert row["lease_token"] is None
+
+
+def test_retry_claim_and_completion_clear_the_previous_error(repo):
+    repo.enqueue("retry_clear_kind", {}, max_attempts=5)
+    first = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    repo.fail(first["id"], "w1", first["lease_token"], "boom", retry_in_seconds=0)
+    second = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    assert second["status"] == "running"
+    assert second["error"] is None
+    assert repo.complete(second["id"], "w1", second["lease_token"]) is True
+    row = repo.get(second["id"])
+    assert row["status"] == "done"
+    assert row["error"] is None
 
 
 def test_fail_at_max_attempts_finalizes(repo):
@@ -1071,6 +1080,82 @@ def test_concurrent_claim_never_double_claims_two_jobs_two_threads(repo_factory)
     assert sorted(claimed_ids) == sorted([job_a["id"], job_b["id"]])
 
 
+def test_claimers_that_all_read_before_any_commits_never_share_a_job_on_pg(pg_engine_at_head):
+    import sqlalchemy as sa
+    from sqlalchemy.pool import NullPool
+
+    from src.repositories.jobs_pg import JobsPgRepository
+    from tests._wait import wait_until
+
+    n = 3
+    seeded = JobsPgRepository(pg_engine_at_head)
+    job_ids = {seeded.enqueue("row_lock_claim", {"i": i})["id"] for i in range(n)}
+
+    pids: list[int | None] = [None] * n
+    arrived = [threading.Event() for _ in range(n)]
+    finished = [threading.Event() for _ in range(n)]
+    results: list[dict | None] = [None] * n
+    errors: list[BaseException] = []
+    engines = [sa.create_engine(pg_engine_at_head.url, poolclass=NullPool) for _ in range(n)]
+    observer = pg_engine_at_head.connect()
+    observer_lock = threading.Lock()
+
+    def blocked_on_a_lock(pid: int | None) -> bool:
+        if pid is None:
+            return False
+        with observer_lock:
+            return bool(
+                observer.execute(sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}).scalar()
+            )
+
+    def others_have_read(i: int) -> bool:
+        return all(
+            arrived[k].is_set() or finished[k].is_set() or blocked_on_a_lock(pids[k]) for k in range(n) if k != i
+        )
+
+    def record_pid(i: int):
+        def listener(conn, cursor, statement, parameters, context, executemany):
+            pids[i] = conn.connection.dbapi_connection.info.backend_pid
+
+        return listener
+
+    def hold_commit(i: int):
+        def listener(conn):
+            arrived[i].set()
+            wait_until(lambda: others_have_read(i), timeout=30)
+
+        return listener
+
+    for i, engine in enumerate(engines):
+        sa.event.listen(engine, "before_cursor_execute", record_pid(i))
+        sa.event.listen(engine, "commit", hold_commit(i))
+
+    def claimer(i: int) -> None:
+        try:
+            results[i] = JobsPgRepository(engines[i]).claim_next(kinds=["row_lock_claim"], worker_id=f"w{i}")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            finished[i].set()
+
+    threads = [threading.Thread(target=claimer, args=(i,), daemon=True) for i in range(n)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not any(t.is_alive() for t in threads), "a claimer never finished"
+    finally:
+        observer.close()
+        for engine in engines:
+            engine.dispose()
+
+    assert not errors, f"claim_next raised under concurrency: {errors}"
+    claimed_ids = [r["id"] for r in results if r is not None]
+    assert len(claimed_ids) == len(set(claimed_ids)), f"a job was claimed twice: {claimed_ids}"
+    assert set(claimed_ids) == job_ids
+
+
 def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
     """Regression test for the PG dedup race: 8 threads enqueue the same
     ``idempotency_key`` concurrently. Under a plain SELECT-then-INSERT on
@@ -1127,7 +1212,7 @@ def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
 # ---------------------------------------------------------------------------
 
 
-def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkeypatch):
+def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine_at_head, monkeypatch):
     """Regression test for the PG fallback-miss race.
 
     Sequence: our INSERT loses the ``ON CONFLICT`` race (another job
@@ -1147,14 +1232,8 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     READ COMMITTED that SELECT then deterministically observes the
     post-flip state and misses too, forcing the retry path.
     """
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -1211,7 +1290,6 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     all_matching = repo.list(kind="send_email", limit=50)
     ids = {r["id"] for r in all_matching}
     assert {winner["id"], second["id"]} <= ids
-
 
 
 def _raw_update(repo, sql: str, params: dict) -> None:

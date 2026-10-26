@@ -1055,9 +1055,9 @@ def test_policy_step_flags_an_unreadable_policy_as_an_error(tmp_path):
 def test_private_removal_reports_removed_copies(monkeypatch, tmp_path):
     import cli.commands.push as push_cmd
 
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 2, "retract_failed": 0, "retract_unsupported": 0}
-    )
+    results = push_cmd._private_results()
+    results["private_removed"] = ["sid-1", "sid-2"]
+    monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: results)
     report: list[dict] = []
     upd._step_private_removal(tmp_path, report=report)
 
@@ -1066,36 +1066,17 @@ def test_private_removal_reports_removed_copies(monkeypatch, tmp_path):
     ]
 
 
-def test_private_removal_reports_copies_still_on_the_server(monkeypatch, tmp_path):
-    import cli.commands.push as push_cmd
-
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 1, "retract_unsupported": 1}
-    )
-    report: list[dict] = []
-    upd._step_private_removal(tmp_path, report=report)
-
-    assert report == [
-        {
-            "stage": "private-removal",
-            "status": "error",
-            "detail": "2 private session(s) still on the server; removal is retried on the next update",
-        }
-    ]
-
-
-def test_private_removal_is_silent_when_nothing_is_pending_or_the_lock_is_held(monkeypatch, tmp_path):
+def test_private_removal_is_silent_when_nothing_is_pending_and_says_so_when_the_lock_is_held(monkeypatch, tmp_path):
     import cli.commands.push as push_cmd
 
     report: list[dict] = []
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
-    )
+    monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: push_cmd._private_results())
     upd._step_private_removal(tmp_path, report=report)
+    assert report == []
+
     monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: None)
     upd._step_private_removal(tmp_path, report=report)
-
-    assert report == []
+    assert [(row["stage"], row["status"]) for row in report] == [("private-removal", "skipped")]
 
 
 def test_private_removal_makes_no_request_when_nothing_is_pending(monkeypatch, tmp_path):
@@ -1115,10 +1096,6 @@ def test_the_session_start_notice_names_a_private_session_left_on_the_server():
 
     step = {"stage": "private-removal", "status": "error", "detail": "x"}
     assert _stage_phrase(step) == "a private session is still on the server"
-
-
-def test_update_has_no_push_step():
-    assert not hasattr(upd, "_step_push")
 
 
 def test_content_export_and_private_removal_run_before_pull(monkeypatch, tmp_path):

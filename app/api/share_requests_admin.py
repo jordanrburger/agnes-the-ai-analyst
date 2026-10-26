@@ -29,20 +29,23 @@ build order's admin surfaces.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
-from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
+from app.services.agent_share_notify import notify_decision, notify_shared_with_you
+from app.services.library_sharing import agent_template, close_requests_covered_by_everyone, release_store_review
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
     audit_repo,
     resource_grants_repo,
     share_requests_repo,
+    store_entities_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
@@ -77,8 +80,15 @@ class ShareRequestItem(BaseModel):
     resource_type: str
     resource_id: str
     resource_name: str
+    resource_kind: str = Field(default="agent", description="agent | template (an agent template).")
+    resource_description: Optional[str] = None
     requested_group_id: str
     requested_group_name: str
+    is_everyone: bool = Field(default=False, description="The request is to share with everyone.")
+    member_count: Optional[int] = Field(
+        default=None,
+        description="People the approval would reach, without the person who asked. None when it could not be counted.",
+    )
     requested_by: str
     requested_by_email: str
     requested_by_name: Optional[str] = None
@@ -107,15 +117,22 @@ def _audit(actor_id: str, action: str, resource: str, params: Optional[dict] = N
 
 
 def _display_name(resource_type: str, resource_id: str) -> str:
-    """Best-effort human label for the queue table. Only `agent` is ever
-    queued today (the only approval-gated resource type), so this resolves
-    an agent's name; a future gated type falls back to the raw id rather
-    than a crash."""
     if resource_type == "agent":
         row = agents_repo().get_by_id(resource_id)
         if row:
             return row.get("name") or resource_id
+    if resource_type == "store_entity":
+        template = store_entities_repo().get(resource_id)
+        if template:
+            return template.get("title") or template.get("name") or resource_id
     return resource_id
+
+
+def _kind_fields(row: Dict[str, Any]) -> Dict[str, Any]:
+    if row["resource_type"] != "store_entity":
+        return {"resource_kind": "agent", "resource_description": None}
+    template = store_entities_repo().get(row["resource_id"]) or {}
+    return {"resource_kind": "template", "resource_description": template.get("description") or None}
 
 
 def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -127,8 +144,10 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "resource_type": row["resource_type"],
         "resource_id": row["resource_id"],
         "resource_name": _display_name(row["resource_type"], row["resource_id"]),
+        **_kind_fields(row),
         "requested_group_id": row["requested_group_id"],
         "requested_group_name": (group or {}).get("name") or row["requested_group_id"],
+        "is_everyone": row["requested_group_id"] == carrier_group_id(),
         "requested_by": row["requested_by"],
         "requested_by_email": (requester or {}).get("email") or row["requested_by"],
         "requested_by_name": (requester or {}).get("name") or None,
@@ -147,7 +166,7 @@ async def list_share_requests(
     resource_type: Optional[str] = None,
     resource_id: Optional[str] = None,
     limit: int = 100,
-    skip: int = 0,
+    skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
@@ -166,11 +185,23 @@ async def list_share_requests(
         status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip
     )
     return {
-        "data": [_serialize(r) for r in items],
+        "data": _with_member_counts([_serialize(r) for r in items]),
         "total": total,
         "limit": limit,
         "skip": skip,
     }
+
+
+def _with_member_counts(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from app.services.admin_agents_inventory import _attach_member_counts
+
+    holders: Dict[str, List[Dict[str, Any]]] = {}
+    for item in items:
+        holders.setdefault(item["id"], []).append(
+            {"group_id": item["requested_group_id"], "is_everyone": item["is_everyone"]}
+        )
+    _attach_member_counts(holders, {item["id"]: item["requested_by"] for item in items})
+    return [{**item, "member_count": holders[item["id"]][0].get("member_count")} for item in items]
 
 
 def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
@@ -180,11 +211,15 @@ def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
     English on purpose: the admin UI shows this string as-is. No trailing
     period, the UI appends its own sentence after it.
     """
+    if req["resource_type"] == "store_entity":
+        return _template_stale_reason(req)
     if req["resource_type"] != "agent":
         return None
     agent = agents_repo().get_by_id(req["resource_id"])
     if not agent or agent.get("deleted_at"):
         return "This agent has been deleted, so it can no longer be shared. Decline the request instead"
+    if not agent.get("is_default") and (agent.get("status") or "draft") != "ready":
+        return "This agent is still a draft. Decline the request, the owner can mark it ready and ask again"
     if agent.get("owner_user_id") != req["requested_by"]:
         return "The person who asked no longer owns this agent. Decline the request, the new owner can ask again"
     owner = users_repo().get_by_id(agent["owner_user_id"])
@@ -202,13 +237,40 @@ def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] = None) -> Dict[str, Any]:
+def _template_stale_reason(req: Dict[str, Any]) -> Optional[str]:
+    template = agent_template(req["resource_id"])
+    if template is None:
+        return "This template has been deleted, so it can no longer be shared. Decline the request instead"
+    if template.get("owner_user_id") != req["requested_by"]:
+        return "The person who asked no longer owns this template. Decline the request, the new owner can ask again"
+    group_id = req["requested_group_id"]
+    if group_id != carrier_group_id():
+        if user_groups_repo().get(group_id) is None:
+            return "This group no longer exists. Decline the request instead"
+        if not user_group_members_repo().has_membership(req["requested_by"], group_id):
+            return "The person who asked is no longer a member of this group. Decline the request, or add them to the group first"
+    return None
+
+
+def _decide(
+    request_id: str,
+    *,
+    decision: str,
+    user: dict,
+    note: Optional[str] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> Dict[str, Any]:
     if decision == "approved":
         # Re-check BEFORE flipping the row, so a refusal leaves the request
         # pending (the admin can still decline it). Missing/already-decided
         # requests fall through to decide()'s 404 below.
         pending = share_requests_repo().get(request_id)
         if pending is not None and pending["status"] == "pending":
+            if pending["resource_type"] == "agent":
+                from src.personal_agent.provisioning import is_personal_agent
+
+                if is_personal_agent(pending["resource_id"]):
+                    raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
             reason = _stale_reason(pending)
             if reason:
                 raise HTTPException(status_code=409, detail=reason)
@@ -228,6 +290,10 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
             source=GRANT_SOURCE,
             scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
+        release_store_review(row["resource_type"], row["resource_id"], background_tasks)
+        close_requests_covered_by_everyone(
+            row["resource_type"], row["resource_id"], actor_id=user["id"], via="admin_queue"
+        )
 
     _audit(
         user["id"],
@@ -242,9 +308,13 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
         },
     )
     notify_decision(row)
-    if decision == "approved" and row["resource_type"] == "agent":
-        notify_agent_shared_with_you(
-            row["resource_id"], row["requested_group_id"], actor_id=user["id"], from_request=True
+    if decision == "approved":
+        notify_shared_with_you(
+            row["resource_type"],
+            row["resource_id"],
+            row["requested_group_id"],
+            actor_id=user["id"],
+            from_request=True,
         )
     return _serialize(row)
 
@@ -254,6 +324,7 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
 async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_admin),
 ):
     if payload.decision not in _DECISIONS:
@@ -262,4 +333,10 @@ async def decide_share_request(
             detail=f"invalid_decision: must be one of {sorted(_DECISIONS)}, got {payload.decision!r}",
         )
     note = (payload.note or "").strip() or None
-    return _decide(request_id, decision=_DECISION_TO_STATUS[payload.decision], user=user, note=note)
+    return _decide(
+        request_id,
+        decision=_DECISION_TO_STATUS[payload.decision],
+        user=user,
+        note=note,
+        background_tasks=background_tasks,
+    )

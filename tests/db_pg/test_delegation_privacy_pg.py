@@ -12,7 +12,6 @@ from app.chat.types import Surface
 from src.duckdb_conn import _open_duckdb
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTER = PassthroughHuman(user_id="u_s", email="s@x.com")
@@ -20,15 +19,6 @@ AGENTS = {
     "mine": {"id": "ag_own", "owner_user_id": "u_s", "slug": "mine", "token_budget_monthly": None},
     "theirs": {"id": "ag_shared", "owner_user_id": "u_o", "slug": "theirs", "token_budget_monthly": None},
 }
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
 
 class _Agents:
@@ -42,9 +32,8 @@ class _Usage:
 
 
 @pytest.fixture
-def deleg(pg_engine, monkeypatch, tmp_path):
-    _upgrade(pg_engine)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def deleg(pg_engine_at_head, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     from app.chat import manager as manager_mod
     from app.chat.config import ChatConfig
     from app.chat.manager import ChatManager
@@ -56,7 +45,7 @@ def deleg(pg_engine, monkeypatch, tmp_path):
     reset_coordination_for_tests()
     repo = ChatRepository(_open_duckdb(":memory:"))
     assert repo._sessions_pg is not None
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u_s', 's@x.com'), ('u_o', 'o@x.com')"))
         conn.execute(
             sa.text(
@@ -65,7 +54,6 @@ def deleg(pg_engine, monkeypatch, tmp_path):
             )
         )
     monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
-    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **kw: None)
     monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
     monkeypatch.setattr(manager_mod, "llm_usage_repo", lambda: _Usage())
     audits: list[dict] = []
@@ -78,7 +66,7 @@ def deleg(pg_engine, monkeypatch, tmp_path):
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
-    yield {"mgr": mgr, "repo": repo, "engine": pg_engine, "audits": audits}
+    yield {"mgr": mgr, "repo": repo, "engine": pg_engine_at_head, "audits": audits}
     reset_coordination_for_tests()
 
 

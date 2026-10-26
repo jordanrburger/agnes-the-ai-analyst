@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   DetailPage,
@@ -36,6 +36,7 @@ import {
   type SaveOutcome,
 } from '../../features/mcp-source-detail/tools'
 import type { MCPToolProposal, MCPToolSummary } from '../../features/mcp-source-detail/types'
+import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
 
 type SourceSearch = { connected?: string; connect_error?: string }
 
@@ -81,7 +82,6 @@ function McpSourceDetailRoute() {
   const client = useMemo(() => mcpSourceDetailApi(api), [api])
   const sources = useMemo(() => mcpSourcesApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const form = useFormSections()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -116,8 +116,8 @@ function McpSourceDetailRoute() {
     if (!connectResult) return
     if (connectResult.error) toast(`Connect failed: ${connectResult.error}`, 'error')
     if (connectResult.connected) toast('Connected', 'success')
-    void navigate({ search: {}, replace: true })
-  }, [connectResult, navigate, toast])
+    void navigate({ resetScroll: false, search: {}, replace: true })
+  }, [connectResult, navigate])
 
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const refreshMine = () => queryClient.invalidateQueries({ queryKey: myKey })
@@ -292,7 +292,7 @@ function McpSourceDetailRoute() {
         title: d.name || d.id,
         subtitle: subtitleText(d),
         back: { href: '/admin/mcp-sources', label: 'All MCP sources' },
-        media: { name: d.name || d.id, seed: d.catalog_slug || d.id },
+        media: mcpHeaderMedia(d.catalog_slug, d.catalog_icon_name || d.name || d.id),
         status: headerStatus(d),
         facts: headerFacts(d),
         primaryAction: (

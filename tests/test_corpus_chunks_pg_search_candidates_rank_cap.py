@@ -18,20 +18,29 @@ design and trade-off.
 
 from __future__ import annotations
 
+import logging
+
+import pytest
+import sqlalchemy as sa
+
 from src.repositories.corpus_chunks_pg import (
     _RANK_CANDIDATE_FLOOR,
     _RANK_CANDIDATE_MULTIPLIER,
     _SELECT_CC_NO_EMBED,
     CorpusChunksPgRepository,
 )
+from tests.helpers.read_scope import collection_scope
 
 
 class _FakeResult:
+    def __init__(self, rows=()):
+        self._rows = list(rows)
+
     def mappings(self):
         return self
 
     def all(self):
-        return []
+        return self._rows
 
 
 class _FakeConn:
@@ -60,9 +69,10 @@ class _FakeEngine:
 def _run(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
-    repo.search_candidates(["col_1"], "contract", limit=limit)
-    assert len(engine.calls) == 1
-    return engine.calls[0]
+    repo.search_candidates(collection_scope(["col_1"]), "contract", limit=limit)
+    calls = [c for c in engine.calls if "statement_timeout" not in c[0]]
+    assert len(calls) == 1
+    return calls[0]
 
 
 def test_search_candidates_wraps_fts_predicate_in_a_capped_inner_subquery():
@@ -81,7 +91,7 @@ def test_search_candidates_wraps_fts_predicate_in_a_capped_inner_subquery():
     assert "rank_cap" in params
     assert params["limit"] == 20
     assert params["query"] == "contract"
-    assert params["corpus_ids"] == ["col_1"]
+    assert params["rs_readable"] == ["col_1"]
 
 
 def test_rank_cap_is_always_at_least_the_result_limit():
@@ -134,20 +144,20 @@ def test_search_candidates_sorts_narrow_rows_and_fetches_columns_for_the_top_lim
     ranked = sql[sql.find("ranked AS (") : sql.find(f"SELECT {_SELECT_CC_NO_EMBED}")]
     final = sql[sql.find(f"SELECT {_SELECT_CC_NO_EMBED}") :]
 
-    assert "SELECT id, tsv, text FROM corpus_chunks" in matched and "LIMIT :rank_cap" in matched
+    assert "SELECT id, tsv, text FROM (SELECT * FROM corpus_chunks" in matched and "LIMIT :rank_cap" in matched
     assert (
         ranked.startswith("ranked AS (  SELECT id, ts_rank_cd(")
-        and "FROM matched ORDER BY rank DESC LIMIT :limit" in ranked
+        and "FROM matched ORDER BY rank DESC, id LIMIT :limit" in ranked
     )
     assert "JOIN corpus_chunks cc ON cc.id = ranked.id" in final
-    assert final.rstrip().endswith("ORDER BY ranked.rank DESC")
+    assert final.rstrip().endswith("ORDER BY ranked.rank DESC, ranked.id")
     assert "tsv" not in final and "text" not in final.replace("cc.text", "")
 
 
 def _run_filename(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
-    repo.search_by_filename(["col_1"], ["quarterly", "report"], limit=limit)
+    repo.search_by_filename(collection_scope(["col_1"]), ["quarterly", "report"], limit=limit)
     assert len(engine.calls) == 1
     return engine.calls[0]
 
@@ -158,8 +168,89 @@ def test_search_by_filename_scopes_both_sides_of_the_join_by_corpus():
     pattern scan), and the chunk side keeps its own scope — fail-closed for
     a file whose row moved while its chunk rows did not."""
     sql, params = _run_filename(limit=20)
-    assert "cf.corpus_id = ANY(:corpus_ids)" in sql
-    assert "cc.corpus_id = ANY(:corpus_ids)" in sql
+    assert sql.count("rs_i.corpus_id = ANY(:rs_readable)") == 2
+    assert "FROM (SELECT * FROM corpus_files rs_i" in sql and "JOIN (SELECT * FROM corpus_chunks rs_i" in sql
     assert "cf.filename ILIKE :t0" in sql and "cf.filename ILIKE :t1" in sql
     assert sql.rstrip().endswith("LIMIT :limit")
-    assert params == {"corpus_ids": ["col_1"], "limit": 20, "t0": "%quarterly%", "t1": "%report%"}
+    assert params == {"rs_readable": ["col_1"], "limit": 20, "t0": "%quarterly%", "t1": "%report%"}
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate):
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+class _TopUpFailsConn(_FakeConn):
+    def __init__(self, calls, sqlstate, all_terms_rows):
+        super().__init__(calls)
+        self._sqlstate = sqlstate
+        self._all_terms_rows = all_terms_rows
+        self.rollbacks = 0
+
+    def execute(self, stmt, params=None):
+        text = str(stmt)
+        self._calls.append((text, dict(params or {})))
+        if "t0" in (params or {}):
+            raise sa.exc.OperationalError(text, params, _PgError(self._sqlstate))
+        return _FakeResult(self._all_terms_rows)
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+class _TopUpFailsEngine(_FakeEngine):
+    def __init__(self, sqlstate, all_terms_rows=()):
+        super().__init__()
+        self.conn = _TopUpFailsConn(self.calls, sqlstate, all_terms_rows)
+
+    def connect(self):
+        return self.conn
+
+
+def test_any_term_top_up_timeout_keeps_the_all_terms_rows_and_logs(caplog):
+    engine = _TopUpFailsEngine("57014", all_terms_rows=[{"id": "c1"}])
+    repo = CorpusChunksPgRepository(engine)
+    with caplog.at_level(logging.WARNING, logger="src.repositories.corpus_chunks_pg"):
+        rows = repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
+    assert [r["id"] for r in rows] == ["c1"]
+    assert engine.conn.rollbacks == 1
+    assert any("any-term top-up timed out" in r.getMessage() for r in caplog.records)
+    timeouts = [c[0] for c in engine.calls if "statement_timeout" in c[0]]
+    assert len(timeouts) == 2 and timeouts[0] != timeouts[1]
+
+
+def test_searches_that_finish_without_a_timeout_and_find_nothing_return_an_empty_result():
+    repo = CorpusChunksPgRepository(_FakeEngine())
+    assert repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20) == []
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "all_terms_rows"),
+    [
+        pytest.param("57014", [], id="timeout-and-nothing-found-is-an-error-not-an-empty-result"),
+        pytest.param("08006", [{"id": "c1"}], id="other-db-error-with-rows"),
+        pytest.param("08006", [], id="other-db-error-without-rows"),
+    ],
+)
+def test_any_term_top_up_error_propagates_unless_a_timeout_left_rows(sqlstate, all_terms_rows):
+    repo = CorpusChunksPgRepository(_TopUpFailsEngine(sqlstate, all_terms_rows))
+    with pytest.raises(sa.exc.OperationalError):
+        repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
+
+
+def test_any_term_top_up_drops_stop_words_and_is_skipped_when_only_stop_words_remain():
+    engine = _FakeEngine()
+    repo = CorpusChunksPgRepository(engine)
+    repo.search_candidates(collection_scope(["col_1"]), "what is", limit=20)
+    assert not any("t0" in c[1] for c in engine.calls)
+
+    engine = _FakeEngine()
+    repo = CorpusChunksPgRepository(engine)
+    repo.search_candidates(collection_scope(["col_1"]), "what is the acl check", limit=20)
+    top_up = [c[1] for c in engine.calls if "t0" in c[1]]
+    assert len(top_up) == 1
+    assert [top_up[0][k] for k in sorted(k for k in top_up[0] if k.startswith("t") and k[1:].isdigit())] == [
+        "acl",
+        "check",
+    ]

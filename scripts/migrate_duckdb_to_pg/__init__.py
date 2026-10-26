@@ -72,7 +72,22 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "product_events": ["event_id"],
+    "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],
+    "personal_agents": ["user_id"],
+    "knowledge_repositories": ["user_id"],
+    "knowledge_repository_files": ["user_id", "path"],
+    "knowledge_repository_links": ["user_id", "from_path", "to_path", "link_text"],
+    "knowledge_repository_leases": ["user_id"],
+    "agent_notify_outbox": ["key"],
+    "agent_thread_post_receipts": ["producer_key"],
+    "user_memory_settings": ["user_id"],
+    "chat_channel_members": ["channel_id", "user_id"],
+    "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
+    "chat_channel_read_marks": ["thread_id", "user_id"],
+    "personal_agent_spend": ["attempt_id"],
+    "artifact_editor_assist_spend": ["attempt_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
@@ -80,6 +95,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
+    "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
@@ -94,6 +110,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "agent_pauses": ["agent_id"],
+    "agent_avatars": ["agent_id"],
+    "home_layouts": ["user_id"],
+    "agent_contacts": ["agent_id", "user_id"],
+    "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
@@ -106,6 +127,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
+    "data_app_files": ["app_id", "path"],
+    "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
+    "data_app_usage_days": ["app_id", "day", "user_id"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],
@@ -120,9 +144,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
+    "usage_turn_days": ["session_file", "user_id", "day"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],
+    "marketplace_plugin_history": ["marketplace_id", "name"],
     "user_store_installs": ["user_id", "entity_id"],
     "store_entity_votes": ["entity_id", "user_id"],
     "store_lint_dismissals": ["entity_id", "rule_id"],
@@ -166,6 +192,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # fact-graph alias provenance (0084) — per-corpus join table over
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
+    "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -186,11 +213,14 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "org_sources": ["source"],
+    "user_org_attributes": ["email"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
@@ -206,6 +236,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_search_index": ["artifact_id"],
     "content_system_example_imports": ["example_slug"],
     "agent_connection_sign_ins": ["agent_id", "source_id"],
+    "agent_action_tools": ["agent_id", "tool_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it
@@ -230,14 +261,42 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
+    "session_failure_issues": ["cluster_key"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
+    "decision_request_votes": ["request_id", "user_id"],
+    "rolling_notification_counts": ["user_id", "event_key"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
+    "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
+    "sp_drives": ["connection_id", "drive_id"],
+    "sp_drive_folders": ["connection_id", "drive_id", "item_id"],
+    "sp_acl_set_principals": ["acl_set_id", "version", "principal_kind", "principal_ref"],
+    "sp_acl_entry_exclusions": ["acl_set_id", "version", "permission_id"],
+    "sp_file_bindings": ["corpus_file_id"],
+    "sp_site_group_snapshots": ["connection_id", "site_id", "group_id"],
+    "sp_site_group_snapshot_members": [
+        "connection_id",
+        "site_id",
+        "group_id",
+        "generation",
+        "principal_kind",
+        "principal_ref",
+    ],
+    "sp_site_policies": ["connection_id", "site_id"],
+    "sp_site_policy_principals": ["connection_id", "site_id", "list", "principal_kind", "principal_ref"],
+    "sp_membership_snapshots": ["user_id"],
+    "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
+    "sp_directory_sync": ["connection_id", "resource"],
+    "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
+    "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
+    "artifact_follows": ["user_id", "artifact_id"],
+    "personal_agent_settings": ["user_id"],
 }
 
 
@@ -482,6 +541,16 @@ def run_all(
                 halted = True
         else:
             reports.append({"table": task.target_table, "ok": True})
+    notes_report = next((r for r in reports if r.get("table") == "agent_memories"), None)
+    if not halted and not dry_run and notes_report is not None:
+        from scripts.migrate_duckdb_to_pg.notes import move_notes
+
+        try:
+            notes_report["notes_moved"] = move_notes(pg_engine)
+        except Exception as exc:
+            log.exception("moving agent_memories into memory_items failed: %s", exc)
+            notes_report.clear()
+            notes_report.update({"table": "agent_memories", "error": str(exc)})
     # Final ping so callers see done==total at the end of the loop.
     if progress_callback is not None and selected:
         try:

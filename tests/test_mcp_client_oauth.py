@@ -306,14 +306,27 @@ def test_two_process_refresh_race_exactly_one_token_call(oauth_db, monkeypatch):
     _seed_token_row(oauth_db, expires_in_seconds=5, refresh_token="race-rt")
 
     call_count = 0
+    from app.coordination.factory import coordination
+
+    backend = coordination()
+    real_acquire = backend.lease_acquire
+    acquisitions: list[bool] = []
+
+    def _recording_acquire(*args, **kwargs):
+        acquired = real_acquire(*args, **kwargs)
+        acquisitions.append(acquired)
+        return acquired
+
+    monkeypatch.setattr(backend, "lease_acquire", _recording_acquire)
+
+    async def _until_the_other_process_is_refused() -> None:
+        while False not in acquisitions:
+            await asyncio.sleep(0)
 
     async def _fake_refresh(*, token_endpoint, client_id, client_secret, refresh_token, client):
         nonlocal call_count
         call_count += 1
-        # Yield control so the second coroutine gets a chance to run before
-        # this one persists — proves the LEASE (not scheduling luck) is
-        # what prevents the double call.
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(_until_the_other_process_is_refused(), 5)
         return mcp_oauth_client.TokenSet(
             access_token="winner-at", refresh_token="winner-rt", expires_in=3600, scopes=None
         )
@@ -329,6 +342,7 @@ def test_two_process_refresh_race_exactly_one_token_call(oauth_db, monkeypatch):
     results = asyncio.run(_drive())
 
     assert call_count == 1, "exactly one token-endpoint call across both racing processes"
+    assert sorted(acquisitions) == [False, True]
     # The loser must not orphan the winner's rotation: both callers observe
     # a token that is either the fresh winner's or (if it raced ahead of
     # persistence) the pre-refresh stale one — never None, never a

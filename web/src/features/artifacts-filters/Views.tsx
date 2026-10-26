@@ -1,7 +1,16 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
-import { BookText, Layers, Palette, Trash2 } from '@keboola/design/icons'
+import { Layers, Palette, Trash2 } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import { ConfirmAction, ViewTabs, type ViewPlace, type ViewTab } from '../../patterns'
+import {
+  ConfirmAction,
+  ViewTabs,
+  type ViewBarActions,
+  type ViewBarEditing,
+  type ViewBarProps,
+  type ViewPlace,
+  type ViewTab,
+} from '../../patterns'
+import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME } from '../../patterns/savedViews'
 import { T } from './styles'
 import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
@@ -24,9 +33,6 @@ export interface SavedView {
 }
 
 export type ViewDraft = Pick<SavedView, 'name' | 'description'>
-
-export const MAX_VIEW_NAME = 60
-export const MAX_VIEW_DESCRIPTION = 200
 
 const storageKey = (me: string | null) => `agnes.artifacts-filters.views.${me ?? 'anonymous'}`
 
@@ -98,7 +104,12 @@ export function sameSearch(a: FiltersSearch, b: FiltersSearch): boolean {
 }
 
 export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
-  return a.group === b.group && [...a.hidden].sort().join() === [...b.hidden].sort().join()
+  return (
+    a.group === b.group &&
+    [...a.hidden].sort().join() === [...b.hidden].sort().join() &&
+    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join() &&
+    [...(a.cardHidden ?? [])].sort().join() === [...(b.cardHidden ?? [])].sort().join()
+  )
 }
 
 export function hasViewChanges(search: FiltersSearch): boolean {
@@ -154,8 +165,7 @@ export function useSavedViews(me: string | null) {
 }
 
 const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
-  'design-systems': <Palette aria-hidden size={14} />,
-  'content-systems': <BookText aria-hidden size={14} />,
+  systems: <Palette aria-hidden size={14} />,
   trash: <Trash2 aria-hidden size={14} />,
 }
 
@@ -163,6 +173,7 @@ const PLACE_PREFIX = 'place:'
 
 export interface ArtifactViewTabsProps {
   places: readonly Place[]
+  counts?: Partial<Record<Place, number>>
   utilities: readonly Place[]
   activePlace: Place | null
   activeViewId: string | null
@@ -173,6 +184,7 @@ export interface ArtifactViewTabsProps {
   onPlace: (place: Place) => void
   onView: (view: SavedView) => void
   onNew?: () => void
+  newDisabled?: boolean
   onEdit: (view: SavedView) => void
   compact?: boolean
   narrow?: boolean
@@ -180,6 +192,7 @@ export interface ArtifactViewTabsProps {
 
 export function ArtifactViewTabs({
   places,
+  counts,
   utilities,
   activePlace,
   activeViewId,
@@ -190,6 +203,7 @@ export function ArtifactViewTabs({
   onPlace,
   onView,
   onNew,
+  newDisabled,
   onEdit,
   compact,
   narrow,
@@ -199,6 +213,7 @@ export function ArtifactViewTabs({
       id: PLACE_PREFIX + place,
       label: PLACE_TITLES[place],
       href: hrefFor(place),
+      count: counts?.[place],
     })),
     ...views.map((view) => ({
       id: view.id,
@@ -225,6 +240,7 @@ export function ArtifactViewTabs({
       places={links}
       activePlaceId={linkOpen ? activePlace : null}
       onNew={onNew}
+      newDisabled={newDisabled}
       onEdit={(id) => {
         const view = views.find((v) => v.id === id)
         if (view) onEdit(view)
@@ -241,9 +257,33 @@ export function ArtifactViewTabs({
   )
 }
 
-export type ViewEditing = { mode: 'create' } | { mode: 'edit'; view: SavedView }
+function ClassicViewActions({ actions }: { actions: ViewBarActions }) {
+  return (
+    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+      {actions.onSave ? (
+        <>
+          {actions.onReset && (
+            <Button type="button" variant="invisible" size="small" onClick={actions.onReset}>
+              Reset
+            </Button>
+          )}
+          <Button type="button" variant="invisible" size="small" onClick={actions.onSaveAs}>
+            Save as new view
+          </Button>
+          <Button type="button" variant="secondary" size="small" onClick={actions.onSave}>
+            Save view
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" size="small" onClick={actions.onSaveAs}>
+          Save as view
+        </Button>
+      )}
+    </span>
+  )
+}
 
-export function ViewBar({
+export function ClassicViewBar({
   editing,
   takenNames,
   chips,
@@ -257,22 +297,9 @@ export function ViewBar({
   onCancel,
   onSubmit,
   onDelete,
-}: {
-  editing: ViewEditing | null
-  takenNames: readonly string[]
-  chips: ReactNode
-  hasChips: boolean
-  note: string | null
-  emptyHint: string
-  actions: ReactNode
-  filter: ReactNode
-  tools: ReactNode
-  narrow: boolean
-  onCancel: () => void
-  onSubmit: (draft: ViewDraft) => void
-  onDelete?: () => void
-}) {
-  if (!editing && !hasChips && !actions) return null
+}: ViewBarProps) {
+  const actionButtons = actions?.open ? <ClassicViewActions actions={actions} /> : null
+  if (!editing && !hasChips && !actionButtons) return null
   const editRow = (
     <div
       className="fbar-viewbar tw:flex tw:items-center tw:gap-3"
@@ -308,7 +335,7 @@ export function ViewBar({
             </span>
           )}
         </div>
-        {actions}
+        {actionButtons}
       </div>
     )
     return (
@@ -363,7 +390,7 @@ function ViewHeader({
   onSubmit,
   onDelete,
 }: {
-  editing: ViewEditing
+  editing: ViewBarEditing
   takenNames: readonly string[]
   narrow: boolean
   note: string | null

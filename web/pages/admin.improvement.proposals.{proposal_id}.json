@@ -10,7 +10,7 @@
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": false,
-    "access": "memory_reviewer",
+    "access": "memory_proposal_reviewer",
     "entity": "memory_proposal",
     "section_tabs": true
   }

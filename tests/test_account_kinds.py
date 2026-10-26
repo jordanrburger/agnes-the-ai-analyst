@@ -7,6 +7,14 @@ its own plumbing. These tests pin the predicate every other surface reads.
 
 from __future__ import annotations
 
+import pytest
+
+from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
+from app.auth.system_users import (
+    MEMORY_CHECK_RUNNER_USER_EMAIL,
+    MEMORY_CURATOR_USER_EMAIL,
+    SEMANTIC_DRAFTER_USER_EMAIL,
+)
 from src.service_accounts import (
     HUMAN_KIND,
     SERVICE_ACCOUNT_KIND,
@@ -64,23 +72,19 @@ def test_none_is_nobody():
     assert not is_system_identity(None)
 
 
-def test_the_seeded_addresses_match_the_modules_that_create_them():
-    """``src.service_accounts`` owns the list so the repositories and
-    migration 0098 can read it without importing app code. If a seed moves
-    or another one appears, this is what notices."""
-    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
-    from app.auth.system_users import (
-        MEMORY_CHECK_RUNNER_USER_EMAIL,
-        MEMORY_CURATOR_USER_EMAIL,
-        SEMANTIC_DRAFTER_USER_EMAIL,
-    )
-
-    assert set(SYSTEM_IDENTITY_EMAILS) == {
+@pytest.mark.parametrize(
+    "email",
+    [
         SCHEDULER_USER_EMAIL,
         SEMANTIC_DRAFTER_USER_EMAIL,
         MEMORY_CURATOR_USER_EMAIL,
         MEMORY_CHECK_RUNNER_USER_EMAIL,
-    }
+    ],
+)
+def test_every_seeded_identity_is_recognised_by_its_address(email):
+    row = {"email": email, "kind": HUMAN_KIND}
+    assert is_system_identity(row)
+    assert not is_person(row)
 
 
 def test_the_migration_inlines_the_same_addresses():

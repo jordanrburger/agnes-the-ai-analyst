@@ -47,7 +47,7 @@ class TestDataSourcesPageAuth:
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/admin/data-sources", headers=_auth(token))
+        resp = c.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 403
 
     def test_unauthenticated_redirects(self, seeded_app):
@@ -327,16 +327,6 @@ class TestAddDataWizard:
         ):
             assert marker in body, marker
 
-    def test_wizard_master_token_field_names_the_keboola_noun(self, seeded_app):
-        """A12 (#1707): "project owner" is Agnes's own phrasing, not
-        Keboola's — an admin searching their Keboola project for "project
-        owner token" finds nothing, because Keboola's own UI calls it the
-        project MASTER token. The wizard field must say "master" at the
-        point of entry, not only on the connection card two steps later."""
-        body = self._page(seeded_app)
-        field = body[body.index('id="ds-new-master"') : body.index('id="ds-new-master"') + 600]
-        assert "master" in field.lower()
-
     def test_the_semantic_opt_ins_link_the_source_to_the_connection(self, seeded_app):
         """`config: {}` is what the created semantic source carries — the
         adapters resolve their own credentials — but it must carry the
@@ -372,14 +362,6 @@ class TestAddDataWizard:
         read it, or the button silently becomes a plain nav link."""
         body = self._page(seeded_app)
         assert 'has("add")' in body
-
-    def test_overview_carries_the_add_data_action(self, seeded_app):
-        c = seeded_app["client"]
-        hub = c.get(
-            "/admin",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
-        assert "/admin/data-sources?add=1" in hub
 
 
 class TestAddDataConnectorPicker:
@@ -1415,16 +1397,6 @@ class TestSharePointSourceCard:
     `tests/db_pg/test_graph_source_card_pg.py`.
     """
 
-    def test_no_sharepoint_connection_means_no_file_source_cell(self, seeded_app):
-        """Zero new navigation, zero placeholder card — a source type with
-        no connection row simply contributes nothing extra, same as every
-        other connector that needs credentials it does not have."""
-        from app.web.router import _source_inventory
-
-        inv = _source_inventory()
-        for cells in inv["pipelines"].values():
-            assert "file_source" not in cells
-
     def test_sharepoint_connection_degrades_gracefully_without_postgres(self, seeded_app):
         """No Postgres backend active -> every fact-graph repo raises
         `RequiresPostgresBackend` -> the cell still renders, with the
@@ -1481,7 +1453,6 @@ class TestSharePointSourceCard:
         fetched by the card on expand — same DuckDB-only requirement, since
         that route touches only `file_corpora`/`resource_grants` too.
         """
-        import asyncio
         import uuid
 
         from src.repositories import file_corpora_repo, source_connections_repo
@@ -1514,7 +1485,7 @@ class TestSharePointSourceCard:
 
             from app.api.admin_sharepoint import list_scopes
 
-            body = asyncio.run(list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"}))
+            body = list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"})
             assert len(body["items"]) == 1
             row = body["items"][0]
             assert row["source_scope_id"] == "site1-drive1"
@@ -2230,26 +2201,6 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert "Anonymized" not in html
         assert "badge-warn" in html
 
-    # -- "Extract facts now" (the standalone sharepoint-facts-extraction pass) --
-
-    def _in_agnes(self, **over):
-        fs = dict(self._FILE_SOURCE)
-        fs["schedule"] = {
-            **fs["schedule"],
-            "in_agnes": {
-                "enabled": True,
-                "schedule": None,
-                "last_run_at": None,
-                "next_run_at": None,
-                "extraction_ready": True,
-                "extraction_unready_reason": None,
-                "facts_extraction_ready": True,
-                "facts_extraction_unready_switch": None,
-                **over,
-            },
-        }
-        return fs
-
 
 class TestSourceTypeAwareActionsMenu:
     """`_sourceMenuItems(row)` — a SharePoint connection gets its OWN verb
@@ -2723,7 +2674,7 @@ class TestSourcePipelinesEndpoint:
         )
         c = seeded_app["client"]
         auth = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        page = c.get("/admin/data-sources", headers=auth).text
+        page = c.get("/_legacy/admin/data-sources", headers=auth).text
         assert f'"{conn_id}"' in page  # the stale snapshot the page froze
 
         tid = f"pipefresh-{uuid.uuid4().hex[:6]}"
@@ -2749,6 +2700,124 @@ class TestSourcePipelinesEndpoint:
     def test_unauthenticated_is_refused(self, seeded_app):
         resp = seeded_app["client"].get("/api/admin/source-pipelines")
         assert resp.status_code in (401, 403)
+
+
+class TestDataSourcesOverviewEndpoint:
+    def _get(self, seeded_app, token):
+        return seeded_app["client"].get(
+            "/api/admin/data-sources/overview",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def test_a_connection_row_carries_its_pipeline_cells(self, seeded_app):
+        import uuid
+
+        from src.repositories import source_connections_repo
+
+        conn_id = f"overview-{uuid.uuid4().hex[:8]}"
+        source_connections_repo().create(
+            id=conn_id,
+            name=f"Overview {conn_id[-4:]}",
+            source_type="keboola",
+            config={"stack_url": "https://connection.example.com"},
+        )
+        try:
+            resp = self._get(seeded_app, seeded_app["admin_token"])
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert isinstance(body["can_store_secrets"], bool)
+            card = next(s for s in body["sources"] if s["id"] == conn_id)
+            assert card["name"] == f"Overview {conn_id[-4:]}"
+            assert card["source_type"] == "keboola"
+            assert card["derived"] is False
+            assert card["tables"]["count"] == 0
+            assert card["semantic"] == {"token": False, "metrics": 0, "terms": 0}
+            assert card["feeds"]["packages"] == 0
+            assert card["cost"] is None
+        finally:
+            source_connections_repo().delete(conn_id)
+
+    def test_derived_rows_come_after_connection_rows(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        monkeypatch.setattr(
+            web_router,
+            "_source_inventory",
+            lambda user=None: {
+                "pipelines": {"derived:jira": {"sync": {"errors": 1, "last_sync": None, "age_minutes": None}}},
+                "connections": [{"id": "c1", "source_type": "keboola", "name": "Sales", "is_default": True}],
+                "derived": [
+                    {
+                        "id": "derived:jira",
+                        "source_type": "jira",
+                        "derived": True,
+                        "name": "Jira",
+                        "subtitle": "Webhook-driven · incremental",
+                        "settings_href": "/admin/sync",
+                        "settings_label": "Sync status",
+                    }
+                ],
+            },
+        )
+        body = self._get(seeded_app, seeded_app["admin_token"]).json()
+        assert [s["id"] for s in body["sources"]] == ["c1", "derived:jira"]
+        assert body["sources"][-1]["derived"] is True
+        assert body["sources"][-1]["sync"]["errors"] == 1
+        assert body["sources"][-1]["settings_href"] == "/admin/sync"
+
+    def test_a_sharepoint_cell_is_reduced_to_its_status_inputs(self):
+        from app.api.admin import _file_source_cell
+
+        cell = _file_source_cell(
+            {
+                "certificate": {"status": "expired", "thumbprint": "ab"},
+                "last_crawl": {"status": "stalled", "files_done": 3},
+                "identity": {"collections_no_group": 2, "group_names": []},
+                "schedule": {
+                    "text": "built-in crawler",
+                    "in_agnes": {
+                        "extraction_ready": False,
+                        "extraction_unready_reason": "extraction_disabled",
+                        "facts_extraction_ready": False,
+                        "facts_extraction_unready_switch": "graph.enabled",
+                        "next_run_at": "2026-10-22T03:00:00+00:00",
+                        "schedule": "0 3 * * *",
+                    },
+                },
+            }
+        )
+        assert cell.model_dump() == {
+            "certificate_status": "expired",
+            "crawl_status": "stalled",
+            "collections_no_group": 2,
+            "collections_total": 0,
+            "groups_matched": 0,
+            "group_names": [],
+            "document_permissions": False,
+            "extraction_ready": False,
+            "extraction_unready_reason": "extraction_disabled",
+            "facts_extraction_ready": False,
+            "facts_extraction_unready_switch": "graph.enabled",
+            "next_run_at": "2026-10-22T03:00:00+00:00",
+            "certificate": {
+                "origin": None,
+                "env_name": None,
+                "set_at": None,
+                "auth_method": None,
+                "error": None,
+                "thumbprint_x5t": None,
+                "thumbprint_sha1_hex": None,
+                "subject": None,
+                "not_after": None,
+                "expires_in_days": None,
+                "status": "expired",
+                "metadata_reason": None,
+            },
+            "last_run": None,
+        }
+
+    def test_non_admin_is_refused(self, seeded_app):
+        assert self._get(seeded_app, seeded_app["analyst_token"]).status_code == 403
 
 
 class TestSourceCardRefreshWiring:
@@ -3092,7 +3161,7 @@ class TestSharePointShardPlanControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()
@@ -3152,7 +3221,7 @@ class TestSharePointSplitControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()

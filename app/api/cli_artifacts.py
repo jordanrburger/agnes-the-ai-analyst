@@ -8,6 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from cli.profile import profile_name_from_server
+
 # Strict allowlists for values interpolated into the generated install.sh.
 # The endpoint is unauthenticated and users `curl | bash` it, so any shell
 # metacharacter leaking through the Host header or AGNES_VERSION env var
@@ -30,6 +32,10 @@ _SAFE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-\[\]:]+(:\d+)?(/[A-Za-z0-9._
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]+\Z")
 
 router = APIRouter(tags=["cli"])
+
+
+class _WheelResponse(FileResponse):
+    chunk_size = 1024 * 1024
 
 
 def _dist_dir() -> Path:
@@ -78,7 +84,7 @@ async def cli_download():
                 "or run the official docker image (which builds on image-build)."
             ),
         )
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -97,7 +103,7 @@ async def cli_wheel_versioned(wheel_name: str):
     wheel = _find_wheel()
     if not wheel or wheel.name != wheel_name:
         raise HTTPException(status_code=404, detail="Wheel not found")
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -117,6 +123,7 @@ async def cli_install_script(request: Request):
     # shlex.quote hardens against anything that slipped past the regex
     server_q = shlex.quote(base_url)
     version_q = shlex.quote(version)
+    profile_name = profile_name_from_server(base_url) or "<name>"
     script = f"""#!/usr/bin/env bash
 # Agnes CLI installer — server: {base_url}
 set -euo pipefail
@@ -156,6 +163,13 @@ fi
 
 # 2. Install via pip (prefer uv tool install if available)
 if command -v uv >/dev/null 2>&1; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            export UV_TOOL_DIR="$USERPROFILE\\.agnes\\uv\\tools"
+            export UV_TOOL_BIN_DIR="$USERPROFILE\\.local\\bin"
+            export UV_PYTHON_INSTALL_DIR="$USERPROFILE\\.agnes\\uv\\python"
+            ;;
+    esac
     uv tool install --force "$WHEEL"
 else
     python3 -m pip install --user --force-reinstall "$WHEEL"
@@ -167,8 +181,8 @@ fi
 #    them. Done in shell so it never depends on `agnes` being on PATH yet.
 mkdir -p "$CFG_DIR"
 CFG="$CFG_DIR/config.yaml"
-PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE=<name> bash
-  agnes --profile <name> auth whoami   (or export AGNES_PROFILE=<name>; AGNES_CONFIG_DIR=<dir> for a separate config root)"
+PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE={profile_name} bash
+  agnes --profile {profile_name} auth whoami   (or export AGNES_PROFILE={profile_name}; AGNES_CONFIG_DIR=<dir> for a separate config root)"
 
 classify_config() {{
     "$1" - "$2" "$SERVER" <<'PYEOF'
@@ -285,7 +299,7 @@ fi
 
 echo "Installed."
 echo "Next steps:"
-echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
+echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/settings/api"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
 echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """

@@ -1,6 +1,6 @@
 """The "remember" tool — `POST /api/v1/sessions/{id}/memories` (agent-api
 V1c Task 4). The in-sandbox-agent-facing write half of the memory notebook;
-`app.chat.agent_profile.materialize_memories` (V1c Task 3) is the read half.
+`app.chat.session_memory` is the read half.
 
 **C2 — bind the write to the CALLING session, never the path `{id}`.** The
 in-sandbox agent reaches this route through the secret broker
@@ -45,6 +45,7 @@ before it, and before any `principal.agent[...]` dereference.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -59,8 +60,10 @@ from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import organization_capture_available, prepare_statement
+from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.corporate_memory.scope import MemoryReader
 from src.memory_note_flags import CONTACT_DETAILS, note_flags
-from src.repositories import RequiresPostgresBackend, agent_memories_repo, memory_signals_repo, use_pg
+from src.repositories import RequiresPostgresBackend, memory_notes_repo, memory_signals_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +191,7 @@ def _capture_unconfirmed(
 ) -> dict[str, Any]:
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise refuse(429, "memory_rate_limited")
     prepared = prepare_statement(content)
@@ -231,12 +234,23 @@ def _capture_unconfirmed(
     }
 
 
+def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
+    from src.sharepoint_access.dependencies import SubjectKind, record, session_files
+
+    if not session_id:
+        record(SubjectKind.AGENT_MEMORY, memory_id, [])
+        return
+    files = session_files([session_id])
+    if not files.unknown:
+        record(SubjectKind.AGENT_MEMORY, memory_id, files.files)
+
+
 def write_memory(
     *,
     user_id: str,
     agent: dict[str, Any] | None,
     session: Any,
-    session_id: str,
+    session_id: str | None,
     content: str,
     cfg: ChatConfig,
     origin: str | None = None,
@@ -244,7 +258,18 @@ def write_memory(
     replaces: str | None = None,
     scope: str | None = None,
     confirm_line: bool = False,
+    client: str | None = None,
+    client_session_id: str | None = None,
+    surface: str | None = None,
+    always_pending: bool = False,
+    captured_signal_id: str | None = None,
+    apply_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
+    audit_session_id = session_id or ""
+    provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
+    if surface:
+        provenance["surface"] = surface
+
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
     ) -> MemoryWriteRefused:
@@ -253,8 +278,8 @@ def write_memory(
             result=f"denied:{code}",
             user_id=user_id,
             agent_id=agent["id"] if agent is not None else None,
-            session_id=session_id,
-            extra={"content_length": len(content or ""), **(extra or {})},
+            session_id=audit_session_id,
+            extra={"content_length": len(content or ""), **provenance, **(extra or {})},
         )
         return MemoryWriteRefused(status_code, code, hint)
 
@@ -266,12 +291,12 @@ def write_memory(
             result="denied:companion_session",
             user_id=user_id,
             agent_id=agent["id"],
-            session_id=session_id,
+            session_id=audit_session_id,
         )
         raise MemoryWriteRefused(403, "companion_memory_writes_disabled")
-    mode = agent.get("memory_write_mode") or "propose"
-    if mode == "off":
-        raise refuse(403, "memory_writes_disabled")
+    from app.chat.user_memory import write_mode_of
+
+    mode = write_mode_of(agent)
 
     content_refusal = validate_note_content(content, cfg)
     if content_refusal == "empty_content":
@@ -282,6 +307,15 @@ def write_memory(
         raise refuse(400, "invalid_origin")
     if scope is not None and scope not in MEMORY_SCOPES:
         raise refuse(400, "invalid_scope")
+    if mode == "off" and scope != ORGANIZATION_SCOPE:
+        raise refuse(403, "memory_writes_disabled")
+    if scope == ORGANIZATION_SCOPE and getattr(session, "knowledge_repository_touched_at", None) is not None:
+        raise refuse(
+            403,
+            "repository_derived_note",
+            hint="this conversation read the person's Personal Knowledge Repository; nothing from it is suggested "
+            "for everyone",
+        )
     if scope == ORGANIZATION_SCOPE:
         if not organization_capture_available():
             raise refuse(
@@ -293,7 +327,7 @@ def write_memory(
             raise refuse(400, "invalid_organization_note")
         if not confirm_line:
             return _capture_unconfirmed(
-                user_id=user_id, agent=agent, session_id=session_id, content=content, cfg=cfg, refuse=refuse
+                user_id=user_id, agent=agent, session_id=audit_session_id, content=content, cfg=cfg, refuse=refuse
             )
     note_reason = (reason or "").strip() or None
     if note_reason is not None and len(note_reason) > MAX_MEMORY_REASON_CHARS:
@@ -302,11 +336,14 @@ def write_memory(
         raise refuse(400, "reason_required")
 
     replaced = (replaces or "").strip() or None
-    if replaced is not None and not use_pg():
-        raise RequiresPostgresBackend("memory replacement")
-    repo = agent_memories_repo()
+    if not use_pg():
+        raise RequiresPostgresBackend("memory notes")
+    repo = memory_notes_repo()
+    reader = notebook_reader(agent, user_id)
+    if not reader.admits(notebook_scope(agent, user_id)):
+        raise refuse(403, "not_your_notebook")
     if replaced is not None:
-        target = repo.get(replaced)
+        target = repo.get(replaced, reader=reader)
         if (
             target is None
             or target["agent_id"] != agent["id"]
@@ -316,37 +353,45 @@ def write_memory(
             raise refuse(404, "replaced_memory_not_found")
 
     since = datetime.now(UTC) - timedelta(hours=1)
-    if repo.count_recent(agent["id"], since) >= cfg.agent_memory_writes_per_hour:
+    if repo.count_recent(reader=reader, since=since) >= cfg.agent_memory_writes_per_hour:
         raise refuse(429, "memory_rate_limited")
-    if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
+    if repo.count_pending(reader=reader) >= cfg.agent_memory_max_pending:
         raise refuse(429, "memory_pending_full")
 
-    status = "pending" if scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    if status == "active" and apply_check is not None and not apply_check():
+        status = "pending"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
-    turn = read_turn(session_id)
+    turn = read_turn(session_id) if session_id else None
     attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, write_started_at)
     repo.create(
         id=memory_id,
-        agent_id=agent["id"],
-        owner_user_id=agent["owner_user_id"],
+        scope=notebook_scope(agent, user_id),
         content=content,
-        source_session_id=session_id,
         status=status,
+        created_by=user_id,
+        reader=reader,
+        source_session_id=session_id or None,
         source_turn_id=turn.turn_id if attribute_turn else None,
         source_message_id=turn.message_id if attribute_turn else None,
         origin=origin,
         reason=note_reason,
         replaces_id=replaced,
-        written_by_user_id=user_id,
+        observed_at=write_started_at,
+        client=client,
+        client_session_id=client_session_id,
+        captured_signal_id=captured_signal_id,
+        auto_applied_at=write_started_at if captured_signal_id and status == "active" else None,
     )
+    record_note_dependencies(memory_id, session_id)
     flags = note_flags(content)
     _audit(
         action="agent.memory.write",
         result=f"success:{status}",
         user_id=user_id,
         agent_id=agent["id"],
-        session_id=session_id,
+        session_id=audit_session_id,
         extra={
             "memory_id": memory_id,
             "status": status,
@@ -354,9 +399,17 @@ def write_memory(
             "content_length": len(content),
             "turn_id": turn.turn_id if attribute_turn else None,
             "directive_flags": sum(1 for flag in flags if flag["kind"] != CONTACT_DETAILS),
+            **provenance,
         },
     )
-    return {"id": memory_id, "status": status, "replaces": replaced, "flags": flags, "scope": scope or "personal"}
+    return {
+        "id": memory_id,
+        "status": status,
+        "replaces": replaced,
+        "flags": flags,
+        "scope": scope or "personal",
+        **provenance,
+    }
 
 
 @router.post("/sessions/{session_id}/memories", status_code=201)

@@ -177,3 +177,8 @@ every page load.
 a survey, a feedback form — see `references/app-tables.md` for
 `agnesQuery.ts`'s `declareTable()`/`appendRows()` helpers, the only
 sanctioned write path back into Agnes.
+
+## Storing files
+
+For uploaded files (images, PDFs) see `references/app-files.md`:
+`agnesQuery.ts`'s `uploadFile()`/`listFiles()`.

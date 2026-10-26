@@ -1,0 +1,794 @@
+import {
+  Button,
+  Checkbox,
+  FileUpload,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type ReactNode } from 'react'
+import {
+  AppLink,
+  EditableRows,
+  ResourceChip,
+  type EditableColumn,
+  Note,
+  PanelSteps,
+  SidePanelSection,
+  StateView,
+  type PanelStep,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { TreePicker, type TreeNode, type TreePick } from '../../patterns/TreePicker'
+import { GroupPicker } from '../linked-apps/GroupPicker'
+import type { AdminDataSourcesClient } from './api'
+import {
+  EMPTY_SP_FORM,
+  SP_CREDENTIALS,
+  SP_SEARCH_MODES,
+  checkSpForm,
+  connectSharePoint,
+  crawlFilterText,
+  loadSpLevel,
+  manualSitesOf,
+  PEM_ACCEPT,
+  pemCheck,
+  anonymizationText,
+  scopeBody,
+  searchMatches,
+  searchNotice,
+  storeSpCredential,
+  treeErrorText,
+  type SpCredential,
+  type SpForm,
+  type SpSearchMode,
+} from './sharepoint'
+import { ConnectionSaveError } from './snowflake'
+import type { SpScope, SpTreeItem } from './types'
+
+export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
+
+export interface SharePointPanelProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  client: AdminDataSourcesClient
+  entry: SharePointEntry
+}
+
+const NEW_CONNECTION = '__new__'
+
+const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+function ConnectBody({
+  form,
+  onForm,
+  existing,
+  chosen,
+  onChosen,
+}: {
+  form: SpForm
+  onForm: (form: SpForm) => void
+  existing: { id: string; name: string }[]
+  chosen: string
+  onChosen: (id: string) => void
+}) {
+  const set =
+    (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
+      onForm({ ...form, [key]: value })
+  const check = form.credential === 'upload' ? pemCheck(form.pem) : null
+  return (
+    <>
+      {existing.length > 0 && (
+        <FormGroup>
+          <Label htmlFor="sp-existing">Continue an existing connection</Label>
+          <Select
+            id="sp-existing"
+            items={[
+              { value: NEW_CONNECTION, label: 'Connect a new tenant' },
+              ...existing.map((c) => ({ value: c.id, label: c.name })),
+            ]}
+            value={chosen}
+            onValueChange={(value) => value && onChosen(String(value))}
+          />
+        </FormGroup>
+      )}
+      {chosen === NEW_CONNECTION && (
+        <>
+          <FormGroup>
+            <Label htmlFor="sp-name">Connection name (optional)</Label>
+            <TextInput
+              id="sp-name"
+              value={form.name}
+              onValueChange={set('name')}
+              placeholder="e.g. Corp SharePoint"
+              autoComplete="off"
+            />
+          </FormGroup>
+          <FormGroup>
+            <Label htmlFor="sp-tenant">Tenant ID</Label>
+            <TextInput
+              id="sp-tenant"
+              value={form.tenantId}
+              onValueChange={set('tenantId')}
+              placeholder="11111111-1111-1111-1111-111111111111"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+            <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
+          </FormGroup>
+          <FormGroup>
+            <Label htmlFor="sp-client">Client (application) ID</Label>
+            <TextInput
+              id="sp-client"
+              value={form.clientId}
+              onValueChange={set('clientId')}
+              placeholder="App registration client ID"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+          </FormGroup>
+          <FormGroup>
+            <Label htmlFor="sp-credential">Credential</Label>
+            <Select
+              id="sp-credential"
+              items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
+              value={form.credential}
+              onValueChange={(value) =>
+                value && onForm({ ...form, credential: value as SpCredential })
+              }
+            />
+          </FormGroup>
+          {form.credential === 'upload' && (
+            <>
+              <FormGroup>
+                <Label htmlFor="sp-pem">Certificate and private key (PEM)</Label>
+                <Textarea
+                  id="sp-pem"
+                  value={form.pem}
+                  onValueChange={set('pem')}
+                  minRows={5}
+                  maxRows={10}
+                  placeholder="-----BEGIN CERTIFICATE----- … -----BEGIN PRIVATE KEY-----"
+                  spellCheck={false}
+                />
+                <FormGroup.Help>
+                  Paste the certificate followed by its private key, or upload the files. Stored
+                  write-only in the server vault.
+                </FormGroup.Help>
+              </FormGroup>
+              <FileUpload
+                accept={PEM_ACCEPT}
+                multiple
+                onFilesChange={(files) =>
+                  void Promise.all(files.map((f) => f.text())).then((texts) =>
+                    onForm({ ...form, pem: texts.join('\n') }),
+                  )
+                }
+              >
+                <FileUpload.DropZone inputId="sp-pem-file" />
+              </FileUpload>
+              {check && <Note tone={check.ok ? 'neutral' : 'warn'}>{check.text}</Note>}
+            </>
+          )}
+          {form.credential === 'env' && (
+            <FormGroup>
+              <Label htmlFor="sp-env">Environment variable</Label>
+              <TextInput
+                id="sp-env"
+                value={form.envName}
+                onValueChange={set('envName')}
+                placeholder="SHAREPOINT_CERT_PRIVATE_KEY (default)"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <FormGroup.Help>
+                The server reads the certificate from this variable. A new value only takes effect
+                after the server process is recreated.
+              </FormGroup.Help>
+            </FormGroup>
+          )}
+          {form.credential === 'secret' && (
+            <FormGroup>
+              <Label htmlFor="sp-secret">Client secret</Label>
+              <TextInput
+                id="sp-secret"
+                type="password"
+                value={form.secret}
+                onValueChange={set('secret')}
+                autoComplete="off"
+              />
+              <FormGroup.Help>
+                Stored write-only in the server vault. Client secrets expire: renew it here before
+                it does, or crawls stop.
+              </FormGroup.Help>
+            </FormGroup>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+const ANONYMIZE_COLUMNS: EditableColumn[] = [
+  { id: 'anonymize', kind: 'toggle', header: 'Anonymize' },
+]
+
+function CollectionChip({ scope }: { scope: SpScope }) {
+  return scope.collection ? (
+    <ResourceChip kind="collection" name={scope.collection.name} size="sm" />
+  ) : null
+}
+
+function ScopeRows({
+  scopes,
+  busy,
+  onAnonymize,
+}: {
+  scopes: readonly SpScope[]
+  busy: boolean
+  onAnonymize: (scope: SpScope, on: boolean) => void
+}) {
+  if (scopes.length === 0) return null
+  return (
+    <SidePanelSection
+      title="Confirmed scopes"
+      description="Each confirmed site, library or folder is indexed into its own collection."
+    >
+      <EditableRows<SpScope>
+        label="Confirmed scopes"
+        rows={scopes}
+        rowKey={(s) => s.source_scope_id ?? s.display_path ?? ''}
+        rowLabel={(s) => s.display_path ?? s.source_scope_id ?? 'scope'}
+        describe={{
+          header: 'Scope',
+          cell: (s) => (
+            <>
+              {s.display_path ?? s.source_scope_id} <CollectionChip scope={s} />
+            </>
+          ),
+        }}
+        columns={ANONYMIZE_COLUMNS}
+        initial={(s) => ({ anonymize: s.anonymize ? 'true' : 'false' })}
+        disabled={busy}
+        onChange={(entries) => {
+          for (const { row, values } of entries) {
+            const on = values.anonymize === 'true'
+            if (on !== row.anonymize) onAnonymize(row, on)
+          }
+        }}
+      />
+    </SidePanelSection>
+  )
+}
+
+export function SharePointPanel({ open, onOpenChange, client, entry }: SharePointPanelProps) {
+  const queryClient = useQueryClient()
+  const [form, setForm] = useState<SpForm>(EMPTY_SP_FORM)
+  const [chosen, setChosen] = useState(NEW_CONNECTION)
+  const [connectionId, setConnectionId] = useState<string | null>(null)
+  const [credentialPending, setCredentialPending] = useState(false)
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const writes = useRef<Promise<unknown>>(Promise.resolve())
+  const drives = useRef(new Map<string, string>())
+  const [siteUrl, setSiteUrl] = useState('')
+  const [siteError, setSiteError] = useState<string | null>(null)
+  const [scopeNote, setScopeNote] = useState<ReactNode>(null)
+  const [scopeBusy, setScopeBusy] = useState(false)
+  const [treeVersion, setTreeVersion] = useState(0)
+  const [chosenGroups, setChosenGroups] = useState<Record<string, Set<string>>>({})
+  const [dates, setDates] = useState<Record<string, string>>({})
+  const [relist, setRelist] = useState(false)
+  const [shared, setShared] = useState<number | null>(null)
+  const [uniqueSeen, setUniqueSeen] = useState<ReadonlySet<string>>(new Set())
+
+  const [wasOpen, setWasOpen] = useState(false)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setForm(EMPTY_SP_FORM)
+      setChosen(NEW_CONNECTION)
+      setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
+      setCredentialPending(false)
+      setCreatedId(null)
+      drives.current = new Map()
+      setSiteUrl('')
+      setSiteError(null)
+      setScopeNote(null)
+      setScopeBusy(false)
+      setTreeVersion((v) => v + 1)
+      setChosenGroups({})
+      setDates({})
+      setShared(null)
+      setUniqueSeen(new Set())
+    }
+  }
+
+  const connections = useQuery({
+    queryKey: ['admin-data-sources', 'sharepoint-connections'],
+    queryFn: () => client.connections('sharepoint'),
+    enabled: open,
+  })
+  const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
+  const row = connections.data?.find((c) => c.id === connectionId)
+
+  const scopesKey = ['admin-data-sources', 'sp-scopes', connectionId] as const
+  const scopes = useQuery({
+    queryKey: scopesKey,
+    queryFn: () => client.spScopes(connectionId ?? ''),
+    enabled: open && connectionId !== null,
+  })
+  const scopeList = scopes.data?.items ?? []
+  const groups = useQuery({
+    queryKey: ['admin-data-sources', 'groups'],
+    queryFn: client.groups,
+    enabled: open && connectionId !== null,
+  })
+
+  const refreshScopes = () => queryClient.invalidateQueries({ queryKey: scopesKey })
+
+  const connect = async (): Promise<string | null> => {
+    if (chosen !== NEW_CONNECTION) {
+      setConnectionId(chosen)
+      return null
+    }
+    if (createdId && !credentialPending) {
+      setConnectionId(createdId)
+      return null
+    }
+    const invalid = checkSpForm(form)
+    if (invalid) return invalid
+    try {
+      if (createdId) await storeSpCredential(client, createdId, form)
+      const id = createdId ?? (await connectSharePoint(client, form))
+      setCreatedId(id)
+      setConnectionId(id)
+      setCredentialPending(false)
+    } catch (error) {
+      if (error instanceof ConnectionSaveError) {
+        if (error.connectionId) {
+          setCreatedId(error.connectionId)
+          setCredentialPending(true)
+        }
+        return error.message
+      }
+      return detailOf(error)
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    }
+    return null
+  }
+
+  const extraSites: SpTreeItem[] = [
+    ...manualSitesOf(row),
+    ...scopeList
+      .filter((s) => (s.source_scope_id ?? '').includes(','))
+      .map((s) => ({
+        id: s.source_scope_id ?? '',
+        name: s.display_path ?? s.source_scope_id ?? '',
+      })),
+  ].filter((site, index, all) => all.findIndex((other) => other.id === site.id) === index)
+
+  const serially = <T,>(work: () => Promise<T>): Promise<T> => {
+    const next = writes.current.then(work, work)
+    writes.current = next.catch(() => undefined)
+    return next
+  }
+  const manualIds = new Set(manualSitesOf(row).map((s) => s.id))
+
+  const load = async (trail: readonly TreeNode[]) => {
+    if (!connectionId) return []
+    try {
+      const nodes = await loadSpLevel(client, connectionId, trail, extraSites)
+      const drive = trail[1]
+      if (drive) for (const node of nodes) drives.current.set(node.id, drive.id)
+      const unique = nodes.filter(
+        (n) => typeof n.meta === 'string' && n.meta.includes('Unique permissions'),
+      )
+      if (unique.length > 0) setUniqueSeen((seen) => new Set([...seen, ...unique.map((n) => n.id)]))
+      return nodes
+    } catch (error) {
+      throw new Error(treeErrorText(error), { cause: error })
+    }
+  }
+
+  const scopeIds = new Set(scopeList.map((s) => s.source_scope_id ?? ''))
+
+  const toggle = async (pick: TreePick, on: boolean) => {
+    if (!connectionId) return
+    const id = pick.node.id
+    setScopeNote(null)
+    try {
+      if (on) {
+        const driveId = pick.trail[1]?.id ?? drives.current.get(id)
+        await serially(() =>
+          client.spConfirmScope(
+            connectionId,
+            scopeBody(id, pick.path, undefined, driveId ? { drive_id: driveId } : {}),
+          ),
+        )
+      } else {
+        const removed = await serially(() => client.spRemoveScope(connectionId, id))
+        if (removed.collection_kept && removed.collection)
+          setScopeNote(
+            <Note tone="neutral">
+              {`The collection “${removed.collection.name}” still holds documents, so it was kept. Delete it from the `}
+              <AppLink href="/library">Library</AppLink> if nobody needs it.
+            </Note>,
+          )
+      }
+    } catch (error) {
+      throw new Error(
+        `${on ? 'Could not confirm that scope' : 'Could not remove that scope'}: ${detailOf(error)}`,
+        { cause: error },
+      )
+    } finally {
+      await refreshScopes()
+    }
+  }
+
+  const anonymize = async (scope: SpScope, on: boolean) => {
+    if (!connectionId || !scope.source_scope_id) return
+    setScopeBusy(true)
+    try {
+      const id = scope.source_scope_id
+      await serially(() =>
+        client.spConfirmScope(
+          connectionId,
+          scopeBody(id, scope.display_path ?? '', scope, { anonymize: on }),
+        ),
+      )
+    } catch (error) {
+      setScopeNote(<Note tone="danger">{`Could not confirm that scope: ${detailOf(error)}`}</Note>)
+    } finally {
+      setScopeBusy(false)
+      await refreshScopes()
+    }
+  }
+
+  const addSite = async () => {
+    if (!connectionId || !siteUrl.trim()) {
+      setSiteError('Paste the site URL first.')
+      return
+    }
+    setSiteError(null)
+    try {
+      await client.spAddSite(connectionId, siteUrl.trim())
+      setSiteUrl('')
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-data-sources', 'sharepoint-connections'],
+      })
+      setTreeVersion((v) => v + 1)
+    } catch (error) {
+      setSiteError(`Could not add the site: ${detailOf(error)}`)
+    }
+  }
+
+  const forgetSite = async (siteId: string) => {
+    if (!connectionId) return
+    try {
+      await client.spRemoveSite(connectionId, siteId)
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-data-sources', 'sharepoint-connections'],
+      })
+      setTreeVersion((v) => v + 1)
+    } catch (error) {
+      setSiteError(`Could not forget that site: ${detailOf(error)}`)
+    }
+  }
+
+  const rowExtra = (pick: TreePick, checked: boolean): ReactNode => {
+    const id = pick.node.id
+    if (pick.trail.length > 0 || checked || !manualIds.has(id)) return null
+    return (
+      <Button type="button" variant="secondary" size="small" onClick={() => void forgetSite(id)}>
+        Forget site
+      </Button>
+    )
+  }
+
+  const unique = scopeList.filter((s) => uniqueSeen.has(s.source_scope_id ?? ''))
+
+  const groupsFor = (scope: SpScope) =>
+    chosenGroups[scope.source_scope_id ?? ''] ?? new Set(scope.group_ids)
+
+  const share = async (): Promise<string | null> => {
+    if (!connectionId) return 'Connect SharePoint first.'
+    if (scopes.isPending || groups.isPending)
+      return 'Still loading the scopes — try again in a moment.'
+    if (scopes.isError || groups.isError)
+      return 'The scopes could not be loaded, so nothing was shared. Close and try again.'
+    if (scopeList.length === 0) return null
+    let failed = 0
+    for (const scope of scopeList) {
+      const id = scope.source_scope_id ?? ''
+      const edited = id in dates
+      await serially(() =>
+        client.spConfirmScope(
+          connectionId,
+          scopeBody(id, scope.display_path ?? '', scope, {
+            group_ids: [...groupsFor(scope)],
+            ...(edited ? { min_modified: dates[id] || null } : {}),
+          }),
+        ),
+      ).catch(() => {
+        failed += 1
+      })
+    }
+    await refreshScopes()
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    if (failed > 0)
+      return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
+    if (relist && widened.length > 0) {
+      const relistError = await client
+        .spExtract(connectionId, { resync: true })
+        .then(() => {
+          toast.success('Listing every folder again — queued.')
+          setRelist(false)
+          return null
+        })
+        .catch((e: unknown) => detailOf(e))
+      if (relistError)
+        return `The scopes were saved, but listing the folders again could not be queued: ${relistError}. Untick the option to finish, or use Run now → List every folder again.`
+    }
+    setShared(scopeList.length)
+    return null
+  }
+
+  const connectStep: PanelStep = {
+    label: 'Connect',
+    body: connections.isPending ? (
+      <StateView state="loading" message="Loading SharePoint connections…" />
+    ) : connections.isError ? (
+      <StateView
+        state="failed"
+        message={`Could not load the SharePoint connections: ${detailOf(connections.error)}. Close and try again.`}
+      />
+    ) : (
+      <ConnectBody
+        form={form}
+        onForm={setForm}
+        existing={existing}
+        chosen={chosen}
+        onChosen={setChosen}
+      />
+    ),
+    submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
+    busyLabel: 'Connecting…',
+    validate: connect,
+  }
+
+  const scopeStep: PanelStep = {
+    label: 'Scope',
+    body: connectionId ? (
+      <>
+        <p>
+          Pick the sites, libraries or folders to index. Each one becomes its own collection in the
+          Library.
+        </p>
+        <Note
+          items={[
+            {
+              id: 'restricted',
+              tone: 'warn' as const,
+              title: 'Restricted site access is not enforced',
+              detail:
+                "A file on a site with restricted site access or restricted content discovery is readable here by everyone its own permissions name. Confirm with your tenant's IT that neither policy is used on the sites you pick.",
+            },
+            {
+              id: 'open-items',
+              tone: 'warn' as const,
+              title: 'Custom permission levels can read more',
+              detail:
+                'A site that defines a custom permission level without “Open Items” is not hidden either. SharePoint may report that level as read. The connection’s document-permissions panel lists such sites after the first walk.',
+            },
+          ]}
+        />
+        {scopes.isPending ? (
+          <StateView state="loading" message="Loading confirmed scopes…" />
+        ) : scopes.isError ? (
+          <StateView
+            state="failed"
+            message={`Could not load the confirmed scopes: ${detailOf(scopes.error)}`}
+          />
+        ) : (
+          <ScopeRows
+            scopes={scopeList}
+            busy={scopeBusy}
+            onAnonymize={(s, on) => void anonymize(s, on)}
+          />
+        )}
+        {scopeNote}
+        <SidePanelSection
+          title="Add a site by URL"
+          description="For an app registration with Sites.Selected, which cannot list sites: paste each granted site's URL."
+        >
+          <FormGroup>
+            <Label htmlFor="sp-site-url">Site URL</Label>
+            <TextInput
+              id="sp-site-url"
+              value={siteUrl}
+              onValueChange={setSiteUrl}
+              placeholder="https://yourtenant.sharepoint.com/sites/YourSite"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </FormGroup>
+          <div>
+            <Button type="button" variant="secondary" size="small" onClick={() => void addSite()}>
+              Add site
+            </Button>
+          </div>
+          {siteError && <Note tone="danger">{siteError}</Note>}
+        </SidePanelSection>
+        <TreePicker
+          key={`${connectionId}-${treeVersion}`}
+          label="SharePoint sites, libraries and folders"
+          rootLabel="Sites"
+          noun={{ one: 'scope', other: 'scopes' }}
+          load={load}
+          search={{
+            modes: SP_SEARCH_MODES,
+            minLength: 2,
+            run: async (term, mode, trail) => {
+              try {
+                const drive = trail[1]
+                const folder = trail.length > 2 ? trail[trail.length - 1] : undefined
+                const result = await client.spSearch(connectionId, term, mode as SpSearchMode, {
+                  ...(drive ? { drive_id: drive.id } : {}),
+                  ...(folder ? { item_id: folder.id } : {}),
+                })
+                for (const m of result.matches)
+                  if (m.drive_id) drives.current.set(m.item_id, m.drive_id)
+                const notice = searchNotice(result)
+                return {
+                  matches: searchMatches(result),
+                  ...(notice ? { notice } : {}),
+                }
+              } catch (error) {
+                throw new Error(`Search failed: ${treeErrorText(error)}`, { cause: error })
+              }
+            },
+          }}
+          selected={scopeIds}
+          onToggle={toggle}
+          rowExtra={rowExtra}
+        />
+      </>
+    ) : (
+      <StateView state="failed" message="Connect SharePoint first." />
+    ),
+    submitLabel: 'Continue to share',
+  }
+
+  const widened = scopeList
+    .filter((scope) => {
+      const id = scope.source_scope_id ?? ''
+      if (!(id in dates)) return false
+      const before = (scope.min_modified?.value ?? scope.min_modified?.own_value ?? '').slice(0, 10)
+      const after = dates[id] ?? ''
+      return before !== '' && (after === '' || after < before)
+    })
+    .map((scope) => scope.display_path ?? scope.source_scope_id ?? '')
+
+  const shareStep: PanelStep = {
+    label: 'Share',
+    body:
+      scopes.isPending || groups.isPending ? (
+        <StateView state="loading" message="Loading scopes and groups…" />
+      ) : scopes.isError || groups.isError ? (
+        <StateView
+          state="failed"
+          message={`Could not load the share preview: ${detailOf(scopes.error ?? groups.error)}`}
+        />
+      ) : scopeList.length === 0 ? (
+        <Note tone="neutral">
+          No scopes are confirmed yet. Go back to Scope and pick at least one.
+        </Note>
+      ) : (
+        <>
+          <p>
+            Who gets these collections? A collection with no group is indexed but nobody sees it.
+          </p>
+          {unique.length > 0 && (
+            <Note tone="warn">
+              {`${unique.length} of your scopes had unique permissions. People only see the documents SharePoint lets them open.`}
+            </Note>
+          )}
+          {widened.length > 0 && (
+            <Checkbox
+              id="sp-relist"
+              checked={relist}
+              onCheckedChange={(on) => setRelist(on === true)}
+            >
+              {`List ${widened.length === 1 ? 'this folder' : 'these folders'} again now so older documents are picked up (${widened.join(', ')})`}
+            </Checkbox>
+          )}
+          {scopeList.map((scope) => {
+            const id = scope.source_scope_id ?? ''
+            const picked = groupsFor(scope)
+            return (
+              <SidePanelSection
+                key={id}
+                title={scope.display_path ?? id}
+                description={anonymizationText(scope)}
+              >
+                <CollectionChip scope={scope} />
+                {picked.size === 0 && (
+                  <Note tone="warn">Indexed but nobody sees it — no group yet.</Note>
+                )}
+                {(groups.data ?? []).length === 0 ? (
+                  <Note tone="neutral">
+                    No groups yet. Create one in <AppLink href="/admin/access">Access</AppLink>.
+                  </Note>
+                ) : (
+                  <GroupPicker
+                    groups={groups.data ?? []}
+                    chosen={picked}
+                    disabled={false}
+                    onChange={(next) => setChosenGroups((all) => ({ ...all, [id]: next }))}
+                  />
+                )}
+                <FormGroup>
+                  <Label htmlFor={`sp-since-${id}`}>Crawl files modified since</Label>
+                  <TextInput
+                    id={`sp-since-${id}`}
+                    type="date"
+                    value={
+                      id in dates
+                        ? (dates[id] ?? '')
+                        : (scope.min_modified?.own_value ?? '').slice(0, 10)
+                    }
+                    onValueChange={(value) => setDates((all) => ({ ...all, [id]: value }))}
+                  />
+                  <FormGroup.Help>{`${crawlFilterText(scope)}`}</FormGroup.Help>
+                </FormGroup>
+              </SidePanelSection>
+            )
+          })}
+        </>
+      ),
+  }
+
+  const steps: PanelStep[] =
+    entry.kind === 'new'
+      ? [connectStep, scopeStep, shareStep]
+      : entry.kind === 'scope'
+        ? [scopeStep, shareStep]
+        : [shareStep]
+
+  return (
+    <PanelSteps
+      open={open}
+      onOpenChange={onOpenChange}
+      title={
+        entry.kind === 'new'
+          ? 'Connect SharePoint'
+          : entry.kind === 'scope'
+            ? 'Add SharePoint scopes'
+            : 'Edit SharePoint sharing'
+      }
+      subtitle="Connect, choose what's in scope, share it — stop after any step."
+      label="SharePoint steps"
+      steps={steps}
+      finishLabel={scopeList.length > 0 ? 'Share & finish' : 'Close'}
+      busyLabel="Sharing…"
+      onFinish={share}
+      result={{
+        label: 'Done',
+        body:
+          shared !== null ? (
+            <Note tone="neutral">
+              {`Sharing saved for ${shared} ${shared === 1 ? 'scope' : 'scopes'}. The next crawl indexes them into their collections.`}
+            </Note>
+          ) : (
+            <Note tone="neutral">Nothing to share yet.</Note>
+          ),
+      }}
+    />
+  )
+}

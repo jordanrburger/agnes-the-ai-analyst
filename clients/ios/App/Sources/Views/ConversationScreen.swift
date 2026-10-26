@@ -1,0 +1,202 @@
+import AgnesCore
+import SwiftUI
+
+struct ConversationScreen: View {
+  @Environment(AppModel.self) private var app
+  let route: AgentRoute
+  let api: AgnesAPI
+  let onRead: (String, Int) -> Void
+
+  @State private var mainSessionID: String?
+  @State private var topics: [AgentThreadRow] = []
+  @State private var topicsAvailable = true
+  @State private var model: ConversationModel?
+  @State private var error: String?
+  @State private var askingTitle = false
+  @State private var newTitle = ""
+  @State private var topicError: String?
+
+  var body: some View {
+    Group {
+      if let model {
+        ConversationView(model: model)
+          .id(model.sessionID)
+      } else if let error {
+        VStack(spacing: 12) {
+          Text(error)
+            .foregroundStyle(Paper.dangerInk)
+            .multilineTextAlignment(.center)
+          Button(PhoneText.retry) { Task { await load() } }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ProgressView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .background(Paper.canvas)
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .principal) { titleMenu }
+    }
+    .alert(PhoneText.newTopic, isPresented: $askingTitle) {
+      TextField(PhoneText.topicTitlePrompt, text: $newTitle)
+      Button(PhoneText.create) { Task { await createTopic() } }
+      Button(PhoneText.cancel, role: .cancel) { newTitle = "" }
+    }
+    .alert(
+      topicError ?? "", isPresented: Binding(get: { topicError != nil }, set: { if !$0 { topicError = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
+    }
+    .task { await load() }
+  }
+
+  private var selectedTitle: String {
+    guard let model, model.sessionID != mainSessionID else { return PhoneText.mainConversation }
+    return topics.first { $0.sessionID == model.sessionID }?.displayTitle ?? PhoneText.mainConversation
+  }
+
+  private var anyTopicUnread: Bool {
+    topics.contains { $0.unread && $0.sessionID != model?.sessionID }
+  }
+
+  @ViewBuilder
+  private var titleMenu: some View {
+    let label = VStack(spacing: 0) {
+      Text(route.name)
+        .font(.headline)
+        .foregroundStyle(Paper.text)
+      if topicsAvailable {
+        HStack(spacing: 4) {
+          Text(selectedTitle)
+          Image(systemName: "chevron.down")
+            .imageScale(.small)
+          if anyTopicUnread {
+            Circle().fill(Paper.action).frame(width: 6, height: 6)
+          }
+        }
+        .font(.caption)
+        .foregroundStyle(Paper.textSecondary)
+      }
+    }
+    .lineLimit(1)
+    if topicsAvailable, mainSessionID != nil {
+      Menu {
+        Button {
+          select(sessionID: mainSessionID)
+        } label: {
+          threadLabel(PhoneText.mainConversation, selected: model?.sessionID == mainSessionID, unread: false)
+        }
+        if !topics.isEmpty {
+          Section {
+            ForEach(topics) { topic in
+              Button {
+                select(sessionID: topic.sessionID)
+              } label: {
+                threadLabel(topic.displayTitle, selected: model?.sessionID == topic.sessionID, unread: topic.unread)
+              }
+            }
+          }
+        }
+        Section {
+          Button {
+            newTitle = ""
+            askingTitle = true
+          } label: {
+            Label(PhoneText.newTopicEllipsis, systemImage: "plus")
+          }
+        }
+      } label: {
+        label
+      }
+      .accessibilityLabel(PhoneText.topicsMenu)
+      .accessibilityValue("\(route.name), \(selectedTitle)\(anyTopicUnread ? ", \(PhoneText.unread)" : "")")
+    } else {
+      label
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+  }
+
+  private func threadLabel(_ title: String, selected: Bool, unread: Bool) -> some View {
+    let suffix = unread ? " •" : ""
+    return Label(title + suffix, systemImage: selected ? "checkmark" : (unread ? "circle.fill" : "bubble.left"))
+      .accessibilityValue(unread ? PhoneText.unread : "")
+  }
+
+  private func load() async {
+    error = nil
+    do {
+      let mainID = try await api.ensureConversation(agentSlug: route.slug)
+      mainSessionID = mainID
+      await refreshTopics()
+      if model == nil {
+        select(sessionID: route.threadID ?? mainID)
+      }
+    } catch APIError.unauthorized {
+      app.expire()
+    } catch let apiError as APIError {
+      error = apiError.userMessage
+    } catch {
+      self.error = APIError.transport(error.localizedDescription).userMessage
+    }
+  }
+
+  private func refreshTopics() async {
+    do {
+      topics = try await api.threads(agentSlug: route.slug).filter { !$0.isMain && !$0.isClosed }
+      topicsAvailable = true
+    } catch APIError.topicsDisabled {
+      topics = []
+      topicsAvailable = false
+    } catch APIError.unauthorized {
+      app.expire()
+    } catch {
+      topics = topics
+    }
+  }
+
+  private func select(sessionID: String?) {
+    guard let sessionID, sessionID != model?.sessionID else { return }
+    model?.suspend()
+    let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
+    let expire = app.expire
+    let onRead = onRead
+    let setVisible = app.setSessionVisible
+    model = ConversationModel(
+      sessionID: sessionID, readTarget: target, api: api,
+      onUnauthorized: { expire() },
+      onRead: { session, seq in
+        onRead(session, seq)
+        Task { @MainActor in
+          if let index = topics.firstIndex(where: { $0.sessionID == session }) {
+            topics[index].unread = false
+          }
+        }
+      },
+      onVisibilityChange: { session, visible in setVisible(session, visible) })
+  }
+
+  private func createTopic() async {
+    let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    newTitle = ""
+    guard !title.isEmpty else { return }
+    do {
+      let topic = try await api.createTopic(agentSlug: route.slug, title: title)
+      await refreshTopics()
+      if !topics.contains(where: { $0.sessionID == topic.sessionID }) { topics.insert(topic, at: 0) }
+      select(sessionID: topic.sessionID)
+    } catch APIError.unauthorized {
+      app.expire()
+    } catch APIError.topicsDisabled {
+      topicsAvailable = false
+      topicError = APIError.topicsDisabled.userMessage
+    } catch let apiError as APIError {
+      topicError = apiError.userMessage
+    } catch {
+      topicError = APIError.transport(error.localizedDescription).userMessage
+    }
+  }
+}

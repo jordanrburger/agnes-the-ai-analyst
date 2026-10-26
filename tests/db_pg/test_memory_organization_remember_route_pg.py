@@ -6,7 +6,7 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.pg_only]
 
 FACT = "Our fiscal year starts in July."
 
@@ -48,7 +48,7 @@ def test_an_organization_remember_over_rest_queues_one_unconfirmed_signal_and_au
         audit = conn.execute(
             sa.text("SELECT result, params FROM audit_log WHERE action = 'agent.memory.write'")
         ).fetchall()
-        notes = conn.execute(sa.text("SELECT count(*) FROM agent_memories")).scalar()
+        notes = conn.execute(sa.text("SELECT count(*) FROM memory_items WHERE provenance = 'note'")).scalar()
     assert len(signals) == 1
     signal = signals[0]
     assert signal.id == body["id"]

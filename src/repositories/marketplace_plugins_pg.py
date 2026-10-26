@@ -6,8 +6,9 @@ Mirrors ``src/repositories/marketplace_plugins.py``.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -152,6 +153,7 @@ class MarketplacePluginsPgRepository:
         category: Optional[str] = None,
         skip: int = 0,
         limit: int = 24,
+        exclude_ids: Iterable[str] = (),
     ) -> Tuple[List[Dict[str, Any]], int]:
         # No early return on an empty group set, and the audience test below
         # is the same one `list_granted_for_groups` uses. These two used to
@@ -174,6 +176,13 @@ class MarketplacePluginsPgRepository:
             # too — mirrors the served-feed filter in list_granted_for_groups.
             "mp.admin_disabled = FALSE",
         ]
+        exclude_keys: List[str] = []
+        for i, resource_id in enumerate(exclude_ids):
+            k = f"x_{i}"
+            exclude_keys.append(f":{k}")
+            params[k] = resource_id
+        if exclude_keys:
+            where.append(f"mp.marketplace_id || '/' || mp.name NOT IN ({','.join(exclude_keys)})")
         if search:
             where.append(
                 "(LOWER(mp.name) LIKE :needle OR LOWER(COALESCE(mp.description,'')) LIKE :needle "
@@ -229,6 +238,7 @@ class MarketplacePluginsPgRepository:
         self,
         *,
         group_ids: Iterable[str],
+        exclude_ids: Iterable[str] = (),
     ) -> Dict[str, int]:
         # Same audience test as `list_with_filters` and
         # `list_granted_for_groups` — the category pills must count the set
@@ -240,6 +250,14 @@ class MarketplacePluginsPgRepository:
             k = f"g_{i}"
             gid_keys.append(f":{k}")
             params[k] = gid
+        exclude_keys: List[str] = []
+        for i, resource_id in enumerate(exclude_ids):
+            k = f"x_{i}"
+            exclude_keys.append(f":{k}")
+            params[k] = resource_id
+        exclude_sql = (
+            f"  AND mp.marketplace_id || '/' || mp.name NOT IN ({','.join(exclude_keys)}) " if exclude_keys else ""
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -252,6 +270,7 @@ class MarketplacePluginsPgRepository:
                     f"       OR rg.group_id IN ({','.join(gid_keys) or 'NULL'})) "
                     f"  AND rg.resource_type = 'marketplace_plugin' "
                     f"  AND mp.admin_disabled = FALSE "
+                    f"{exclude_sql}"
                     f"GROUP BY cat"
                 ),
                 params,
@@ -261,16 +280,33 @@ class MarketplacePluginsPgRepository:
     def replace_for_marketplace(
         self,
         marketplace_id: str,
-        plugins: Iterable[Dict[str, Any]],
+        plugins: Iterable[dict[str, Any]],
     ) -> int:
         plugins_list = list(plugins)
-        now = datetime.now(timezone.utc)
-        valid_names = {(p.get("name") or "").strip() for p in plugins_list if (p.get("name") or "").strip()}
+        canonical = {(p.get("name") or "").strip(): p for p in plugins_list if (p.get("name") or "").strip()}
+        valid_names = set(canonical)
 
         with self._engine.begin() as conn:
+            registry = conn.execute(
+                sa.text("SELECT id FROM marketplace_registry WHERE id = :mid FOR UPDATE"),
+                {"mid": marketplace_id},
+            ).first()
+            now = datetime.now(UTC)
+            if registry:
+                conn.execute(
+                    sa.text(
+                        "UPDATE marketplace_registry SET "
+                        "first_synced_at = COALESCE(first_synced_at, :now), "
+                        "contribution_history_started_at = COALESCE(contribution_history_started_at, :now) "
+                        "WHERE id = :mid"
+                    ),
+                    {"mid": marketplace_id, "now": now},
+                )
+                for name, plugin in canonical.items():
+                    self._record_contribution(conn, marketplace_id, name, plugin, now)
             if valid_names:
                 vn_keys = [f":vn_{i}" for i in range(len(valid_names))]
-                params: Dict[str, Any] = {"mid": marketplace_id}
+                params: dict[str, Any] = {"mid": marketplace_id}
                 for i, name in enumerate(valid_names):
                     params[f"vn_{i}"] = name
                 conn.execute(
@@ -304,10 +340,10 @@ class MarketplacePluginsPgRepository:
                         """INSERT INTO marketplace_plugins
                             (marketplace_id, name, description, version, author_name,
                              homepage, category, source_type, source_spec, raw,
-                             cover_photo_url, video_url, doc_links, updated_at)
+                             cover_photo_url, video_url, doc_links, created_at, updated_at)
                         VALUES (:mid, :name, :desc, :ver, :an, :hp, :cat, :st,
                                 CAST(:ss AS JSONB), CAST(:raw AS JSONB),
-                                :cpu, :vu, CAST(:dl AS JSONB), :now)
+                                :cpu, :vu, CAST(:dl AS JSONB), :now, :now)
                         ON CONFLICT (marketplace_id, name) DO UPDATE SET
                             description     = EXCLUDED.description,
                             version         = EXCLUDED.version,
@@ -320,7 +356,11 @@ class MarketplacePluginsPgRepository:
                             cover_photo_url = EXCLUDED.cover_photo_url,
                             video_url       = EXCLUDED.video_url,
                             doc_links       = EXCLUDED.doc_links,
-                            updated_at      = EXCLUDED.updated_at"""
+                            updated_at      = EXCLUDED.updated_at,
+                            version_changed_at = CASE
+                                WHEN marketplace_plugins.version <> '' AND EXCLUDED.version <> ''
+                                     AND EXCLUDED.version <> marketplace_plugins.version
+                                THEN now() ELSE marketplace_plugins.version_changed_at END"""
                     ),
                     {
                         "mid": marketplace_id,
@@ -340,6 +380,31 @@ class MarketplacePluginsPgRepository:
                     },
                 )
         return sum(1 for p in plugins_list if (p.get("name") or "").strip())
+
+    def _record_contribution(self, conn, marketplace_id: str, name: str, plugin: dict[str, Any], now: datetime) -> None:
+        params = {"mid": marketplace_id, "name": name, "now": now, "version": plugin.get("version")}
+        previous = conn.execute(
+            sa.text("SELECT version FROM marketplace_plugin_history WHERE marketplace_id = :mid AND name = :name"),
+            params,
+        ).first()
+        if previous and previous.version and params["version"] and previous.version != params["version"]:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO marketplace_plugin_version_events (id, marketplace_id, name, occurred_at, version) "
+                    "VALUES (:id, :mid, :name, :now, :version)"
+                ),
+                {**params, "id": str(uuid4())},
+            )
+        author = plugin.get("author") or {}
+        conn.execute(
+            sa.text(
+                "INSERT INTO marketplace_plugin_history (marketplace_id, name, first_seen_at, version, author_name) "
+                "VALUES (:mid, :name, :now, :version, :author) "
+                "ON CONFLICT (marketplace_id, name) DO UPDATE SET "
+                "version = EXCLUDED.version, author_name = EXCLUDED.author_name"
+            ),
+            {**params, "author": author.get("name") if isinstance(author, dict) else None},
+        )
 
     def clear_for_marketplace(self, marketplace_id: str) -> None:
         with self._engine.begin() as conn:

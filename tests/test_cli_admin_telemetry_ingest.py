@@ -148,3 +148,72 @@ def test_assign_generic_422_not_mapped(monkeypatch):
     r = runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "x"])
     out = _plain(r.output)
     assert r.exit_code == 1 and "422" in out and "cannot own telemetry sessions" not in out
+
+
+def test_required_lists_stale_members_first(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    seen = {}
+    payload = {
+        "stale_after_days": 7,
+        "groups": [{"name": "Contractors", "found": True, "members": 2}],
+        "members": [
+            {
+                "user_id": "u2",
+                "email": "late@example.com",
+                "name": None,
+                "groups": ["Contractors"],
+                "last_telemetry_at": None,
+                "telemetry_token": False,
+                "stale": True,
+            },
+            {
+                "user_id": "u1",
+                "email": "ok@example.com",
+                "name": "Ok",
+                "groups": ["Contractors"],
+                "last_telemetry_at": "2026-10-13T10:00:00Z",
+                "telemetry_token": True,
+                "stale": False,
+            },
+        ],
+        "stale_members": 1,
+    }
+
+    def fake_get(path, **kw):
+        seen["params"] = kw.get("params")
+        return _Resp(200, payload) if path == "/api/admin/telemetry/required" else _Resp(404)
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    r = runner.invoke(app, ["admin", "telemetry", "required", "--stale-after-days", "3"])
+    assert r.exit_code == 0, r.output
+    lines = _plain(r.output).splitlines()
+    assert seen["params"] == {"stale_after_days": 3}
+    assert lines[0].startswith("group Contractors") and "stale" in lines[1]
+    assert lines[2].startswith("!") and "late@example.com" in lines[2]
+    assert lines[3].startswith(" ") and "ok@example.com" in lines[3]
+
+
+def test_quiet_lists_people_and_says_when_switched_off(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    body = {
+        "quiet_after_hours": 24,
+        "token_holders": 3,
+        "members": [
+            {
+                "user_id": "u1",
+                "email": "a@example.com",
+                "name": None,
+                "token_minted_at": "2026-10-01T00:00:00Z",
+                "last_received_at": None,
+                "last_upload_at": "2026-10-22T08:00:00Z",
+            }
+        ],
+    }
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
+    out = _plain(runner.invoke(app, ["admin", "telemetry", "quiet"]).output)
+    assert "a@example.com" in out and "2026-10-22T08:00:00Z" in out
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(404, {"detail": {"code": "quiet_telemetry_disabled"}}))
+    r = runner.invoke(app, ["admin", "telemetry", "quiet"])
+    assert r.exit_code == 1 and "not switched on" in _plain(r.output)

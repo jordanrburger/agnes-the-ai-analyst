@@ -452,6 +452,40 @@
     scrollTimer = window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
   }, true);
 
+  var lastDirty = false;
+  function controlHoldsInput(el) {
+    var type = String(el.type || "").toLowerCase();
+    if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image") { return false; }
+    if (type === "checkbox" || type === "radio") { return el.checked !== el.defaultChecked; }
+    if (el.tagName === "SELECT") {
+      if (!el.multiple) {
+        var initial = 0;
+        for (var j = 0; j < el.options.length; j++) {
+          if (el.options[j].defaultSelected) { initial = j; }
+        }
+        return el.options.length > 0 && el.selectedIndex !== initial;
+      }
+      for (var i = 0; i < el.options.length; i++) {
+        if (el.options[i].selected !== el.options[i].defaultSelected) { return true; }
+      }
+      return false;
+    }
+    return String(el.value || "") !== String(el.defaultValue || "");
+  }
+  function reportDirty() {
+    var dirty = false;
+    try {
+      var controls = document.querySelectorAll("input, textarea, select");
+      for (var i = 0; i < controls.length && !dirty; i++) { dirty = controlHoldsInput(controls[i]); }
+    } catch (err) { dirty = false; }
+    if (dirty === lastDirty) { return; }
+    lastDirty = dirty;
+    post({ type: "pub-dirty", dirty: dirty });
+  }
+  document.addEventListener("input", reportDirty, true);
+  document.addEventListener("change", reportDirty, true);
+  document.addEventListener("reset", function () { window.setTimeout(reportDirty, 0); }, true);
+
   window.addEventListener("message", function (event) {
     /* The parent is the only sender that can reach this frame, and the frame
        has no children of its own; the payload is still shape-checked because

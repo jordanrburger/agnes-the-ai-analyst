@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { humanError } from './errorMessages'
 import { ApiError, errorDetail, fieldErrors, unwrap } from './errors'
 
 describe('unwrap', () => {
@@ -92,5 +93,59 @@ describe('fieldErrors', () => {
         }),
       ),
     ).rejects.toMatchObject({ status: 422, fieldErrors: [{ field: 'name', message: 'Required' }] })
+  })
+})
+
+describe('humanError', () => {
+  const api = (status: number, detail: unknown) =>
+    new ApiError(typeof detail === 'string' ? detail : JSON.stringify(detail), status, [], detail)
+
+  it.each([
+    [api(409, 'slug_exists'), 'An app with this slug already exists. Pick another slug.'],
+    [api(409, 'deploy_empty_repo'), /no code yet/],
+    [api(400, 'linked_app_not_hosted: this app runs outside Agnes'), /runs outside Agnes/],
+    [api(400, 'idle_timeout_s must be between 60 and 172800'), /between 1 minute and 48 hours/],
+    [api(422, 'reserved_env_name'), /AGNES_/],
+    [api(422, { error: 'reserved_env_name', name: 'HTTP_PROXY' }), /That name is reserved/],
+    [
+      api(422, { error: 'invalid_name', max_length: 100, message: 'Use 1 to 100 characters.' }),
+      'Use 1 to 100 characters.',
+    ],
+    [
+      api(422, { error: 'invalid_description', max_length: 500 }),
+      'Keep the description to 500 characters or fewer.',
+    ],
+    [api(422, { error: 'invalid_sleep_mode', valid: ['recreate', 'pause'] }), /recreate, pause/],
+    [api(422, { error: 'invalid_deploy_mode', valid: ['prod', 'dev'] }), /prod, dev/],
+    [api(400, { error: 'invalid_sha' }), /commit id/],
+    [
+      api(422, { error: 'invalid_data_package_ids', unknown: ['x1'], duplicates: ['d1'] }),
+      /x1.*d1/,
+    ],
+    [api(422, { error: 'env_unset_conflict', names: ['API_URL'] }), /API_URL/],
+    [api(409, { error: 'idempotency_key_conflict' }), /Use a new key/],
+    [
+      api(503, { error: 'data_app_files_unavailable', reason: 'object_store_not_configured' }),
+      /Server config, Data apps/,
+    ],
+    [
+      api(503, { error: 'data_app_files_unavailable', reason: 'gcs_unavailable' }),
+      /Google Cloud Storage.*service account/,
+    ],
+    [
+      api(503, { error: 'data_app_files_unavailable', reason: 'local_root_invalid' }),
+      /folder for app files is not usable/,
+    ],
+    [api(413, { error: 'file_too_large', max_bytes: 10485760 }), /10 MiB/],
+    [api(501, { error: 'requires_postgres_backend' }), /Postgres/],
+    [new ApiError('{"error":"empty_file"}', 422), /empty/],
+    [api(500, 'some_unmapped_code'), /Reload the page/],
+    [api(404, 'some_unmapped_code'), /no longer exists/],
+    [new TypeError('Failed to fetch'), /Could not reach the server/],
+  ])('turns %s into a plain sentence', (error, expected) => {
+    const text = humanError(error)
+    expect(text).not.toMatch(/[a-z]+_[a-z_]+/)
+    if (typeof expected === 'string') expect(text).toBe(expected)
+    else expect(text).toMatch(expected)
   })
 })

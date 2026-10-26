@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import gzip
 import json
-import time
 from urllib.parse import quote
 
 import pytest
 
+from tests._wait import wait_until
 from tests.remote._admin import feature_flags
 from tests.remote._client import brief, json_or_none
 from tests.remote._corpus import corpus_path, entries, sha256
@@ -26,6 +26,7 @@ GZIPPED = SESSIONS[2]
 GZ_SUFFIX = ".gz"
 PROCESSED_FIELDS = ("tool_calls", "tool_errors", "mcp_calls", "subagent_dispatches", "primary_model")
 SESSION_ANALYSIS_FLAG = "session_analysis"
+URI_COMPONENT_SAFE = "!*'()"
 
 
 def _ids(items) -> list[str]:
@@ -85,8 +86,27 @@ def _row_for(rows: list[dict], name: str) -> dict:
     return next((r for r in rows if str(r.get("session_file") or "").rsplit("/", 1)[-1] == name), {})
 
 
+def _processed_row(admin, user_id: str, name: str, remote_config) -> dict:
+    def processed() -> dict | None:
+        row = _row_for(_admin_rows(admin, user_id), name)
+        return row if row.get("processed") else None
+
+    return wait_until(processed, timeout=remote_config.upload_poll_s, interval=remote_config.poll_interval_s)
+
+
 def _download(admin, user_id: str, name: str):
     return admin.get(f"/api/admin/users/{user_id}/sessions/{name}/download")
+
+
+def _uri_component(value: str) -> str:
+    return quote(value, safe=URI_COMPONENT_SAFE)
+
+
+def _page_download_href(user_id: str, session_file: str) -> str:
+    folder, slash, name = session_file.rpartition("/")
+    if not slash:
+        return f"/api/admin/users/{_uri_component(user_id)}/sessions/{_uri_component(session_file)}/download"
+    return f"/api/admin/sessions/{_uri_component(folder)}/{_uri_component(name)}/download"
 
 
 @pytest.mark.parametrize("entry", SESSIONS, ids=_ids(SESSIONS))
@@ -115,14 +135,7 @@ def test_admin_lists_and_downloads_the_session(uploaded_sessions, admin, uploade
 def test_admin_sees_the_processed_summary(uploaded_sessions, admin, uploader_id, remote_config, entry):
     result = uploaded_sessions[entry["filename"]]
     assert result["status"] == 200, f"setup: the transcript upload must be accepted; {result['brief']}"
-    deadline = time.monotonic() + remote_config.upload_poll_s
-    row: dict = {}
-    while time.monotonic() < deadline:
-        row = _row_for(_admin_rows(admin, uploader_id), result["name"])
-        if row.get("processed"):
-            break
-        time.sleep(remote_config.poll_interval_s)
-    assert row.get("processed"), f"the usage processor must summarise the upload within {remote_config.upload_poll_s}s"
+    row = _processed_row(admin, uploader_id, result["name"], remote_config)
     assert row.get("session_id") == entry["session_id"], "the summary must carry the transcript's sessionId"
     expect = entry["expect"]
     got = {k: row.get(k) for k in PROCESSED_FIELDS}
@@ -134,15 +147,10 @@ def test_listed_session_file_downloads_as_listed(uploaded_sessions, admin, uploa
     entry = PLAIN[0]
     result = uploaded_sessions[entry["filename"]]
     assert result["status"] == 200, f"setup: the transcript upload must be accepted; {result['brief']}"
-    deadline = time.monotonic() + remote_config.upload_poll_s
-    row = _row_for(_admin_rows(admin, uploader_id), result["name"])
-    while not row.get("processed") and time.monotonic() < deadline:
-        time.sleep(remote_config.poll_interval_s)
-        row = _row_for(_admin_rows(admin, uploader_id), result["name"])
-    assert row, "setup: the upload must be on the admin list"
-    response = _download(admin, uploader_id, quote(str(row["session_file"]), safe=""))
+    row = _processed_row(admin, uploader_id, result["name"], remote_config)
+    response = admin.get(_page_download_href(uploader_id, str(row["session_file"])))
     assert response.status_code == 200, (
-        f"the session_file the admin list returns must be downloadable as-is (the user page links it); "
+        f"the session_file the admin list returns must download through the link the user page builds from it; "
         f"processed={row.get('processed')} {brief(response)}"
     )
     assert sha256(response.content) == entry["sha256"], "the download must equal the uploaded transcript"

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// A `RefreshScheduling` double that suspends on every `sleep(_:)` call
@@ -299,6 +300,21 @@ final class RefreshCoordinatorTests: XCTestCase {
     await waitUntil { !chat.isConnected }
   }
 
+  func testAListingStartedBeforeTheConversationOpenedNeverReportsItDeleted() async throws {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    let ticketBeforeOpening = chat.selectionTicket
+    await connectChat(chat, runner: runner)
+
+    chat.reconcileSelectedConversation(with: [], listedAt: ticketBeforeOpening)
+    chat.reconcileSelectedConversation(with: [], listedAt: nil)
+
+    XCTAssertNil(chat.deletedElsewhereNotice)
+    XCTAssertTrue(chat.isConnected)
+  }
+
   // MARK: - Reconciliation against a fresh `--all` fetch
 
   private func coordinator(cli: ChatTestCLI, chat: ChatModel) -> RefreshCoordinator {
@@ -583,71 +599,59 @@ final class RefreshCoordinatorTests: XCTestCase {
 
   // MARK: - Sign-out stops the refresh timer
 
-  /// The timer must stop the instant the user signs out — tied to
-  /// `AccountModel.state`, not to any view's own appear/disappear (which
-  /// never fires for the signed-out state on this app's single window).
-  /// Simulated via `account.handle(_:)`, the same typed
-  /// authentication-failure path every browse model's CLI error routes
-  /// through in production.
-  func testSignOutStopsTheRefreshTimer() async {
+  func testASignedOutAppRecoversOnTheNextProbeAfterTheCLISignsIn() async throws {
     let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.sessions = [ConversationRow(id: "s1")]
     let scheduler = TestRefreshScheduler()
     let account = AccountModel(cli: cli)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
     let coordinator = RefreshCoordinator(
       account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
       chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
-      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
-      scheduler: scheduler)
+      chat: chat, scheduler: scheduler)
     coordinator.attach()
-    var sweepReasons: [RefreshCoordinator.Reason] = []
-    coordinator.onSweepForTesting = { sweepReasons.append($0) }
+
+    await coordinator.refreshAll(reason: .foreground, executable: executable)
+    XCTAssertEqual(account.state, .signedOut)
+    XCTAssertEqual(account.state.actions, [.signIn])
+    XCTAssertEqual(cli.whoamiCallCount, 1, "focus probes the account even while signed out")
+    XCTAssertTrue(chat.conversations.isEmpty, "no content refresh runs while signed out")
 
     coordinator.startTimer(executableProvider: { self.executable })
     await scheduler.waitUntilSleeping()
-    scheduler.tick()
-    await waitUntil { sweepReasons == [.timer] }
-    await scheduler.waitUntilSleeping()
+    XCTAssertEqual(scheduler.sleepCallCount, 1, "the cadence keeps probing while signed out")
 
-    account.handle(AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.whoamiResult = .success(try signedInIdentity())
     scheduler.tick()
 
-    // Bounded negative wait, same convention as `testStopTimerEndsTheLoop`:
-    // proves "nothing happened within a generous margin" — there is no
-    // event to poll for, since the whole point is that nothing fires.
-    try? await Task.sleep(nanoseconds: 50_000_000)
-    XCTAssertEqual(
-      sweepReasons, [.timer], "signing out must stop the loop, not merely no-op its sweeps")
-    // The assertion above alone cannot tell `stopTimer` apart from
-    // `runSweep`'s own signed-out guard swallowing every sweep — a build
-    // that deleted the `onSignedOut -> stopTimer` wiring but kept the guard
-    // would still pass it, since the loop would keep ticking and every
-    // sweep would just record nothing. A live loop would have called
-    // `sleep` a third time (after this tick's guarded, no-op sweep) to wait
-    // for the next one; `stopTimer` ending the loop instead means the count
-    // stops at the two calls already made — the same discriminating check
-    // `testStopTimerEndsTheLoop` uses.
-    XCTAssertEqual(
-      scheduler.sleepCallCount, 2, "sign-out must end the loop, not merely no-op its sweeps")
+    await waitUntil({ account.identity != nil }, "the next probe must pick up the CLI's sign-in")
+    await waitUntil(
+      { chat.conversations.map(\.id) == ["s1"] }, "content loads once the probe succeeds")
   }
 
-  /// `startTimer` itself must refuse to start a loop while already signed
-  /// out — the guard `ContentView`'s unconditional launch `.task` (which
-  /// calls `startTimer` regardless of sign-in state) relies on.
-  func testStartTimerRefusesToStartWhileSignedOut() async {
+  func testARejectedOrSignedOutAccountPurgesTheLoadedWorkspaceData() async throws {
     let cli = ChatTestCLI()
-    let scheduler = TestRefreshScheduler()
+    cli.sessions = [ConversationRow(id: "s1")]
     let account = AccountModel(cli: cli)
-    account.handle(AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
     let coordinator = RefreshCoordinator(
       account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
       chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
-      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
-      scheduler: scheduler)
+      chat: chat, scheduler: TestRefreshScheduler())
+    coordinator.attach()
 
-    coordinator.startTimer(executableProvider: { self.executable })
+    for code in ["credential_rejected", "not_signed_in"] {
+      cli.whoamiResult = .success(try signedInIdentity())
+      await coordinator.refreshAll(reason: .foreground, executable: executable)
+      await waitUntil({ chat.conversations.map(\.id) == ["s1"] }, "\(code): rows load")
 
-    try? await Task.sleep(nanoseconds: 50_000_000)
-    XCTAssertEqual(scheduler.sleepCallCount, 0, "no loop must ever have started")
+      cli.whoamiResult = .failure(AgnesCLIError.typed(code: code, message: "Refused."))
+      await coordinator.refreshAll(reason: .foreground, executable: executable)
+      XCTAssertTrue(chat.conversations.isEmpty, "\(code) must purge the workspace's rows")
+      XCTAssertNil(account.identity, code)
+    }
   }
 
   private func signedInIdentity(accountId: String = "u_1", instanceId: String = "i_1") throws
@@ -657,48 +661,6 @@ final class RefreshCoordinatorTests: XCTestCase {
     text = text.replacingOccurrences(of: "\"u_1\"", with: "\"\(accountId)\"")
     text = text.replacingOccurrences(of: "\"i_1\"", with: "\"\(instanceId)\"")
     return try AgnesCLIOutputParser.parseWhoami(text)
-  }
-
-  /// Nothing previously restarted the timer after an in-app sign-in that
-  /// never cost the window focus (no `didBecomeActiveNotification`
-  /// follows it) — a token expiring mid-session, then the user signing
-  /// back in from `SignedOutView` without ever switching apps, silently
-  /// left the 60 s cadence off for the rest of the session.
-  /// `account.onSignedIn` (wired in `attach()`) now restarts it
-  /// directly, reusing the `executableProvider` from the earlier
-  /// (guarded, no-op) `startTimer` call.
-  func testSignInAfterExpiryResumesTheRefreshTimerWithNoFocusChange() async throws {
-    let cli = ChatTestCLI()
-    cli.whoamiResult = .failure(
-      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
-    cli.versionResult = "agnes, version 0.102.0"
-    let scheduler = TestRefreshScheduler()
-    let account = AccountModel(cli: cli)
-    let coordinator = RefreshCoordinator(
-      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
-      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
-      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
-      scheduler: scheduler)
-    coordinator.attach()
-
-    // The app launches already signed out (an expired token): `whoami`
-    // fails authentication, and `ContentView`'s launch `.task` calls
-    // `startTimer` unconditionally — its own signed-out guard turns this
-    // into a no-op, so no loop runs yet.
-    await account.refresh(executable: executable)
-    coordinator.startTimer(executableProvider: { self.executable })
-    XCTAssertEqual(scheduler.sleepCallCount, 0, "signed out at launch: no loop yet")
-
-    // The user signs back in from `SignedOutView` — without the app ever
-    // losing or regaining focus (no `didBecomeActiveNotification` fires
-    // anywhere in this scenario).
-    cli.whoamiResult = .success(try signedInIdentity())
-    await account.refresh(executable: executable)
-
-    await scheduler.waitUntilSleeping()
-    XCTAssertEqual(
-      scheduler.sleepCallCount, 1,
-      "signing back in must resume the 60s cadence on its own, with no focus change")
   }
 
   /// An in-app sign-in loads the rail's conversations at once, not on the
@@ -727,7 +689,7 @@ final class RefreshCoordinatorTests: XCTestCase {
 
     await waitUntil({ chat.conversations.map(\.id) == ["s1"] }, "the rail must load right after sign-in")
     XCTAssertEqual(sweeps.first, .foreground)
-    XCTAssertEqual(scheduler.sleepCallCount, 1, "no timer tick was needed")
+    XCTAssertFalse(sweeps.contains(.timer), "no timer tick was needed")
   }
 
   /// `onSignedIn` calling `startTimer` used to rely entirely on the call
@@ -751,8 +713,8 @@ final class RefreshCoordinatorTests: XCTestCase {
     coordinator.attach()
 
     await account.refresh(executable: executable)
-    coordinator.startTimer(executableProvider: { self.executable })
     coordinator.setVisible(false)
+    coordinator.startTimer(executableProvider: { self.executable })
 
     cli.whoamiResult = .success(try signedInIdentity())
     await account.refresh(executable: executable)

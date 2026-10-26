@@ -1,5 +1,5 @@
-import { Badge, ButtonInline } from '@keboola/design'
-import { formatDay } from './format'
+import { ButtonInline } from '@keboola/design'
+import { StatusMark, Timestamp } from '../../patterns'
 import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
 
 export function firstName(name: string | null | undefined): string {
@@ -35,7 +35,6 @@ export function PendingBlock({
   const asker = request.requested_by_owner
     ? ownerLabel(row)
     : request.requested_by_email || ownerLabel(row)
-  const day = formatDay(request.created_at)
   return (
     <div
       className="tw:flex tw:min-w-52 tw:flex-col tw:gap-2 tw:rounded-md tw:border tw:border-border tw:bg-warning/10 tw:p-2"
@@ -48,15 +47,16 @@ export function PendingBlock({
             ? ` · ${request.member_count} ${request.member_count === 1 ? 'person' : 'people'}`
             : ''}
         </span>
-        {row.status !== 'ready' && (
-          <Badge variant="pill" color="gray-inverse">
-            Draft
-          </Badge>
-        )}
+        {row.status !== 'ready' && <StatusMark tone="draft" />}
       </div>
       <small className="tw:text-muted-foreground">
         Asked by {asker}
-        {day ? ` · ${day}` : ''}
+        {request.created_at && (
+          <>
+            {' · '}
+            <Timestamp value={request.created_at} />
+          </>
+        )}
       </small>
       <ButtonInline asChild variant="link">
         <a

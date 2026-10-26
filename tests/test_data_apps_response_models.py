@@ -5,8 +5,10 @@ from datetime import UTC, datetime
 from app.api.data_apps import (
     DataAppDeployOut,
     DataAppDetailOut,
+    DataAppLogsOut,
     DataAppOut,
     DataAppPatchOut,
+    DataAppStopOut,
     _serialize,
 )
 
@@ -31,6 +33,7 @@ def _app_row(**overrides: object) -> dict:
         "mem_limit": "",
         "idle_timeout_s": 1800,
         "sleep_mode": "recreate",
+        "files_cache_ttl_s": 0,
         "parent_app_id": "",
         "is_draft": False,
         "draft_branch": "",
@@ -49,7 +52,19 @@ def _app_row(**overrides: object) -> dict:
 
 def test_data_app_out_keeps_every_field_serialize_returns():
     row = _app_row()
-    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "owner@example.com"}
+    expected = {
+        **_serialize(row, {"subdomain_base": ""}),
+        "owner_email": "owner@example.com",
+        "owner_name": "Owner Person",
+        "visibility": "workspace",
+        "sent_to_me": False,
+        "cover_url": None,
+        "visible_as_admin": False,
+        "my_role": "owner",
+        "can_edit": True,
+        "opens_total": None,
+        "opens_unique": None,
+    }
 
     dumped = DataAppOut.model_validate(expected).model_dump()
 
@@ -62,6 +77,8 @@ def test_data_app_detail_out_keeps_drafts_and_visibility():
         **_serialize(row, {"subdomain_base": ""}),
         "owner_email": "owner@example.com",
         "visibility": "shared",
+        "my_role": "owner",
+        "can_edit": True,
         "drafts": [{"id": "draft_1", "slug": "my-app--init", "branch": "init", "state": "stopped", "url": "https://x"}],
     }
 
@@ -92,3 +109,59 @@ def test_data_app_deploy_out_keeps_tables_and_deploy_check():
     dumped = DataAppDeployOut.model_validate(expected).model_dump(exclude_unset=True)
 
     assert dumped == expected
+
+
+def test_data_app_deploy_out_allows_no_deploy_check_key():
+    expected = {
+        "state": "running",
+        "state_label": "running",
+        "ready": True,
+        "deployed_sha": "abc123",
+        "tables": {"status": "skipped"},
+    }
+
+    dumped = DataAppDeployOut.model_validate(expected).model_dump(exclude_unset=True)
+
+    assert dumped == expected
+
+
+def test_data_app_stop_out_keeps_its_one_field():
+    expected = {"state": "stopped"}
+
+    dumped = DataAppStopOut.model_validate(expected).model_dump()
+
+    assert dumped == expected
+
+
+def test_data_app_logs_out_keeps_its_one_field():
+    expected = {"logs": "line 1\nline 2\n"}
+
+    dumped = DataAppLogsOut.model_validate(expected).model_dump()
+
+    assert dumped == expected
+
+
+def test_serialize_reports_the_effective_size_and_resources():
+    out = _serialize(_app_row(), {"subdomain_base": ""})
+    assert out["size"] == "small"
+    assert out["resources"] == {"memory": "1g", "cpus": 1.0}
+    out = _serialize(_app_row(size="large"), {"subdomain_base": ""})
+    assert (out["size"], out["resources"]) == ("large", {"memory": "4g", "cpus": 4.0})
+
+
+def test_serialize_reports_custom_for_legacy_raw_limits():
+    out = _serialize(_app_row(mem_limit="3g", cpu_limit="1.5"), {"subdomain_base": ""})
+    assert out["size"] == "custom"
+    assert out["resources"] == {"memory": "3g", "cpus": 1.5}
+
+
+def test_serialize_survives_an_unparseable_legacy_cpu_limit():
+    out = _serialize(_app_row(cpu_limit="lots"), {"subdomain_base": ""})
+    assert out["size"] == "custom"
+    assert out["resources"]["cpus"] is None
+
+
+def test_serialize_has_no_size_for_a_linked_app():
+    out = _serialize(_app_row(repo_mode="linked", external_url="https://example.com"), {"subdomain_base": ""})
+    assert out["size"] is None
+    assert out["resources"] is None

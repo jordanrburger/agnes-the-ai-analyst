@@ -1,35 +1,72 @@
-import { Button, Label, Switch, Textarea } from '@keboola/design'
+import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
+import type { WriteMode } from './api'
 
-const ON_TEXT = 'Agnes may suggest notes during a conversation. Nothing is kept until you save it.'
-const OFF_TEXT = "Agnes won't suggest notes or use the ones below."
-const AUTO_TEXT =
-  'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.'
+const OPTIONS: ReadonlyArray<{ mode: WriteMode; label: string; description: string }> = [
+  {
+    mode: 'propose',
+    label: 'Ask before saving',
+    description: 'Agnes proposes a note under its answer; nothing is saved until you click Save.',
+  },
+  {
+    mode: 'auto',
+    label: 'Save automatically',
+    description:
+      'Agnes saves what you tell it right away and shows it under the answer, with Undo and Edit.',
+  },
+  {
+    mode: 'off',
+    label: "Don't remember",
+    description: "Agnes won't suggest notes or use the ones below.",
+  },
+]
 
-export interface MemoryControlsProps {
-  remembering: boolean
-  automatic: boolean
-  savingSetting: boolean
-  onRememberingChange: (on: boolean) => void
-  adding: boolean
-  onAdd: (content: string) => Promise<unknown>
+export function MemoryModeChoice({
+  mode,
+  saving,
+  onModeChange,
+}: {
+  mode: WriteMode
+  saving: boolean
+  onModeChange: (mode: WriteMode) => void
+}) {
+  return (
+    <RadioGroup<WriteMode>
+      variant="radio-block"
+      orientation="vertical"
+      aria-label="Remember things about me"
+      value={mode}
+      disabled={saving}
+      onValueChange={(next) => {
+        if (next !== mode) onModeChange(next)
+      }}
+    >
+      {OPTIONS.map((option) => (
+        <RadioGroup.Item key={option.mode} value={option.mode} description={option.description}>
+          {option.label}
+        </RadioGroup.Item>
+      ))}
+    </RadioGroup>
+  )
 }
 
-export function MemoryControls({
-  remembering,
-  automatic,
-  savingSetting,
-  onRememberingChange,
+export function AddNoteForm({
   adding,
   onAdd,
-}: MemoryControlsProps) {
-  const switchId = useId()
+}: {
+  adding: boolean
+  onAdd: (content: string) => Promise<unknown>
+}) {
   const noteId = useId()
   const [draft, setDraft] = useState('')
   const text = draft.trim()
 
   const submit = () => {
-    if (text === '' || adding) return
+    if (text === '') {
+      document.getElementById(noteId)?.focus()
+      return
+    }
+    if (adding) return
     const submitted = text
     onAdd(submitted).then(
       () => setDraft((current) => (current.trim() === submitted ? '' : current)),
@@ -38,45 +75,20 @@ export function MemoryControls({
   }
 
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4 tw:mb-6">
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <div className="tw:flex tw:items-center tw:gap-3">
-          <Switch
-            id={switchId}
-            size="small"
-            aria-label="Remember things about me"
-            checked={remembering}
-            disabled={savingSetting}
-            onCheckedChange={onRememberingChange}
-          />
-          <Label htmlFor={switchId}>Remember things about me</Label>
-          <span className="tw:text-sm tw:text-muted-foreground">{remembering ? 'On' : 'Off'}</span>
-        </div>
-        <p className="tw:text-sm tw:text-muted-foreground">
-          {remembering ? (automatic ? AUTO_TEXT : ON_TEXT) : OFF_TEXT}
-        </p>
-      </div>
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <Label htmlFor={noteId}>Add a note</Label>
-        <Textarea
-          id={noteId}
-          value={draft}
-          onValueChange={setDraft}
-          minRows={2}
-          maxRows={6}
-          placeholder="Something Agnes should know about you, for example: I report in CZK."
-        />
-        <div>
-          <Button
-            type="button"
-            variant="primary"
-            size="small"
-            disabled={text === '' || adding}
-            onClick={submit}
-          >
-            Add
-          </Button>
-        </div>
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <Label htmlFor={noteId}>Add a note</Label>
+      <Textarea
+        id={noteId}
+        value={draft}
+        onValueChange={setDraft}
+        minRows={2}
+        maxRows={6}
+        placeholder="Something Agnes should know about you, for example: I report in CZK."
+      />
+      <div>
+        <Button type="button" variant="primary" size="small" disabled={adding} onClick={submit}>
+          {adding ? 'Adding…' : 'Add'}
+        </Button>
       </div>
     </div>
   )

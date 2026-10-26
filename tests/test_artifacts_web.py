@@ -315,28 +315,6 @@ def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_h
     assert 'value="120" selected' in text
 
 
-# ---------------------------------------------------------------------------
-# Owner typeahead — the scoped owner set, the no-JS fallback, the chip label
-# ---------------------------------------------------------------------------
-
-_RENAT = {"owner_user_id": "u-renat", "owner_name": "Renat Mašek", "owner_email": "renat.masek@example.com"}
-_ROSA = {"owner_user_id": "u-rosa", "owner_name": "Rosa Nováková", "owner_email": "rosa@example.com"}
-
-
-@pytest.fixture
-def owner_set(fake_repo, monkeypatch):
-    """Pin the scoped owner set and record how the page asked for it."""
-    calls: list[dict] = []
-    owners = [_RENAT, _ROSA]
-
-    def fake_owners(user_id, **kwargs):
-        calls.append(kwargs)
-        return list(owners), False
-
-    monkeypatch.setattr(fake_repo, "list_view_owners", fake_owners, raising=False)
-    return {"calls": calls, "owners": owners}
-
-
 def test_comments_panel_js_never_uses_innerhtml():
     """The panel renders another person's text: author fields via
     textContent, the Markdown body via AgnesIssueMarkdown (createElement)."""
@@ -444,7 +422,7 @@ def test_the_agent_answer_setting_is_explained_and_lists_every_surface(web_clien
     deliver = body.split("data-aw-deliver", 1)[1].split("</fieldset>", 1)[0]
     assert "Where your agent&#39;s answer goes" in deliver or "Where your agent's answer goes" in deliver
     assert "choose where that note arrives" in deliver
-    assert "bell icon (top right)" in deliver and 'href="/chats"' in deliver
+    assert "Your Inbox" in deliver and 'href="/chats"' in deliver
     # Telegram and Slack are always listed; the script disables the unlinked ones.
     for surface in ("agnes", "telegram", "slack"):
         assert f'data-aw-surface="{surface}"' in deliver and f'name="aw-deliver-to" value="{surface}"' in deliver
@@ -455,7 +433,7 @@ def test_watch_script_disables_unlinked_surfaces_with_a_way_to_connect():
 
     js = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
     assert "surface_status" in js and 'input.disabled = state !== "ready"' in js
-    assert "Connect Telegram in your profile" in js and "/me/profile#notifications" in js
+    assert "Connect Telegram in Settings" in js and "/settings/notifications" in js
     assert "Connect Slack" in js and "/agnes link" in js
     assert ".innerHTML" not in js
 
@@ -1237,13 +1215,6 @@ def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo)
     assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]
 
 
-@pytest.fixture
-def preview_on(monkeypatch):
-    state = {"on": True}
-    monkeypatch.setattr("app.api.ui_previews.preview_enabled", lambda key: state["on"] and key == "artifacts-list")
-    return state
-
-
 def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, title="Return doc")
     back = "/artifacts?view=mine&amp;sel=" + pub["id"]
@@ -1268,6 +1239,7 @@ def test_content_system_detail_renders_guide(web_client, owner_headers):
 def test_content_system_detail_by_ref(web_client, owner_headers):
     r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
     assert r.status_code == 200
+    assert "--content-system agnes/data-report@1" in r.text
 
 
 def test_content_system_detail_unknown_is_404(web_client, owner_headers):

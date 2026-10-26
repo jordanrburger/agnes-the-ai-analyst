@@ -18,28 +18,19 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("STATE_DIR", raising=False)
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
-    return pg_engine
+    return pg_engine_at_head
 
 
 def test_use_pg_is_true_in_this_fixture(pg_env):
@@ -138,12 +129,13 @@ def test_facts_pass_lock_dispatches_to_postgres_and_refuses_a_second_attempt(pg_
 
 
 def test_facts_pass_lock_releases_after_the_block(pg_env):
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import any_facts_pass_running, facts_pass_lock
 
     with facts_pass_lock("conn-a"):
         pass
+    assert any_facts_pass_running("conn-a") is False
     with facts_pass_lock("conn-a"):
-        pass  # must not raise
+        assert any_facts_pass_running("conn-a") is True
 
 
 # ---------------------------------------------------------------------------

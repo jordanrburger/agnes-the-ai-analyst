@@ -14,6 +14,7 @@
   carries fields. Laid out as one `.aw-grid`: labels above fields, full-width
   rows for the long ones, one column on a phone.
 #}
+{% set _aw_btn = None if (aw_mode == 'channel' and look_next()) else 'sm' %}
 {% set _aw_default_instruction = "When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me." %}
 <div class="aw-form" data-aw-form data-aw-mode="{{ aw_mode }}">
   {% if aw_mode in ('watch', 'agent') %}
@@ -40,7 +41,7 @@
       <div class="aw-grid">
         <div class="aw-full aw-agent-pick" data-aw-agent-pick>
           {{ ds.drawer_select(id='aw-agent', label='Agent', klass='aw-grow', options=[{'value': '', 'label': 'Loading your agents…'}]) }}
-          {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
+          {{ ds.button('Refresh agents', variant='secondary', size=_aw_btn, attrs='data-aw-refresh-agents') }}
         </div>
         <p class="aw-note aw-full" data-aw-create-result hidden></p>
         {# No agent yet: one click creates a ready "Artifact watcher" agent with
@@ -53,9 +54,9 @@
             fine-tune it later in the agent builder.</p>
           <blockquote class="aw-cta__quote" data-aw-cta-text>{{ _aw_default_instruction }}</blockquote>
           <div class="aw-actions">
-            {{ ds.button('Create a watcher agent', variant='primary', size='sm', attrs='data-aw-create-agent') }}
-            {{ ds.button('Copy instruction', variant='secondary', size='sm', attrs='data-aw-copy-instruction') }}
-            {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
+            {{ ds.button('Create a watcher agent', variant='primary', size=_aw_btn, attrs='data-aw-create-agent') }}
+            {{ ds.button('Copy instruction', variant='secondary', size=_aw_btn, attrs='data-aw-copy-instruction') }}
+            {{ ds.button('Refresh agents', variant='secondary', size=_aw_btn, attrs='data-aw-refresh-agents') }}
           </div>
         </div>
         {{ ds.drawer_field(id='aw-instruction', label='What your agent does with each change', type='textarea',
@@ -65,7 +66,7 @@
           <p class="aw-note">Your agent reads the change and writes you a short note; choose where that note arrives.</p>
           <label class="aw-card-opt" data-aw-surface="agnes"><input type="radio" name="aw-deliver-to" value="agnes" checked>
             <span class="aw-card-opt__title">Agnes</span>
-            <span class="aw-card-opt__desc">The bell icon (top right) and the agent's conversation history —
+            <span class="aw-card-opt__desc">Your Inbox and the agent's conversation history —
               <a href="/chats" target="_blank" rel="noopener">see your conversations</a>.</span></label>
           <label class="aw-card-opt" data-aw-surface="telegram"><input type="radio" name="aw-deliver-to" value="telegram">
             <span class="aw-card-opt__title">Telegram</span>
@@ -79,6 +80,8 @@
 
     <div class="aw-url aw-grid" data-aw-url-fields hidden>
       {{ ds.drawer_field(id='aw-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-full') }}
+      {% set aw_hdr_prefix = 'aw' %}
+      {% include "_aw_auth_header_fields.html" %}
     </div>
 
     <div class="aw-grid">
@@ -110,7 +113,7 @@
   <p class="aw-err" data-aw-err hidden></p>
   {% if aw_mode != 'agent' %}
   <div class="aw-actions">
-    {{ ds.button('Watch this artifact' if aw_mode == 'watch' else 'Create channel', variant='primary', size='sm', attrs='data-aw-submit') }}
+    {{ ds.button('Watch this artifact' if aw_mode == 'watch' else 'Create channel', variant='primary', size=_aw_btn, attrs='data-aw-submit') }}
   </div>
   {% endif %}
 </div>

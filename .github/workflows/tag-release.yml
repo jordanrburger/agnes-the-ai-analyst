@@ -14,10 +14,6 @@ name: Tag release
 # no-op, a tag that exists without its Release gets the Release created
 # (repairing a half-finished run), and a tag pointing at a different
 # commit refuses — release tags never move.
-#
-# Semver tags deliberately do NOT trigger release.yml (its `on:` has no tag
-# events — the stable-* image build rides the main-branch push), so
-# creating the tag here queues no duplicate build.
 
 #
 # It also fires ITSELF when a release cut lands on main. Dispatching it by
@@ -35,12 +31,12 @@ on:
         type: string
         required: true
       target:
-        description: "Commit SHA to tag. Must be reachable from main. Defaults to main's HEAD."
+        description: "Commit SHA to tag. Must be reachable from main, or from release/<YYYY.W> for a vYYYY.W.P tag. Defaults to main's HEAD."
         type: string
         required: false
         default: ""
   push:
-    branches: [main]
+    branches: [main, "release/**"]
     paths:
       - pyproject.toml
 
@@ -102,26 +98,46 @@ jobs:
       cancel-in-progress: false
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # ancestry check needs history
           fetch-tags: true # the existing-tag guard must see server-side tags
 
-      - name: Validate inputs against main
+      - name: Validate inputs against main or the tag's release branch
         id: validate
         env:
           TAG: ${{ needs.detect.outputs.tag }}
           TARGET: ${{ needs.detect.outputs.target }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like vX.Y.Z, got '$TAG'"; exit 1; }
           SHA="${TARGET:-$(git rev-parse origin/main)}"
           SHA=$(git rev-parse --verify "${SHA}^{commit}") || { echo "::error::target '$TARGET' is not a commit"; exit 1; }
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not reachable from main"; exit 1; }
+          RELEASE_BRANCH="release/$(sed -E 's/^v([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$TAG")"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            [[ "$TAG" =~ ^v[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]*)$ ]] \
+              || { echo "::error::$SHA is not on main, and only a vYYYY.W.P tag may come from a release branch"; exit 1; }
+            if ! git rev-parse -q --verify "refs/remotes/origin/$RELEASE_BRANCH" >/dev/null \
+              || ! git merge-base --is-ancestor "$SHA" "origin/$RELEASE_BRANCH"; then
+              echo "::error::$SHA is reachable neither from main nor from $RELEASE_BRANCH"
+              exit 1
+            fi
+            echo "tagging $SHA on $RELEASE_BRANCH"
+          fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             EXISTING=$(git rev-parse "refs/tags/$TAG^{commit}")
-            if [ "$EXISTING" != "$SHA" ]; then
+            version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
+            if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA" \
+              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^" \
+              && [ "$(version_at "$SHA")" = "${TAG#v}" ] \
+              && [ "$(printf '%s\n%s\n' "$(version_at "$SHA^")" "${TAG#v}" | sort -V | tail -1)" = "${TAG#v}" ] \
+              && [ "$(version_at "$SHA^")" != "${TAG#v}" ]; then
+              echo "$TAG is already the release-branch cut $EXISTING, an ancestor of $SHA: the push is its back-merge, so $TAG stays where it is"
+              SHA="$EXISTING"
+            elif [ "$EXISTING" != "$SHA" ]; then
               echo "::error::$TAG already exists at $EXISTING (wanted $SHA) — refusing to move a release tag"
               exit 1
             fi
@@ -185,6 +201,7 @@ jobs:
           fi
 
       - name: Create tag + GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.detect.outputs.tag }}
@@ -217,6 +234,7 @@ jobs:
               # (deleting the tag is what demotes it to draft), so this is
               # the one genuinely-done state.
               echo "release $TAG already published — nothing to do"
+              echo "published=false" >> "$GITHUB_OUTPUT"
               ;;
             true)
               # Draft left behind by a deleted tag: publishing it re-creates
@@ -229,6 +247,7 @@ jobs:
                 "$LATEST_FLAG" \
                 --notes-file /tmp/release-body.md
               echo "published existing draft $TAG at $SHA"
+              echo "published=true" >> "$GITHUB_OUTPUT"
               ;;
             *)
               # gh release create makes the tag ref server-side when it does
@@ -241,6 +260,7 @@ jobs:
                 "$LATEST_FLAG" \
                 --notes-file /tmp/release-body.md
               echo "created $TAG at $SHA"
+              echo "published=true" >> "$GITHUB_OUTPUT"
               ;;
           esac
           # Trust nothing above: verify the tag ref actually exists server-side
@@ -267,30 +287,57 @@ jobs:
           # job below. Every release is created as not-latest, and a
           # separate, serialized job assigns the badge afterwards.
 
-  # Whoever holds the Latest badge is decided ONCE, by a job that asks a
-  # question with a single right answer — "which released tag is highest?" —
-  # rather than each run asking "am I highest?".
-  #
-  # The difference matters because comparing and editing are two operations.
-  # A run could read the tags, pause, watch a newer release publish and claim
-  # the badge, then resume and take it back with a stale answer. Asking the
-  # global question removes the staleness: this job re-reads immediately
-  # before it writes, and whatever it finds is the truth at that moment.
-  #
-  # `concurrency` serializes it across every release, and eviction of a
-  # pending run is harmless here (unlike on the release itself): the run that
-  # evicts it performs the same reconciliation, so the last one to execute
-  # still leaves the badge on the highest release.
+  build-image:
+    needs: [detect, tag-and-release]
+    if: needs.tag-and-release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Build the image for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/contents/.github/workflows/release.yml?ref=$TAG" --jq .content \
+            | base64 -d > release-at-tag.yml
+          if ! grep -q 'GHCR_RELEASE:' release-at-tag.yml; then
+            echo "::warning::release.yml at $TAG has no version tag build; no :$TAG image is built"
+            echo "release.yml at $TAG predates the version tag build; no image dispatched" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          url="$(gh workflow run release.yml --repo "$REPO" --ref "$TAG")"
+          run_id="${url##*/}"
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::could not read which run dispatching release.yml on $TAG started (${url:-no output}); $TAG takes the Latest badge only once a release.yml run on it passed smoke-test"
+            exit 1
+          fi
+          echo "dispatched release.yml on $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
+          smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
+            --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')" || smoke="unreadable"
+          if [ "$smoke" != "success" ]; then
+            echo "::error::release.yml run $run_id on $TAG ended with smoke-test ${smoke:-missing}; $TAG does not take the Latest badge"
+            exit 1
+          fi
+          echo "smoke-test passed on $TAG" >> "$GITHUB_STEP_SUMMARY"
+
   reconcile-latest:
-    needs: tag-and-release
+    needs: [tag-and-release, build-image]
+    if: always() && needs.tag-and-release.result == 'success'
     runs-on: ubuntu-latest
     concurrency:
       group: tag-release-latest
       cancel-in-progress: false
     permissions:
       contents: write # `gh release edit`
+      actions: read
     steps:
-      - name: Put the Latest badge on the highest published release
+      - name: Put the Latest badge on the highest release whose tag passed smoke-test
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -298,27 +345,36 @@ jobs:
           set -euo pipefail
           # Read the releases themselves, not local tags: a tag without a
           # published release cannot hold the badge, and drafts must not.
-          #
-          # FULLY paginated, not capped. A fixed window is a silent wrong
-          # answer the moment the repository outgrows it, and this one already
-          # has: there are 625 published vX.Y.Z releases, so a `--limit 200`
-          # asked about a third of them and would simply not see a higher
-          # version outside the window. `--paginate` costs a handful of
-          # requests and cannot be outgrown.
-          #
-          # (sort -V | tail is safe under pipefail — tail reads all input.)
-          HIGHEST=$(gh api "repos/$REPO/releases" --paginate \
-                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name' \
-                    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          RELEASED=$(gh api "repos/$REPO/releases" --paginate \
+                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[1-9][0-9]{3}\\.([1-9]|[1-4][0-9]|5[0-3])\\.(0|[1-9][0-9]*)$"))' \
+                    | sort -rV)
+          smoke_passed() {
+            local runs run passed
+            runs="$(gh api --paginate "repos/$REPO/actions/workflows/release.yml/runs?branch=$1&event=workflow_dispatch&per_page=100" \
+                      --jq '.workflow_runs[].id')" \
+              || { echo "::error::the release.yml runs on $1 could not be listed; Latest stays where it is"; exit 1; }
+            for run in $runs; do
+              passed="$(gh api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=all&per_page=100" \
+                          --jq 'any(.jobs[]; .name == "smoke-test" and .conclusion == "success")')" \
+                || { echo "::error::the jobs of release.yml run $run could not be read; Latest stays where it is"; exit 1; }
+              if grep -qx true <<< "$passed"; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          HIGHEST=""
+          while IFS= read -r CANDIDATE; do
+            if [ -n "$CANDIDATE" ] && smoke_passed "$CANDIDATE"; then
+              HIGHEST="$CANDIDATE"
+              break
+            fi
+          done <<< "$RELEASED"
           if [ -z "$HIGHEST" ]; then
-            echo "no published vX.Y.Z release to mark latest"; exit 0
-          fi
-          CURRENT=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
-          if [ "$CURRENT" = "$HIGHEST" ]; then
-            echo "latest is already $HIGHEST — nothing to do"; exit 0
+            echo "no vYYYY.W.P release has a release.yml run on its tag whose smoke-test passed; Latest stays where it is"; exit 0
           fi
           gh release edit "$HIGHEST" --repo "$REPO" --latest=true >/dev/null
-          echo "latest: moved from ${CURRENT:-<none>} to $HIGHEST"
+          echo "latest: $HIGHEST"
 
   publish-mcp-registry:
     needs: tag-and-release

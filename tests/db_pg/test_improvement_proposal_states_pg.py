@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 
 pytestmark = pytest.mark.pg
@@ -37,7 +39,7 @@ def test_claim_moves_drafted_to_evaluating_once(proposals):
     first = _create(proposals)
     claimed = proposals.claim_for_evaluation(limit=5)
     assert [p["id"] for p in claimed] == [first["id"]]
-    assert proposals.get(first["id"])["status"] == "evaluating"
+    assert proposals.get(first["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
     assert proposals.claim_for_evaluation(limit=5) == []
 
 
@@ -47,7 +49,7 @@ def test_claim_takes_the_oldest_first_and_no_more_than_the_limit(proposals):
     third = _create(proposals, "Third statement.")
     claimed = proposals.claim_for_evaluation(limit=2)
     assert [p["id"] for p in claimed] == [first["id"], second["id"]]
-    assert proposals.get(third["id"])["status"] == "drafted"
+    assert proposals.get(third["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_finishing_an_evaluation_after_a_decision_changes_nothing(proposals):
@@ -57,14 +59,14 @@ def test_finishing_an_evaluation_after_a_decision_changes_nothing(proposals):
     proposals.claim_for_evaluation(limit=1)
     decide(proposal["id"], decision="reject", actor_id="admin1")
     assert proposals.finish_evaluation(proposal["id"], status="verified") is False
-    assert proposals.get(proposal["id"])["status"] == "rejected"
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "rejected"
 
 
 def test_finish_moves_an_evaluating_proposal_to_the_verdict(proposals):
     proposal = _create(proposals)
     proposals.claim_for_evaluation(limit=1)
     assert proposals.finish_evaluation(proposal["id"], status="verified") is True
-    assert proposals.get(proposal["id"])["status"] == "verified"
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "verified"
     assert proposals.finish_evaluation(proposal["id"], status="unverified") is False
 
 
@@ -87,7 +89,7 @@ def test_finish_on_a_shared_connection_rolls_back_with_it(proposals):
     with pytest.raises(Abort), memory_items_repo().transaction() as conn:
         assert proposals.finish_evaluation(proposal["id"], status="verified", conn=conn) is True
         raise Abort()
-    assert proposals.get(proposal["id"])["status"] == "evaluating"
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
 
 
 def test_an_evaluating_proposal_is_still_open_for_review_and_evidence(proposals):
@@ -105,7 +107,7 @@ def test_requeue_puts_a_checked_proposal_back_in_the_queue(proposals):
     proposals.claim_for_evaluation(limit=1)
     proposals.finish_evaluation(proposal["id"], status="unverified")
     assert proposals.requeue_for_evaluation(proposal["id"]) is True
-    assert proposals.get(proposal["id"])["status"] == "drafted"
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_requeue_leaves_a_decided_or_already_drafted_proposal_alone(proposals):
@@ -116,17 +118,17 @@ def test_requeue_leaves_a_decided_or_already_drafted_proposal_alone(proposals):
     decide(decided["id"], decision="reject", actor_id="admin1")
     assert proposals.requeue_for_evaluation(drafted["id"]) is False
     assert proposals.requeue_for_evaluation(decided["id"]) is False
-    assert proposals.get(decided["id"])["status"] == "rejected"
+    assert proposals.get(decided["id"], reader=MemoryReader.organisation())["status"] == "rejected"
 
 
 def test_requeue_can_be_narrowed_to_the_statuses_a_person_may_requeue(proposals):
     evaluating = _create(proposals, "Being checked.")
     proposals.claim_for_evaluation(limit=1)
     assert proposals.requeue_for_evaluation(evaluating["id"], statuses=("unverified", "verified")) is False
-    assert proposals.get(evaluating["id"])["status"] == "evaluating"
+    assert proposals.get(evaluating["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
     proposals.finish_evaluation(evaluating["id"], status="verified")
     assert proposals.requeue_for_evaluation(evaluating["id"], statuses=("unverified", "verified")) is True
-    assert proposals.get(evaluating["id"])["status"] == "drafted"
+    assert proposals.get(evaluating["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_a_targeted_claim_takes_only_the_named_proposals(proposals):
@@ -134,4 +136,4 @@ def test_a_targeted_claim_takes_only_the_named_proposals(proposals):
     named = _create(proposals)
     claimed = proposals.claim_for_evaluation(limit=5, proposal_ids=[named["id"]])
     assert [p["id"] for p in claimed] == [named["id"]]
-    assert proposals.get(older["id"])["status"] == "drafted"
+    assert proposals.get(older["id"], reader=MemoryReader.organisation())["status"] == "drafted"

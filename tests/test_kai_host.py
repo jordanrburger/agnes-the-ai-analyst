@@ -1133,7 +1133,7 @@ def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_overrid
     assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
 
 
-def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
+def _mint_agent_session(seeded_app, agent_kwargs, memories=(), monkeypatch=None):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
     (`POST /api/kai/sessions` itself never binds one)."""
@@ -1141,18 +1141,16 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
 
     from app.api.kai import mint_engine_session_token
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo
+    from types import SimpleNamespace
+
+    from src.repositories import agents_repo, chat_session_repo
 
     agent_id = str(_uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="analyst1", **agent_kwargs)
-    for content in memories:
-        agent_memories_repo().create(
-            id=str(_uuid.uuid4()),
-            agent_id=agent_id,
-            owner_user_id="analyst1",
-            content=content,
-            source_session_id=None,
-            status="active",
+    if memories:
+        rows = [{"id": str(_uuid.uuid4()), "content": content, "created_at": None} for content in memories]
+        monkeypatch.setattr(
+            "src.repositories.memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: list(rows))
         )
     session = chat_session_repo().create_session(
         user_email="analyst@test.com",
@@ -1164,7 +1162,7 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     return _claims(token)["downstream_credential"]
 
 
-def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env):
+def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env, monkeypatch):
     """The three artifacts the native workdir seam materializes for an agent
     session must ride the tarball — this provider spawns nothing, so the
     tarball IS the only channel a persona/memory can take to the turn.
@@ -1181,6 +1179,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
         seeded_app,
         {"name": "Analyst Persona", "slug": "analyst-persona", "system_prompt": "You are the revenue analyst."},
         memories=("Analyst prefers charts over tables.",),
+        monkeypatch=monkeypatch,
     )
     resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
     assert resp.status_code == 200
@@ -1188,7 +1187,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
     with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
         claude_md = tar.extractfile("CLAUDE.md").read().decode("utf-8")
         skill = tar.extractfile(".claude/skills/agnes-agent-context/SKILL.md").read().decode("utf-8")
-        memory = tar.extractfile(".claude/agent-memory.md").read().decode("utf-8")
+        memory = tar.extractfile(".claude/rules/agent_memory.md").read().decode("utf-8")
 
     assert claude_md.startswith("You are the revenue analyst.")
     assert "Data access (Agnes platform)" in claude_md, "the persona must carry the data-access rails"
@@ -1287,32 +1286,36 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     and churn the whole sandbox tree over a tie-break."""
     import datetime as _dt
 
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
     seen = {}
     started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.UTC)
 
-    def _spy(user_email, **kwargs):
-        seen.update({"user_email": user_email, **kwargs})
-        return {}
+    def _spy(subject, conn=None, **kwargs):
+        seen.update(kwargs)
+        return {"approved": []}
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", _spy)
+    monkeypatch.setattr(memory_api, "build_agent_bundle", _spy)
 
     class _Session:
         user_email = "analyst@test.com"
         is_co_session = False
         started_at = started
 
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
-    assert _memory_rule_members(_Session()) == {}
-    assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
+    assert _session_memory_members(_Session()) == {}
+    assert seen["now"] == started
 
 
 def _stub_memory_render(monkeypatch) -> None:
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", lambda *a, **k: {"km_rule.md": "rule"})
+    monkeypatch.setattr(
+        memory_api,
+        "build_agent_bundle",
+        lambda *a, **k: {"approved": [{"id": "rule", "revision": 1, "title": "Rule", "content": "rule"}]},
+    )
 
 
 def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env, monkeypatch):
@@ -1327,7 +1330,7 @@ def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, ka
     session = SimpleNamespace(
         id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
     )
-    assert kai_mod._memory_rule_members(session, None, None) == {}
+    assert kai_mod._session_memory_members(session, None, None) == {}
 
 
 def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env, monkeypatch):
@@ -1335,7 +1338,7 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     caller's granted memory" has no single answer for a session several people
     drive — they reach the library through the intersection-gated
     `knowledge_search` instead."""
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
     _stub_memory_render(monkeypatch)
 
@@ -1347,8 +1350,8 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     class _Co(_Solo):
         is_co_session = True
 
-    assert _memory_rule_members(_Solo()), "a solo session is the case that must work"
-    assert _memory_rule_members(_Co()) == {}
+    assert _session_memory_members(_Solo()), "a solo session is the case that must work"
+    assert _session_memory_members(_Co()) == {}
 
 
 @pytest.fixture(autouse=True)

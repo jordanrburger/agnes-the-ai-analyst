@@ -8,7 +8,6 @@ naming/schema validation lives in `tests/test_data_app_tables_naming.py`.
 from __future__ import annotations
 
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -80,26 +79,39 @@ def test_table_lock_mutual_exclusion_across_threads(tmp_path):
     source_dir = tmp_path / "src"
     source_dir.mkdir()
     events: list[str] = []
+    held = threading.Event()
+    release = threading.Event()
+    b_attempting = threading.Event()
+    b_acquired = threading.Event()
 
     def hold_then_release():
         with table_lock(source_dir, "v"):
             events.append("a-start")
-            time.sleep(0.2)
+            held.set()
+            release.wait(5)
             events.append("a-end")
 
-    def wait_then_take():
-        time.sleep(0.05)  # ensure the first thread gets there first
+    def take():
+        b_attempting.set()
         with table_lock(source_dir, "v"):
             events.append("b-start")
+            b_acquired.set()
 
     t1 = threading.Thread(target=hold_then_release)
-    t2 = threading.Thread(target=wait_then_take)
+    t2 = threading.Thread(target=take)
     t1.start()
+    assert held.wait(5)
     t2.start()
+    assert b_attempting.wait(5)
+    try:
+        assert not b_acquired.wait(0.2), "the second thread entered while the first held the lock"
+    finally:
+        release.set()
     t1.join(timeout=5)
     t2.join(timeout=5)
 
-    assert events.index("a-end") < events.index("b-start")
+    assert b_acquired.is_set()
+    assert events == ["a-start", "a-end", "b-start"]
 
 
 def test_table_lock_non_blocking_raises_after_retries(tmp_path):

@@ -19,6 +19,7 @@ from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.deadline import call_with_deadline
 from connectors.llm.exceptions import LLMTimeoutError
 from connectors.llm.openai_compat import OpenAICompatExtractor
+from tests._wait import wait_until
 
 SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
 
@@ -27,11 +28,7 @@ SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
 def _drain_abandoned_calls():
     """Every hung call a test abandons is still counted until its thread
     ends; a later test must not inherit that pile."""
-    for _ in range(600):
-        if deadline_mod.abandoned_calls() == 0:
-            break
-        time.sleep(0.01)
-    assert deadline_mod.abandoned_calls() == 0
+    wait_until(lambda: deadline_mod.abandoned_calls() == 0, timeout=6)
     yield
 
 
@@ -131,11 +128,7 @@ class TestAbandonedCallsAreBounded:
         finally:
             for gate in gates:
                 gate.set()
-        for _ in range(200):
-            if deadline_mod.abandoned_calls() == 0:
-                break
-            time.sleep(0.01)
-        assert deadline_mod.abandoned_calls() == 0
+        wait_until(lambda: deadline_mod.abandoned_calls() == 0, timeout=2)
         assert call_with_deadline(lambda: "ok", 1.0, what="after-drain") == "ok"
 
 
@@ -199,11 +192,7 @@ class TestLiveCallsAreCapped:
         try:
             for c in callers:
                 c.start()
-            for _ in range(500):
-                if deadline_mod.live_calls() == 3:
-                    break
-                time.sleep(0.01)
-            assert deadline_mod.live_calls() == 3
+            wait_until(lambda: deadline_mod.live_calls() == 3, timeout=5)
             with pytest.raises(LLMTimeoutError, match="already hold a thread"):
                 call_with_deadline(lambda: "never", 1.0, what="fourth")
         finally:
@@ -211,9 +200,5 @@ class TestLiveCallsAreCapped:
             for c in callers:
                 c.join(timeout=5)
         assert errors == [], errors
-        for _ in range(500):
-            if deadline_mod.live_calls() == 0:
-                break
-            time.sleep(0.01)
-        assert deadline_mod.live_calls() == 0
+        wait_until(lambda: deadline_mod.live_calls() == 0, timeout=5)
         assert call_with_deadline(lambda: "ok", 1.0, what="after") == "ok"

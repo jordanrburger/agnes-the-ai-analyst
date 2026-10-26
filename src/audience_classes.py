@@ -81,6 +81,15 @@ def top_class_for(collection_id: str) -> Optional[str]:
     return classes[0][0] if classes else None
 
 
+def text_withheld_collection_ids(caller: Any, collection_ids: Iterable[str]) -> FrozenSet[str]:
+    class_map = audience_class_map()
+    tiered = [cid for cid in collection_ids if class_map.get(cid)]
+    if not tiered:
+        return frozenset()
+    held = audience_classes_for_caller(caller, tiered)
+    return frozenset(cid for cid in tiered if class_map[cid][0][0] not in held.get(cid, frozenset()))
+
+
 def _group_based_classes(user_id: str, classes: List[Tuple[str, FrozenSet[str]]]) -> FrozenSet[str]:
     """Which of ``classes`` (one tiered collection's ordered list) ``user_id``
     holds by plain group membership alone — deliberately NEVER applies the
@@ -187,8 +196,9 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
     admin = False
     if user_id:
         from app.auth.access import is_user_admin
+        from src.rbac import _credential_surface
 
-        admin = is_user_admin(user_id)
+        admin = is_user_admin(user_id) and _credential_surface(caller) == "all"
 
     for collection_id in collection_ids:
         classes = class_map.get(collection_id)

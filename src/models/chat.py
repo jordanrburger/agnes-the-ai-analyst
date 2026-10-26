@@ -36,6 +36,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -112,10 +113,40 @@ class ChatSession(Base):
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
     private_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    knowledge_repository_touched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_thread: Mapped[str | None] = mapped_column(String, nullable=True)
+    thread_agent_post_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    thread_read_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    thread_segment_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    thread_segment_token_base: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    thread_posts_consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    thread_posts_consumed_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    thread_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    thread_created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    channel_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
+        Index(
+            "uq_chat_sessions_main_conversation",
+            "user_email",
+            "agent_id",
+            unique=True,
+            postgresql_where=text("agent_thread = 'main'"),
+        ),
+        Index(
+            "uq_chat_sessions_channel_thread",
+            "channel_thread_id",
+            unique=True,
+            postgresql_where=text("channel_thread_id IS NOT NULL AND archived = FALSE"),
+        ),
+        Index(
+            "idx_chat_sessions_agent_threads",
+            "user_email",
+            "agent_id",
+            postgresql_where=text("agent_thread IS NOT NULL"),
+        ),
         # Partial unique indexes — the per-surface Slack uniqueness that the
         # DuckDB side enforces only in ChatRepository application code.
         Index(
@@ -133,6 +164,21 @@ class ChatSession(Base):
             postgresql_where=text("surface = 'slack_thread'"),
         ),
     )
+
+
+class AgentThreadPostReceipt(Base):
+    __tablename__ = "agent_thread_post_receipts"
+
+    producer_key: Mapped[str] = mapped_column(String, primary_key=True)
+    producer_id: Mapped[str] = mapped_column(String, nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String, nullable=False)
+    message_id: Mapped[str] = mapped_column(String, nullable=False)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    response: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("idx_agent_thread_post_receipts_producer", "producer_id"),)
 
 
 class ChatMessage(Base):

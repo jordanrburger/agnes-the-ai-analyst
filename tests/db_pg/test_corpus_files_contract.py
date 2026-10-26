@@ -13,7 +13,7 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,22 +35,15 @@ def _make_duckdb_repo(tmp_path):
     return CorpusFilesRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
     # seed parent corpus
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": "col_test", "slug": "test", "name": "Test", "by": "u"},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -62,7 +55,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a corpus_files repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -71,7 +64,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -142,6 +136,14 @@ def test_get_returns_none_when_missing(repo):
 
 def test_list_for_corpus_empty_when_no_files(repo):
     assert repo.list_for_corpus("col_nonexistent") == []
+
+
+def test_list_for_corpora_matches_list_for_corpus_per_id(repo):
+    for name in ("a.txt", "b.txt"):
+        repo.add(corpus_id=CORPUS_ID, filename=name, sha256=name, file_type=None, size_bytes=None, storage_path=None)
+    grouped = repo.list_for_corpora([CORPUS_ID, "col_nonexistent", CORPUS_ID])
+    assert grouped == {CORPUS_ID: repo.list_for_corpus(CORPUS_ID), "col_nonexistent": []}
+    assert repo.list_for_corpora([]) == {}
 
 
 def test_set_status_updates_processing_status(repo):
@@ -555,6 +557,22 @@ def test_count_by_corpus_groups_every_corpus_in_one_read(repo):
     assert "col_empty" not in counts
 
 
+def test_list_and_count_for_corpus_honor_the_scope(repo):
+    for i in range(2):
+        repo.add(
+            corpus_id="col_a",
+            filename=f"a{i}.pdf",
+            sha256=f"sha_a{i}",
+            file_type="pdf",
+            size_bytes=10,
+            storage_path=f"/tmp/a{i}.pdf",
+        )
+    assert repo.count_for_corpus("col_a", scope=collection_scope(["col_a"])) == 2
+    assert len(repo.list_for_corpus("col_a", scope=collection_scope(["col_a"]))) == 2
+    assert repo.count_for_corpus("col_a", scope=collection_scope(["col_b"])) == 0
+    assert repo.list_for_corpus("col_a", scope=collection_scope(["col_b"])) == []
+
+
 def test_count_by_corpus_is_empty_when_there_are_no_files(repo):
     assert repo.count_by_corpus() == {}
 
@@ -633,7 +651,7 @@ def test_match_filenames_is_scoped_to_the_given_corpus_ids(repo):
         corpus_id="col_b", filename="Report.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2"
     )
     # Only col_a in scope: col_b's identically-named file must never surface.
-    results = repo.match_filenames(["col_a"], ["report"], limit=20)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["report"], limit=20)
     assert {r["corpus_id"] for r in results} == {"col_a"}
 
 
@@ -646,7 +664,7 @@ def test_match_filenames_none_scope_means_unrestricted(repo):
     repo.add(
         corpus_id="col_b", filename="Report.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2"
     )
-    results = repo.match_filenames(None, ["report"], limit=20)
+    results = repo.match_filenames(collection_scope(None), ["report"], limit=20)
     assert {r["corpus_id"] for r in results} == {"col_a", "col_b"}
 
 
@@ -655,14 +673,14 @@ def test_match_filenames_empty_corpus_list_matches_nothing(repo):
     repo.add(
         corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
     )
-    assert repo.match_filenames([], ["report"], limit=20) == []
+    assert repo.match_filenames(collection_scope([]), ["report"], limit=20) == []
 
 
 def test_match_filenames_no_needles_matches_nothing(repo):
     repo.add(
         corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
     )
-    assert repo.match_filenames(["col_a"], [], limit=20) == []
+    assert repo.match_filenames(collection_scope(["col_a"]), [], limit=20) == []
 
 
 def test_match_filenames_spends_the_limit_on_exact_names_first(repo):
@@ -697,7 +715,7 @@ def test_match_filenames_spends_the_limit_on_exact_names_first(repo):
             storage_path=f"/tmp/{n}",
         )
 
-    results = repo.match_filenames(["col_a"], ["Report.pdf"], limit=20)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["Report.pdf"], limit=20)
 
     exact = [r for r in results if r["filename"] == "Report.pdf"]
     assert len(exact) == 2, "both exact copies must be inside the window, not crowded out by the drafts"
@@ -727,7 +745,7 @@ def test_match_filenames_ranks_a_path_basename_as_exact_too(repo):
         path="clients/acme/Deck.pptx",
     )
 
-    results = repo.match_filenames(["col_a"], ["Deck.pptx"], limit=20)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["Deck.pptx"], limit=20)
 
     assert results[0]["path"] == "clients/acme/Deck.pptx", "a path whose basename is the citation ranks first"
 
@@ -737,7 +755,7 @@ def test_match_filenames_matches_any_of_several_needles(repo):
         corpus_id="col_a", filename="Alpha.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
     )
     repo.add(corpus_id="col_a", filename="Beta.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2")
-    results = repo.match_filenames(["col_a"], ["alpha", "beta"], limit=20)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["alpha", "beta"], limit=20)
     assert {r["filename"] for r in results} == {"Alpha.pdf", "Beta.pdf"}
 
 
@@ -753,7 +771,7 @@ def test_match_filenames_extra_file_ids_reaches_a_file_outside_corpus_scope(repo
         size_bytes=10,
         storage_path="/tmp/1",
     )
-    results = repo.match_filenames(["col_a"], ["shared"], extra_file_ids=[fid], limit=20)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["shared"], extra_file_ids=[fid], limit=20)
     assert {r["id"] for r in results} == {fid}
 
 
@@ -769,7 +787,9 @@ def test_match_filenames_extra_file_ids_does_not_widen_beyond_the_named_files(re
         size_bytes=10,
         storage_path="/tmp/1",
     )
-    results = repo.match_filenames(["col_a"], ["notgranted"], extra_file_ids=["some-other-file-id"], limit=20)
+    results = repo.match_filenames(
+        collection_scope(["col_a"]), ["notgranted"], extra_file_ids=["some-other-file-id"], limit=20
+    )
     assert results == []
 
 
@@ -786,7 +806,7 @@ def test_match_filenames_empty_corpus_list_with_extra_file_ids_still_matches(rep
         size_bytes=10,
         storage_path="/tmp/1",
     )
-    results = repo.match_filenames([], ["shared"], extra_file_ids=[fid], limit=20)
+    results = repo.match_filenames(collection_scope([]), ["shared"], extra_file_ids=[fid], limit=20)
     assert {r["id"] for r in results} == {fid}
 
 
@@ -800,7 +820,7 @@ def test_match_filenames_respects_limit(repo):
             size_bytes=10,
             storage_path=f"/tmp/{i}",
         )
-    results = repo.match_filenames(["col_a"], ["doc"], limit=2)
+    results = repo.match_filenames(collection_scope(["col_a"]), ["doc"], limit=2)
     assert len(results) == 2
 
 
@@ -1343,7 +1363,7 @@ def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(r
             path=path,
         )
 
-    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=100) == 2
-    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1) == 1
-    assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100) == 0
-    assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100) == 0
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=100, scope=collection_scope(None)) == 2
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1, scope=collection_scope(None)) == 1
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100, scope=collection_scope(None)) == 0
+    assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100, scope=collection_scope(None)) == 0

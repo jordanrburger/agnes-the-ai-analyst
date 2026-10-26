@@ -8,8 +8,10 @@ from scripts.verify_syncmap import (
     BLOCKING,
     WARN,
     Finding,
+    check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
+    check_markitdown_imports,
     check_new_env_reads,
     env_names_read,
 )
@@ -370,3 +372,77 @@ def test_os_alias_imported_inside_one_function_does_not_bind_other_scopes():
     source = "def a():\n    import os as client\n    return client\n\ndef b(client):\n    return client.getenv('AGNES_NEW')\n"
     added, sources = _py("app/helpers.py", source, added=[6])
     assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+_ASYNC_ROUTE = """\
+@router.get("/things")
+async def list_things(user: dict = Depends(require_admin)):
+    return things_repo().list_all()
+"""
+
+
+def test_new_async_route_calling_a_repo_on_the_loop_is_refused():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE)
+    findings = check_async_route_blocking_repo(added, sources)
+    assert [(f.severity, f.line) for f in findings] == [(BLOCKING, 2)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _ASYNC_ROUTE.replace("async def", "def"),
+        _ASYNC_ROUTE.replace(
+            "return things_repo().list_all()", "return await run_in_threadpool(lambda: things_repo().list_all())"
+        ),
+        _ASYNC_ROUTE.replace(
+            "return things_repo().list_all()",
+            "def _read():\n        return things_repo().list_all()\n\n    return await asyncio.to_thread(_read)",
+        ),
+    ],
+)
+def test_sync_route_or_threadpool_work_is_not_reported(source: str):
+    added, sources = _py("app/api/things.py", source)
+    assert check_async_route_blocking_repo(added, sources) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return await asyncio.to_thread(things_repo().list_all)",
+        "def _read():\n        return things_repo().list_all()\n\n    return _read()",
+    ],
+)
+def test_repo_work_evaluated_on_the_loop_before_or_without_a_thread_hop_is_refused(body: str):
+    source = _ASYNC_ROUTE.replace("return things_repo().list_all()", body)
+    added, sources = _py("app/api/things.py", source)
+    assert [f.severity for f in check_async_route_blocking_repo(added, sources)] == [BLOCKING]
+
+
+def test_existing_async_route_with_an_edited_body_is_not_reported():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE, added=[3])
+    assert check_async_route_blocking_repo(added, sources) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import markitdown",
+        "from markitdown import MarkItDown",
+        "import magika.content_types",
+        'mod = importlib.import_module("markitdown")',
+        '__import__("magika")',
+        'pytest.importorskip("markitdown")',
+        'importlib.import_module(name="magika")',
+        'pytest.importorskip(modname="markitdown")',
+    ],
+)
+def test_direct_markitdown_import_outside_the_helper_is_refused(text: str):
+    added, sources = _py("src/ingest/foo.py", f"import importlib\n\n\ndef f():\n    {text}\n")
+    assert [f.severity for f in check_markitdown_imports(added, sources)] == [BLOCKING]
+
+
+def test_the_import_helper_and_untouched_imports_are_not_reported():
+    added, sources = _py("src/ingest/markitdown_import.py", 'importlib.import_module("markitdown")')
+    assert check_markitdown_imports(added, sources) == []
+    added, sources = _py("src/ingest/foo.py", "import markitdown\nx = 1\n", added=[2])
+    assert check_markitdown_imports(added, sources) == []

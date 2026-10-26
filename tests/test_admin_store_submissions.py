@@ -979,139 +979,6 @@ class TestAdminDelete:
         assert StoreLintRepository(conn).latest_findings("ent-sib") == []
         conn.close()
 
-    # -- what the page says ------------------------------------------------
-
-    def test_delete_ui_names_the_item_wide_reach(self, web_client):
-        """The label and confirm must not go back to saying "submission"."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        (sid,) = self._seed(conn, eid="ent-copy", name="copy-probe")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        # "Delete item + all installs" was the first attempt at this label. It
-        # overstated: this branch is only reachable when nobody has it
-        # installed, and the confirm below says so — so it named a consequence
-        # that cannot happen. A destructive label that overstates trains
-        # admins to discount labels, which is the same distrust the original
-        # "Delete" earned by understating.
-        assert "Delete this upload and its item" in html
-        assert "Delete item + all installs" not in html, "the label must not name installs this branch cannot have"
-        assert "Delete submission and its bundle?" not in html, "the old copy understated a destructive action"
-        assert "removes the skill itself" in html, "confirm must state the real reach"
-        assert "for everyone?" in html
-
-    @pytest.mark.parametrize(
-        "seed_kwargs,expected_reason",
-        [
-            (dict(visibility="approved", installs=12), "it is published"),
-            (dict(visibility="archived", installs=2), "it is archived"),
-            (dict(visibility="hidden", installs=1), "1 person has it installed"),
-            (dict(visibility="hidden", installs=4), "4 people have it installed"),
-            (dict(versions=2), "versions beyond this submission"),
-        ],
-    )
-    def test_delete_ui_links_out_and_says_why(self, web_client, seed_kwargs, expected_reason):
-        """No destructive button, a way through to the item page, and a reason.
-
-        The admin should not be left guessing why Delete is on one row and
-        absent from another.
-        """
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        sids = self._seed(conn, eid="ent-dep-ui", **seed_kwargs)
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "Delete item + all installs" not in html, (
-            "the queue must not offer a one-click removal of something people rely on"
-        )
-        assert "Delete submission record" not in html
-        assert "/marketplace/flea/ent-dep-ui" in html, "no way through to the item page"
-        assert expected_reason in html, "the page must say why delete is not here"
-
-    def test_the_reason_names_every_condition_that_applies(self, web_client):
-        """Published AND installed must name both, not just the first one.
-
-        The sentence's whole job is naming who is affected, and picking the
-        first true reason dropped the people from it — on a page that had the
-        install count in hand already. An admin reading "it is published"
-        alone cannot tell a skill nobody has from one twelve colleagues use.
-        """
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        sids = self._seed(conn, eid="ent-both", visibility="approved", installs=12, versions=2)
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        # Short, parallel clauses in a list: the long forms explain
-        # themselves and their trailing "so anyone can install it" turns a
-        # joined sentence into a run-on.
-        assert "12 people have it installed, it is published and it has other versions" in html
-        assert "so anyone can install it" not in html, (
-            "the self-explaining long form belongs to a lone reason, not a list"
-        )
-
-    def test_a_lone_reason_keeps_its_explanation(self, web_client):
-        """Alone, a reason has room to say why it matters."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        sids = self._seed(conn, eid="ent-lone-pub", visibility="approved", installs=0, versions=1)
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "it is published, so anyone can install it" in r.text
-
-    def test_a_lone_condition_is_not_joined(self, web_client):
-        """One reason reads as one clause — no stray "and"."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        sids = self._seed(conn, eid="ent-one", visibility="hidden", installs=3, versions=1)
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "3 people have it installed" in r.text
-        assert "3 people have it installed and" not in r.text
-
-    def test_delete_ui_scopes_the_label_when_there_is_no_entity(self, web_client):
-        """No entity → the reach really is one row, and the copy says so."""
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        user_id, _ = _create_user(web_client, "copy-purged@x.com")
-        conn = get_system_db()
-        sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id,
-            submitter_email="copy-purged@x.com",
-            type="skill",
-            name="legacy-copy",
-            version="1.0.0",
-            status="blocked_inline",
-            entity_id=None,
-        )
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "Delete submission record" in r.text
-        assert "Delete item + all installs" not in r.text
-
 
 # ---------------------------------------------------------------------------
 # TCRD-235 — submitter notification on terminal admin decisions
@@ -1171,7 +1038,7 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
-        assert payload["title"] == "notify-me"
+        assert payload["title"] == "Notify Me"
         assert payload["body"] == "Approved by admin"
         assert payload["event_key"] == f"store_submission:{sid}:overridden"
         assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
@@ -1229,7 +1096,7 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
-        assert payload["title"] == "deleted-thing"
+        assert payload["title"] == "Deleted thing"
         assert payload["body"] == "Removed by admin"
         assert payload["url"] is None
         assert payload["event_key"] == f"store_submission:{sid}:deleted"
@@ -1462,65 +1329,6 @@ class TestAdminListPagination:
 # ---------------------------------------------------------------------------
 # Detail page
 # ---------------------------------------------------------------------------
-
-
-class TestAdminDetailPage:
-    def test_detail_renders_for_existing_submission(self, web_client):
-        u, _ = _create_user(web_client, "u@x.com")
-        ids = _seed_submissions(
-            [
-                (u, "u@x.com", "skill", "thing", "1.0", "approved"),
-            ]
-        )
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=admin_cookies)
-        assert r.status_code == 200
-        body = r.text
-        assert ids[0] in body
-        assert "All submissions" in body
-        assert "Back to all submissions" not in body
-
-    @pytest.mark.parametrize("provider_ready", [False, True])
-    def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
-        from app.coordination import reset_coordination_for_tests
-        from src.store_guardrails import review_marker
-
-        monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
-        reset_coordination_for_tests()
-        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
-        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: provider_ready)
-        u, _ = _create_user(web_client, "held@x.com")
-        _, sub_id = _seed_quarantined_entity(u, "held@x.com", skill_name="heldrow", status="pending_llm")
-        _, admin_cookies = _create_admin(web_client)
-
-        held = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
-        assert held.status_code == 200, held.text
-        assert 'data-action="retry"' in held.text
-        assert 'data-action="override"' in held.text
-        assert "Waiting for admin action" in held.text
-
-        assert review_marker.mark_scheduled(sub_id)
-        running = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
-        assert running.status_code == 200, running.text
-        assert 'data-action="retry"' not in running.text
-        assert 'data-action="override"' not in running.text
-        assert "Review in progress" in running.text
-        reset_coordination_for_tests()
-
-    def test_detail_404_on_missing(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions/does-not-exist", cookies=admin_cookies)
-        assert r.status_code == 404
-
-    def test_detail_non_admin_forbidden(self, web_client):
-        u, user_cookies = _create_user(web_client, "u@x.com")
-        ids = _seed_submissions(
-            [
-                (u, "u@x.com", "skill", "thing", "1.0", "approved"),
-            ]
-        )
-        r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=user_cookies)
-        assert r.status_code in (302, 401, 403)
 
 
 # ---------------------------------------------------------------------------
@@ -2710,8 +2518,14 @@ class TestQuarantineGates:
         404 — same as if the entity didn't exist (no leak via 403).
         Covers every ``_enforce_visibility`` caller in app/api/store.py
         + the marketplace flea detail."""
-        owner_id, _ = _create_user(web_client, "owner@x.com")
+        from src.repositories import store_entities_repo
+
+        owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q3")
+        (get_store_dir() / entity_id / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        store_entities_repo().update(entity_id, photo_path="cover.png")
+        r = web_client.get(f"/api/store/entities/{entity_id}/photo", cookies=owner_cookies)
+        assert r.status_code == 200, "owner still sees the photo"
 
         _, intruder_cookies = _create_user(web_client, "snoop@x.com")
         r = web_client.get(
@@ -2728,7 +2542,7 @@ class TestQuarantineGates:
             f"/api/store/entities/{entity_id}/photo",
             cookies=intruder_cookies,
         )
-        assert r.status_code == 404, "photo must 404 for non-owner"
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found"), "photo must 404 for non-owner"
         r = web_client.get(
             f"/api/store/entities/{entity_id}/docs/anything.md",
             cookies=intruder_cookies,
@@ -2892,19 +2706,6 @@ class TestMarketplaceFleaConsolidation:
         assert "errored" in r.text or "Under review" in r.text
         # The actionable error detail must surface.
         assert "LLMTimeoutError" in r.text, "review_error banner must surface llm_findings.error"
-
-    def test_legacy_store_detail_url_returns_404(self, web_client):
-        """The /store/{id} route was deleted in v32+. Stale bookmarks 404."""
-        _, owner_cookies = _create_user(web_client, "u@x.com")
-        c = web_client.post(
-            "/api/store/entities",
-            files={"file": ("s.zip", _make_skill_zip("legacy"), "application/zip")},
-            data={"type": "skill"},
-            cookies=owner_cookies,
-        )
-        eid = c.json()["id"]
-        r = web_client.get(f"/store/{eid}", cookies=owner_cookies)
-        assert r.status_code == 404
 
     def test_marketplace_listing_includes_owner_quarantined(self, web_client):
         """Submitter sees their own non-approved entries in the
@@ -3072,23 +2873,6 @@ class TestArchiveSoftDelete:
         assert c.status_code == 409, c.text
         assert c.json()["detail"]["code"] == "conflict_owner_name"
 
-    def test_admin_queue_strips_archive_suffix_for_display(self, web_client):
-        """Admin queue renders the original name (not the suffixed one)
-        in the row's name cell so admins don't see ugly markers."""
-        owner_id, owner_cookies = _create_user(web_client, "displaystrip@x.com")
-        eid = self._upload_clean(web_client, owner_cookies, name="displaytest")
-        web_client.delete(f"/api/store/entities/{eid}", cookies=owner_cookies)
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            "/admin/store/submissions?status=archived",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        body = r.text
-        assert "displaytest" in body
-        assert "__archived__" not in body, "admin queue must strip the archive-rename suffix for display"
-
     def test_owner_can_archive_approved_entity(self, web_client):
         """DELETE without ?hard=true on owner's approved entity = soft archive.
         Bundle stays on disk; existing installs preserved."""
@@ -3167,8 +2951,8 @@ class TestArchiveSoftDelete:
             f"/api/store/entities/{eid}/install",
             cookies=other_cookies,
         )
-        assert r.status_code == 409
-        assert r.json()["detail"] == "entity_not_approved"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_archived_still_serves_existing_installs(self, web_client):
         """Pre-existing user_store_installs keep getting the entity in
@@ -3194,6 +2978,15 @@ class TestArchiveSoftDelete:
         row = next(r for r in installs if r["id"] == eid)
         assert row["visibility_status"] == "archived"
         conn.close()
+        from src.repositories import store_entities_repo
+
+        (get_store_dir() / eid / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        store_entities_repo().update(eid, photo_path="cover.png")
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=other_cookies)
+        assert r.status_code == 200, "the installer's stack card keeps its cover"
+        _, stranger_cookies = _create_user(web_client, "stranger@x.com")
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=stranger_cookies)
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found")
 
     def test_owner_cannot_archive_quarantined(self, web_client):
         """Owner Delete on quarantined still refused (existing v32 policy)."""
@@ -3401,36 +3194,6 @@ class TestSubmissionLifecycleMarking:
         names = {s["name"] for s in r.json()["items"]}
         assert "lc-d-hard" in names
 
-    def test_deleted_submission_detail_renders_timeline(self, web_client):
-        """Regression: hard-deleted submissions used to lose their activity
-        timeline because mark_deleted_for_entity nulled entity_id, severing
-        the audit_log linkage. Tombstone semantics: entity_id is preserved
-        post-delete so `store_entity:{entity_id}` audits keep resolving."""
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        _, owner_cookies = _create_user(web_client, "owner@x.com")
-        eid = self._upload_clean(web_client, owner_cookies, name="lc-d-timeline")
-
-        conn = get_system_db()
-        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.delete(f"/api/store/entities/{eid}?hard=true", cookies=admin_cookies)
-        assert r.status_code == 204, r.text
-
-        # Detail page must render and include at least one audit row
-        # (creation events scoped to store_entity:{eid} would otherwise
-        # be invisible after the entity_id link was nulled).
-        r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        # Sanity: the deleted submission's body references the original
-        # entity_id (the tombstone), proving the linkage survives.
-        assert eid in r.text
-
 
 # ---------------------------------------------------------------------------
 # Coverage gap fills (post-pre-PR audit)
@@ -3496,40 +3259,6 @@ class TestFleaDetailSubmissionStatusField:
         # the leak isn't reachable either way — also acceptable.
 
 
-class TestDetailPageEntityLifecycleRow:
-    """The submission detail page renders Status (verdict) and Entity
-    lifecycle side by side so admins see the verdict-vs-lifecycle
-    distinction at a glance. Locks in the row's presence so a future
-    template refactor can't silently drop it."""
-
-    def _upload_clean(self, web_client, cookies, name="elr"):
-        c = web_client.post(
-            "/api/store/entities",
-            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
-            data={"type": "skill"},
-            cookies=cookies,
-        )
-        assert c.status_code == 201, c.text
-        return c.json()["id"]
-
-    def test_detail_renders_entity_lifecycle_row(self, web_client):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        _, owner_cookies = _create_user(web_client, "owner@x.com")
-        eid = self._upload_clean(web_client, owner_cookies, name="elr-1")
-        conn = get_system_db()
-        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
-        conn.close()
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        assert 'id="det-verdict-badge"' in r.text
-        assert "Entity lifecycle" in r.text
-
-
 class TestAuditLogResourcePrefix:
     """Locks in the contract that submission-event audits land at
     resources the activity-timeline query knows how to find. Two
@@ -3579,24 +3308,6 @@ class TestAuditLogResourcePrefix:
             "timeline query relies on"
         )
 
-        # And the rendered timeline must include the action.
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        # Either accepted (guardrails on) or approved (guardrails off);
-        # both appear in rows returned by the timeline query when the
-        # query covers the helper's `store_entity:` resource pattern.
-        assert any(
-            a in r.text
-            for a in (
-                "store.submission.accepted",
-                "store.submission.approved",
-            )
-        )
-
     def test_runner_audit_uses_prefixed_resource(self, monkeypatch, web_client):
         """runner.py's audit calls must use `store_submission:{id}` —
         we drive that path by faking a config-loader failure inside
@@ -3643,21 +3354,6 @@ class TestAuditLogResourcePrefix:
         )
 
 
-class TestListPageFilterDropdowns:
-    """Custom design-system dropdown on the list page's Type / Per page
-    filters (#1055). `#f-type` / `#f-limit` stay real `<select>`s in the DOM
-    (the GET form submits their `.value` unchanged) with a `ds.dropdown()`
-    custom button+menu alongside each. Visibility between the two is a CSS
-    theme decision (paper-skin.css), not a template one.
-    """
-
-    def test_dropdown_js_module_is_loaded(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200
-        assert "js/components/ds_dropdown.js" in r.text
-
-
 class TestTheArchiveButtonAgreesWithTheEndpoint:
     """Devin Review on #1263: the API allowed the withdrawal, the page did not.
 
@@ -3686,161 +3382,6 @@ class TestTheArchiveButtonAgreesWithTheEndpoint:
 # ---------------------------------------------------------------------------
 # TCRD-276 — the queue can be triaged without opening each row
 # ---------------------------------------------------------------------------
-
-
-class TestAnAlreadyDeletedItemOffersNothing:
-    """Found by a UX review of the running page, not by a test.
-
-    A hard delete tombstones the submission and keeps its `entity_id` for the
-    audit timeline, so the row still resolves — and
-    `safe_to_remove_whole_item` answers True for a missing entity ("counts as
-    safe", right for the purge reclaiming debris, wrong as a UI scope signal).
-    The page therefore rendered "entity gone" beside a "Delete item + all
-    installs" button whose confirm itemised versions, bundles and votes that
-    no longer existed: this ticket's own defect inverted.
-    """
-
-    @staticmethod
-    def _tombstone(conn, eid="tomb-detail", name="already-deleted"):
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        StoreEntitiesRepository(conn).create(
-            id=eid,
-            owner_user_id="author",
-            owner_username="author",
-            type="skill",
-            name=name,
-            description="x" * 30,
-            category=None,
-            version="1.0.0",
-            file_size=10,
-            visibility_status="hidden",
-        )
-        subs = StoreSubmissionsRepository(conn)
-        sid = subs.create(
-            submitter_id="author",
-            submitter_email="author@x.com",
-            type="skill",
-            name=name,
-            version="1.0.0",
-            status="blocked_llm",
-            entity_id=eid,
-        )
-        subs.mark_deleted_for_entity(eid)
-        conn.execute("DELETE FROM store_entities WHERE id = ?", [eid])
-        return sid
-
-    def test_no_destructive_button_and_no_invented_reason(self, web_client):
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        sid = self._tombstone(conn)
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "Delete this upload and its item" not in html
-        assert "Delete item + all installs" not in html
-        assert "Delete submission record" not in html
-        assert "already deleted" in html, "the page must say why there is nothing to do"
-        # The fallback reason is for an unreadable history. A deleted item is
-        # not that, and claiming it pointed the admin at a page that 404s.
-        assert "its history could not be read" not in html
-        assert "people depend on this" not in html
-
-
-class TestARejectedFirstUploadIsNotCalledInReview:
-    """`pending_llm -> blocked_llm` leaves the entity at `visibility_status
-    = 'pending'` (src/db.py's transition table), so a REJECTED first upload
-    rendered "In review" — on the column added to stop this page misreporting
-    state, and inconsistently with `blocked_inline`, which writes `hidden`
-    and so read "Quarantined".
-    """
-
-    @staticmethod
-    def _pending_entity(conn, eid, name, sub_status):
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        StoreEntitiesRepository(conn).create(
-            id=eid,
-            owner_user_id="author",
-            owner_username="author",
-            type="skill",
-            name=name,
-            description="x" * 30,
-            category=None,
-            version="1.0.0",
-            file_size=10,
-            visibility_status="pending",
-        )
-        return StoreSubmissionsRepository(conn).create(
-            submitter_id="author",
-            submitter_email="author@x.com",
-            type="skill",
-            name=name,
-            version="1.0.0",
-            status=sub_status,
-            entity_id=eid,
-        )
-
-    def test_rejected_reads_rejected_and_in_flight_reads_in_review(self, web_client):
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._pending_entity(conn, "pend-rej", "rejected-first-upload", "blocked_llm")
-        self._pending_entity(conn, "pend-live", "still-in-review", "pending_llm")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "Rejected, not published" in html, "a landed rejection must not read as still in flight"
-        assert "In review" in html, "and a genuinely pending one must still say so"
-
-
-class TestTheWhenColumnSurvivesTheGlobalHydrator:
-    """datetime.js's hydrator binds on DOMContentLoaded and rewrites every
-    `time[datetime]` it has not already stamped — it ran after this page's
-    parse-time render and replaced the relative text with an absolute local
-    datetime. `data-hydrated="1"` is the documented opt-out (chats.html).
-    """
-
-    def test_the_cell_opts_out_and_uses_the_canonical_formatter(self, web_client):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        user_id, _ = _create_user(web_client, "when@x.com")
-        conn = get_system_db()
-        StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id,
-            submitter_email="when@x.com",
-            type="skill",
-            name="when-row",
-            version="1.0.0",
-            status="blocked_inline",
-            entity_id=None,
-        )
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert 'data-hydrated="1"' in html, "without the opt-out the global hydrator overwrites the relative text"
-        assert "AgnesTime.formatRelative" in html or "formatRelative" in html, (
-            "use the canonical formatter, which has a 7-day ceiling the hand-rolled copy lacked"
-        )
-        # datetime.js is `defer`-loaded, so `AgnesTime` does not exist when
-        # this inline script parses. Relying on the 10s interval to catch up
-        # meant the column never went relative at all, because the poll
-        # reloads the page at 5s while anything is pending. Render on
-        # DOMContentLoaded, when deferred scripts have run.
-        assert "DOMContentLoaded" in html, "the first relative paint must not wait on the interval"
 
 
 class TestDeleteIsAdminOnly:
@@ -3939,173 +3480,6 @@ class TestTheAuthorSurfaceSurvivesADelete:
         assert "Doomed Skill" not in lib.text, "a purged item must not leave a row in its author's Library"
 
 
-class TestTheQueueSaysWhatARowIs:
-    """A row the author made Private sat in the Pending chip pulsing
-    "awaiting review" and would never be published, because the queue
-    rendered the review verdict and nothing about the item.
-
-    `list_for_admin` has always selected the item's live `visibility_status`
-    through its LEFT JOIN; no column drew it.
-    """
-
-    @staticmethod
-    def _seed(conn, *, eid, visibility, name):
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        StoreEntitiesRepository(conn).create(
-            id=eid,
-            owner_user_id="author",
-            owner_username="author",
-            type="skill",
-            name=name,
-            description="x" * 30,
-            category=None,
-            version="1.0.0",
-            file_size=10,
-            visibility_status=visibility,
-        )
-        return StoreSubmissionsRepository(conn).create(
-            submitter_id="author",
-            submitter_email="author@x.com",
-            type="skill",
-            name=name,
-            version="1.0.0",
-            status="pending_llm",
-            entity_id=eid,
-        )
-
-    def test_a_private_draft_is_distinguishable_from_a_candidate(self, web_client):
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._seed(conn, eid="q-priv", visibility="hidden", name="private-draft")
-        self._seed(conn, eid="q-live", visibility="approved", name="published-thing")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "Private draft" in html, "a deliberately-private row must say so"
-        assert "Published" in html, "and a published one must not look the same"
-        assert "visibility_status: hidden" in html
-        assert "visibility_status: approved" in html
-        # "Everyone" answers a member's "who can see this?", not a reviewer's
-        # "did we block this?" — it must not leak onto this column.
-        assert ">Everyone<" not in html
-
-    def test_a_quarantined_item_is_not_called_private(self, web_client):
-        """`hidden` is written by the author choosing Private AND by guardrail
-        quarantine, so `visibility_status` alone cannot label it — and on the
-        review queue, of all pages, calling a quarantined item "Private"
-        misreports the state the page exists to act on. Split on
-        `entity_has_adverse_verdict`, the predicate the detail page uses.
-
-        See #1177 / #1178 for the two bugs a visibility-only read caused.
-        """
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        # Both items are `hidden`. One was rejected by review; one never was.
-        self._seed(conn, eid="q-quar", visibility="hidden", name="quarantined-thing")
-        StoreSubmissionsRepository(conn).create(
-            submitter_id="author",
-            submitter_email="author@x.com",
-            type="skill",
-            name="quarantined-thing",
-            version="0.9.0",
-            status="blocked_llm",
-            entity_id="q-quar",
-        )
-        self._seed(conn, eid="q-draft", visibility="hidden", name="just-a-draft")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "Quarantined" in html, "a rejected item must not read as Private"
-        assert "Private draft" in html, "and an unrejected one must not read as blocked"
-
-    def test_a_row_with_no_item_says_so_rather_than_claiming_private(self, web_client):
-        """A TTL-purged or pre-entity row has no item to describe."""
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        user_id, _ = _create_user(web_client, "orphan@x.com")
-        conn = get_system_db()
-        StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id,
-            submitter_email="orphan@x.com",
-            type="skill",
-            name="orphan-row",
-            version="1.0.0",
-            status="blocked_inline",
-            entity_id=None,
-        )
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "no item" in r.text
-
-    def test_a_tombstoned_row_says_the_item_is_gone(self, web_client):
-        """A hard delete keeps the tombstone's `entity_id` on purpose, so the
-        LEFT JOIN yields a NULL visibility — which is NOT "this row never had
-        an item". Falling through to the label lookup rendered every row on
-        the queue's own Deleted filter as "Unknown".
-
-        Found by deleting one through the UI, not by a test — which is why
-        this one exists.
-        """
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._seed(conn, eid="q-tomb", visibility="hidden", name="deleted-thing")
-        # Exactly what the delete leaves behind: entity gone, pointer kept.
-        StoreSubmissionsRepository(conn).mark_deleted_for_entity("q-tomb")
-        conn.execute("DELETE FROM store_entities WHERE id = 'q-tomb'")
-        assert StoreEntitiesRepository(conn).get("q-tomb") is None
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions?status=deleted", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "Deleted" in r.text
-        assert "Unknown" not in r.text, "a row whose item was removed must say so, not shrug"
-
-    def test_the_auto_refresh_is_bounded_and_says_when_it_stops(self, web_client):
-        """It used to reload every 5s forever while anything was pending."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._seed(conn, eid="q-poll", visibility="hidden", name="poll-row")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        html = r.text
-
-        assert "GIVE_UP_AFTER" in html, "the refresh must have a ceiling"
-        assert "sessionStorage" in html, "a full reload resets the script, so the attempt count has to persist"
-        assert "Stopped auto-refreshing" in html, (
-            "going quiet is its own defect — a settled queue and one that gave up watching must not look identical"
-        )
-        # The unbounded original, which must not come back.
-        assert "setTimeout(() => window.location.reload(), 5000)" not in html
-        # And it must not SELECT with `:has()` — an unsupported selector
-        # throws out of querySelectorAll and would take the row click
-        # handlers down with it. Asserted on the call, not the substring:
-        # the code comment explaining this decision names `tr:has(...)` too.
-        assert "querySelectorAll('tr:has" not in html
-        assert 'querySelectorAll("tr:has' not in html
-
-
 class TestGrantsCountAsDependents:
     """A ``store_entity`` grant lets every member of a group install the item
     with no install row existing yet, so an install count of zero does not
@@ -4133,24 +3507,6 @@ class TestGrantsCountAsDependents:
         conn = get_system_db()
         assert StoreEntitiesRepository(conn).get("ent-granted") is not None, "item removed"
         conn.close()
-
-        # The page names the reason, in the same register as the other three.
-        html = web_client.get("/admin/store/submissions/" + sid, cookies=admin_cookies).text
-        assert "it is shared with 1 group, whose members can install it" in html
-        assert "Delete this upload and its item" not in html
-
-
-class TestRefreshIsBoundedWithoutStorage:
-    """When sessionStorage throws, the attempt counter cannot survive a full
-    reload, so a 5s reload would never reach its ceiling. The page must not
-    schedule one at all in that case and must say so."""
-
-    def test_no_storage_means_no_timer(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
-        assert "storageOk = false" in html, "a storage failure must be recorded, not swallowed as n = 0"
-        assert "storageOk && n < GIVE_UP_AFTER" in html, "the reload timer must be gated on working storage"
-        assert "blocks session storage" in html, "the stopped notice must explain why it is not refreshing"
 
 
 class TestLateVerdictAfterDelete:
@@ -4188,67 +3544,6 @@ class TestStatusColumnUsesAHumanLabel:
     review-status enum (`pending_llm`, `blocked_inline`, `review_error`)
     instead of a human label like the rest of the page. The raw value must
     still be reachable (for debugging), just not as the primary text."""
-
-    def test_pending_statuses_read_in_review(self, web_client):
-        _create_user(web_client, "author@x.com")
-        _seed_submissions(
-            [
-                ("author", "author@x.com", "skill", "thing-a", "1.0", "pending_llm"),
-                ("author", "author@x.com", "skill", "thing-b", "1.0", "pending_inline"),
-            ]
-        )
-        _, admin_cookies = _create_admin(web_client)
-
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
-        assert ">In review<" in html
-        assert ">pending_llm<" not in html
-        assert ">pending_inline<" not in html
-        assert 'title="pending_llm"' in html
-        assert 'title="pending_inline"' in html
-
-    def test_blocked_statuses_read_blocked(self, web_client):
-        _create_user(web_client, "author@x.com")
-        _seed_submissions(
-            [
-                ("author", "author@x.com", "skill", "thing-c", "1.0", "blocked_inline"),
-                ("author", "author@x.com", "skill", "thing-d", "1.0", "blocked_llm"),
-            ]
-        )
-        _, admin_cookies = _create_admin(web_client)
-
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
-        assert ">Blocked<" in html
-        assert ">blocked_inline<" not in html
-        assert ">blocked_llm<" not in html
-
-    def test_review_error_reads_review_error(self, web_client):
-        _create_user(web_client, "author@x.com")
-        _seed_submissions(
-            [
-                ("author", "author@x.com", "skill", "thing-e", "1.0", "review_error"),
-            ]
-        )
-        _, admin_cookies = _create_admin(web_client)
-
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
-        assert ">Review error<" in html
-        assert ">review_error<" not in html
-
-    def test_unpublished_reads_unpublished(self, web_client):
-        """Devin review on #2732: a draft held back from review
-        (UNPUBLISHED_SUBMISSION_STATUS) fell through the map's default and
-        printed the raw enum like every other unmapped status would."""
-        _create_user(web_client, "author@x.com")
-        _seed_submissions(
-            [
-                ("author", "author@x.com", "skill", "thing-f", "1.0", "unpublished"),
-            ]
-        )
-        _, admin_cookies = _create_admin(web_client)
-
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
-        assert ">Unpublished<" in html
-        assert 'title="unpublished"' in html
 
     def test_every_valid_status_has_a_label(self):
         """Devin review (analysis) on #2732: the label map duplicates

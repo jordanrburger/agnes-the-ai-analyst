@@ -12,6 +12,7 @@ directly, with stubbed repos — the endpoint-level wiring is covered in
 
 from __future__ import annotations
 
+import app.api.stack_views  # noqa: F401
 from app.services.agent_ingredients import knowledge_sources_for, policy_disclosure_for_knowledge
 
 _OWNER = {"id": "owner1", "email": "owner@example.com"}

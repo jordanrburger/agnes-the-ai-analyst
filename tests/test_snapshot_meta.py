@@ -69,32 +69,33 @@ class TestSnapshotLock:
         """
         import subprocess
         import sys
-        import time
 
         child = (
-            "import sys, time; from pathlib import Path; "
+            "import sys; from pathlib import Path; "
+            "from filelock import FileLock, Timeout; "
             "from cli.snapshot_meta import snapshot_lock; "
             "d = Path(sys.argv[1]); "
-            "lock = snapshot_lock(d); lock.__enter__(); "
-            "print(f'{time.time():.6f}'); "
-            "lock.__exit__(None, None, None)"
+            "probe = FileLock(str(d / '.lock')); "
+            "busy = False\n"
+            "try:\n"
+            "    probe.acquire(timeout=0)\n"
+            "    probe.release()\n"
+            "except Timeout:\n"
+            "    busy = True\n"
+            "print('busy' if busy else 'free', flush=True)\n"
+            "sys.stdin.readline()\n"
+            "with snapshot_lock(d):\n"
+            "    print('acquired', flush=True)\n"
         )
         with snapshot_lock(snap_dir):
             proc = subprocess.Popen(
                 [sys.executable, "-c", child, str(snap_dir)],
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
                 cwd=str(Path(__file__).resolve().parents[1]),
             )
-            time.sleep(0.5)  # child must still be waiting on the lock here
-            assert proc.poll() is None, "child acquired the lock while parent held it"
-            released_at = time.time()
-        out, _ = proc.communicate(timeout=10)
+            assert proc.stdout.readline().strip() == "busy"
+        out, _ = proc.communicate("\n", timeout=10)
         assert proc.returncode == 0, out
-        # Wall-clock, not a duration threshold: the child's start-up cost varies
-        # far too much for "it waited N seconds" to be a stable assertion, but
-        # "it acquired only after the parent let go" is exact.
-        assert float(out.strip()) >= released_at, (
-            f"child acquired the lock before the parent released it: {out!r} "
-            f"< {released_at!r}"
-        )
+        assert out.strip() == "acquired"

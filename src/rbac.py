@@ -32,7 +32,9 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
-def table_not_in_stack_message(table_id: str) -> str:
+def table_not_in_stack_message(
+    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
+) -> str:
     """Standardized 403 detail string for table-access denial.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
@@ -54,10 +56,28 @@ def table_not_in_stack_message(table_id: str) -> str:
     there at all, so the package sentence would send the analyst to an admin
     for a grant they may already hold and that could never surface the table.
     """
-    from connectors.internal.access import is_internal_table
+    from connectors.internal.access import is_aggregate_table, is_internal_table
 
     if is_internal_table(table_id):
-        from connectors.internal.registry import USAGE_PACKAGE_SLUG, internal_table_available
+        from connectors.internal.registry import (
+            MAINTAINER_GROUP,
+            OPS_PACKAGE_SLUG,
+            USAGE_PACKAGE_SLUG,
+            internal_table_available,
+        )
+
+        if is_aggregate_table(table_id):
+            if not internal_table_available(table_id):
+                return (
+                    f"Table '{table_id}' is not available on this instance: the maintainer ops tables need "
+                    f"a Postgres-backed instance with the `maintainer_ops` switch turned on."
+                )
+            return (
+                f"Table '{table_id}' is not in your stack. It carries instance-wide operating numbers — "
+                f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
+                f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
+                f"never synced to your laptop."
+            )
 
         if not internal_table_available(table_id):
             return (
@@ -74,11 +94,63 @@ def table_not_in_stack_message(table_id: str) -> str:
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop."
         )
+    addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
+    if addable:
+        names = ", ".join(f"'{p['name']}'" for p in addable)
+        return (
+            f"Table '{table_id}' is not in your stack, but it is in a Data Package you can add: {names}. "
+            f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`."
+        )
     return (
         f"Table '{table_id}' is not in your stack. Ask an admin to add it "
         f"to a Data Package you have access to (Required or in your stack), "
         f"then run `agnes pull` to refresh."
     )
+
+
+def _registry_row_of(table_ref: str) -> dict | None:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    return repo.get(table_ref) or next(
+        (r for r in repo.list_all() if str(r.get("name") or "").lower() == table_ref.lower()), None
+    )
+
+
+def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
+    if not isinstance(user, dict) or not user.get("id"):
+        return []
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
+    from src.repositories import data_packages_repo
+
+    try:
+        row = _registry_row_of(table_ref)
+        if not row:
+            return []
+        entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
+        addable = {e.id: e for e in entries if not e.in_stack and e.status not in UNDELIVERABLE_STATUSES}
+        if not addable:
+            return []
+        packages = data_packages_repo().list_packages_of_table(str(row["id"]))
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"id": p["id"], "name": addable[p["id"]].name} for p in packages if p["id"] in addable]
+
+
+def unsubscribed_package_hint(user, table_ref: str, conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
+    if not isinstance(user, dict) or not user.get("id"):
+        return None
+    try:
+        row = _registry_row_of(table_ref)
+        if not row:
+            return None
+        packages = addable_packages_of_table(user, str(row["id"]), conn)
+        if not packages or can_access_table(user, str(row["id"]), conn):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return {"table_id": str(row["id"]), "available_in": packages}
 
 
 def require_table_access(
@@ -93,7 +165,7 @@ def require_table_access(
     if not can_access_table(user, table_id, conn):
         raise HTTPException(
             status_code=403,
-            detail=table_not_in_stack_message(table_id),
+            detail=table_not_in_stack_message(table_id, user, conn),
         )
 
 
@@ -140,7 +212,10 @@ def can_access_table(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_internal_table
+        from connectors.internal.access import is_aggregate_table, is_internal_table
+
+        if is_aggregate_table(table_id):
+            return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
         # / agent-session): they have no personal stack, so "is the package
@@ -174,6 +249,14 @@ def can_access_table(
     if not user_id:
         return False
 
+    from connectors.internal.access import is_aggregate_table
+
+    if is_aggregate_table(table_id):
+        from connectors.internal.registry import internal_table_available
+
+        if not internal_table_available(table_id):
+            return False
+
     # On Postgres never open the system DuckDB — the RBAC helpers below
     # (is_user_admin / StackResolver / data_packages_repo) route through the
     # repository factory when ``conn`` is None (see their use_pg() guards), so
@@ -188,7 +271,8 @@ def can_access_table(
         from app.auth.access import is_user_admin
 
         if is_user_admin(user_id, conn) and _credential_surface(user) == "all":
-            return True
+            if not hidden_from_admin(user_id, [table_id]):
+                return True
 
         # Collection-derived tables (uploaded files → SQL-queryable tables, #4)
         # inherit their owning collection's access — owner OR group share.
@@ -207,7 +291,7 @@ def can_access_table(
         if _row and (_row.get("source_type") or "") == "collection":
             from app.auth.access import can_access_collection
 
-            if can_access_collection(user_id, _row.get("bucket") or "", conn):
+            if can_access_collection(user_id, _row.get("bucket") or "", conn, admin_sees_all=False):
                 return True
 
         # App-owned tables (hosted data apps declaring/appending rows, #E):
@@ -238,6 +322,76 @@ def can_access_table(
     finally:
         if should_close:
             conn.close()
+
+
+_DERIVED_SOURCE_TYPES = ("collection", "data_app")
+_OWNER_SCAN_LIMIT = 100_000
+
+
+def _derived_owners() -> dict[tuple[str, str], Optional[str]]:
+    from src.repositories import data_apps_repo, file_corpora_repo
+
+    owners: dict[tuple[str, str], Optional[str]] = {}
+    for corpus in file_corpora_repo().list(limit=_OWNER_SCAN_LIMIT):
+        owners[("collection", corpus["id"])] = corpus.get("created_by")
+    for app in data_apps_repo().list(include_drafts=True, limit=_OWNER_SCAN_LIMIT):
+        owners[("data_app", app["id"])] = app.get("owner_user_id")
+    return owners
+
+
+def _hidden_derived_ids(user_id: str, rows: list[dict]) -> frozenset[str]:
+    from app.auth.access import accessible_collection_ids, owned_data_app_ids
+    from app.auth.super_admin import owned_by_another_person
+    from src.request_memo import memoized
+
+    derived = [row for row in rows if row.get("id") and (row.get("source_type") or "") in _DERIVED_SOURCE_TYPES]
+    if not derived:
+        return frozenset()
+    caller = {"id": user_id}
+    reachable = memoized(
+        ("derived_sources_reachable", user_id),
+        lambda: {
+            "collection": frozenset(accessible_collection_ids(caller, admin_sees_all=False) or ()),
+            "data_app": frozenset(owned_data_app_ids(caller, admin_sees_all=False) or ()),
+        },
+    )
+    owners = memoized(("derived_source_owners",), _derived_owners)
+    hidden: set[str] = set()
+    for row in derived:
+        key = (row["source_type"], row.get("bucket") or "")
+        if key[1] in reachable[key[0]] or not owned_by_another_person(owners.get(key), user_id):
+            continue
+        hidden.add(row["id"])
+    return frozenset(hidden)
+
+
+def hidden_from_admin(user_id: str, table_ids: list[str]) -> frozenset[str]:
+    from app.auth.super_admin import user_reaches_private_content
+    from src.repositories import table_registry_repo
+
+    if user_reaches_private_content(user_id):
+        return frozenset()
+    repo = table_registry_repo()
+    return _hidden_derived_ids(user_id, [row for row in (repo.get(t) for t in table_ids) if row])
+
+
+def _admin_table_ids(user_id: str) -> Optional[list[str]]:
+    from app.auth.super_admin import user_reaches_private_content
+    from src.request_memo import memoized
+
+    if user_reaches_private_content(user_id):
+        return None
+    return memoized(("admin_table_ids", user_id), lambda: _admin_table_ids_uncached(user_id))
+
+
+def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
+    from src.repositories import table_registry_repo
+
+    rows = table_registry_repo().list_all()
+    hidden = _hidden_derived_ids(user_id, rows)
+    if not hidden:
+        return None
+    return [row["id"] for row in rows if row.get("id") and row["id"] not in hidden]
 
 
 def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
@@ -337,13 +491,12 @@ def get_accessible_tables(
 
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
+        from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
 
-        result = list(user.intersection.get(ResourceType.TABLE.value, frozenset()))
+        result = [t for t in user.intersection.get(ResourceType.TABLE.value, frozenset()) if not is_aggregate_table(t)]
         if getattr(user, "internal_tables_reachable", False):
-            from connectors.internal.access import INTERNAL_TABLES
-
             for t in INTERNAL_TABLES:
-                if t.registry_id not in result:
+                if not is_aggregate_table(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 
@@ -363,14 +516,7 @@ def get_accessible_tables(
         from app.auth.access import is_user_admin
 
         if is_user_admin(user_id, conn) and _credential_surface(user) == "all":
-            # Admin on a full-surface credential sees everything. The None
-            # sentinel is also a perf contract (single resolution, no N+1 —
-            # see app/api/catalog.py) so a surface='all' admin must get
-            # None, never a concrete all-ids list. An admin on a
-            # surface='stack' PAT falls through to the stack branch below —
-            # StackResolver.stack() already carries the admin subscription
-            # bypass, so their curated stack resolves like any analyst's.
-            return None
+            return _admin_table_ids(user_id)
 
         from app.services.stack_resolver import StackResolver
         from app.resource_types import ResourceType
@@ -390,7 +536,7 @@ def get_accessible_tables(
         from app.auth.access import accessible_collection_ids as _acc_cols
         from app.auth.access import owned_data_app_ids as _owned_apps
 
-        allowed_corpora = _acc_cols(user, conn)  # None == admin (returned above)
+        allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
         # A full-surface admin returned `None` above, so an admin who gets
         # here holds a stack-scoped PAT: ownership must still count for them
         # (`admin_sees_all=False`), or the sentinel would collapse to "no

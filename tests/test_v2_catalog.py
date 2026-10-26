@@ -1,13 +1,11 @@
-import importlib
 import pytest
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -76,10 +74,10 @@ def _make_admin(conn) -> dict:
 
 
 class TestCatalogShape:
-    def test_admin_sees_both_tables(self, reload_db):
+    def test_admin_sees_both_tables(self, db_at_tmp):
         from app.api.v2_catalog import build_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed_two_tables(conn)
             admin = _make_admin(conn)
@@ -89,10 +87,10 @@ class TestCatalogShape:
         finally:
             conn.close()
 
-    def test_local_table_has_duckdb_flavor(self, reload_db):
+    def test_local_table_has_duckdb_flavor(self, db_at_tmp):
         from app.api.v2_catalog import build_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed_two_tables(conn)
             admin = _make_admin(conn)
@@ -103,10 +101,10 @@ class TestCatalogShape:
         finally:
             conn.close()
 
-    def test_bq_table_has_bigquery_flavor(self, reload_db):
+    def test_bq_table_has_bigquery_flavor(self, db_at_tmp):
         from app.api.v2_catalog import build_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed_two_tables(conn)
             admin = _make_admin(conn)
@@ -126,10 +124,10 @@ class TestServerOnlyCatalog:
     ``server_only`` flag and point ``fetch_via`` at ``agnes query --remote``,
     not the misleading "already local" / snapshot-create hints."""
 
-    def test_server_only_keboola_table_points_to_remote(self, reload_db):
+    def test_server_only_keboola_table_points_to_remote(self, db_at_tmp):
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             v2_catalog._table_rows_cache.clear()
             _seed_server_only(conn)
@@ -143,10 +141,10 @@ class TestServerOnlyCatalog:
             conn.close()
             v2_catalog._table_rows_cache.clear()
 
-    def test_server_only_bigquery_table_points_to_remote_not_snapshot(self, reload_db):
+    def test_server_only_bigquery_table_points_to_remote_not_snapshot(self, db_at_tmp):
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             v2_catalog._table_rows_cache.clear()
             _seed_server_only(conn)
@@ -160,7 +158,7 @@ class TestServerOnlyCatalog:
             conn.close()
             v2_catalog._table_rows_cache.clear()
 
-    def test_internal_table_fetch_via_does_not_claim_already_local(self, reload_db):
+    def test_internal_table_fetch_via_does_not_claim_already_local(self, db_at_tmp):
         """#898: internal tables (agnes_audit & co.) live in the server state
         backend and are never synced locally (`agnes pull` skips them and the
         sync API refuses to sign their parquet URLs) — "already local" would
@@ -169,7 +167,7 @@ class TestServerOnlyCatalog:
         from app.api import v2_catalog
         from src.repositories.table_registry import TableRegistryRepository
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             v2_catalog._table_rows_cache.clear()
             TableRegistryRepository(conn).register(
@@ -193,12 +191,12 @@ class TestServerOnlyCatalog:
             conn.close()
             v2_catalog._table_rows_cache.clear()
 
-    def test_regular_local_table_still_reports_already_local(self, reload_db):
+    def test_regular_local_table_still_reports_already_local(self, db_at_tmp):
         # No over-correction: a normally-distributed local table keeps its
         # "already local" hint and reports server_only=False.
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             v2_catalog._table_rows_cache.clear()
             _seed_two_tables(conn)
@@ -217,10 +215,10 @@ class TestCatalogCacheRbac:
     seeing tables for up to TTL. Cache the underlying rows globally; enforce
     RBAC fresh per request. Same pattern as v2_schema.py / v2_sample.py."""
 
-    def test_rbac_decision_is_fresh_per_call_not_cached(self, reload_db, monkeypatch):
+    def test_rbac_decision_is_fresh_per_call_not_cached(self, db_at_tmp, monkeypatch):
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed_two_tables(conn)
             # Use a real (non-admin) user id; the stub get_accessible_tables
@@ -273,12 +271,12 @@ class TestCatalogRbacCollapsedToConstant:
 
     def test_get_accessible_tables_called_once_regardless_of_row_count(
         self,
-        reload_db,
+        db_at_tmp,
         monkeypatch,
     ):
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             from src.repositories.table_registry import TableRegistryRepository
 
@@ -313,13 +311,13 @@ class TestCatalogRbacCollapsedToConstant:
             conn.close()
             v2_catalog._table_rows_cache.clear()
 
-    def test_analyst_sees_only_granted_tables_not_all(self, reload_db):
+    def test_analyst_sees_only_granted_tables_not_all(self, db_at_tmp):
         """Sanity check that the collapsed filter still enforces RBAC:
         an analyst with no stack sees none of the non-internal tables,
         an admin sees all of them."""
         from app.api import v2_catalog
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed_two_tables(conn)
             v2_catalog._table_rows_cache.clear()

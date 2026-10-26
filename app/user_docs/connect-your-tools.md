@@ -88,7 +88,7 @@ turned on. The main groups:
 - **Skills:** the skills and plugins available to you, including the full
   instructions for each one.
 - **Your stack:** browse and add items to your stack, the same as in the
-  [Library](/library).
+  [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
   "how do I…" questions about {{ brand }} itself.
 - **Optional features:** artifacts, data apps, agents and issue reports, on
@@ -120,9 +120,9 @@ Google account, connect yours once. See
 - **Never share a token.** A token lets anyone act as you, with all your
   access. Don't paste it into a chat, a ticket or a shared document. If
   someone needs access, an admin can give them their own account.
-- **Manage your tokens on your profile.** Open [Profile](/me/profile#tokens)
-  (it's also in the account menu) and look under **Personal Authentication
-  Tokens**. You can see every token you've created, when each was last used
+- **Manage your tokens in your settings.** Open [API settings](/settings/api)
+  (it's also in the account menu) and look under **Personal access
+  tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
@@ -133,7 +133,7 @@ Google account, connect yours once. See
 
 - **Sign-in refused: redirect not allowed.** Ask an admin to add the client's
   callback to `mcp.oauth_redirect_uri_allowlist` in
-  [Server config](/admin/server-config). This setting replaces the built-in
+  [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
   Loopback callbacks are always allowed.
 - **The first question fails right after you sign in.** Wait a few seconds

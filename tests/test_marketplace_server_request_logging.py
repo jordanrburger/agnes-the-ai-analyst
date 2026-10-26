@@ -225,21 +225,20 @@ class TestCoworkZipLogging:
 
 class TestSlowBuildWarning:
     def test_slow_cowork_build_logs_warning(self, logging_env, caplog, monkeypatch):
-        import time as _time
+        from types import SimpleNamespace
 
         from app.marketplace_server import cowork_packager
         from app.marketplace_server import router as router_mod
 
         real = cowork_packager.get_cowork_zip_with_stats
+        clock = [1000.0]
 
         def _slow(plugin):
-            _time.sleep(0.01)
+            clock[0] += router_mod.SLOW_BUILD_THRESHOLD_SECONDS + 1.0
             return real(plugin)
 
         monkeypatch.setattr(cowork_packager, "get_cowork_zip_with_stats", _slow)
-        # 0 s threshold: any measurable build is "slow", so the test pins the
-        # branch rather than a wall-clock duration.
-        monkeypatch.setattr(router_mod, "SLOW_BUILD_THRESHOLD_SECONDS", 0.0)
+        monkeypatch.setattr(router_mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
         c = logging_env["client"]
         with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
@@ -251,7 +250,7 @@ class TestSlowBuildWarning:
         rec = _one(caplog, "cowork_plugin_zip slow build")
         assert rec.levelno == logging.WARNING
         assert getattr(rec, "cache_hit", None) is False
-        assert getattr(rec, "build_ms", 0) > 0
+        assert getattr(rec, "build_ms", 0) == (router_mod.SLOW_BUILD_THRESHOLD_SECONDS + 1.0) * 1000
         # The warning is additional to — not instead of — the outcome record.
         assert _one(caplog, "cowork_plugin_zip served").levelno == logging.INFO
 

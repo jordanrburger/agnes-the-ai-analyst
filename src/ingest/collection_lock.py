@@ -7,6 +7,8 @@ import time
 import uuid
 from collections.abc import Iterator, Sequence
 
+import duckdb
+
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -103,33 +105,45 @@ def collection_ingest_lock(corpus_id: str) -> Iterator[CollectionLock]:
             logger.warning("collection ingest lock %s: release failed, it expires on its own", name)
 
 
-def master_view_answers(table_id: str) -> bool:
+def master_view_error(table_id: str) -> str | None:
     from src.db import get_analytics_db_readonly
 
-    conn = None
     try:
         conn = get_analytics_db_readonly()
-        conn.execute(f"SELECT 1 FROM {quote_ident(table_id)} LIMIT 0")
-        return True
     except Exception as exc:  # noqa: BLE001
+        logger.info("master view %s cannot be checked, analytics database unavailable: %s", table_id, exc)
+        return "analytics_db_unavailable"
+    try:
+        conn.execute(f"SELECT 1 FROM {quote_ident(table_id)} LIMIT 0")
+        return None
+    except duckdb.CatalogException as exc:
         logger.info("master view %s does not answer yet: %s", table_id, exc)
-        return False
+        return "view_missing"
+    except Exception as exc:  # noqa: BLE001
+        logger.info("master view %s does not answer: %s", table_id, exc)
+        return "view_unreadable"
     finally:
-        if conn is not None:
-            conn.close()
+        conn.close()
 
 
-def ensure_master_views(corpus_id: str, table_ids: Sequence[str]) -> list[str]:
+def master_view_answers(table_id: str) -> bool:
+    return master_view_error(table_id) is None
+
+
+def ensure_master_views(corpus_id: str, table_ids: Sequence[str]) -> dict[str, str]:
     from src.orchestrator import SyncOrchestrator
 
     missing = [table_id for table_id in table_ids if not master_view_answers(table_id)]
     if not missing:
-        return []
+        return {}
+    rebuild_error = ""
     try:
         SyncOrchestrator().rebuild_source(f"collection_{corpus_id}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("retry rebuild_source for collection %s failed: %s", corpus_id, exc)
-    return [table_id for table_id in missing if not master_view_answers(table_id)]
+        rebuild_error = "rebuild_failed"
+    errors = {table_id: master_view_error(table_id) for table_id in missing}
+    return {table_id: rebuild_error or error for table_id, error in errors.items() if error is not None}
 
 
 def ensure_master_view(corpus_id: str, table_id: str) -> bool:

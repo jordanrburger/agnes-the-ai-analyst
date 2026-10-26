@@ -1,5 +1,5 @@
 import { ButtonInline, Popover, TextInput } from '@keboola/design'
-import { ExternalLink, Plug, Search } from '@keboola/design/icons'
+import { ExternalLink, Search } from '@keboola/design/icons'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { KindTile, type KindTileProps } from '../../patterns'
 import { McpIcon } from '../mcp-sources/McpIcon'
@@ -10,8 +10,8 @@ type ItemKind = KindTileProps['kind']
 
 const KIND_FOR_TYPE: Record<Exclude<SharePreviewItem['type'], 'connection'>, ItemKind> = {
   data_package: 'data',
-  table: 'data',
-  collection: 'library',
+  table: 'table',
+  collection: 'collection',
   memory_domain: 'memory',
   skill: 'skill',
 }
@@ -22,11 +22,7 @@ function Mark({ item }: { item: SharePreviewItem }) {
   if (item.type === 'connection') {
     if (item.catalog_slug && item.has_icon)
       return <McpIcon slug={item.catalog_slug} name={item.name} size={28} hasIcon />
-    return (
-      <KindTile kind="group" size={28}>
-        <Plug aria-hidden />
-      </KindTile>
-    )
+    return <KindTile kind="connection" size={28} />
   }
   return <KindTile kind={KIND_FOR_TYPE[item.type]} size={28} />
 }
@@ -159,13 +155,11 @@ function TablesButton({
 export function ItemRow({ item, owner }: { item: SharePreviewItem; owner: string }) {
   const meta = itemMeta(item, owner)
   const [expanded, setExpanded] = useState(false)
-  const pieces: ReactNode[] = [
-    ...meta.risks.map((r) => (
-      <em key={r.text} data-risk={r.change ? 'change' : undefined}>
-        {r.text}
-      </em>
-    )),
-  ]
+  const pieces: ReactNode[] = meta.risks.map((r) => (
+    <em key={r.text} data-risk={r.change ? 'change' : undefined}>
+      {r.text}
+    </em>
+  ))
   if (meta.tables) {
     pieces.push(
       <Fragment key="tables">

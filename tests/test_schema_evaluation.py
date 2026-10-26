@@ -22,6 +22,7 @@ import pytest
 from src import schema_evaluation
 from src._subprocess_runner import SubprocessJobError
 from src.schema_evaluation import EvaluatorUnavailable, Verdict, evaluate, evaluate_async
+from tests._wait import wait_until
 
 #: What the hostile cases shrink the CPU bound to, and how long a bounded call may then take in
 #: WALL time: a second of CPU is a second only on an idle host, so this allows for a runner that
@@ -244,7 +245,8 @@ def test_submit_turns_a_burst_away_across_every_caller_not_just_one(monkeypatch)
     async def _drive():
         held = [asyncio.ensure_future(evaluate_async({}, {})) for _ in range(3)]
         try:
-            await asyncio.sleep(0.2)  # two running, one waiting: the budget of 3 is full
+            await asyncio.sleep(0)
+            assert schema_evaluation._evaluations_held == 3
             with pytest.raises(EvaluatorUnavailable):
                 await evaluate_async({}, {})
         finally:
@@ -280,7 +282,8 @@ def test_submit_and_evaluate_async_share_one_admission_budget(monkeypatch):
         via_submit = asyncio.ensure_future(asyncio.wrap_future(schema_evaluation.submit(_direct)))
         via_evaluate_async = asyncio.ensure_future(evaluate_async({}, {}))
         try:
-            await asyncio.sleep(0.2)  # both admitted: the budget of 2 is full, split across shapes
+            await asyncio.sleep(0)
+            assert schema_evaluation._evaluations_held == 2
             with pytest.raises(EvaluatorUnavailable):
                 await evaluate_async({}, {})  # a third, over budget
         finally:
@@ -397,6 +400,7 @@ def test_evaluate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     """The pool is what caps how many children (and memory allowances) the API process runs at
     once, whoever is asking. Counted, not timed."""
     lock = threading.Lock()
+    release = threading.Event()
     running = peak = 0
 
     def _child(*args, **kwargs):
@@ -404,7 +408,7 @@ def test_evaluate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
         with lock:
             running += 1
             peak = max(peak, running)
-        time.sleep(0.2)
+        release.wait(5)
         with lock:
             running -= 1
         return {"verdict": "ok", "message": ""}
@@ -412,7 +416,12 @@ def test_evaluate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
 
     async def _drive():
-        return await asyncio.gather(*(evaluate_async({}, {}) for _ in range(6)))
+        evaluations = asyncio.gather(*(evaluate_async({}, {}) for _ in range(6)))
+        try:
+            await asyncio.to_thread(wait_until, lambda: running >= 2)
+        finally:
+            release.set()
+        return await evaluations
 
     assert all(v.kind == "ok" for v in asyncio.run(_drive()))
     # Two by design. The bounds let it be tuned without letting the pool go serial or unbounded.

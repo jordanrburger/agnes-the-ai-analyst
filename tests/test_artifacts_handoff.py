@@ -315,6 +315,27 @@ def test_handoff_is_unavailable_for_a_schemeless_server_url(hosts, monkeypatch):
 # -- a code is bound to the credential, issue time and view-as it was minted under
 
 
+def _session_issued_seconds_ago(token: str, seconds: int) -> str:
+    from datetime import datetime, timedelta
+
+    import app.auth.jwt as jwt_module
+
+    claims = jwt_module.verify_token(token)
+
+    class _Earlier(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(seconds=seconds)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(jwt_module, "datetime", _Earlier)
+        return jwt_module.create_access_token(claims["sub"], claims["email"])
+
+
+def _sign_in_with_an_older_session(hosts) -> None:
+    hosts["signed_in"].cookies.set("access_token", _session_issued_seconds_ago(hosts["token"], 2))
+
+
 def _mint_code_path(hosts) -> str:
     """Start a handoff and stop before redeeming: the reader-host path."""
     reader, signed_in = hosts["reader"], hosts["signed_in"]
@@ -354,9 +375,7 @@ def _revoke_sessions_now(monkeypatch, floor=None) -> None:
 
 def test_a_code_minted_before_a_session_revocation_is_worthless(hosts, monkeypatch):
     """The redemption must not mint a FRESH session that passes the floor."""
-    import time
-
-    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    _sign_in_with_an_older_session(hosts)
     path = _mint_code_path(hosts)
     _revoke_sessions_now(monkeypatch)
     reader = hosts["reader"]
@@ -367,12 +386,9 @@ def test_a_code_minted_before_a_session_revocation_is_worthless(hosts, monkeypat
 
 
 def test_a_code_minted_before_a_view_as_change_is_worthless(hosts):
-    import time
-
     from app.artifacts.reader_auth import note_view_as_change
 
     path = _mint_code_path(hosts)
-    time.sleep(0.002)
     note_view_as_change(OWNER)
     assert hosts["reader"].get(path, follow_redirects=False).status_code == 400
 
@@ -389,12 +405,11 @@ def test_the_reader_session_keeps_the_main_sessions_age(hosts, monkeypatch):
     """Revoking the main session AFTER the handoff ends the reader session it
     produced, even in the same second: the cookie carries the main session's
     issue time, not the moment the code was exchanged."""
-    import time
     from datetime import UTC, datetime
 
     from app.auth.jwt import verify_token
 
-    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    _sign_in_with_an_older_session(hosts)
     reader = hosts["reader"]
     assert reader.get(_mint_code_path(hosts), follow_redirects=False).status_code == 302
     assert reader.get(f"/p/{SHARE}").status_code == 200
@@ -472,9 +487,14 @@ def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
 
     reader = hosts["reader"]
     reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
-    sandbox_token = create_access_token(
-        "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
-    )
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if scope == "mcp-oauth":
+        sandbox_token = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="chat_x")
+    else:
+        sandbox_token = create_access_token(
+            "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
+        )
     sandbox = TestClient(hosts["main"].app, base_url=MAIN_URL)
     response = sandbox.get(
         f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",

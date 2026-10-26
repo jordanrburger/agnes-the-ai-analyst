@@ -1,25 +1,30 @@
 from __future__ import annotations
 
-import time
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._wait import wait_until
+from tests.helpers.auth import mint_mcp_oauth_token
+
+pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture
-def migrated(pg_engine, monkeypatch):
-    from alembic.config import Config
+def _dated_line(note_id: str, content: str, text: str) -> bool:
+    return (
+        re.search(rf"^- \[{re.escape(note_id)}\] \(\d{{4}}-\d{{2}}-\d{{2}}\) {re.escape(content)}$", text, re.MULTILINE)
+        is not None
+    )
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+
+@pytest.fixture
+def migrated(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -32,12 +37,13 @@ def _columns(engine, table: str) -> dict[str, dict]:
 
 def test_the_migration_adds_the_four_columns(migrated):
     sessions = _columns(migrated, "chat_sessions")
-    memories = _columns(migrated, "agent_memories")
+    revisions = _columns(migrated, "memory_item_revisions")
 
     assert sessions["memory_off"]["nullable"] is True
     assert "false" in str(sessions["memory_off"]["default"]).lower()
-    for name in ("origin", "reason", "replaces_id"):
-        assert memories[name]["nullable"] is True
+    for name in ("origin", "reason"):
+        assert revisions[name]["nullable"] is True
+    assert _columns(migrated, "memory_items")["replaces_item_id"]["nullable"] is True
 
 
 def test_memory_off_round_trips_on_postgres_and_defaults_to_false(migrated):
@@ -64,13 +70,18 @@ def _grant_chat(user_id: str) -> None:
     resource_grants_repo().create(everyone_gid, "chat", "chat", assigned_by="test")
 
 
+def _notes_members(session) -> dict[str, bytes]:
+    from app.chat.session_memory import session_memory_members
+
+    return session_memory_members(session, None)
+
+
 @pytest.fixture
 def memory_world(migrated, monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     import app.api.kai as kai_mod
     import app.chat.user_memory as um
-    from app.auth.jwt import create_access_token
     from app.chat.types import Surface
     from src.repositories import agents_repo, chat_session_repo, users_repo
 
@@ -82,7 +93,10 @@ def memory_world(migrated, monkeypatch, tmp_path):
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
     _grant_chat("u1")
     owner = users_repo().get_by_email("analyst@example.com")
-    agent = agents_repo().get_or_create_default("u1")
+    seeded = agents_repo().get_or_create_default("u1")
+    agents_repo().update(seeded["id"], memory_write_mode="propose")
+    um.set_personal_mode("u1", "propose")
+    agent = agents_repo().get_by_id(seeded["id"])
 
     def conversation(**kw):
         return chat_session_repo().create_session(
@@ -90,18 +104,15 @@ def memory_world(migrated, monkeypatch, tmp_path):
         )
 
     def bearer(session):
-        token = create_access_token(
-            user_id="u1",
-            email="analyst@example.com",
-            extra_claims={"scope": "mcp-oauth", "chat_session_id": session.id},
-        )
+        token = mint_mcp_oauth_token("u1", "analyst@example.com", chat_session_id=session.id)
         return f"Bearer {token}"
 
     return SimpleNamespace(kai=kai_mod, um=um, owner=owner, agent=agent, conversation=conversation, bearer=bearer)
 
 
 def test_propose_approve_replace_and_the_next_conversations_workspace(memory_world):
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
+    from tests._notebook import note, reader_of
 
     kai_mod, um, agent = memory_world.kai, memory_world.um, memory_world.agent
     conversation, bearer = memory_world.conversation, memory_world.bearer
@@ -110,16 +121,18 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     proposed = um.remember_from_chat(bearer(first), content="Report volumes in hectolitres.")
     assert proposed["ok"] is True and proposed["status"] == "pending"
 
-    members = kai_mod._user_memory_members(conversation(), agent)
+    members = _notes_members(conversation())
     assert b"hectolitres" not in members[".claude/rules/agnes_memory.md"], "a pending note is not loaded"
 
-    time.sleep(0.01)
-    agent_memories_repo().approve(proposed["id"])
-    assert b"hectolitres" not in kai_mod._user_memory_members(first, agent)[".claude/rules/agnes_memory.md"], (
+    wait_until(lambda: datetime.now(UTC) > first.started_at, timeout=1)
+    memory_notes_repo().approve(proposed["id"], reader=reader_of(agent))
+    assert b"hectolitres" not in _notes_members(first)[".claude/rules/agnes_memory.md"], (
         "a note activated after the conversation started is not loaded into it"
     )
-    members = kai_mod._user_memory_members(conversation(), agent)
-    assert f"- [{proposed['id']}] Report volumes in hectolitres.".encode() in members[".claude/rules/agnes_memory.md"]
+    members = _notes_members(conversation())
+    assert _dated_line(
+        proposed["id"], "Report volumes in hectolitres.", members[".claude/rules/agnes_memory.md"].decode()
+    )
 
     second = conversation()
     replacing = um.remember_from_chat(
@@ -130,7 +143,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
         replaces=proposed["id"],
     )
     assert replacing["ok"] is True and replacing["replaces"] == proposed["id"]
-    row = agent_memories_repo().get(replacing["id"])
+    row = note(agent, replacing["id"])
     assert (row["origin"], row["reason"], row["replaces_id"]) == (
         "observed",
         "asked for litres three times",
@@ -139,39 +152,66 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
 
     from app.api.agents_admin import _serialize_memory
 
-    serialized = _serialize_memory(agent_memories_repo().get(replacing["id"]), set())
+    serialized = _serialize_memory(note(agent, replacing["id"]), set())
     assert (serialized["origin"], serialized["reason"], serialized["replaces_id"]) == (
         "observed",
         "asked for litres three times",
         proposed["id"],
     )
 
-    agent_memories_repo().approve(replacing["id"])
-    text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{replacing['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    memory_notes_repo().approve(replacing["id"], reader=reader_of(agent))
+    text = _notes_members(conversation())[".claude/rules/agnes_memory.md"].decode()
+    assert _dated_line(replacing["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
     quiet = conversation(memory_off=True)
     assert um.remember_from_chat(bearer(quiet), content="x") == {"ok": False, "code": "memory_off_for_session"}
-    assert kai_mod._user_memory_members(quiet, agent) == {}
+    assert ".claude/rules/agnes_memory.md" not in _notes_members(quiet)
 
-    assert kai_mod._user_memory_agent(second, memory_world.owner)["id"] == agent["id"]
+    from app.chat.session_memory import personal_notes_agent
+
+    assert personal_notes_agent(second, memory_world.owner)["id"] == agent["id"]
+
+
+def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memory_world, migrated):
+    from src.repositories import agents_repo
+
+    agent_id = memory_world.agent["id"]
+    with migrated.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agents SET memory_write_mode = 'auto', memory_auto_notice_at = now() WHERE id = :id"),
+            {"id": agent_id},
+        )
+    memory_world.um.set_personal_mode("u1", "auto")
+
+    def notices() -> list[tuple[str, str]]:
+        with migrated.connect() as conn:
+            return [
+                (r.user_id, r.url)
+                for r in conn.execute(
+                    sa.text("SELECT user_id, url FROM notifications WHERE event_key = :key"),
+                    {"key": f"memory_auto_default:{agent_id}"},
+                )
+            ]
+
+    _notes_members(memory_world.conversation())
+    assert notices() == [("u1", "/settings/memory")]
+    assert agents_repo().get_by_id(agent_id)["memory_auto_notice_at"] is None
+
+    _notes_members(memory_world.conversation())
+    assert len(notices()) == 1
 
 
 def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
-    from src.repositories import agent_memories_repo, agents_repo
+    from app.chat.user_memory import set_personal_mode
+    from src.repositories import agents_repo
+    from tests._notebook import add_note, note
 
     kai_mod, um = memory_world.kai, memory_world.um
     agents_repo().update(memory_world.agent["id"], memory_write_mode="auto")
+    set_personal_mode("u1", "auto")
     agent = agents_repo().get_or_create_default("u1")
 
-    agent_memories_repo().create(
-        id="old1",
-        agent_id=agent["id"],
-        owner_user_id="u1",
-        content="Report volumes in hectolitres.",
-        source_session_id=None,
-        status="active",
-    )
+    add_note(agent, "old1", "Report volumes in hectolitres.", status="active")
 
     result = um.remember_from_chat(
         memory_world.bearer(memory_world.conversation()), content="Report volumes in litres.", replaces="old1"
@@ -179,172 +219,127 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
 
     assert result["ok"] is True and result["status"] == "active"
     assert result["message"].startswith("Saved.")
-    assert agent_memories_repo().get("old1")["status"] == "archived"
-    text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    assert note(agent, "old1")["status"] == "archived"
+    text = _notes_members(memory_world.conversation())[".claude/rules/agnes_memory.md"].decode()
+    assert _dated_line(result["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
 
 def _agent_and_note(note_id: str = "old1"):
-    from src.repositories import agent_memories_repo, agents_repo, users_repo
+    from src.repositories import agents_repo, users_repo
+    from tests._notebook import add_note
 
     users_repo().create(id="u9", email="nine@example.com", name="Nine")
     agent = agents_repo().get_or_create_default("u9")
-    agent_memories_repo().create(
-        id=note_id,
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in hectolitres.",
-        source_session_id=None,
-        status="active",
-    )
+    add_note(agent, note_id, "Report volumes in hectolitres.", status="active")
     return agent
 
 
+def _replacement(agent, status: str):
+    from tests._notebook import add_note
+
+    add_note(agent, "new1", "Report volumes in litres.", status=status, replaces_id="old1")
+
+
+def _repo(agent):
+    from src.repositories import memory_notes_repo
+    from tests._notebook import reader_of
+
+    repo, reader = memory_notes_repo(), reader_of(agent)
+    return repo, reader, (lambda note_id: repo.get(note_id, reader=reader))
+
+
 def test_an_active_note_created_with_a_replacement_retires_it_in_one_write(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    agent_memories_repo().create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="active",
-        replaces_id="old1",
-    )
+    _replacement(agent, "active")
+    repo, reader, get = _repo(agent)
 
-    assert agent_memories_repo().get("old1")["status"] == "archived"
-    assert agent_memories_repo().get("new1")["status"] == "active"
-    assert [row["id"] for row in agent_memories_repo().list_active(agent["id"])] == ["new1"]
+    assert get("old1")["status"] == "archived"
+    assert get("new1")["status"] == "active"
+    assert [row["id"] for row in repo.list_active(reader=reader)] == ["new1"]
 
 
 def test_a_pending_note_with_a_replacement_retires_nothing(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    agent_memories_repo().create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="pending",
-        replaces_id="old1",
-    )
-
-    assert agent_memories_repo().get("old1")["status"] == "active"
+    _replacement(agent, "pending")
+    assert _repo(agent)[2]("old1")["status"] == "active"
 
 
 def test_reverting_an_approved_replacement_restores_the_replaced_note(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    repo = agent_memories_repo()
-    repo.create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="pending",
-        replaces_id="old1",
-    )
-    repo.approve("new1")
-    assert repo.get("old1")["status"] == "archived"
+    _replacement(agent, "pending")
+    repo, reader, get = _repo(agent)
+    repo.approve("new1", reader=reader)
+    assert get("old1")["status"] == "archived"
 
-    repo.revert("new1")
+    repo.revert("new1", reader=reader)
 
-    assert repo.get("new1")["status"] == "pending" and repo.get("new1")["activated_at"] is None
-    assert repo.get("old1")["status"] == "active" and repo.get("old1")["archived_at"] is None
-    assert [row["id"] for row in repo.list_active(agent["id"])] == ["old1"]
+    assert get("new1")["status"] == "pending" and get("new1")["activated_at"] is None
+    assert get("old1")["status"] == "active" and get("old1")["archived_at"] is None
+    assert [row["id"] for row in repo.list_active(reader=reader)] == ["old1"]
 
 
 def test_reverting_after_the_replaced_note_was_deleted_restores_nothing(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    repo = agent_memories_repo()
-    repo.create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="pending",
-        replaces_id="old1",
-    )
-    repo.approve("new1")
-    repo.delete("old1")
+    _replacement(agent, "pending")
+    repo, reader, get = _repo(agent)
+    repo.approve("new1", reader=reader)
+    repo.erase("old1", reader=reader)
 
-    repo.revert("new1")
+    repo.revert("new1", reader=reader)
 
-    assert repo.get("new1")["status"] == "pending"
-    assert repo.get("old1") is None
+    assert get("new1")["status"] == "pending"
+    assert get("old1") is None
 
 
 def test_revert_does_not_bring_back_a_note_the_owner_archived_before_the_approval(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    repo = agent_memories_repo()
-    repo.create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="pending",
-        replaces_id="old1",
-    )
-    repo.archive("old1")
-    repo.approve("new1")
+    _replacement(agent, "pending")
+    repo, reader, get = _repo(agent)
+    repo.archive("old1", reader=reader)
+    repo.approve("new1", reader=reader)
 
-    repo.revert("new1")
+    repo.revert("new1", reader=reader)
 
-    assert repo.get("new1")["status"] == "pending"
-    assert repo.get("old1")["status"] == "archived"
-    assert repo.list_active(agent["id"]) == []
+    assert get("new1")["status"] == "pending"
+    assert get("old1")["status"] == "archived"
+    assert repo.list_active(reader=reader) == []
 
 
 def test_reverting_a_note_created_active_with_a_replacement_restores_the_replaced_note(migrated):
-    from src.repositories import agent_memories_repo
-
     agent = _agent_and_note()
-    repo = agent_memories_repo()
-    repo.create(
-        id="new1",
-        agent_id=agent["id"],
-        owner_user_id="u9",
-        content="Report volumes in litres.",
-        source_session_id=None,
-        status="active",
-        replaces_id="old1",
-    )
+    _replacement(agent, "active")
+    repo, reader, get = _repo(agent)
 
-    repo.revert("new1")
+    repo.revert("new1", reader=reader)
 
-    assert repo.get("new1")["status"] == "pending"
-    assert repo.get("old1")["status"] == "active"
+    assert get("new1")["status"] == "pending"
+    assert get("old1")["status"] == "active"
+
+
+def test_undoing_an_auto_saved_replacement_removes_it_and_restores_the_replaced_note(migrated):
+    agent = _agent_and_note()
+    _replacement(agent, "active")
+    repo, reader, get = _repo(agent)
+    assert get("old1")["status"] == "archived"
+
+    assert repo.undo("new1", reader=reader) is True
+    assert repo.undo("new1", reader=reader) is False
+
+    assert get("new1")["status"] == "archived"
+    assert get("old1")["status"] == "active" and get("old1")["archived_at"] is None
+    assert [row["id"] for row in repo.list_active(reader=reader)] == ["old1"]
 
 
 def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_app_both):
     if seeded_app_both["backend"] != "pg":
         pytest.skip("PG side only")
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agents_repo, memory_notes_repo
+    from tests._notebook import add_note, reader_of
 
     agent = agents_repo().get_or_create_default("analyst1")
-    repo = agent_memories_repo()
+    repo, reader = memory_notes_repo(), reader_of(agent)
     for note_id, replaces in (("a", None), ("b", "a"), ("c", "b")):
-        repo.create(
-            id=note_id,
-            agent_id=agent["id"],
-            owner_user_id="analyst1",
-            content=f"note {note_id}",
-            source_session_id=None,
-            status="active",
-            replaces_id=replaces,
-        )
+        add_note(agent, note_id, f"note {note_id}", status="active", replaces_id=replaces)
 
     r = seeded_app_both["client"].patch(
         f"/api/v1/agents/{agent['id']}/memories/a",
@@ -354,5 +349,29 @@ def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_a
 
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "memory_superseded"
-    assert repo.get("a")["status"] == "archived"
-    assert [row["id"] for row in repo.list_active(agent["id"])] == ["c"]
+    assert repo.get("a", reader=reader)["status"] == "archived"
+    assert [row["id"] for row in repo.list_active(reader=reader)] == ["c"]
+
+
+def test_a_callers_note_reaches_only_that_callers_runs(memory_world):
+    from app.chat.agent_profile import active_memories_for_readers
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import agents_repo, memory_notes_repo, users_repo
+    from tests._notebook import add_note
+
+    users_repo().create(id="u2", email="colleague@example.com", name="Colleague")
+    agents_repo().create(id="named", owner_user_id="u1", name="Helper", slug="helper")
+    named = agents_repo().get_by_id("named")
+    add_note(named, "n-shared", "Use EUR.", status="active", shared=True)
+    add_note(named, "n-caller", "Call me Bo.", status="active", written_by="u2")
+    add_note(named, "n-owner", "I review on Fridays.", status="active", written_by="u1")
+
+    def ids(readers):
+        return {row["id"] for row in active_memories_for_readers(named, readers)}
+
+    assert ids(["u2"]) == {"n-shared", "n-caller"}
+    assert ids(["u1"]) == {"n-shared", "n-owner"}
+    assert ids(["u1", "u2"]) == {"n-shared"}
+    assert {row["id"] for row in active_memories_for_readers(named, ["u2"], shared_only=True)} == {"n-shared"}
+    owner_view = {row["id"] for row in memory_notes_repo().list(reader=MemoryReader.notebook_of_agent("named"))}
+    assert owner_view == {"n-shared", "n-caller", "n-owner"}

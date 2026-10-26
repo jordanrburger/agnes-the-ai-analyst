@@ -23,7 +23,7 @@ from src.llm_pricing import (
 
 class TestResolvePrice:
     def test_exact_model_id(self):
-        assert resolve_price("claude-sonnet-5").input_per_mtok == 3.0
+        assert resolve_price("claude-sonnet-5").input_per_mtok == 2.0
         assert resolve_price("claude-opus-5").input_per_mtok == 5.0
 
     def test_case_and_whitespace_insensitive(self):
@@ -51,8 +51,8 @@ class TestResolvePrice:
 
 class TestCostUsd:
     def test_uncached_input_and_output(self):
-        assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == 3.0
-        assert cost_usd(model="claude-sonnet-5", output_tokens=1_000_000) == 15.0
+        assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == 2.0
+        assert cost_usd(model="claude-sonnet-5", output_tokens=1_000_000) == 10.0
 
     def test_cached_read_is_a_tenth_of_input_not_full_input(self):
         """The single most consequential line in this module: the term a
@@ -140,7 +140,20 @@ class TestResolvePriceKey:
         assert resolve_price_key("claude-sonnet-5-20260101") == "claude-sonnet-5"
         assert resolve_price_key("anthropic.claude-opus-5") == "claude-opus-5"
         assert resolve_price_key("claude-opus-5-5") == "claude-opus-5-5"
+        assert resolve_price_key("claude-sonnet-5-5-20261001") == "claude-sonnet-5-5"
+        assert cost_usd(model="claude-sonnet-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(12.1)
         assert cost_usd(model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(24.2)
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE
+
+
+def test_the_editor_assistant_reserves_an_unknown_model_at_the_costliest_known_tier():
+    from src.artifacts.editor_assistant_spend import reservation_bound
+    from src.llm_pricing import costliest_model
+
+    unknown = reservation_bound("mystery-model", 4000, 6000, 3)
+    assert unknown == reservation_bound(costliest_model(), 4000, 6000, 3)
+    assert unknown > reservation_bound("claude-opus-5", 4000, 6000, 3)
+    assert reservation_bound("", 4000, 6000, 3) == unknown
+    assert reservation_bound("claude-opus-5", 4000, 6000, 3) < unknown

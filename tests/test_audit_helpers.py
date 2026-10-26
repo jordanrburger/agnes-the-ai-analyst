@@ -6,7 +6,6 @@ import pytest
 from src.audit_helpers import (
     AUDIT_SOURCE_CASE_SQL,
     RESULT_CLASS_CASE_SQL,
-    RESULT_CLASSES,
     SCHEDULER_ACTION_SQL,
     classify_result,
 )
@@ -23,10 +22,6 @@ def test_classify_result_classes():
     assert classify_result("invalid_password") == "denied"
     assert classify_result("deactivated") == "denied"
     assert classify_result("skipped") == "other"
-
-
-def test_result_classes_tuple_is_closed_set():
-    assert set(RESULT_CLASSES) == {"success", "error", "denied", "none", "other"}
 
 
 @pytest.mark.parametrize(

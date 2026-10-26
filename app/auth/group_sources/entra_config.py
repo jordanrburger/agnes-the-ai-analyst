@@ -25,6 +25,14 @@ def client_id_error(client_id: str) -> str | None:
     return None
 
 
+def admin_group_error(group_id: str) -> str | None:
+    if group_id and not _GUID_RE.match(group_id):
+        return (
+            "Enter the group's object ID as shown on its Entra page, for example 11111111-2222-3333-4444-555555555555."
+        )
+    return None
+
+
 def prefix_error(prefix: str) -> str | None:
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in prefix):
         return "The group prefix must not contain control characters."
@@ -37,6 +45,7 @@ class EntraConfig:
     tenant_id: str
     client_id: str
     group_prefix: str
+    admin_group: str = ""
 
     @property
     def complete(self) -> bool:
@@ -54,6 +63,7 @@ def load() -> EntraConfig:
         tenant_id=text("tenant_id").lower(),
         client_id=text("client_id").lower(),
         group_prefix=text("group_prefix"),
+        admin_group=text("admin_group").lower(),
     )
 
 

@@ -18,6 +18,8 @@
    were nearly invisible, so a multi-paragraph answer had no place for the eye
    to rest. */
 .msg-body p { margin: 8px 0; }
+.msg-body a { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
+.msg-body a:hover { color: var(--ds-primary-dark); }
 
 /* Markdown lists. The global reset zeroes list padding; with the default
    list-style-position: outside that renders the markers in the negative

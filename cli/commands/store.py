@@ -79,6 +79,12 @@ def publish_markdown(
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
     ),
+    what_it_does: str | None = typer.Option(
+        None, "--what-it-does", help="Skills: one sentence about the outcome, for the people who'll use it"
+    ),
+    try_asking: str | None = typer.Option(
+        None, "--try-asking", help="Skills: an example question someone could ask an agent"
+    ),
 ):
     """Publish a skill or agent from a single Markdown file — no ZIP needed.
 
@@ -94,6 +100,10 @@ def publish_markdown(
         payload["description"] = description
     if category:
         payload["category"] = category
+    if what_it_does is not None:
+        payload["what_it_does"] = what_it_does
+    if try_asking is not None:
+        payload["try_asking"] = try_asking
     try:
         body = api_post_json("/api/store/entities/from-markdown", payload)
     except V2ClientError as e:
@@ -140,6 +150,12 @@ def edit_markdown(
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
     ),
+    what_it_does: str | None = typer.Option(
+        None, "--what-it-does", help="Skills: one sentence about the outcome, for the people who'll use it"
+    ),
+    try_asking: str | None = typer.Option(
+        None, "--try-asking", help="Skills: an example question someone could ask an agent"
+    ),
 ):
     """Replace what a published skill or agent SAYS, from a Markdown file.
 
@@ -163,6 +179,10 @@ def edit_markdown(
         payload["description"] = description
     if category:
         payload["category"] = category
+    if what_it_does is not None:
+        payload["what_it_does"] = what_it_does
+    if try_asking is not None:
+        payload["try_asking"] = try_asking
     try:
         body = api_put_json(f"/api/store/entities/{entity_id}/from-markdown", payload)
     except V2ClientError as e:

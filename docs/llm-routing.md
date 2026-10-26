@@ -290,11 +290,10 @@ that covers: `src/store_guardrails/` (guardrails LLM review — see `llm_review.
 and the admin builder endpoints (`app/api/package_builder.py`,
 `app/api/mcp_builder.py`, `app/api/entity_builder.py`,
 `app/api/agent_builder.py`). `src/ingest/vision.py`
-(Tier-2 image OCR) and the offline eval harness's `--llm-assist` grading pass
-(`scripts/eval/grade.py::llm_assist_grade`) build a raw `AnthropicVertex`
+(Tier-2 image OCR) builds a raw `AnthropicVertex`
 client via `vertex_config_or_none()` + `connectors.llm.vertex_provider
 .create_vertex_client()` instead — same fallback, no `StructuredExtractor`
-involved because both need free-form `messages.create()` rather than
+involved because it needs free-form `messages.create()` rather than
 `extract_json()`.
 
 **Interactive chat and the agent-as-API runtime use a *separate* config
@@ -314,6 +313,23 @@ calls the first-party Anthropic API directly, on purpose — it measures the
 "bare Claude, no tools" baseline the vendor's own hosted API produces,
 independent of Agnes's provider routing; routing it through Vertex would
 change what the baseline measures.
+
+**Corporate memory has its own model.** The memory signal pass, the
+improvement agent and memory-check drafting build one client through
+`src/corporate_memory/llm_client.py::build_memory_extractor`, on the instance's
+`ai:` block (or the environment fallbacks) with the model replaced:
+
+| `corporate_memory_v2.model` | Provider | Model used |
+|---|---|---|
+| set | any | that model, with no fallback |
+| blank | `anthropic`, `vertex`, legacy `anthropic_api_key`, or environment credentials | `claude-haiku-5-5`; when the provider answers that model with 404 *not found* or 403 *permission denied* (not 401, which is a bad credential and is raised as before), the run switches once to the model memory used before (`session_analysis.model` on the `ai:` block, else `ai.model`, else the factory default) and logs a warning naming the fix |
+| blank | `openai_compat` | `session_analysis.model` on the `ai:` block, else `ai.model`, as before, because a gateway may not route a Claude id at all |
+
+Session facet extraction keeps `session_analysis.model`. On Vertex, Haiku 5.5
+is `claude-haiku-5-5` with no `@` date suffix, and it must be enabled in the
+project's Model Garden. An `ai.vertex.model_regions` entry keyed on
+`claude-haiku-4-5` does not apply to it; add one for `claude-haiku-5-5` if the
+configured region does not serve it.
 
 **Ops note before flipping a production instance to Vertex:** verify Claude
 model availability in the target region's Vertex AI Model Garden (not every

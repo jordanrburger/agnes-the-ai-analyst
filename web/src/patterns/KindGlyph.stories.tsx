@@ -12,8 +12,13 @@ const KINDS: KindGlyphProps['kind'][] = [
   'recipe',
   'skill',
   'table',
+  'connection',
+  'app',
+  'collection',
+  'metric',
   'flag',
   'bulb',
+  'app',
   'fallback',
 ]
 

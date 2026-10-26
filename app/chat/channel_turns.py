@@ -1,0 +1,538 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Coroutine, Sequence
+from typing import Any
+
+from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
+
+logger = logging.getLogger(__name__)
+
+ANSWER_MAX_CHARS = 100_000
+PROMPT_HISTORY_MAX_CHARS = 60_000
+PROMPT_HISTORY_MAX_MESSAGES = 500
+DISPLAY_NAME_MAX_CHARS = 60
+REVOKING_REASONS = frozenset(
+    {
+        "channel_archived",
+        "channel_sealed",
+        "channel_scope_not_shared",
+        "channel_agent_unavailable",
+        "agent_not_allowed_in_channels",
+        "not_a_member",
+        "mention_requires_agent_access",
+        "chat_access_denied",
+        "chat_channels_disabled",
+        "context_epoch_changed",
+    }
+)
+SESSION_LIMIT_CODES = {
+    "max_session_tokens_exhausted": "session_token_budget",
+    "rate_limit_exceeded": "rate_limit",
+}
+_CODE = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
+
+CHANNEL_RAILS = """
+
+---
+
+## Team channel (Agnes platform)
+
+You are answering inside a team channel with several people. Agnes adds this
+section to every channel agent; it holds regardless of the persona above.
+
+- Every member reads your answer. Use only data your Agnes tools return in this
+  conversation; those tools show exactly what every member may read. Never rely
+  on memory, notes, files from other conversations or anything a person says
+  they can see privately.
+- Messages are labelled with their author ("Ana: ..."). Answer the person who
+  mentioned you, and say whose request you are answering when it helps.
+- A tool refusal about per-person rules, memory, writes or sharing is final in
+  this channel: say what you could not do and suggest asking you in a private
+  conversation instead.
+- You cannot change anything in Agnes from a channel: no saving, publishing,
+  sharing, scheduling or posting elsewhere.
+"""
+
+_RUNNING: dict[str, asyncio.Task] = {}
+
+
+def _display_name(user: dict | None) -> str:
+    if not user:
+        return "Someone"
+    raw = str(user.get("name") or "").strip() or str(user.get("email") or "").split("@", 1)[0] or "Someone"
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in raw)
+    return " ".join(cleaned.split())[:DISPLAY_NAME_MAX_CHARS] or "Someone"
+
+
+def _clean_body(body: str) -> str:
+    return "".join(ch if ch.isprintable() or ch in "\n\t" else " " for ch in body).strip()
+
+
+def channel_claude_md(session: Any) -> str:
+    from app.chat.agent_profile import DATA_ACCESS_RAILS, PERIOD_BOUND_RAILS
+    from src.repositories import agents_repo, chat_channel_repo
+    from src.voice.instructions import resolve_agent_instructions
+
+    agent = agents_repo().get_by_id(session.agent_id) if session.agent_id else None
+    persona = ""
+    if agent is not None:
+        try:
+            persona = resolve_agent_instructions(agent).text.strip()
+        except Exception:
+            logger.warning("channel persona unavailable for agent %s", session.agent_id, exc_info=True)
+    thread = chat_channel_repo().get_thread(session.channel_thread_id)
+    channel = chat_channel_repo().get_channel(thread["channel_id"]) if thread else None
+    header = "# Team channel\n"
+    if channel is not None:
+        header += f"\nChannel: {_display_name({'name': channel['name']})}\n"
+    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + CHANNEL_RAILS
+    return header + "\n" + body.lstrip("\n")
+
+
+def assert_deliverable(session: Any, turn_id: str | None, sender_email: str | None) -> None:
+    from src.chat_channels.rules import build_channel_principal
+    from src.repositories import chat_channel_repo, users_repo
+
+    if not turn_id:
+        raise ChannelSeatRefused("channel_turn_required")
+    turn = chat_channel_repo().get_turn(turn_id)
+    if turn is None or turn["thread_id"] != session.channel_thread_id:
+        raise ChannelSeatRefused("channel_turn_unknown")
+    if turn["status"] != "running":
+        raise ChannelSeatRefused("channel_turn_not_running")
+    actor = users_repo().get_by_id(turn["actor_user_id"])
+    if actor is None or not sender_email or str(actor.get("email") or "").lower() != str(sender_email).lower():
+        raise ChannelSeatRefused("channel_actor_mismatch")
+    principal, reason = build_channel_principal(session.id, turn_id, int(turn["attempt"]))
+    if principal is None:
+        raise ChannelSeatRefused(reason or "channel_turn_not_running")
+
+
+def revalidate_running_turn(session_id: str) -> tuple[dict | None, str | None]:
+    from src.chat_channels.rules import build_channel_principal
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    turn = repo.running_turn_for_session(session_id)
+    if turn is None:
+        return None, "channel_turn_not_running"
+    principal, reason = build_channel_principal(session_id, turn["id"], int(turn["attempt"]))
+    if principal is not None:
+        return turn, None
+    code = reason or "channel_turn_not_running"
+    if code in REVOKING_REASONS:
+        cancelled = repo.end_turn(turn["id"], attempt=int(turn["attempt"]), status="cancelled", refusal_code=code)
+        if cancelled is not None:
+            schedule_revocation([cancelled])
+    return None, code
+
+
+def gate_broker_ticket(row: dict) -> str | None:
+    from src.chat_channels.capabilities import CHANNEL_TICKET_SCOPES
+    from src.repositories import chat_session_repo
+
+    session_id = row.get("session_id")
+    if not session_id:
+        return None
+    session = chat_session_repo().get_session(session_id)
+    if session is None or not getattr(session, "channel_thread_id", None):
+        return None
+    if row.get("scope") not in CHANNEL_TICKET_SCOPES:
+        return "channel_ticket_scope_not_allowed"
+    _turn, code = revalidate_running_turn(session_id)
+    return code
+
+
+def seat_credential_actor(session_id: str) -> tuple[dict | None, str | None]:
+    from src.repositories import users_repo
+
+    turn, code = revalidate_running_turn(session_id)
+    if turn is None:
+        return None, code
+    actor = users_repo().get_by_id(turn["actor_user_id"])
+    if actor is None:
+        return None, "channel_actor_mismatch"
+    return actor, None
+
+
+def running_turn_actor(session_id: str) -> dict | None:
+    from src.repositories import chat_channel_repo, users_repo
+
+    turn = chat_channel_repo().running_turn_for_session(session_id)
+    if turn is None:
+        return None
+    return users_repo().get_by_id(turn["actor_user_id"])
+
+
+def mint_seat_identity_jwt(session_id: str) -> str | None:
+    from app.auth.access import mint_channel_session_jwt
+    from src.repositories import chat_channel_repo
+
+    turn = chat_channel_repo().running_turn_for_session(session_id)
+    if turn is None:
+        return None
+    return mint_channel_session_jwt(session_id, turn["id"], int(turn["attempt"]))
+
+
+def fire_and_forget(coro: Coroutine[Any, Any, Any]) -> None:
+    from app.chat.manager import get_current_chat_loop
+
+    loop = get_current_chat_loop()
+    if loop is None or loop.is_closed():
+        coro.close()
+        return
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is loop:
+        loop.create_task(coro)
+    else:
+        asyncio.run_coroutine_threadsafe(coro, loop)
+
+
+def _audit_revoked(turn: dict) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=turn.get("actor_user_id"),
+        action="chat_channel.turn_revoked",
+        resource=f"chat_channel:{turn.get('channel_id')}",
+        params={"turn_id": turn.get("id"), "code": turn.get("refusal_code")},
+        result="denied",
+    )
+
+
+async def _teardown_turn(manager: Any, turn: dict) -> None:
+    from src.repositories import chat_channel_repo
+
+    task = _RUNNING.get(turn["id"])
+    if task is not None:
+        task.cancel()
+    seat_id = turn.get("seat_session_id")
+    if not seat_id:
+        return
+    try:
+        newer = await asyncio.to_thread(chat_channel_repo().running_turn_for_thread, turn["thread_id"])
+        if newer is not None and newer["id"] != turn["id"] and newer.get("seat_session_id") == seat_id:
+            return
+        await manager.kill(seat_id, reason="channel_revoked")
+    except Exception:
+        logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
+
+
+async def revoke_cancelled_turns(manager: Any, turns: list[dict], seat_ids: Sequence[str] = ()) -> None:
+    for turn in turns:
+        await asyncio.to_thread(_audit_revoked, turn)
+        await _teardown_turn(manager, turn)
+    for seat_id in dict.fromkeys(seat_ids):
+        try:
+            await manager.kill(seat_id, reason="channel_revoked")
+        except Exception:
+            logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
+
+
+def schedule_revocation(turns: list[dict], seat_ids: Sequence[str] = ()) -> None:
+    from app.chat.manager import get_current_chat_manager
+
+    if not turns and not seat_ids:
+        return
+    manager = get_current_chat_manager()
+    if manager is None:
+        return
+    fire_and_forget(revoke_cancelled_turns(manager, turns, seat_ids))
+
+
+async def _reconcile_local_tasks(manager: Any, repo: Any) -> None:
+    for turn_id in list(_RUNNING):
+        current = await asyncio.to_thread(repo.get_turn, turn_id)
+        if current is not None and current["status"] == "running":
+            continue
+        if current is None:
+            task = _RUNNING.get(turn_id)
+            if task is not None:
+                task.cancel()
+            continue
+        if current["status"] != "done":
+            await _teardown_turn(manager, current)
+
+
+async def _kill_orphaned_seats(manager: Any) -> None:
+    from src.repositories import chat_session_repo
+
+    for seat_id in manager.channel_seat_ids():
+        session = await asyncio.to_thread(chat_session_repo().get_session, seat_id)
+        if session is None or getattr(session, "archived", False):
+            try:
+                await manager.kill(seat_id, reason="channel_seat_gone")
+            except Exception:
+                logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
+
+
+async def _purge_orphaned_workdirs(manager: Any) -> None:
+    from src.repositories import chat_channel_repo
+
+    candidates = await asyncio.to_thread(manager.channel_workdir_ids)
+    if not candidates:
+        return
+    live_here = set(manager.channel_seat_ids())
+    kept = await asyncio.to_thread(chat_channel_repo().live_seat_ids, candidates)
+    for seat_id in candidates:
+        if seat_id in kept or seat_id in live_here:
+            continue
+        try:
+            await asyncio.to_thread(manager.purge_channel_workdir, seat_id)
+        except Exception:
+            logger.warning("channel seat workdir purge failed for %s", seat_id, exc_info=True)
+
+
+async def sweep_channel_turns(manager: Any) -> None:
+    from src.chat_channels.rules import build_channel_principal, reconcile_channel
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    expired = await asyncio.to_thread(repo.expire_stale_turns)
+    if expired:
+        await revoke_cancelled_turns(manager, expired)
+    await _reconcile_local_tasks(manager, repo)
+    await _kill_orphaned_seats(manager)
+    await _purge_orphaned_workdirs(manager)
+    running = await asyncio.to_thread(repo.running_turns)
+    for channel_id in dict.fromkeys(turn["channel_id"] for turn in running):
+        try:
+            _channel, sealed_cancelled = await asyncio.to_thread(reconcile_channel, channel_id)
+            if sealed_cancelled:
+                await revoke_cancelled_turns(manager, sealed_cancelled)
+        except Exception:
+            logger.warning("channel seal check failed for %s", channel_id, exc_info=True)
+    for turn in await asyncio.to_thread(repo.running_turns):
+        try:
+            seat_id = turn.get("seat_session_id")
+            if not seat_id:
+                continue
+            principal, reason = await asyncio.to_thread(
+                build_channel_principal, seat_id, turn["id"], int(turn["attempt"])
+            )
+            if principal is not None or reason not in REVOKING_REASONS:
+                continue
+            cancelled = await asyncio.to_thread(
+                repo.end_turn, turn["id"], attempt=int(turn["attempt"]), status="cancelled", refusal_code=reason
+            )
+            if cancelled is not None:
+                await revoke_cancelled_turns(manager, [cancelled])
+        except Exception:
+            logger.warning("channel turn revalidation failed for %s", turn.get("id"), exc_info=True)
+
+
+def _build_prompt(turn: dict) -> tuple[str, int]:
+    from src.repositories import chat_channel_repo, users_repo
+
+    repo = chat_channel_repo()
+    thread = repo.get_thread(turn["thread_id"])
+    channel = repo.get_channel(turn["channel_id"])
+    members = repo.list_members(turn["channel_id"])
+    names: dict[str, str] = {}
+    for member in members:
+        names[member["user_id"]] = _display_name(users_repo().get_by_id(member["user_id"]))
+    actor_name = names.get(turn["actor_user_id"]) or _display_name(users_repo().get_by_id(turn["actor_user_id"]))
+    fed = int(thread["seat_fed_seq"])
+    trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
+    upto = int(trigger["seq"]) if trigger is not None else int(thread["message_seq"])
+    messages = repo.list_messages_window(
+        turn["thread_id"], after_seq=fed, upto_seq=upto, limit=PROMPT_HISTORY_MAX_MESSAGES
+    )
+    fed_upto = max([fed, upto])
+    fresh_seat = fed == 0
+    lines: list[str] = []
+    for message in messages:
+        if message["author_kind"] == "agent" and fresh_seat:
+            lines.append(f"You (your earlier answer): {_clean_body(message['body'])}")
+            continue
+        if message["author_kind"] != "person":
+            continue
+        author = names.get(message["author_user_id"]) or _display_name(
+            users_repo().get_by_id(message["author_user_id"])
+        )
+        lines.append(f"{author}: {_clean_body(message['body'])}")
+    history = "\n".join(lines)
+    if len(history) > PROMPT_HISTORY_MAX_CHARS:
+        history = history[-PROMPT_HISTORY_MAX_CHARS:]
+    roster = ", ".join(sorted(set(names.values())))
+    description = _clean_body(channel["description"]) if channel and channel["description"] else ""
+    parts = [f'[Team channel "{_display_name({"name": channel["name"]})}"] Members: {roster}.']
+    if description:
+        parts.append(f"About this channel: {description}")
+    parts.append(
+        "Messages in this thread so far, including your earlier answers:"
+        if fresh_seat
+        else "Messages in this thread since your last answer:"
+    )
+    parts.append(history or "(none)")
+    parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
+    return "\n\n".join(parts), fed_upto
+
+
+def _classify(exc: BaseException) -> str:
+    if isinstance(exc, ChannelSeatRefused):
+        return exc.code
+    from app.chat.manager import ConcurrencyCapHit
+
+    if isinstance(exc, ConcurrencyCapHit):
+        return "concurrency_cap"
+    if isinstance(exc, RuntimeError):
+        mapped = SESSION_LIMIT_CODES.get(str(exc))
+        if mapped:
+            return mapped
+        text = str(exc)
+        if _CODE.fullmatch(text):
+            return text
+    return "turn_failed"
+
+
+async def _prepare_seat(manager: Any, turn: dict) -> str:
+    from app.chat.agent_conversations import new_thread_session_id
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    thread = await asyncio.to_thread(repo.get_thread, turn["thread_id"])
+    channel = await asyncio.to_thread(repo.get_channel, turn["channel_id"])
+    current = await asyncio.to_thread(repo.seat_session_id, turn["thread_id"])
+    renew = False
+    if current is not None:
+        previous = await asyncio.to_thread(repo.previous_turn_status, turn["thread_id"], before_turn_id=turn["id"])
+        if previous is not None and previous != "done":
+            renew = True
+        elif int(thread["seat_epoch"]) != int(turn["context_epoch"]):
+            renew = True
+        elif await _seat_over_token_budget(manager, current):
+            renew = True
+        if renew:
+            await manager.kill(current, reason="channel_seat_renewed")
+    seat_id, retired = await asyncio.to_thread(
+        repo.prepare_seat,
+        turn_id=turn["id"],
+        channel_id=turn["channel_id"],
+        agent_id=channel["agent_id"],
+        new_session_id=new_thread_session_id(),
+        renew=renew,
+        epoch=int(turn["context_epoch"]),
+    )
+    if retired is not None and retired != current:
+        await manager.kill(retired, reason="channel_seat_renewed")
+    return seat_id
+
+
+async def _seat_over_token_budget(manager: Any, seat_id: str) -> bool:
+    cap = int(getattr(manager.config, "max_session_tokens", 0) or 0)
+    if cap <= 0:
+        return False
+    total = await asyncio.to_thread(manager._repo.session_total_tokens, seat_id)
+    return total >= int(cap * 0.8)
+
+
+async def _wait_for_answer(sink: ChannelBufferSink, timeout_s: float) -> bool:
+    try:
+        await asyncio.wait_for(sink.done.wait(), timeout=max(timeout_s, 1.0))
+    except TimeoutError:
+        return False
+    return True
+
+
+async def run_channel_turn(manager: Any, turn_id: str) -> None:
+    from src.chat_channels import config as channel_config
+    from src.chat_channels.rules import agent_gap_keys, reconcile_channel, turn_conditions
+    from src.repositories import chat_channel_repo, users_repo
+    from src.repositories.chat_channels_pg import TurnFenced
+
+    repo = chat_channel_repo()
+    turn = await asyncio.to_thread(repo.get_turn, turn_id)
+    if turn is None or turn["status"] != "running":
+        return
+    attempt = int(turn["attempt"])
+    sink = ChannelBufferSink(turn_id)
+    seat_id: str | None = None
+    failure: str | None = None
+    attached = False
+    current = asyncio.current_task()
+    if current is not None:
+        _RUNNING[turn_id] = current
+    try:
+        seat_id = await _prepare_seat(manager, turn)
+        actor = await asyncio.to_thread(users_repo().get_by_id, turn["actor_user_id"])
+        if actor is None or not actor.get("email"):
+            raise ChannelSeatRefused("channel_actor_mismatch")
+        prompt, fed_upto = await asyncio.to_thread(_build_prompt, turn)
+        await manager.attach(seat_id, sink, is_primary=True)
+        attached = True
+        await manager.send_user_message(seat_id, prompt, sender_email=actor["email"], turn_id=turn_id)
+        finished = await _wait_for_answer(sink, float(channel_config.turn_lease_seconds()))
+        if not finished:
+            failure = "turn_timeout"
+            await manager.kill(seat_id, reason="channel_turn_timeout")
+    except asyncio.CancelledError:
+        failure = None
+        raise
+    except Exception as exc:
+        failure = _classify(exc)
+        if failure == "turn_failed":
+            logger.warning("channel turn %s failed", turn_id, exc_info=True)
+    finally:
+        _RUNNING.pop(turn_id, None)
+        if attached and seat_id is not None:
+            try:
+                await manager.detach_sink(seat_id, sink)
+            except Exception:
+                logger.warning("channel seat sink detach failed for %s", seat_id, exc_info=True)
+    if failure is None and not sink.completed:
+        failure = sink.error_code or "turn_interrupted"
+    if failure is None and sink.error_code and not sink.answer:
+        failure = sink.error_code
+    if failure is None and not sink.answer:
+        failure = "no_answer"
+    if failure is not None:
+        await asyncio.to_thread(
+            repo.end_turn, turn_id, attempt=attempt, status="failed", refusal_code=failure, system_note=True
+        )
+        return
+    answer = sink.answer[:ANSWER_MAX_CHARS]
+    actor_id = turn["actor_user_id"]
+
+    def validate(channel: dict, _thread: dict, members: list[dict]):
+        items = repo.list_scope_items(channel["id"])
+        refusal = turn_conditions(channel, members, actor_id, items)
+        if refusal is not None:
+            return refusal
+        if agent_gap_keys(channel["agent_id"], items):
+            return "context_epoch_changed", {}
+        return None
+
+    try:
+        await asyncio.to_thread(reconcile_channel, turn["channel_id"])
+    except Exception:
+        logger.warning("channel reconcile before publication failed for %s", turn_id, exc_info=True)
+        await asyncio.to_thread(
+            repo.end_turn, turn_id, attempt=attempt, status="failed", refusal_code="turn_failed", system_note=True
+        )
+        return
+    try:
+        await asyncio.to_thread(
+            repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate, fed_seq=fed_upto
+        )
+    except TurnFenced:
+        logger.info("channel turn %s was fenced before publication; answer dropped", turn_id)
+
+
+def start_turn_task(manager: Any, turn_id: str) -> None:
+    task = asyncio.get_running_loop().create_task(run_channel_turn(manager, turn_id))
+    _RUNNING[turn_id] = task
+
+    def _done(finished: asyncio.Task) -> None:
+        if _RUNNING.get(turn_id) is finished:
+            _RUNNING.pop(turn_id, None)
+        if not finished.cancelled() and finished.exception() is not None:
+            logger.warning("channel turn task %s ended with an error", turn_id, exc_info=finished.exception())
+
+    task.add_done_callback(_done)

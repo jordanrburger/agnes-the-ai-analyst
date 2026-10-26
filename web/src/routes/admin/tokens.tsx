@@ -2,10 +2,15 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { adminTokensApi } from '../../features/tokens/api'
-import { TOKEN_COLUMNS, tokenCard, tokenRowActions } from '../../features/tokens/columns'
+import {
+  ownerEmailOf,
+  TOKEN_COLUMNS,
+  tokenCard,
+  tokenRowActions,
+} from '../../features/tokens/columns'
 import { TokenFilterBar } from '../../features/tokens/TokenFilterBar'
 import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
@@ -32,7 +37,6 @@ function AdminTokensRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTokensApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [status, setStatus] = useState<TokenStatusFilter>('all')
   const [sort, setSort] = useState<TokenSort>({ key: 'created_at', dir: 'desc' })
   const { user } = Route.useSearch()
@@ -46,7 +50,7 @@ function AdminTokensRoute() {
 
   useEffect(() => {
     if (tokens.error) toast('Failed to load tokens', 'error')
-  }, [tokens.error, toast])
+  }, [tokens.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -88,7 +92,7 @@ function AdminTokensRoute() {
         placeholder: 'Search by owner email…',
         value: owner,
         onChange: setOwner,
-        searchText: (t) => t.user_email || '',
+        searchText: (t) => t.user_email || [ownerEmailOf(t), t.user_id],
       }}
       filter={
         <TokenFilterBar
@@ -107,13 +111,10 @@ function AdminTokensRoute() {
         rowClassName: (t) => rowStatusClass(computeStatus(t, Date.now())),
         messages: {
           loading: 'Loading tokens…',
-          empty: (
-            <>
-              No tokens issued yet.
-              <br />
-              Personal access tokens appear here once a user issues one.
-            </>
-          ),
+          empty: {
+            title: 'No tokens issued yet',
+            message: 'Personal access tokens appear here once a user issues one.',
+          },
           nothingFound: 'No tokens match these filters.',
           failed: tokens.error ? 'Failed to load tokens: ' + tokens.error.message : undefined,
         },
@@ -127,8 +128,8 @@ function AdminTokensRoute() {
             <>
               This cannot be undone and will immediately sign out any session using this token.
               <br />
-              <strong>{revoking.name}</strong> &middot; {revoking.user_email || revoking.user_id}{' '}
-              &middot; <code>{revoking.prefix}&hellip;</code>
+              <strong>{revoking.name}</strong> &middot; {ownerEmailOf(revoking)} &middot;{' '}
+              <code>{revoking.prefix}&hellip;</code>
             </>
           ) : undefined
         }
@@ -137,7 +138,6 @@ function AdminTokensRoute() {
         onCancel={closeConfirm}
         onConfirm={() => revoking && revoke.mutate(revoking)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

@@ -51,7 +51,7 @@ def test_a_service_row_over_a_same_named_table_in_another_project_reads_as_servi
 
     assert r.status_code == 200, r.text
     assert cross_project.runner.calls == []
-    assert any("bigquery_query(" in s for s in cross_project.analytics.fetched)
+    assert len(cross_project.service.client().calls) == 1
 
 
 def test_the_passthrough_row_is_not_refused_because_another_project_has_a_same_named_table(cross_project):

@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { formatTimestamp } from '../../patterns'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -13,7 +13,15 @@ import {
   type SettingValue,
 } from '../../patterns/settingsParts'
 import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
-import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, EXAMPLES, OPTION_LABELS, SHOWS_IN } from './copy'
+import {
+  ALIAS_OPTIONS,
+  CARD_COPY,
+  DOMAIN,
+  EXAMPLES,
+  OPTION_LABELS,
+  SHOWS_IN,
+  UPLOADS,
+} from './copy'
 
 export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
@@ -122,6 +130,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
     return item
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
@@ -173,19 +182,6 @@ export function legacyTarget(data: SettingsResponse, hash: string): string | und
   const section = anchor.replace(/^cfg-s-/, '')
   const setting = data.settings.find((s) => s.section === section)
   return setting ? areaHref(setting.area) : undefined
-}
-
-const TIME = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-
-export function when(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : TIME.format(d)
 }
 
 function areaName(data: SettingsResponse, id: string | null | undefined): string | undefined {
@@ -273,7 +269,7 @@ export function pendingChanges(
     key: p.key,
     label: p.label,
     areaName: areaName(data, p.area) ?? p.area,
-    savedAt: when(p.saved_at),
+    savedAt: formatTimestamp(p.saved_at),
     savedBy: p.saved_by,
     href: shown.has(p.key) ? areaHref(p.area, p.key) : undefined,
   }))
@@ -285,7 +281,7 @@ export function historyEntries(
 ): HistoryEntry[] | undefined {
   return history?.entries.map((h) => ({
     id: h.id,
-    at: when(h.at),
+    at: formatTimestamp(h.at),
     when: h.at,
     who: h.who,
     areaName: areaName(data, h.area),
@@ -343,54 +339,10 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
     {
       id: 'history',
       title: 'Change history',
-      where: 'Server config',
+      where: 'Instance settings',
       help: 'Who changed which setting and when',
       href: HISTORY_HREF,
       kind: 'connection' as const,
     },
   ]
-}
-
-export function ClassicConnections({
-  data,
-  area,
-  skip = [],
-}: {
-  data: SettingsResponse
-  area: string
-  skip?: string[]
-}) {
-  const cards = data.cards.filter(
-    (c) => c.area === area && c.group !== 'Not active' && !skip.includes(c.card_id),
-  )
-  if (!cards.length) return null
-  return (
-    <div className="connection">
-      <p className="settings__hint">Still on the classic settings page for now</p>
-      <ul className="tw:m-0 tw:p-0 tw:list-none">
-        {cards.map((c) => {
-          const copy = CARD_COPY[`${c.card_id}:${c.group}`] ?? CARD_COPY[c.card_id]
-          return (
-            <li
-              key={c.card_id + c.group}
-              id={`card-${c.card_id}`}
-              className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:py-2"
-            >
-              <span className="tw:flex tw:flex-col">
-                <strong className="tw:text-sm">{copy?.title ?? c.title}</strong>
-                <span className="tw:text-xs tw:text-muted-foreground">
-                  {copy?.about ?? c.items.slice(0, 3).join(', ')}
-                </span>
-              </span>
-              <Button variant="secondary" size="small" asChild>
-                <a href={c.href} target="_blank" rel="noopener">
-                  Open classic settings ↗
-                </a>
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
 }

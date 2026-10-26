@@ -1,11 +1,20 @@
 {
   "path": "/login",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Login",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "login_page",
+    "legacy": false
   },
   "gate": {
+    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/spa.py::_local_dev_login_redirect).",
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "LOCAL_DEV_MODE=1 seeds an authenticated admin session, so /login bounces to the post-login target and never renders. Unblocked only by a signed-out gate server — the same dev-mode session every other page depends on. /login/email and /login/password do render and are gated directly."
+    "masks": []
   }
 }

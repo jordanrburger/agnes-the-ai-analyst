@@ -115,7 +115,7 @@ interval, the next attempt is still refused, and one after the interval
 passes picks the new value up. Details of that early read:
 
 - It happens at most once per interval per Merchant (a minute by default). The interval is
-  `wallet.manifest_refetch_seconds` in [Server configuration](/admin/server-config)
+  `wallet.manifest_refetch_seconds` in [Instance settings](/admin/server-config)
   (default 60; 0 turns the early read off, and then only the daily read
   applies).
 - A manifest read this way that names a different payee than the `402` is

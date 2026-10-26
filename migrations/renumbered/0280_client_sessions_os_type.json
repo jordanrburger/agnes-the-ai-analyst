@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0280_memory_audience_group_ids",
+    "0286_sharepoint_permission_store",
+    "0287_sharepoint_walk_staging",
+    "0288_drop_empty_analyst_facets",
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption"
+  ],
+  "stamp": "0297_client_sessions_os_type"
+}

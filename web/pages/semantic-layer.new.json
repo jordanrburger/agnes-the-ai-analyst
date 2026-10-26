@@ -1,7 +1,14 @@
 {
   "path": "/semantic-layer/new",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New semantic model",
+    "chrome": "app",
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

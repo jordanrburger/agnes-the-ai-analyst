@@ -25,26 +25,19 @@ from pathlib import Path
 import pytest
 
 from connectors.sharepoint import acl_sync, graph_client
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE = "/api/admin/sharepoint/connections"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     """Alembic-upgraded Postgres wired as the active backend, the
     ``sharepoint`` switch on (mirrors ``test_sharepoint_acl_phase_pg.py``'s
     own fixture of the same name)."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "unused-because-get-app-token-is-faked")
 
@@ -55,8 +48,8 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
 def _make_connection(connection_id: str = "conn-acl-snap-pg") -> str:
@@ -242,10 +235,10 @@ def test_nightly_sweep_now_includes_a_manual_only_connection(pg_env, monkeypatch
 # ---------------------------------------------------------------------------
 
 
-def _pg_client(tmp_path, monkeypatch, pg_engine):
+def _pg_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
 
 
 def _auth(token: str) -> dict:
@@ -262,15 +255,15 @@ def _create_connection(client, token, *, name="corp-sharepoint"):
     return resp.json()["id"]
 
 
-def test_acl_snapshot_404_for_unknown_connection(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_acl_snapshot_404_for_unknown_connection(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     r = client.get(f"{BASE}/does-not-exist/acl-snapshot", headers=_auth(token))
     assert r.status_code == 404
 
 
-def test_acl_snapshot_empty_aggregate_before_any_sync(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_acl_snapshot_empty_aggregate_before_any_sync(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, token)
     r = client.get(f"{BASE}/{conn_id}/acl-snapshot", headers=_auth(token))
@@ -279,8 +272,8 @@ def test_acl_snapshot_empty_aggregate_before_any_sync(tmp_path, monkeypatch, pg_
     assert "scopes" not in r.json()  # opt-in only
 
 
-def test_acl_snapshot_full_round_trip_aggregate_and_scopes(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_acl_snapshot_full_round_trip_aggregate_and_scopes(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "unused-because-get-app-token-is-faked")
     conn_id = _create_connection(client, token)
@@ -331,8 +324,8 @@ def test_acl_snapshot_full_round_trip_aggregate_and_scopes(tmp_path, monkeypatch
     assert len(rows) >= 1
 
 
-def test_acl_snapshot_403_for_non_admin(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_acl_snapshot_403_for_non_admin(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, admin_token)
 
@@ -351,8 +344,10 @@ def test_acl_snapshot_403_for_non_admin(tmp_path, monkeypatch, pg_engine):
 # ---------------------------------------------------------------------------
 
 
-def test_library_detail_shows_visible_to_line_for_admin_when_a_snapshot_exists(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_library_detail_shows_visible_to_line_for_admin_when_a_snapshot_exists(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "unused-because-get-app-token-is-faked")
     conn_id = _create_connection(client, token, name="lib-detail-conn")
@@ -380,11 +375,11 @@ def test_library_detail_shows_visible_to_line_for_admin_when_a_snapshot_exists(t
     assert "carol@example.com" in r.text
 
 
-def test_library_detail_omits_visible_to_line_for_a_non_admin(tmp_path, monkeypatch, pg_engine):
+def test_library_detail_omits_visible_to_line_for_a_non_admin(tmp_path, monkeypatch, pg_engine_at_head):
     """The line is admin-only — the Sharing rail fact (whatever grant the
     viewer has) is the authority for a non-admin, not SharePoint's own
     permission list."""
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "unused-because-get-app-token-is-faked")
     conn_id = _create_connection(client, token, name="lib-detail-conn-2")

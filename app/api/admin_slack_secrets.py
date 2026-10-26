@@ -12,15 +12,19 @@ mirroring the MCP secret endpoints).
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import os
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.public_url import public_base_url
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
-from services.slack_bot.secrets import SLACK_SECRET_NAMES
+from services.slack_bot.manifest import render_manifest
+from services.slack_bot.secrets import SLACK_SECRET_NAMES, announce_slack_secrets_changed, slack_secret
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, system_secrets_repo
 
@@ -44,6 +48,8 @@ class SlackSecretsStatus(BaseModel):
     """What ``GET /api/admin/slack-secrets`` answers."""
 
     secrets: list[SlackSecretStatus]
+    manifest_http: str
+    manifest_socket: str
 
 
 def _audit(actor_id: str, action: str, resource: str) -> None:
@@ -57,28 +63,30 @@ def _audit(actor_id: str, action: str, resource: str) -> None:
 
 
 @router.get("/slack-secrets", response_model=SlackSecretsStatus)
-async def list_slack_secrets(user: dict = Depends(require_admin)) -> SlackSecretsStatus:
+async def list_slack_secrets(request: Request, user: dict = Depends(require_admin)) -> SlackSecretsStatus:
     """Presence/source status for the three Slack tokens. Never leaks values."""
-    repo = system_secrets_repo()
     out = []
     for name in SLACK_SECRET_NAMES:
-        if os.environ.get(name):
-            source, has_value = "env", True
-        elif repo.has(name):
+        if slack_secret(name):
             source, has_value = "vault", True
         else:
             source, has_value = "unset", False
         out.append(SlackSecretStatus(name=name, source=source, has_value=has_value))
     # NEVER a value — this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="slack.secret.read", resource="slack_secrets")
-    return SlackSecretsStatus(secrets=out)
+    host = urlsplit(public_base_url(request=request)).netloc
+    return SlackSecretsStatus(
+        secrets=out,
+        manifest_http=render_manifest(host, transport="http"),
+        manifest_socket=render_manifest(host, transport="socket"),
+    )
 
 
 @router.put("/slack-secrets/{name}", status_code=204)
 async def set_slack_secret(
     name: str,
     body: SlackSecretBody,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Store (or rotate) the vault secret for ``name``. Write-only."""
     if name not in SLACK_SECRET_NAMES:
@@ -93,15 +101,17 @@ async def set_slack_secret(
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
     _audit(user["id"], "slack.secret.set", f"slack_secret:{name}")
+    await asyncio.to_thread(announce_slack_secrets_changed, name)
 
 
 @router.delete("/slack-secrets/{name}", status_code=204)
 async def delete_slack_secret(
     name: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
-    """Drop the vault row for ``name``. Resolution falls back to env / disabled."""
+    """Drop the vault row for ``name``."""
     if name not in SLACK_SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)
     _audit(user["id"], "slack.secret.clear", f"slack_secret:{name}")
+    await asyncio.to_thread(announce_slack_secrets_changed, name)

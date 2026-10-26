@@ -1,0 +1,19 @@
+{
+  "path": "/features",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Agnes features",
+    "chrome": "app",
+    "admin": false,
+    "guard": "agnes_features"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Behind the agnes_features switch, which is off on the gate server, so the guard answers 404 there. Covered by its route test under web/src/routes/features/."
+  }
+}

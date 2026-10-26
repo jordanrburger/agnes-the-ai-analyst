@@ -23,6 +23,7 @@ import hashlib
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -37,7 +38,9 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import drop_public, migrate_to_head, truncate_dirty, url_string
+from tests.db_pg.pgserver_reaper import pgdata_root
+from tests.db_pg import _clone_db
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -132,6 +135,28 @@ def _worker_database_name(worker_id: str) -> str | None:
 #: Lock-table slots per connection on the test server (Postgres default: 64).
 _TEST_MAX_LOCKS_PER_TRANSACTION = 1024
 
+_DEFAULT_MAX_CONNECTIONS = 100
+_TEST_CONNECTIONS_PER_WORKER = 32
+
+
+def _test_max_connections() -> int:
+    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
+    return max(_DEFAULT_MAX_CONNECTIONS, _TEST_CONNECTIONS_PER_WORKER * workers)
+
+
+_DURABILITY_OFF_SETTINGS = "fsync = off\nsynchronous_commit = off\nfull_page_writes = off\n"
+
+_DURABILITY_OFF_PGDATA: set[Path] = set()
+
+
+def _test_server_settings(pgdata) -> str:
+    settings = (
+        f"max_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\nmax_connections = {_test_max_connections()}\n"
+    )
+    if Path(pgdata).resolve() in _DURABILITY_OFF_PGDATA:
+        settings += _DURABILITY_OFF_SETTINGS
+    return settings
+
 
 def _configure_new_pgdata() -> None:
     """Give every pgserver data dir this run creates a larger lock table.
@@ -153,7 +178,7 @@ def _configure_new_pgdata() -> None:
         original(self)
         if fresh:
             with open(self.pgdata / "postgresql.conf", "a", encoding="utf-8") as conf:
-                conf.write(f"\nmax_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\n")
+                conf.write("\n" + _test_server_settings(self.pgdata))
 
     ensure_pgdata_inited._agnes_configured = True
     PostgresServer.ensure_pgdata_inited = ensure_pgdata_inited
@@ -176,7 +201,8 @@ def _start_dedicated_pgserver() -> Iterator[str]:
 
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL
 
-    tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-")
+    pgdata_root().mkdir(parents=True, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-", dir=pgdata_root())
     server = None
     _configure_new_pgdata()
     try:
@@ -219,7 +245,6 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     The checkout token keeps two git worktrees from ever selecting the same
     data dir, matching the DATA_DIR scheme in the root conftest.
     """
-    import tempfile
     from pathlib import Path
 
     import pixeltable_pgserver as pgserver
@@ -228,8 +253,9 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL
 
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
-    pgdata = Path(tempfile.gettempdir()) / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
+    pgdata = pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
     pgdata.mkdir(parents=True, exist_ok=True)
+    _DURABILITY_OFF_PGDATA.add(pgdata.resolve())
 
     server = None
     _configure_new_pgdata()
@@ -325,18 +351,46 @@ def _pg_engine_session(_pg_url) -> Iterator[Engine]:
 
 def _drop_user_schema(engine: Engine) -> None:
     """Reset ``public`` so the next test sees a clean DB."""
-    with engine.connect() as conn:
-        conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
-        conn.execute(sa.text("CREATE SCHEMA public"))
-        conn.execute(sa.text("GRANT ALL ON SCHEMA public TO public"))
-        conn.commit()
+    drop_public(engine)
+
+
+_AT_HEAD_ACTIVE = {"active": False}
 
 
 @pytest.fixture
-def pg_engine(_pg_engine_session) -> Iterator[Engine]:
+def pg_engine(request, _pg_engine_session) -> Iterator[Engine]:
     """Per-test engine; empty ``public`` schema on entry."""
-    _drop_user_schema(_pg_engine_session)
-    yield _pg_engine_session
+    yield _clone_db.engine_for(request, _pg_engine_session, head=_AT_HEAD_ACTIVE["active"])
+
+
+def _engine_at_head(request) -> Engine:
+    engine = _clone_db.engine_for(request, request.getfixturevalue("_pg_engine_session"), head=True)
+    if not _AT_HEAD_ACTIVE["active"]:
+        _AT_HEAD_ACTIVE["active"] = True
+        request.addfinalizer(lambda: _AT_HEAD_ACTIVE.update(active=False))
+    return engine
+
+
+@pytest.fixture
+def pg_engine_at_head(request) -> Engine:
+    return _engine_at_head(request)
+
+
+def pytest_collection_modifyitems(config, items):
+    kept, dropped = [], []
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if (
+            callspec is not None
+            and callspec.params.get("state_backend") == "duckdb"
+            and item.get_closest_marker("pg_only") is not None
+        ):
+            dropped.append(item)
+        else:
+            kept.append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 # ---------------------------------------------------------------------------
@@ -366,33 +420,27 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
     _drop_user_schema(_pg_engine_session)
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(_pg_engine_session.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(_pg_engine_session)
     migrate_to_head(cfg)
     return _pg_engine_session
 
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    """Auto-applied per-test cleanup for tests that use
-    ``pg_engine_with_schema``.
-
-    Yields immediately (no setup cost) and on teardown TRUNCATEs all
-    ``public`` tables except ``alembic_version``, leaving the schema intact
-    so the module-scoped alembic fixture can be reused by the next test.
-
-    Tests that do NOT use ``pg_engine_with_schema`` are unaffected — the
-    early-return guard skips the teardown entirely.
-    """
     yield
     if "pg_engine_with_schema" not in request.fixturenames:
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
     with engine.begin() as conn:
-        rows = conn.execute(
-            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'")
-        ).fetchall()
-        for (table,) in rows:
-            conn.execute(sa.text(f'TRUNCATE TABLE "{table}" CASCADE'))
+        tables = [
+            row[0]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'"
+                )
+            )
+        ]
+        truncate_dirty(conn, tables)
 
 
 @pytest.fixture
@@ -409,7 +457,7 @@ def pg_session(pg_engine) -> Iterator[Session]:
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
+def state_backend(request, monkeypatch, tmp_path, _pg_url):
     """Configure the app-state backend.
 
     Tests that consume ``seeded_app_both`` indirectly consume this and
@@ -428,16 +476,7 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
             ...
     """
     if request.param == "pg":
-        # pg_engine already created the engine and bumped schema cleanly.
-        # Run alembic upgrade head so the chain is materialised.
-        from pathlib import Path
-        from alembic.config import Config
-
-        REPO_ROOT = Path(__file__).resolve().parents[2]
-        cfg = Config(str(REPO_ROOT / "alembic.ini"))
-        cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-        cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-        migrate_to_head(cfg)
+        pg_engine = _engine_at_head(request)
 
         # Seed Admin + Everyone groups (DuckDB does this in _seed_system_groups
         # on every connect; PG needs an explicit seed). Idempotent.
@@ -457,7 +496,7 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
                     {"id": _uuid.uuid4().hex, "name": name, "desc": description},
                 )
 
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+        monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
 
         # Force a fresh PG engine inside the app process
         import src.db_pg as db_pg
@@ -488,10 +527,10 @@ def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
 
     if state_backend == "duckdb":
         # DuckDB side: ensure system DB is created + system groups seeded
-        from src.db import close_system_db, get_system_db
+        from src.db import _seed_system_groups, close_system_db, get_system_db
 
         close_system_db()
-        get_system_db()  # triggers _ensure_schema + _seed_system_groups
+        _seed_system_groups(get_system_db())
 
     u = users_repo()
     u.create(id="admin1", email="admin@test.com", name="Admin")
@@ -615,11 +654,6 @@ def cli_client_both(seeded_app_both, monkeypatch):
     monkeypatch.setattr(_cli_client, "get_client", _patched_get_client)
     monkeypatch.setattr(_cli_client, "_get_shared_client", lambda: _make_client())
     _cli_client._SHARED_CLIENT = None
-    monkeypatch.setenv("AGNES_SERVER_URL", "http://testserver")
-    # `cli.config.get_server_url` reads AGNES_SERVER (no _URL suffix); set it
-    # too so any HTTP path this fixture fails to patch resolves to the
-    # unroutable in-process host instead of a developer's real `agnes` config
-    # or a stray localhost server.
     monkeypatch.setenv("AGNES_SERVER", "http://testserver")
 
     # v2_client uses httpx.get/post/etc. directly — patch each helper to

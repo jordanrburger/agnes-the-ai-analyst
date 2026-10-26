@@ -18,15 +18,6 @@ def test_agent_principal_is_frozen_and_carries_intersection():
         p.agent_id = "a2"  # type: ignore[misc]
 
 
-def test_principal_union_covers_both():
-    from app.auth.session_principal import AgentPrincipal, Principal, SessionPrincipal
-
-    agent = AgentPrincipal("c1", "a1", "u1", "o@example.com", {})
-    co = SessionPrincipal("c2", ["u1"], ["o@example.com"], {})
-    for p in (agent, co):
-        assert isinstance(p, Principal.__args__)  # both members of the union
-
-
 def test_agent_principal_caller_fields_default_none_and_are_kept_alongside_owner():
     """C2.3: caller_user_id/caller_email are new, optional, and additive —
     the owner fields must survive untouched (see the dataclass docstring:

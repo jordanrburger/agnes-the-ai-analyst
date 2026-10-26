@@ -30,7 +30,10 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,7 @@ class ResourceType(StrEnum):
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
     MEMORY_DOMAIN_CURATION = "memory_domain_curation"
+    DECISION_DOMAIN = "decision_domain"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
@@ -64,6 +68,8 @@ class ResourceType(StrEnum):
     MCP_SOURCE = "mcp_source"
     ARTIFACT = "artifact"
     DESIGN_SYSTEM = "design_system"
+    TRANSCRIPT_ACCESS = "transcript_access"
+    AUDIT_LOG_ACCESS = "audit_log_access"
 
 
 class ResourceFamily(StrEnum):
@@ -496,6 +502,30 @@ def _memory_domain_curation_blocks() -> list[Block]:
     ]
 
 
+def _decision_domain_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "decision_domain",
+            "name": "Decision rights",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Decide for {r['name']}",
+                    "category": "decision_domain",
+                    "description": "Record, confirm, supersede and retire company decisions in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Memory item projection — per-group item-level Required override (v49)
 # ---------------------------------------------------------------------------
@@ -506,8 +536,9 @@ def _memory_item_blocks() -> list[Block]:
     a per-group grant on a single memory item. Empty while corporate memory
     is off or on the DuckDB backend."""
     from src.corporate_memory.domain_items import active_items
+    from src.corporate_memory.scope import MemoryReader
 
-    rows = active_items()
+    rows = active_items(MemoryReader.organisation())
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])
@@ -636,14 +667,51 @@ def _data_app_authoring_blocks() -> list[Block]:
     return [
         {
             "id": "data_app_authoring",
-            "name": "Data app authoring",
+            "name": "Build apps",
             "items": [
                 {
                     "resource_id": "data_app_authoring",
-                    "name": "Author data apps",
+                    "name": "Build apps",
                     "description": (
                         "Create data apps, push code to their repositories and deploy them. "
                         "Viewing an app someone else authored is granted per app instead."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _transcript_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "transcript_access",
+            "name": "Transcript access",
+            "items": [
+                {
+                    "resource_id": "transcript_access",
+                    "name": "Transcript access",
+                    "description": (
+                        "Read other people's conversations and what is derived from them while "
+                        "super admin mode is on. Granted only by a super admin."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _audit_log_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "audit_log_access",
+            "name": "Audit log access",
+            "items": [
+                {
+                    "resource_id": "audit_log_access",
+                    "name": "Audit log access",
+                    "description": (
+                        "Read the audit trail of everyone while super admin mode is on. Granted only by a super admin."
                     ),
                 }
             ],
@@ -710,7 +778,7 @@ def _slack_channel_blocks() -> list[Block]:
 _CORPUS_FILE_PREVIEW_LIMIT = 10
 
 
-def _corpus_file_blocks() -> list[Block]:
+def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
     """Project ``corpus_files`` into the (block → items) shape the admin
     /access page renders — one block per parent collection.
 
@@ -758,7 +826,7 @@ def _corpus_file_blocks() -> list[Block]:
     # `len(list_for_corpus(col_id))`, which would re-fetch every row just to
     # count them.
     try:
-        counts: dict[str, int] = cf_repo.count_by_corpus()
+        counts: dict[str, int] = cf_repo.count_by_corpus(scope)
     except Exception:
         logger.exception("corpus-file count projection failed; listing collections without counts")
         counts = {}
@@ -780,7 +848,7 @@ def _corpus_file_blocks() -> list[Block]:
             f = cf_repo.get(fid)
         except Exception:
             f = None
-        if f:
+        if f and (scope is None or scope.sp_allows_file(f["id"])):
             granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
 
     blocks: list[Block] = []
@@ -789,7 +857,7 @@ def _corpus_file_blocks() -> list[Block]:
         if not total:
             continue  # nothing to list, and an empty block renders as noise
         try:
-            preview = cf_repo.list_for_corpus(col["id"], limit=_CORPUS_FILE_PREVIEW_LIMIT)
+            preview = cf_repo.list_for_corpus(col["id"], limit=_CORPUS_FILE_PREVIEW_LIMIT, scope=scope)
         except Exception:
             continue
         preview_ids = {f["id"] for f in preview}
@@ -954,7 +1022,7 @@ def _owner_emails(user_ids: Iterable[str]) -> dict[str, str]:
     return out
 
 
-def _collection_blocks() -> list[Block]:
+def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     """Project ``file_corpora`` into the (block → items) shape rendered by
     the admin /access page.
 
@@ -983,10 +1051,12 @@ def _collection_blocks() -> list[Block]:
     # the read fails, which the item below reports as an unknown count rather
     # than as zero files.
     try:
-        counts: dict[str, int] | None = corpus_files_repo().count_by_corpus()
+        counts: dict[str, int] | None = corpus_files_repo().count_by_corpus(scope)
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
+    if scope is not None and scope.sp_active:
+        rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
             "id": "collections",
@@ -1305,6 +1375,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="<memory_domain_id>",
         list_blocks=_memory_domain_curation_blocks,
     ),
+    ResourceType.DECISION_DOMAIN: ResourceTypeSpec(
+        key=ResourceType.DECISION_DOMAIN,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Decision rights",
+        description=(
+            "Who may record, supersede and retire company decisions for a memory domain. Curating a "
+            "domain's knowledge does not grant this. With no grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_decision_domain_blocks,
+    ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,
         family=ResourceFamily.KNOWLEDGE,
@@ -1343,7 +1424,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,
         family=ResourceFamily.CAPABILITY,
-        display_name="Data app authoring",
+        display_name="Build apps",
         description=(
             "Who may create, push to and deploy data apps. With no grant it "
             "is denied to everyone (except admins); grant it to a group to "
@@ -1352,6 +1433,32 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="data_app_authoring",
         list_blocks=_data_app_authoring_blocks,
+    ),
+    ResourceType.TRANSCRIPT_ACCESS: ResourceTypeSpec(
+        key=ResourceType.TRANSCRIPT_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Transcript access",
+        description=(
+            "Who may read other people's conversations and what is derived from them "
+            "while super admin mode is on. Only a super admin grants it, and only while "
+            "the mode is on; with the mode off admins read them as before."
+        ),
+        id_format="transcript_access",
+        list_blocks=_transcript_access_blocks,
+        offered_on_access=False,
+    ),
+    ResourceType.AUDIT_LOG_ACCESS: ResourceTypeSpec(
+        key=ResourceType.AUDIT_LOG_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Audit log access",
+        description=(
+            "Who may read the audit trail of everyone while super admin mode is on. "
+            "Only a super admin grants it, and only while the mode is on; with the mode "
+            "off admins read it as before."
+        ),
+        id_format="audit_log_access",
+        list_blocks=_audit_log_access_blocks,
+        offered_on_access=False,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,
@@ -1512,3 +1619,10 @@ def list_resource_types() -> list[dict[str, str]]:
         }
         for spec in enabled_resource_types()
     ]
+
+
+def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
+    scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
+    if scoped is None or scope is None or not scope.sp_active:
+        return spec.list_blocks()
+    return scoped(scope)

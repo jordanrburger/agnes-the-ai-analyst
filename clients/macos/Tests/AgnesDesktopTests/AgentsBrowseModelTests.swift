@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 @MainActor
@@ -27,6 +28,16 @@ final class AgentsBrowseModelTests: XCTestCase {
   }
 
   /// Spec 3.4: Chat "only when the agent has a usable slug".
+  func testServerShapedCardsReadOwnershipAndCountsFromTheNestedCard() throws {
+    let cards = try AgnesCLIOutputParser.parseAgentCards(
+      CLIFixture.text("handauthored_agent_list_server_shape"))
+
+    XCTAssertEqual(cards.map(\.ownership.kind), ["default", "mine"])
+    XCTAssertEqual(cards[1].counts.knowledge, 2)
+    XCTAssertEqual(cards[1].counts.tools, 3)
+    XCTAssertEqual(cards.first { $0.ownership.kind == "default" }?.slug, "default")
+  }
+
   func testChatIsOfferedOnlyWithASlug() throws {
     let all = try cards()
     XCTAssertTrue(all[0].canChat)
@@ -221,6 +232,23 @@ final class AgentsBrowseModelTests: XCTestCase {
     _ = await (first, second)
 
     XCTAssertEqual(model.ready.map(\.id), ["a_1", "a_3"])
+    XCTAssertFalse(model.isLoading)
+  }
+
+  func testALoadCancelledWhileInFlightPublishesNothingWhenItLaterSucceeds() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards())
+    let model = AgentsBrowseModel(cli: cli)
+    cli.blockNextAgentCards()
+
+    let inFlight = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilAgentCardsIsBlocked()
+    model.cancelLoads()
+    cli.resumeAgentCards()
+    await inFlight.value
+
+    XCTAssertTrue(model.isEmpty, "a cancelled load must not publish its late answer")
+    XCTAssertNil(model.errorMessage)
     XCTAssertFalse(model.isLoading)
   }
 

@@ -24,7 +24,7 @@ const DATA: WorkspaceSettings = { items: WORKSPACE_ITEMS }
 function props(overrides: Partial<SettingsOverviewProps<WorkspaceSettings>> = {}) {
   return {
     query: { isPending: false, isError: false, data: DATA },
-    header: () => ({ title: 'Server config' }),
+    header: () => ({ title: 'Instance settings' }),
     nav: () => workspaceNav('overview'),
     attention: () => WORKSPACE_ATTENTION,
     setup: () => WORKSPACE_SETUP,
@@ -105,7 +105,7 @@ describe('SettingsOverview', () => {
 
   it('lists unfinished setup steps after the problems, without repeating one', async () => {
     renderOverview(props())
-    expect(await screen.findByText(/setup 2 of 3 done/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 to set up/)).toBeInTheDocument()
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '')
     const problem = items.findIndex((t) => t.includes('Anyone with a Google account'))
     const step = items.findIndex((t) => t.includes('Restrict sign-in'))

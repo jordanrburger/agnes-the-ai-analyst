@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class AgnesCLIClientTests: XCTestCase {
@@ -13,6 +14,37 @@ final class AgnesCLIClientTests: XCTestCase {
     Bundle(for: Self.self).bundleURL
       .deletingLastPathComponent()
       .appendingPathComponent("ChatFakeChild")
+  }
+
+  func testWatchingAnArtifactAsksForNewVersionsAndCommentsLikeTheWeb() async throws {
+    let runner = StubRunner(outputs: [
+      .success(.init(exitCode: 0, standardOutput: "{}", standardError: ""))
+    ])
+    let client = AgnesCLIClient(runner: runner)
+
+    try await client.watchArtifact(executable: executable, id: "a_1", channelID: "awc_1")
+
+    let arguments = try XCTUnwrap(runner.capturedInvocations().first?.arguments)
+    let events = try XCTUnwrap(arguments.firstIndex(of: "--events"))
+    XCTAssertEqual(arguments[events + 1], "version,comment")
+    XCTAssertEqual(arguments.suffix(2), ["--", "a_1"])
+  }
+
+  func testACommentBodyTravelsInAPrivateFileThatIsGoneAfterTheCall() async throws {
+    for exitCode: Int32 in [0, 1] {
+      let runner = CommentFileRunner(exitCode: exitCode)
+      let client = AgnesCLIClient(runner: runner)
+
+      _ = try? await client.postArtifactComment(
+        executable: executable, id: "a_1", body: "secret review -- note", thread: "t_1")
+
+      let seen = try XCTUnwrap(runner.seen)
+      XCTAssertFalse(seen.arguments.contains { $0.contains("secret") || $0.hasPrefix("--body") })
+      XCTAssertEqual(Array(seen.arguments.suffix(5)), ["--thread", "t_1", "--json", "--", "a_1"])
+      XCTAssertEqual(seen.contents, "secret review -- note")
+      XCTAssertEqual(seen.permissions, 0o600)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: seen.path), "exit \(exitCode)")
+    }
   }
 
   func testVersionUsesDirectVersionArgument() async throws {
@@ -149,7 +181,11 @@ final class AgnesCLIClientTests: XCTestCase {
     }
     XCTAssertEqual(runner.capturedCancelCount(), 1, "task cancellation never reached the child")
     runner.cancelAll()  // unblocks the listing if the assertion above failed
-    await assertThrowsErrorAsync(try await listing.value) { _ in }
+    await assertThrowsErrorAsync(try await listing.value) { error in
+      XCTAssertTrue(
+        error is CancellationError,
+        "a cancelled listing must surface as CancellationError, not \(error)")
+    }
   }
 
   func testAgentUsageUsesStableJSONCommandAndDecodesBudget() async throws {
@@ -433,46 +469,134 @@ final class AgnesCLIOutputParserTests: XCTestCase {
 }
 
 final class ExecutableLocatorTests: XCTestCase {
-  func testPreferredPathWinsOverPathAndGUISearchDirectories() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let preferred = try makeExecutable(named: "preferred-agnes", in: root)
-    let pathDirectory = root.appendingPathComponent("path")
-    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
-    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+  private var root: URL!
 
-    let located = ExecutableLocator.locate(
-      preferredPath: preferred.path,
-      environment: ["PATH": pathDirectory.path],
+  override func setUpWithError() throws {
+    root = try makeTemporaryDirectory()
+  }
+
+  override func tearDown() {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func resolve(
+    preferred: String? = nil,
+    bundled: BundledCLI = .notShipped,
+    pathDirectory: URL? = nil
+  ) -> Result<URL, ExecutableLocationError> {
+    ExecutableLocator.resolve(
+      preferredPath: preferred,
+      bundledCLI: bundled,
+      environment: ["PATH": pathDirectory?.path ?? ""],
       fileManager: .default,
       homeDirectory: root,
       guiSearchDirectories: []
     )
-
-    XCTAssertEqual(located?.path, preferred.path)
   }
 
-  func testPathWinsBeforeGUIFallbackAndDefaultIncludesCommonMacPaths() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+  private func makeBundle(
+    complete: Bool,
+    trees: [String] = ["arm64"],
+    process: String = "arm64",
+    translated: Bool = false
+  ) throws -> BundledCLI {
+    let cli = root.appendingPathComponent("Resources/cli")
+    let bin = cli.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let launcher = try makeExecutable(named: "agnes", in: bin)
+    if complete {
+      for tree in trees {
+        let interpreterDirectory = cli.appendingPathComponent("\(tree)/bin")
+        try FileManager.default.createDirectory(at: interpreterDirectory, withIntermediateDirectories: true)
+        _ = try makeExecutable(named: "python3", in: interpreterDirectory)
+      }
+    }
+    return .shipped(launcher: launcher, architecture: process, translated: translated)
+  }
+
+  func testAnInvalidSettingsPathIsAnErrorNotAFallthrough() throws {
     let pathDirectory = root.appendingPathComponent("path")
-    let guiDirectory = root.appendingPathComponent("gui")
     try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: guiDirectory, withIntermediateDirectories: true)
+    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+    let bundle = try makeBundle(complete: true)
+
+    let result = resolve(
+      preferred: root.appendingPathComponent("missing-agnes").path,
+      bundled: bundle,
+      pathDirectory: pathDirectory)
+
+    guard case .failure(let error) = result else { return XCTFail("expected a failure") }
+    XCTAssertTrue(error.message.contains("missing-agnes"))
+  }
+
+  func testSettingsPathWinsOverTheBundledCLI() throws {
+    let preferred = try makeExecutable(named: "preferred-agnes", in: root)
+    let bundle = try makeBundle(complete: true)
+
+    XCTAssertEqual(
+      try resolve(preferred: preferred.path, bundled: bundle).get().path, preferred.path)
+  }
+
+  func testTheBundledCLIWinsOverPathAndAnIncompleteBundleIsDamaged() throws {
+    let pathDirectory = root.appendingPathComponent("path")
+    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
+    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+
+    let complete = try makeBundle(complete: true)
+    guard case .shipped(let launcher, _, _) = complete else { return XCTFail("expected a bundle") }
+    XCTAssertEqual(try resolve(bundled: complete, pathDirectory: pathDirectory).get().path, launcher.path)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources/cli/arm64"))
+    guard case .failure(let error) = resolve(bundled: complete, pathDirectory: pathDirectory) else {
+      return XCTFail("a damaged bundle must not fall back to PATH")
+    }
+    XCTAssertEqual(error.message, Vocabulary.desktopCliDamaged)
+  }
+
+  func testAPackageForTheOtherChipSaysWhichVersionToDownloadAndRosettaSaysToOpenWithoutIt() throws {
+    func failure(_ bundle: BundledCLI) -> String? {
+      guard case .failure(let error) = resolve(bundled: bundle) else { return nil }
+      return error.message
+    }
+
+    let intelPackageOnAppleSilicon = try makeBundle(complete: true, trees: ["x86_64"], process: "arm64")
+    XCTAssertEqual(failure(intelPackageOnAppleSilicon), Vocabulary.desktopCliForIntel)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let appleSiliconPackageOnIntel = try makeBundle(complete: true, trees: ["arm64"], process: "x86_64")
+    XCTAssertEqual(failure(appleSiliconPackageOnIntel), Vocabulary.desktopCliForAppleSilicon)
+
+    let appleSiliconPackageUnderRosetta = try makeBundle(
+      complete: true, trees: ["arm64"], process: "x86_64", translated: true)
+    XCTAssertEqual(failure(appleSiliconPackageUnderRosetta), Vocabulary.desktopCliOpenWithoutRosetta)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let bothTrees = try makeBundle(complete: true, trees: ["arm64", "x86_64"], process: "x86_64", translated: true)
+    XCTAssertNotNil(try? resolve(bundled: bothTrees).get())
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let neither = try makeBundle(complete: false, process: "x86_64", translated: true)
+    XCTAssertEqual(failure(neither), Vocabulary.desktopCliDamaged)
+  }
+
+  func testPathIsSearchedOnlyWhenTheBuildShipsNoCLI() throws {
+    let pathDirectory = root.appendingPathComponent("path")
+    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
     let onPath = try makeExecutable(named: "agnes", in: pathDirectory)
-    _ = try makeExecutable(named: "agnes", in: guiDirectory)
 
-    let located = ExecutableLocator.locate(
-      preferredPath: nil,
-      environment: ["PATH": pathDirectory.path],
-      fileManager: .default,
-      homeDirectory: root,
-      guiSearchDirectories: [guiDirectory.path]
-    )
-
-    XCTAssertEqual(located?.path, onPath.path)
+    XCTAssertEqual(try resolve(pathDirectory: pathDirectory).get().path, onPath.path)
+    guard case .failure = resolve() else { return XCTFail("no CLI anywhere must be an error") }
     XCTAssertTrue(ExecutableLocator.defaultGUISearchDirectories.contains("/opt/homebrew/bin"))
     XCTAssertTrue(ExecutableLocator.defaultGUISearchDirectories.contains("/usr/local/bin"))
+  }
+
+  func testTheBundleIsOnlyAssumedWhenInfoPlistSaysSo() {
+    let resources = URL(fileURLWithPath: "/Applications/Agnes.app/Contents/Resources")
+    XCTAssertEqual(BundledCLI.current(infoDictionary: [:], resourceURL: resources), .notShipped)
+    guard case .shipped(let launcher, _, _) = BundledCLI.current(
+      infoDictionary: ["AgnesBundledCLI": true], resourceURL: resources)
+    else { return XCTFail("expected a bundle") }
+    XCTAssertEqual(launcher.path, "/Applications/Agnes.app/Contents/Resources/cli/bin/agnes")
   }
 
   private func makeTemporaryDirectory() throws -> URL {
@@ -528,6 +652,42 @@ private final class StubRunner: AgnesCLIProcessRunning, @unchecked Sendable {
   func capturedInvocations() -> [Invocation] {
     lock.withLock { invocations }
   }
+}
+
+private final class CommentFileRunner: AgnesCLIProcessRunning, @unchecked Sendable {
+  struct Seen {
+    let arguments: [String]
+    let path: String
+    let contents: String?
+    let permissions: Int?
+  }
+
+  private let lock = NSLock()
+  private let exitCode: Int32
+  private var _seen: Seen?
+
+  init(exitCode: Int32) { self.exitCode = exitCode }
+
+  var seen: Seen? { lock.withLock { _seen } }
+
+  func run(
+    requestID: UUID, executable: URL, arguments: [String], environment: [String: String]
+  ) async throws -> AgnesCLIProcessOutput {
+    let index = arguments.firstIndex(of: "--file").map { $0 + 1 } ?? arguments.endIndex
+    let path = index < arguments.endIndex ? arguments[index] : ""
+    let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+    let seen = Seen(
+      arguments: arguments, path: path,
+      contents: try? String(contentsOfFile: path, encoding: .utf8),
+      permissions: (attributes?[.posixPermissions] as? NSNumber)?.intValue)
+    lock.withLock { _seen = seen }
+    return AgnesCLIProcessOutput(
+      exitCode: exitCode, standardOutput: "{}", standardError: exitCode == 0 ? "" : "Error: boom",
+      standardOutputTruncated: false, standardErrorTruncated: false)
+  }
+
+  func cancel(requestID: UUID) {}
+  func cancelAll() {}
 }
 
 private final class BlockingRunner: AgnesCLIProcessRunning, @unchecked Sendable {

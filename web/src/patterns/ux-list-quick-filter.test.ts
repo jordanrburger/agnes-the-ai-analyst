@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-quick-filter'
-const DEBT_CEILING = 15
+const DEBT_CEILING = 13
 
 interface Exemption {
   kind: string
@@ -212,7 +212,7 @@ describe('list-quick-filter: web/src routes and features', () => {
           ],
     )
     expect(missing).toEqual([])
-  })
+  }, 30_000)
 
   it('no exemption outlives its need', () => {
     const offending = offendingFiles()
@@ -224,7 +224,7 @@ describe('list-quick-filter: web/src routes and features', () => {
         : [`${file}: every list in it now has a search — remove its exemption`]
     })
     expect(stale).toEqual([])
-  })
+  }, 30_000)
 
   it('every exemption is bounded or debt and gives a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>

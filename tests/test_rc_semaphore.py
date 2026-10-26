@@ -44,12 +44,15 @@ def _case(module: str, name: str, body: str = "") -> str:
 
 FAIL = '<failure message="assert 200 == 500">trace</failure>'
 SKIP = '<skipped type="pytest.skip" message="not here">skip</skipped>'
+XFAIL_MESSAGE = "known: TEAG-1 | AssertionError: assert 200 == 500"
+XFAIL = f'<skipped type="pytest.xfail" message="{XFAIL_MESSAGE}"/>'
 
 RC_JUNIT = _junit(
     [
         _case("test_smoke", "test_version"),
         _case("test_smoke", "test_health", f'<failure message="503 for Authorization: Bearer {FAKE_JWT}">t</failure>'),
-        _case("test_auth_guards", "test_known", FAIL),
+        _case("test_auth_guards", "test_known", XFAIL),
+        _case("test_auth_guards", "test_known_regressed", XFAIL),
         _case("test_query_guards", "test_both", FAIL),
         _case("test_cli", "test_new", FAIL),
         _case("test_chat_turns", "test_changed", FAIL),
@@ -62,7 +65,8 @@ BASELINE_JUNIT = _junit(
     [
         _case("test_smoke", "test_version"),
         _case("test_smoke", "test_health"),
-        _case("test_auth_guards", "test_known"),
+        _case("test_auth_guards", "test_known", XFAIL),
+        _case("test_auth_guards", "test_known_regressed"),
         _case("test_query_guards", "test_both", FAIL),
         _case("test_chat_turns", "test_changed"),
         _case("test_route_sweep", "test_skipped_there", SKIP),
@@ -71,14 +75,17 @@ BASELINE_JUNIT = _junit(
 )
 KNOWN_YAML = """\
 test_auth_guards.py::test_known:
-  finding: F-1
-  issue: '#1'
+  issue: TEAG-1
+  note: one
+  match: 'assert 200 == 500'
+test_auth_guards.py::test_known_regressed:
+  issue: TEAG-1
+  note: one
 test_boundaries.py::test_fixed:
   finding: F-2
 """
 CANDIDATE = sem.Candidate(
-    night="2026-10-02",
-    tag="stable-2026.10.3",
+    tag="v2026.42.0",
     digest="sha256:" + "c" * 64,
     commit="0123456789abcdef0123456789abcdef01234567",
     run_url="https://github.com/o/r/actions/runs/9",
@@ -90,8 +97,6 @@ FINISHED = {
     "config": "success",
     "version_check": "success",
     "install": "success",
-    "budget_run": "true",
-    "budget_reason": "120 minutes",
     "pytest_exit": "1",
     "scan": "clean",
 }
@@ -140,15 +145,16 @@ def test_classes_follow_the_baseline_and_the_test_files(tmp_path):
     assert by_class == {
         ("test_smoke.py::test_health", sem.CLASS_REGRESSION, ""),
         ("ui/test_pages.py::test_page[home]", sem.CLASS_REGRESSION, ""),
+        ("test_auth_guards.py::test_known_regressed", sem.CLASS_REGRESSION, sem.REASON_KNOWN_PASSES_ON_BASELINE),
         ("test_query_guards.py::test_both", sem.CLASS_IN_PRODUCTION, ""),
         ("test_cli.py::test_new", sem.CLASS_NOT_COMPARED, sem.REASON_ABSENT),
         ("test_chat_turns.py::test_changed", sem.CLASS_NOT_COMPARED, sem.REASON_CHANGED),
         ("test_route_sweep.py::test_skipped_there", sem.CLASS_NOT_COMPARED, sem.REASON_SKIPPED),
     }
     assert verdict.colour == sem.RED
-    assert verdict.known_failing == [("test_auth_guards.py::test_known", "F-1", "baseline passed: regression")]
+    assert verdict.known_failing == [("test_auth_guards.py::test_known", XFAIL_MESSAGE, "baseline fails too")]
     assert verdict.known_passing == [("test_boundaries.py::test_fixed", "F-2")]
-    assert (verdict.passed, verdict.total) == (2, 9)
+    assert (verdict.passed, verdict.total) == (2, 10)
     assert verdict.unfinished == []
 
 
@@ -185,14 +191,14 @@ PASSING_JUNIT = _junit([_case("test_smoke", "test_version"), _case("test_smoke",
 
 
 def test_a_passing_suite_without_a_baseline_is_amber_and_keeps_last_green(tmp_path):
-    previous = {"night": "2026-10-01", "tag": "stable-2026.10.1"}
+    previous = {"tag": "v2026.41.0"}
     verdict, _ = _verdict(tmp_path, baseline=False, junit=PASSING_JUNIT)
     assert verdict.failures == []
     assert verdict.unfinished == []
     assert verdict.colour == sem.AMBER
     assert sem.next_last_green(verdict.colour, CANDIDATE, previous) is previous
     summary = sem.render_summary(verdict, CANDIDATE, None, previous, max_items=5, max_message_chars=80)
-    assert summary.startswith("## RC nightly 2026-10-02: AMBER\n")
+    assert summary.startswith("## RC acceptance v2026.42.0: AMBER\n")
     assert sem.NO_BASELINE_VERDICT in summary
     slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, None, max_items=5, colours=COLOURS))
     assert sem.NO_BASELINE_VERDICT in slack_blob
@@ -222,10 +228,33 @@ def test_a_regression_stays_red_whatever_the_baseline_says_elsewhere(tmp_path):
 
 
 def test_only_known_failures_is_green(tmp_path):
-    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", XFAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit)
     assert verdict.colour == sem.GREEN
     assert verdict.failures == []
+
+
+def test_a_known_test_failing_outside_its_match_is_a_regression(tmp_path):
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
+    verdict, _ = _verdict(tmp_path, junit=junit)
+    assert [(f.node_id, f.cls) for f in verdict.failures] == [("test_auth_guards.py::test_known", sem.CLASS_REGRESSION)]
+    assert verdict.known_failing == []
+    assert verdict.colour == sem.RED
+    (tmp_path / "retuned").mkdir()
+    retuned, _ = _verdict(tmp_path / "retuned", junit=junit, changed=["tests/remote/known_issues.yaml"])
+    assert [f.cls for f in retuned.failures] == [sem.CLASS_IN_PRODUCTION]
+
+
+def test_a_known_issue_now_passing_is_amber(tmp_path):
+    junit = _junit([_case("test_smoke", "test_version"), _case("test_boundaries", "test_fixed")])
+    verdict, base = _verdict(tmp_path, junit=junit)
+    assert verdict.failures == []
+    assert verdict.known_passing == [("test_boundaries.py::test_fixed", "F-2")]
+    assert verdict.colour == sem.AMBER
+    summary = sem.render_summary(verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80)
+    assert "test_boundaries.py::test_fixed" in summary
+    slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, base, max_items=5, colours=COLOURS))
+    assert "test_boundaries.py::test_fixed" in slack_blob
 
 
 @pytest.mark.parametrize(
@@ -235,12 +264,6 @@ def test_only_known_failures_is_green(tmp_path):
         ("failure", {**FINISHED, "config": "failure"}, None, "configuration did not pass (failure)"),
         ("failure", {**FINISHED, "version_check": "failure"}, None, "rc-qa runs the candidate did not pass"),
         ("failure", {**FINISHED, "install": "skipped"}, None, "installing the suite did not pass (skipped)"),
-        (
-            "success",
-            {**FINISHED, "budget_run": "false", "budget_reason": "only 3 minutes left"},
-            None,
-            "only 3 minutes left",
-        ),
         ("success", {**FINISHED, "pytest_exit": ""}, None, "did not finish"),
         ("success", {**FINISHED, "pytest_exit": "2"}, None, "exit code 2 (interrupted)"),
         ("failure", {**FINISHED, "scan": "leaked"}, None, "matched the secret scanner"),
@@ -248,34 +271,41 @@ def test_only_known_failures_is_green(tmp_path):
         ("cancelled", FINISHED, RC_JUNIT, "the job ended 'cancelled'"),
     ],
 )
-def test_unfinished_steps_are_named_and_never_green(tmp_path, tests_result, outcome, junit, expected):
+def test_unfinished_steps_are_named_and_red(tmp_path, tests_result, outcome, junit, expected):
     verdict, _ = _verdict(tmp_path, tests_result=tests_result, outcome=outcome, junit=junit)
     assert len(verdict.unfinished) == 1
     assert expected in verdict.unfinished[0]
-    assert verdict.colour in (sem.AMBER, sem.RED)
+    assert verdict.colour == sem.RED
 
 
 def test_an_unreadable_junit_is_unfinished(tmp_path):
     verdict, _ = _verdict(tmp_path, junit="<html>")
-    assert verdict.colour == sem.AMBER
+    assert verdict.colour == sem.RED
     assert "unreadable" in verdict.unfinished[0]
 
 
 def test_a_missing_known_issues_file_is_a_note(tmp_path):
-    junit = _junit([_case("test_auth_guards", "test_known", FAIL)])
+    junit = _junit([_case("test_auth_guards", "test_known_regressed", FAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit, known=False)
     assert verdict.colour == sem.RED, "without the list, a failure that passes on the baseline is a regression"
     assert "every failure counts as new" in verdict.notes[0]
 
 
+def test_an_invalid_known_issues_file_is_unfinished(tmp_path):
+    tests = _tests_dir(tmp_path, junit=PASSING_JUNIT)
+    (tests / "known_issues.yaml").write_text("test_smoke.py::test_version:\n  issue: 123\n")
+    verdict = sem.evaluate(CANDIDATE, tests_result="success", tests_dir=tests, baseline=None)
+    assert verdict.colour == sem.RED
+    assert "known_issues.yaml" in verdict.unfinished[0]
+
+
 def test_last_green_moves_only_on_green():
-    previous = {"night": "2026-10-01", "tag": "stable-2026.10.1"}
+    previous = {"tag": "v2026.41.0"}
     assert sem.next_last_green(sem.AMBER, CANDIDATE, previous) is previous
     assert sem.next_last_green(sem.RED, CANDIDATE, None) is None
     green = sem.next_last_green(sem.GREEN, CANDIDATE, previous)
     assert green == {
-        "night": "2026-10-02",
-        "tag": "stable-2026.10.3",
+        "tag": "v2026.42.0",
         "digest": CANDIDATE.digest,
         "commit": CANDIDATE.commit,
         "run_url": CANDIDATE.run_url,
@@ -285,10 +315,10 @@ def test_last_green_moves_only_on_green():
 def test_summary_redacts_and_caps(tmp_path):
     verdict, base = _verdict(tmp_path)
     text = sem.render_summary(verdict, CANDIDATE, base, None, max_items=1, max_message_chars=200)
-    assert text.startswith("## RC nightly 2026-10-02: RED\n")
+    assert text.startswith("## RC acceptance v2026.42.0: RED\n")
     assert FAKE_JWT not in text
-    assert "**Product regression (RED): 2**" in text
-    assert "- … and 1 more (see the junit artifact)" in text
+    assert "**Product regression (RED): 3**" in text
+    assert "- … and 2 more (see the junit artifact)" in text
     assert "1 test files differ" in text
     assert "Last green: none recorded yet." in text
 
@@ -297,8 +327,8 @@ def test_slack_payload_is_escaped_redacted_and_names_the_run(tmp_path):
     verdict, base = _verdict(tmp_path, outcome={**FINISHED, "pytest_exit": "2"})
     payload = sem.render_slack(verdict, CANDIDATE, base, max_items=10, colours=COLOURS)
     blob = json.dumps(payload)
-    assert payload["text"] == "🔴 RC nightly 2026-10-02: RED"
-    assert "<https://github.com/o/r/actions/runs/9|night run>" in blob
+    assert payload["text"] == "🔴 RC acceptance v2026.42.0: RED"
+    assert "<https://github.com/o/r/actions/runs/9|RC acceptance run>" in blob
     assert "exit code 2" in blob
     assert FAKE_JWT not in blob
 
@@ -307,13 +337,13 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     tests = _tests_dir(tmp_path, junit=_junit([_case("test_smoke", "test_version")]))
     directory, changed = _baseline_dir(tmp_path)
     previous = tmp_path / "previous.json"
-    previous.write_text(json.dumps({"night": "2026-10-01", "tag": "stable-2026.10.1", "digest": "sha256:" + "d" * 64}))
+    previous.write_text(json.dumps({"tag": "v2026.41.0", "digest": "sha256:" + "d" * 64}))
     output = tmp_path / "gh_out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     out = {name: tmp_path / f"{name}.out" for name in ("summary", "slack", "result", "last_green")}
     code = sem.main(
         [
-            "--night", CANDIDATE.night, "--candidate-tag", CANDIDATE.tag, "--candidate-digest", CANDIDATE.digest,
+            "--candidate-tag", CANDIDATE.tag, "--candidate-digest", CANDIDATE.digest,
             "--candidate-commit", CANDIDATE.commit, "--run-url", CANDIDATE.run_url, "--tests-result", "success",
             "--commit-url", CANDIDATE.commit_url, *COLOUR_ARGS,
             "--tests-dir", str(tests), "--baseline-dir", str(directory), "--baseline-run-url", "https://x/7",
@@ -330,6 +360,6 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     assert result["counts"]["total"] == 1
     assert json.loads(out["last_green"].read_text())["tag"] == CANDIDATE.tag
     slack_payload = json.loads(out["slack"].read_text())
-    assert slack_payload["text"] == "🟢 RC nightly 2026-10-02: GREEN"
+    assert slack_payload["text"] == "🟢 RC acceptance v2026.42.0: GREEN"
     assert slack_payload["attachments"][0]["color"] == COLOURS[sem.GREEN]
-    assert "Last green: night 2026-10-02" in out["summary"].read_text()
+    assert "Last green: `v2026.42.0`" in out["summary"].read_text()

@@ -1,16 +1,7 @@
-import { Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
+import type { StatusTone } from '../../patterns/statusWords'
 import type { IssueQueueRow } from './types'
-
-export function fmtTime(t: string | null | undefined): string {
-  if (!t) return ''
-  try {
-    return new Date(t).toLocaleString()
-  } catch {
-    return t
-  }
-}
 
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
@@ -22,24 +13,23 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
 
 export type IssueViewer = 'admin' | 'reporter'
 
+function issueStatus(row: IssueQueueRow, isAdmin: boolean): { tone: StatusTone; label: string } {
+  if (row.status === 'resolved') return { tone: 'ready', label: 'Resolved' }
+  if (row.status === 'awaiting_customer')
+    return isAdmin
+      ? { tone: 'draft', label: 'Waiting on reporter' }
+      : { tone: 'needs-you', label: 'Waiting for you' }
+  return { tone: isAdmin ? 'needs-you' : 'draft', label: 'Open' }
+}
+
 export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
   const isAdmin = viewer === 'admin'
-  const label =
-    row.status === 'resolved'
-      ? 'Resolved'
-      : row.status === 'awaiting_customer'
-        ? isAdmin
-          ? 'Waiting on reporter'
-          : 'Waiting for you'
-        : 'Open'
-  const accent =
-    row.status === 'resolved' ? 'success' : row.status === 'awaiting_customer' ? 'info' : 'warn'
   return (
     <>
-      <span className={'badge badge--' + accent}>{label}</span>
+      <StatusMark {...issueStatus(row, isAdmin)} />
       {isAdmin && row.external_error && (
-        <span className="badge badge--danger" title={row.external_error}>
-          Parked
+        <span title={row.external_error}>
+          <StatusMark tone="failed" label="Parked" />
         </span>
       )}
     </>
@@ -67,7 +57,7 @@ export function issueColumns(
       header: 'Title',
       className: 'iss-title-cell',
       cell: (r) => (
-        <Link
+        <AppLink
           href={issueDetailHref(r, basePath)}
           title={r.title || undefined}
           className="tw:block tw:max-w-md tw:truncate"
@@ -78,7 +68,7 @@ export function issueColumns(
           }}
         >
           {r.title || ''}
-        </Link>
+        </AppLink>
       ),
     },
   ]
@@ -95,8 +85,12 @@ export function issueColumns(
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },
-    { id: 'updated', header: 'Updated', cell: (r) => fmtTime(r.last_activity_at || r.created_at) },
-    { id: 'created', header: 'Created', cell: (r) => fmtTime(r.created_at) },
+    {
+      id: 'updated',
+      header: 'Updated',
+      cell: (r) => <Timestamp value={r.last_activity_at || r.created_at} />,
+    },
+    { id: 'created', header: 'Created', cell: (r) => <Timestamp value={r.created_at} /> },
   )
   return columns
 }

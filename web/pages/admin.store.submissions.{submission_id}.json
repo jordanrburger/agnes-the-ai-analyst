@@ -1,25 +1,19 @@
 {
   "path": "/admin/store/submissions/{submission_id}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Submission detail",
     "chrome": "admin",
     "admin": true,
-    "entity": "store_submission"
+    "entity": "store_submission",
+    "legacy": false
   },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_store_submission_detail.html"
-      ],
-      "react": [
-        "web/src/routes/admin/store/submissions/$submission_id.tsx",
-        "web/src/features/store-submission-detail/"
-      ]
-    },
-    "shared": []
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "store-submission"
   }
 }

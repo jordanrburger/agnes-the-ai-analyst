@@ -4,23 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.chat_upload_conversions_pg import ChatUploadConversionsPgRepository
 
-    return ChatUploadConversionsPgRepository(pg_engine)
+    return ChatUploadConversionsPgRepository(pg_engine_at_head)
 
 
 def test_start_records_a_pending_row_and_is_idempotent(repo):

@@ -41,11 +41,11 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
 from src.repositories import (
     audit_repo,
-    session_processor_state_repo,
     users_repo,
 )
 from src.session_telemetry.stored import owned_stored_keys
@@ -74,8 +74,6 @@ class SelfSessionRow(BaseModel):
     tokens_total: int
     primary_model: str | None = None
     processed: bool
-    pipeline_status: Literal["pending", "processed", "extracted"]
-    items_extracted: int | None = None
     download_url: str | None = None
 
 
@@ -214,8 +212,9 @@ class LeaderboardRow(BaseModel):
     rank: int
     display_name: str
     team_label: str
+    tokens: int
+    prompts: int
     active_days: int
-    sessions: int
     is_me: bool
 
 
@@ -225,7 +224,7 @@ class LeaderboardTeam(BaseModel):
     initials: str
     members: int
     active_members: int
-    avg_active_days: float
+    tokens: int
     participation_pct: int
 
 
@@ -236,12 +235,40 @@ class ActivityLeaderboard(BaseModel):
     teams: list[LeaderboardTeam]
 
 
+class SkillUsageRow(BaseModel):
+    skill: str
+    author: str
+    invocations: int
+    users: int
+
+
+class SkillContributionWeek(BaseModel):
+    week_start: str
+    label: str
+    new: int
+    updates: int
+
+
+class SkillContributor(BaseModel):
+    author: str
+    new: int
+    updates: int
+
+
+class ActivitySkills(BaseModel):
+    state: Literal["unavailable", "empty", "ready"]
+    top_skills: list[SkillUsageRow]
+    weeks: list[SkillContributionWeek]
+    contributors: list[SkillContributor]
+
+
 class ActivitySummaryResponse(BaseModel):
     days: int
     period_days_choices: list[int]
     last_session_upload_at: str | None = None
     strip: ActivityStrip
     leaderboard: ActivityLeaderboard | None = None
+    skills: ActivitySkills | None = None
 
 
 def _uploaded_sessions_dir(user_id: str) -> Path:
@@ -292,7 +319,7 @@ def _on_or_after(value, since: datetime | None) -> bool:
 @router.get("/sessions", response_model=SelfSessionsResponse)
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     days: int | None = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -301,9 +328,8 @@ def list_self_sessions(
 
     Joins ``usage_session_summary`` (processed=true) with a filesystem
     scan of un-processed JSONL so a session appears immediately even
-    before the UsageProcessor runs.  Additionally enriches each row
-    with verification-pipeline status (from ``session_processor_state``)
-    and a ``download_url`` when the uploaded JSONL exists in
+    before the UsageProcessor runs; ``processed`` is false until it has.
+    Each row carries a ``download_url`` when the uploaded JSONL exists in
     ``${DATA_DIR}/user_sessions/<user_id>/``.
     """
     user_id: str = user["id"]
@@ -369,25 +395,11 @@ def list_self_sessions(
             }
         )
 
-    # --- Enrich with verification-pipeline status ---
-    # State table keys rows by ``<dir>/<filename>`` (the pipeline runner's
-    # session_key). Build the same keys here, fetch their state rows via the
-    # factory, then enrich.
-    def _state_key(session_file: str) -> str:
-        return session_file if "/" in session_file else f"{user_id}/{session_file}"
-
-    state_keys = [_state_key(r["session_file"]) for r in all_rows]
-    state_map: dict[str, dict] = {}
-    if state_keys:
-        try:
-            state_map = session_processor_state_repo().get_states_for_session_files("verification", state_keys)
-        except Exception:
-            state_map = {}
-    _enrich_pipeline_status(all_rows, user_id, state_map)
-
     since = _since(days)
     if since is not None:
-        all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
+        all_rows = [
+            r for r in all_rows if _on_or_after(r.get("started_at"), since) or _on_or_after(r.get("ended_at"), since)
+        ]
     all_rows.sort(
         key=lambda r: r.get("started_at") or "",
         reverse=True,
@@ -438,6 +450,7 @@ def get_activity_summary(
     from app.services.activity_summary import (
         PERIOD_DAYS_CHOICES,
         build_activity_leaderboard,
+        build_activity_skills,
         build_activity_strip,
         last_session_upload_at,
         record_leaderboard_view,
@@ -448,7 +461,8 @@ def get_activity_summary(
     user_id: str = user["id"]
     strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
     leaderboard = build_activity_leaderboard(user_id, period_days)
-    record_leaderboard_view(user_id, period_days, leaderboard)
+    skills = build_activity_skills(period_days)
+    record_leaderboard_view(user_id, period_days, leaderboard, skills)
     stamp = last_session_upload_at(user_id)
     return {
         "days": period_days,
@@ -456,38 +470,8 @@ def get_activity_summary(
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
         "leaderboard": leaderboard,
+        "skills": skills,
     }
-
-
-def _enrich_pipeline_status(
-    rows: list[dict],
-    user_id: str,
-    state_map: dict[str, dict],
-) -> None:
-    """Add ``pipeline_status`` and ``items_extracted`` from
-    ``session_processor_state`` (verification processor) to each row
-    in-place.  *state_map* maps the pipeline runner's session_key
-    (``<dir>/<filename>``) to its state row (``{'processed_at': ...,
-    'items_extracted': ...}``); processed rows already carry that
-    prefixed value in ``session_file``, filesystem rows carry a bare
-    name uploaded under the user_id dir — prefixing unconditionally
-    double-prefixed the former and matched nothing (#640 review).
-    """
-    if not rows:
-        return
-
-    def _state_key(session_file: str) -> str:
-        return session_file if "/" in session_file else f"{user_id}/{session_file}"
-
-    for row in rows:
-        state = state_map.get(_state_key(row["session_file"]))
-        if state is None:
-            row["pipeline_status"] = "pending"
-            row["items_extracted"] = None
-        else:
-            items = state.get("items_extracted")
-            row["items_extracted"] = items
-            row["pipeline_status"] = "extracted" if items and items > 0 else "processed"
 
 
 # ---------------------------------------------------------------------------

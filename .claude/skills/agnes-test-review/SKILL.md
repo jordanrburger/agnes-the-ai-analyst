@@ -61,7 +61,7 @@ protects. Three things fall out:
 | **Keep** | it protects a use case and kills a mutant nothing else kills | leave it |
 | **Merge** | several tests differ in one literal or one input | one `parametrize` table, every case kept as a row with an id |
 | **Delete** | no use case, cannot fail, duplicate, never runs | `agnes-test-pruning`, with its evidence |
-| **Speed up** | `time.sleep`, `subprocess`, an own `create_app()`, a fresh Postgres schema per test | the replacements in `agnes-test-writing` section 3 |
+| **Speed up** | `time.sleep`, `subprocess`, an own `create_app()`, a fresh Postgres schema per test | the replacements in `agnes-test-writing` section 5 |
 | **Rewrite** | it reads source text, mocks the unit under test, or asserts nothing observable | drive the behaviour through its surface and assert the outcome |
 | **Gap** | a feature with no test | basic coverage per `agnes-test-writing` (a handful of tests); a surviving mutant alone is not a gap, list it in the report |
 

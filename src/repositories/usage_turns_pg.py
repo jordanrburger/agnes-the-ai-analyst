@@ -73,9 +73,59 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "agent": None,
 }
 
-_CHUNK_ROWS = 500
+_INSERT_SQL = sa.text(
+    f"INSERT INTO usage_turns ({', '.join(_INSERT_COLUMNS)}) "
+    f"VALUES ({', '.join(f':{c}' for c in _INSERT_COLUMNS)}) ON CONFLICT (session_file, turn_uuid) DO NOTHING"
+)
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+_TURN_DAYS_LOCK_NAMESPACE = 6130
+
+_TURN_DAYS_LOCK_KEYS_SQL = sa.text(
+    "SELECT DISTINCT hashtext(f) AS k FROM unnest(CAST(:files AS text[])) AS f ORDER BY k"
+)
+
+_TURN_DAYS_DELETE_SQL = sa.text("DELETE FROM usage_turn_days WHERE session_file = ANY(CAST(:files AS text[]))")
+
+TURN_DAY_AGGREGATES = (
+    "CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, COUNT(*) AS turns, COUNT(occurred_at) AS placed, "
+    + ", ".join(f"SUM({c}) AS {c}" for c in _TOKEN_COLUMNS)
+)
+
+_TURN_DAYS_INSERT_SQL = sa.text(
+    f"INSERT INTO usage_turn_days (session_file, user_id, day, turns, placed, {', '.join(_TOKEN_COLUMNS)}) "
+    f"SELECT session_file, user_id, {TURN_DAY_AGGREGATES} "
+    "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3"
+)
+
+_TURN_DAYS_NEXT_FILES_SQL = sa.text(
+    "SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after ORDER BY session_file LIMIT :limit"
+)
+
+_TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
+    "SELECT DISTINCT d.session_file FROM usage_turn_days d "
+    "WHERE NOT EXISTS (SELECT 1 FROM usage_turns t WHERE t.session_file = d.session_file)"
+)
+
+
+def refresh_turn_days_in(conn: sa.Connection, session_files: Iterable[str]) -> None:
+    files = list({f for f in session_files if f})
+    if not files:
+        return
+    for key in conn.execute(_TURN_DAYS_LOCK_KEYS_SQL, {"files": files}).scalars().all():
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": _TURN_DAYS_LOCK_NAMESPACE, "key": key})
+    conn.execute(_TURN_DAYS_DELETE_SQL, {"files": files})
+    conn.execute(_TURN_DAYS_INSERT_SQL, {"files": files})
+
+
+def delete_turns_in(conn: sa.Connection, session_files: Sequence[str]) -> int:
+    deleted = conn.execute(
+        sa.text("DELETE FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[]))"),
+        {"files": list(session_files)},
+    ).rowcount
+    refresh_turn_days_in(conn, session_files)
+    return deleted or 0
 
 
 def _coerce_dt(value: Any) -> datetime | None:
@@ -124,7 +174,9 @@ class UsageTurnsPgRepository:
         if not materialized:
             return 0
         with self._engine.begin() as conn:
-            return self._insert(conn, materialized)
+            inserted = self._insert(conn, materialized)
+            refresh_turn_days_in(conn, [row["session_file"] for row in materialized])
+            return inserted
 
     def supersede_for_session_file(
         self,
@@ -167,6 +219,7 @@ class UsageTurnsPgRepository:
                 },
             ).fetchall()
             inserted = self._insert(conn, kept)
+            refresh_turn_days_in(conn, [session_file])
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def replace_for_session_file_in(
@@ -195,6 +248,7 @@ class UsageTurnsPgRepository:
             {"session_file": session_file},
         ).fetchall()
         inserted = self._insert(conn, [row for row in materialized if row["turn_uuid"] not in elsewhere])
+        refresh_turn_days_in(conn, [session_file])
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def turns_recorded_elsewhere(
@@ -224,48 +278,59 @@ class UsageTurnsPgRepository:
         }
 
     def _insert(self, conn: sa.Connection, materialized: list[dict[str, Any]]) -> int:
-        inserted = 0
-        columns = ", ".join(_INSERT_COLUMNS)
-        for start in range(0, len(materialized), _CHUNK_ROWS):
-            chunk = materialized[start : start + _CHUNK_ROWS]
-            params: dict[str, Any] = {}
-            tuples: list[str] = []
-            for i, row in enumerate(chunk):
-                if not row.get("session_file") or not row.get("turn_uuid"):
-                    raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
-                values = {**_INSERT_DEFAULTS, **row}
-                values["id"] = row.get("id") or str(uuid4())
-                values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
-                tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
-                for column in _INSERT_COLUMNS:
-                    params[f"{column}_{i}"] = values[column]
-            result = conn.execute(
-                sa.text(
-                    f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
-                    "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
-                ),
-                params,
-            )
-            inserted += len(result.fetchall())
-        return inserted
+        params: list[dict[str, Any]] = []
+        for row in materialized:
+            if not row.get("session_file") or not row.get("turn_uuid"):
+                raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
+            values = {**_INSERT_DEFAULTS, **row}
+            values["id"] = row.get("id") or str(uuid4())
+            values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
+            params.append({column: values[column] for column in _INSERT_COLUMNS})
+        if not params:
+            return 0
+        return conn.execute(_INSERT_SQL, params).rowcount
 
     def delete_for_session_files(self, session_files: Sequence[str]) -> int:
         wanted = [f for f in dict.fromkeys(session_files) if f]
         if not wanted:
             return 0
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM usage_turns WHERE session_file = ANY(:files)"),
-                {"files": wanted},
-            )
-        return result.rowcount or 0
+            return delete_turns_in(conn, wanted)
 
     def delete_for_user(self, user_id: str) -> int:
         if not user_id:
             return 0
         with self._engine.begin() as conn:
-            result = conn.execute(sa.text("DELETE FROM usage_turns WHERE user_id = :uid"), {"uid": user_id})
-        return result.rowcount or 0
+            deleted = conn.execute(
+                sa.text(
+                    "WITH d AS (DELETE FROM usage_turns WHERE user_id = :uid RETURNING session_file) "
+                    "SELECT session_file, COUNT(*) FROM d GROUP BY session_file"
+                ),
+                {"uid": user_id},
+            ).all()
+            refresh_turn_days_in(conn, [row[0] for row in deleted])
+        return sum(row[1] for row in deleted)
+
+    def rebuild_turn_days(self, *, batch_size: int = 500) -> int:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        after = ""
+        rebuilt = 0
+        while True:
+            with self._engine.connect() as conn:
+                files = conn.execute(_TURN_DAYS_NEXT_FILES_SQL, {"after": after, "limit": batch_size}).scalars().all()
+            if not files:
+                break
+            with self._engine.begin() as conn:
+                refresh_turn_days_in(conn, files)
+            rebuilt += len(files)
+            after = files[-1]
+        with self._engine.connect() as conn:
+            orphans = conn.execute(_TURN_DAYS_ORPHAN_FILES_SQL).scalars().all()
+        for start in range(0, len(orphans), batch_size):
+            with self._engine.begin() as conn:
+                refresh_turn_days_in(conn, orphans[start : start + batch_size])
+        return rebuilt
 
     # ------------------------------------------------------------------- read
 

@@ -116,7 +116,7 @@ def _seed_store_plugin(user_id: str, entity_id: str = "membership-fixture-store-
 
 
 def _seed_store_entity(kind: str, user_id: str) -> str:
-    """A store `skill`/`agent` (wire kind `agent_template`) entity owned by
+    """A store `skill` entity owned by
     `user_id`, approved so install is unconditionally available."""
     from src.repositories import store_entities_repo
 
@@ -267,13 +267,8 @@ def test_remove_a_files_row_not_in_stack_is_idempotent_200(client):
     assert r.json()["row"]["access"]["member"] is False
 
 
-# ---------------------------------------------------------------------------
-# `skill` / `agent_template` — store install/uninstall
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("store_kind,wire_kind", [("skill", "skill"), ("agent", "agent_template")])
-def test_add_then_remove_a_store_entity(client, store_kind, wire_kind):
+def test_add_then_remove_a_store_entity(client):
+    store_kind = wire_kind = "skill"
     entity_id = _seed_store_entity(store_kind, "analyst1")
     r = client["client"].post(f"/api/library/{wire_kind}/{entity_id}/membership", headers=_hdr(client))
     assert r.status_code == 201, r.text

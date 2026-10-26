@@ -219,6 +219,17 @@ class DataAppsPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    def transfer_owner(self, app_id: str, new_owner_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET owner_user_id = :owner, updated_at = now() "
+                    "WHERE id = :id OR parent_app_id = :id"
+                ),
+                {"owner": new_owner_id, "id": app_id},
+            )
+            return int(result.rowcount or 0)
+
     def set_state(self, app_id: str, state: str, detail: str = "") -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -465,6 +476,30 @@ class DataAppsPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    def set_size(self, slug: str, value: str | None) -> bool:
+        """Set (or clear, with ``None``) the ``size`` class on a row —
+        Postgres-only column (revision 0193); the DuckDB sibling raises
+        ``RequiresPostgresBackend``. Returns False if the slug does not
+        exist. ``ValueError`` on a name outside ``src.data_apps.sizes``."""
+        from src.data_apps import sizes
+
+        if value is not None and not sizes.is_valid(value):
+            raise ValueError(f"size must be one of {list(sizes.SIZES)} or None, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET size = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def set_usage_tracking(self, slug: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET usage_tracking = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": bool(enabled), "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """Set ``data_identity`` (``'owner'`` | ``'viewer'``) on a row —
         Postgres-only column (revision 0113); the DuckDB sibling raises
@@ -478,6 +513,17 @@ class DataAppsPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE data_apps SET data_identity = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
+        """Set ``files_cache_ttl_s`` on a row — Postgres-only column
+        (revision 0336); the DuckDB sibling raises ``RequiresPostgresBackend``.
+        Returns False if the slug does not exist."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET files_cache_ttl_s = :v, updated_at = now() WHERE slug = :slug"),
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0

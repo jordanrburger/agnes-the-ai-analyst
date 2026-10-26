@@ -10,7 +10,7 @@ Three subcommands mirroring the new /api/admin/sessions/* endpoints:
 `<user>` is the e-mail the listing prints in its User column (the server
 resolves it to the on-disk session directory) or that directory name itself.
 
-All require admin auth.
+All need transcript access (the admin role while super admin mode is off); `annotate` also needs admin.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import typer
 from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
-sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
+sessions_app = typer.Typer(help="Browse Claude Code sessions across all users (needs transcript access)")
 
 
 #: `{username}` / `{session_file}` are URL path SEGMENTS — percent-encode
@@ -128,7 +128,8 @@ def list_sessions(
     category: str | None = typer.Option(
         None,
         "--category",
-        help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres.",
+        help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres.",
     ),
     q: str | None = typer.Option(
         None,
@@ -338,7 +339,8 @@ def search_sessions(
         help="Session-analysis verdict: 'succeeded', 'failed' or 'unknown'. Needs Postgres.",
     ),
     category: str | None = typer.Option(
-        None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
+        None, "--category", help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres."
     ),
     errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
     tag: str | None = typer.Option(None, "--tag", help="Only sessions carrying this reviewer tag. Needs Postgres."),
@@ -365,7 +367,7 @@ def search_sessions(
     `--scope auto` would be this. The command-UX standard's scope model
     governs commands that must decide BETWEEN places to look (`agnes query`,
     `agnes search`); what it asks of a single-scope command is that the
-    output say where it looked and never narrow silently — the `[scope]`
+    output say where it looked and never narrow silently — the `\\[scope]`
     note below and the coverage line do exactly that.
     """
     params: dict = {
@@ -612,7 +614,8 @@ def kpis(
     outcome: str | None = typer.Option(
         None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
     ),
-    category: str | None = typer.Option(None, "--category", help="Analysed task category. Needs Postgres."),
+    category: str | None = typer.Option(None, "--category", help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres."),
     errors_only: bool = typer.Option(False, "--errors"),
     as_json: bool = typer.Option(False, "--json"),
 ):

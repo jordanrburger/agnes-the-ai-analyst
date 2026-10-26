@@ -164,6 +164,7 @@ class MarketplacePluginsRepository:
         category: Optional[str] = None,
         skip: int = 0,
         limit: int = 24,
+        exclude_ids: Iterable[str] = (),
     ) -> Tuple[List[Dict[str, Any]], int]:
         """RBAC-scoped browse listing for ``/marketplace`` (Curated tab).
 
@@ -185,6 +186,10 @@ class MarketplacePluginsRepository:
             "mp.admin_disabled = FALSE",
         ]
         params: List[Any] = list(gids)
+        excluded = list(exclude_ids)
+        if excluded:
+            where_clauses.append(f"mp.marketplace_id || '/' || mp.name NOT IN ({','.join(['?'] * len(excluded))})")
+            params.extend(excluded)
         if search:
             where_clauses.append(
                 "(LOWER(mp.name) LIKE ? OR LOWER(COALESCE(mp.description,'')) LIKE ? "
@@ -236,6 +241,7 @@ class MarketplacePluginsRepository:
         self,
         *,
         group_ids: Iterable[str],
+        exclude_ids: Iterable[str] = (),
     ) -> Dict[str, int]:
         """Per-category plugin counts within the caller's RBAC scope.
 
@@ -246,6 +252,10 @@ class MarketplacePluginsRepository:
         if not gids:
             return {}
         placeholders = ",".join(["?"] * len(gids))
+        excluded = list(exclude_ids)
+        exclude_sql = (
+            f"  AND mp.marketplace_id || '/' || mp.name NOT IN ({','.join(['?'] * len(excluded))}) " if excluded else ""
+        )
         rows = self.conn.execute(
             f"SELECT COALESCE(NULLIF(TRIM(mp.category),''), 'Other') AS cat, "
             f"       COUNT(DISTINCT (mp.marketplace_id, mp.name)) "
@@ -255,8 +265,9 @@ class MarketplacePluginsRepository:
             f"WHERE rg.group_id IN ({placeholders}) "
             f"  AND rg.resource_type = 'marketplace_plugin' "
             f"  AND mp.admin_disabled = FALSE "
+            f"{exclude_sql}"
             f"GROUP BY cat",
-            list(gids),
+            [*gids, *excluded],
         ).fetchall()
         return {str(r[0]): int(r[1]) for r in rows}
 

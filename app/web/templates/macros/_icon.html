@@ -1,3 +1,4 @@
+{% import "macros/_agnes_icon.html" as agnes %}
 {# Shared inline-icon set for the UI — meaningful line icons that replace
    the pictographic emoji we used to sprinkle around (#no-emoji policy).
 
@@ -13,7 +14,9 @@
    new named case) instead of typing an emoji. #}
 {% macro icon(name, size=20, cls='') %}
 {%- set a = 'width="' ~ size ~ '" height="' ~ size ~ '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' -%}
-{%- if name == 'warning' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+{%- set agnes_name = {'memory': 'memory', 'folder': 'folder', 'recipe': 'recipe', 'plug': 'connection', 'database': 'data', 'package': 'data', 'doc': 'file', 'inbox': 'inbox', 'chat': 'chat', 'activity': 'activity', 'table': 'table', 'shield-check': 'certified', 'users': 'group', 'puzzle': 'plugin', 'data': 'metrics'}.get(name) -%}
+{%- if agnes_name -%}{{ agnes.icon(agnes_name, size, ('ui-ico ' ~ cls)|trim) }}
+{%- elif name == 'warning' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
 {%- elif name == 'data' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="0.5"/><rect x="12" y="8" width="3" height="10" rx="0.5"/><rect x="17" y="5" width="3" height="13" rx="0.5"/></svg>
 {%- elif name == 'package' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
 {%- elif name == 'tools' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>

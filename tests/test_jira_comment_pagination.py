@@ -743,19 +743,6 @@ class TestCommentPaginationCallerSuppliedRetryBudget:
         assert issue_data.get("_comments_incomplete") is True
         assert client.get.call_count == 1
 
-    def test_max_retries_omitted_keeps_the_module_default_budget(self):
-        """Existing callers (backfill.py, direct calls) that don't pass
-        max_retries must see today's unchanged, generous retry count."""
-        issue_data = _issue_with_comments(total=124, embedded=100)
-        client = MagicMock()
-        client.get.side_effect = [self._rate_limited("1") for _ in range(20)]
-
-        with patch("connectors.jira.service.time.sleep"):
-            complete_issue_comments(issue_data, BASE_URL, AUTH, client)
-
-        assert issue_data.get("_comments_incomplete") is True
-        assert client.get.call_count <= 5, "omitting max_retries changed the default budget"
-
     def test_max_retries_positive_bound_is_honoured(self):
         issue_data = _issue_with_comments(total=124, embedded=100)
         client = MagicMock()

@@ -41,120 +41,11 @@ import pytest
 
 STATIC = Path("app/web/static")
 
-COMPONENT = STATIC / "js" / "components" / "package_drawer.js"
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _fn(name: str) -> str:
-    src = COMPONENT.read_text(encoding="utf-8")
-    start = src.index(f"\n  function {name}(") + 1
-    return src[start : src.index("\n  }\n", start) + 4]
-
-
-def _node(script: str) -> dict:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
-
-
-_JS_EL = r"""
-function el(extra) {
-  return Object.assign({
-    value: '', textContent: '', hidden: false, disabled: false, title: '', checked: false,
-    focus: function () {}, getAttribute: function () { return null; },
-    closest: function () { return null; }, querySelector: function () { return null; },
-    querySelectorAll: function () { return []; },
-    classList: { contains: function () { return false; } },
-  }, extra || {});
-}
-"""
-
-_SETTLE = "for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));"
-
-_CREATE_ST = (
-    "{ mode: 'create', pkgId: null, tablesSelected: new Set(['t1', 't2']), tablesOriginal: new Set(),"
-    " grantsLoaded: false, grantsOriginal: new Map(), chipHost: null, skipShareWarning: true }"
-)
-
-
-def _run_submit(st: str, plan: dict, grants: list | None = None, after: str = "") -> dict:
-    harness = (
-        _JS_EL
-        + "var PKG_API = '/api/admin/data-packages';\n"
-        + "var GRANTS_API = '/api/admin/grants';\n"
-        + f"var plan = {json.dumps(plan)};\n"
-        + f"var grants = {json.dumps(grants or [])};\n"
-        + r"""
-var calls = [];
-function api(url, opts) {
-  var m = (opts && opts.method) || 'GET';
-  calls.push({ method: m, url: url, body: opts && opts.body ? JSON.parse(opts.body) : null });
-  var r = plan[m + ' ' + url];
-  return r === 'reject' ? Promise.reject(new Error('boom')) : Promise.resolve(r === undefined ? {} : r);
-}
-var failMsg = null, closed = 0, doneArgs = null;
-function fail(m) { failMsg = m; }
-function close() { closed += 1; }
-function discardDraft() {}
-function hydrateTables() {}
-function hydrateGrants() {}
-function questionLines() { return []; }
-function questionsProblem() { return null; }
-function chosenGrants() { return grants; }
-function record() { doneArgs = Array.prototype.slice.call(arguments); }
-var els = {
-  name: el({ value: 'Sales' }), slug: el({ value: 'sales' }), err: el(), submit: el(),
-  desc: el(), status: el({ value: 'prod' }), category: el(), questions: el(),
-};
-"""
-        + f"var st = {st};\nst.onCreated = record;\nst.onSaved = record;\n"
-        + _fn("slugify")
-        + _fn("submit")
-        + f"submit();\n{after}\n"
-        + "(async () => {\n"
-        + _SETTLE
-        + "\nprocess.stdout.write(JSON.stringify({ calls: calls, failMsg: failMsg, closed: closed, doneArgs: doneArgs }));\n"
-        + "})();\n"
-    )
-    return _node(harness)
-
-
-class TestTheComponentExists:
-
-    def test_the_create_response_carries_only_an_id_so_the_name_rides_along(self) -> None:
-        """`POST /api/admin/data-packages` answers `{id}` and nothing else.
-
-        A callback reading `pkg.name` off that body gets `undefined` — which is
-        what the chip and the toast used to show ('Data Package "undefined"
-        created'). The component must hand the caller what it SENT plus the id.
-        """
-        res = _run_submit(_CREATE_ST, {"POST /api/admin/data-packages": {"id": "pkg-9"}})
-        assert res["doneArgs"] == [{"id": "pkg-9", "name": "Sales", "slug": "sales"}, 0, 0]
-
-
-class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
-
-    def test_the_component_and_its_two_entry_points_stay(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-        assert "js/components/package_drawer.js" in html
-        assert "css/package_drawer.css" in html
-        # `?new_package=1` — the legacy catalog CTA lands here with it.
-        assert "new_package" in html
-        # The chip-input's "+ Create new" tail row, which must keep the host so
-        # the new package comes back as a chip on the table being edited.
-        assert "chip-create" in html
-        assert "chipHost: host" in html
-
-
 class TestThePackagePageReadsAndDoesNotWrite:
-
     def test_the_builder_hands_back_the_lens_that_sent_it(self, seeded_app) -> None:
         """`?from=` is request input that lands in a `location.href`, so it is
         resolved against a whitelist server-side. An unknown value must fall
@@ -178,11 +69,26 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
     """
 
     def test_the_registry_endpoint_supplies_that_flag(self, seeded_app) -> None:
+        from src.repositories import data_packages_repo, table_registry_repo
+
+        for table_id in ("pkg_flag_in", "pkg_flag_out"):
+            table_registry_repo().register(
+                id=table_id,
+                name=table_id,
+                source_type="keboola",
+                bucket="in.c-flag",
+                source_table=table_id,
+                query_mode="local",
+            )
+        pkg_id = data_packages_repo().create(
+            name="Flag", slug="pkg-flag", description="d", icon=None, color=None, created_by="t"
+        )
+        data_packages_repo().add_table(pkg_id, "pkg_flag_in", added_by="t")
         c = seeded_app["client"]
         body = c.get("/api/admin/registry", headers=_auth(seeded_app["admin_token"])).json()
-        for row in body["tables"]:
-            assert "packaged" in row, f"{row['id']} carries no packaged flag"
-            assert isinstance(row["packaged"], bool)
+        flags = {row["id"]: row["packaged"] for row in body["tables"]}
+        assert body["packaged_read_ok"] is True
+        assert (flags["pkg_flag_in"], flags["pkg_flag_out"]) == (True, False)
 
 
 def _page_src() -> str:
@@ -261,8 +167,7 @@ class TestTheGridsTableStaysInsideThePage:
         instead."""
         narrow = _narrow_block()
         assert "display: none" not in narrow.split(".adp-cell--cat > *")[0], (
-            "the collapsed column uses `display: none` on its cells, which "
-            "re-maps every column after it"
+            "the collapsed column uses `display: none` on its cells, which re-maps every column after it"
         )
         assert "font-size: 0" in narrow, (
             "the <th>'s label is a bare text node — `> * { display: none }` "
@@ -280,11 +185,3 @@ class TestTheGridsTableStaysInsideThePage:
         narrow = re.findall(r"width: (\d+)%", _narrow_block())
         # Category's own `width: 0` carries no unit and is excluded.
         assert narrow and sum(int(v) for v in narrow) == 100, f"four-column set: {narrow}"
-
-    def test_the_chip_is_capped_by_its_cell_not_by_a_fraction_of_it(self) -> None:
-        """`max-width: 60%` of a ~100px column was 41px of pill around 58px of
-        text, so the words hung outside their own tint."""
-        src = _page_src()
-        chip = src[src.index("  .adp-chip {") : src.index("  .adp-chip svg")]
-        assert "max-width: 100%" in chip
-        assert "max-width: 60%" not in chip

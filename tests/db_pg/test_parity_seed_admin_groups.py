@@ -180,14 +180,13 @@ def test_canonical_memory_domains_seed_resolves_on_both_backends(_env):
         assert row["name"] == name
 
 
+@pytest.mark.pg_only
 def test_fresh_boot_opens_no_system_duckdb_on_pg_backend(_env):
     """Canary-style pin for the whole boot-seed class: with the Postgres state
     backend active, the system DuckDB must never be opened — not even the
     ``state/system.duckdb`` file. The invariant hardened from "opens an empty
     DuckDB, writes no rows" to "refuses to open at all": ``get_system_db()``
     raises ``RuntimeError`` on Postgres, and no file is created on disk."""
-    if _env != "pg":
-        pytest.skip("PG-only — on the DuckDB backend the system DuckDB is the store")
     from pathlib import Path
 
     from src.db import _get_state_dir, close_system_db, get_system_db
@@ -198,9 +197,7 @@ def test_fresh_boot_opens_no_system_duckdb_on_pg_backend(_env):
     with pytest.raises(RuntimeError):
         get_system_db()
 
-    assert not db_file.exists(), (
-        f"system.duckdb was created on a Postgres instance at {db_file}"
-    )
+    assert not db_file.exists(), f"system.duckdb was created on a Postgres instance at {db_file}"
 
 
 def test_ensure_system_creates_absent_group_both_backends(_env):

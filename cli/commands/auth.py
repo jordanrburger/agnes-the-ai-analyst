@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import api_patch, api_post, error_detail
+from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -64,9 +64,9 @@ def _manual_token_hint() -> None:
     server = get_server_url().rstrip("/")
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
-        f"  1. Open {server}/me/profile#tokens\n"
+        f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token --token <paste-token>",
+        "  3. agnes auth import-token  (paste the token when asked)",
         err=True,
     )
 
@@ -128,10 +128,17 @@ def _login_with_password() -> None:
         detail = resp.json().get("detail", resp.text)
     except Exception:
         detail = resp.text
-    if resp.status_code == 401 and "external authentication" in str(detail).lower():
+    if resp.status_code == 401 and detail == "Invalid email or password":
         typer.echo(
-            "This account has no password — it signs in via Google / magic link. "
-            "Run `agnes auth login` (without --password) to use the browser flow.",
+            "Login failed: invalid email or password. "
+            "If this account signs in via Google, SSO or magic link, it has no password: "
+            "run `agnes auth login` (without --password) to use the browser flow.",
+            err=True,
+        )
+    elif resp.status_code == 403 and detail == "password_change_required":
+        typer.echo(
+            "An administrator set this password, so you must choose your own first. "
+            "Sign in once in the browser to set it, then run `agnes auth login --password` again.",
             err=True,
         )
     else:
@@ -157,32 +164,29 @@ class ExchangeCodeError(Exception):
         self.status_code = status_code
 
 
-def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> dict:
-    """POST *code* to ``{server_url}/cli/auth/exchange`` and persist the PAT.
+def _post_exchange(server_url: str, body: dict) -> httpx.Response:
+    from cli import client as _client
 
-    Shared storage/request logic between the browser-loopback ``agnes auth
-    login`` flow and the single-use setup code minted by the web app for
-    ``agnes onboard --setup-code`` / ``agnes init --setup-code`` — both trade
-    a code for a token the exact same way (``{"code", "name"}`` in, `save_token`
-    out), so this is the ONE place either path calls, never duplicated.
+    with _client.get_unauthenticated_client(server_url) as http:
+        return http.post("/cli/auth/exchange", json=body)
 
-    Raises `ExchangeCodeError` on any non-200 response or connection failure
-    — never a bare unhandled exception. On success the PAT is ALREADY
-    persisted to ``~/.config/agnes/token.json`` (via `save_token`) before
-    this returns; the server URL is NOT persisted here (that policy differs
-    between callers — see `_persist_server`), only the credential is.
-    """
-    # Honour the caller's server, the same way `_require_server` does for
-    # `agnes auth login`: `api_post` resolves its base URL from AGNES_SERVER /
-    # saved config / the localhost:8000 default, so without this export
-    # `agnes onboard --server-url X --setup-code …` on a fresh machine (no
-    # config yet) would send the exchange to the wrong host.
+
+def exchange_cli_auth_code(
+    code: str,
+    *,
+    server_url: str,
+    token_name: str,
+    code_verifier: str | None = None,
+) -> dict:
     import os
 
     os.environ["AGNES_SERVER"] = server_url.rstrip("/")
+    body = {"code": code, "name": token_name}
+    if code_verifier is not None:
+        body["code_verifier"] = code_verifier
     try:
-        resp = api_post("/cli/auth/exchange", json={"code": code, "name": token_name})
-    except Exception as e:
+        resp = _post_exchange(server_url, body)
+    except (RedirectHardStop, Exception) as e:
         raise ExchangeCodeError(str(e), status_code=None) from e
 
     if resp.status_code != 200:
@@ -230,7 +234,7 @@ def browser_login(
         typer.echo("Sign in and approve the request — waiting for it to complete.")
 
     try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
+        captured = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint()
@@ -241,7 +245,12 @@ def browser_login(
         raise typer.Exit(1)
 
     try:
-        return exchange_cli_auth_code(code, server_url=server_url, token_name=name)
+        return exchange_cli_auth_code(
+            captured.code,
+            server_url=server_url,
+            token_name=name,
+            code_verifier=captured.code_verifier,
+        )
     except ExchangeCodeError as e:
         if e.status_code == 404:
             typer.echo(
@@ -280,6 +289,13 @@ def login(
         max=MAX_LOGIN_TIMEOUT,
         help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
     ),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Point the active CLI profile at --server even when it already signs in "
+        "to another server. Without it the CLI asks on a terminal, or stops and "
+        "prints the 'agnes --profile <name> auth login' command.",
+    ),
 ):
     """Sign in via your browser and store a personal access token.
 
@@ -294,8 +310,42 @@ def login(
 
     The server comes from --server, then AGNES_SERVER, then the saved config;
     with none of the three this refuses instead of guessing a local instance.
+
+    One CLI profile signs in to one server. When the active profile already
+    signs in to another server, --server does not re-point it silently: on a
+    terminal you choose a new profile, replace, or cancel; elsewhere the
+    command stops and prints the 'agnes --profile <name>' command. Pass
+    --replace to re-point the active profile.
     """
+    from contextlib import nullcontext
+
+    from cli.lib.login_profile import choose_login_profile, print_profile_usage
+    from cli.profile import activated
+
+    if server:
+        from cli.lib.server_origin import validate_login_server
+
+        try:
+            server = validate_login_server(server)
+        except ValueError as e:
+            typer.echo(f"Invalid --server: {e}", err=True)
+            raise typer.Exit(1)
+
+    switched_to = choose_login_profile(server, replace)
+    with activated(switched_to) if switched_to else nullcontext():
+        _login(server, password=password, no_browser=no_browser, login_timeout=login_timeout)
+    print_profile_usage(switched_to)
+
+
+def _login(server: str | None, *, password: bool, no_browser: bool, login_timeout: int) -> None:
+    from cli.lib.server_origin import validate_login_server
+
     server_url = _require_server(server)
+    try:
+        validate_login_server(server_url)
+    except ValueError as e:
+        typer.echo(f"Refusing to sign in to {server_url}: {e}", err=True)
+        raise typer.Exit(1)
 
     if password:
         try:
@@ -623,8 +673,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         identity = body.get("external_identity")
         if identity is not None:
@@ -664,8 +713,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Offline (from the cached token):")
         typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):
@@ -762,12 +810,15 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     `whoami` when you need the full identity payload (name, features,
     journey) or want a non-zero exit on a rejected credential.
     """
-    payload = _auth_status_payload()
+    from cli.profile import active_profile
+
+    payload = {**_auth_status_payload(), "profile": active_profile(), "server": resolve_server_url(None)}
     if as_json:
         import json as _json
 
         typer.echo(_json.dumps(payload, indent=2, default=str))
         return
+    typer.echo(f"Profile   : {payload['profile']} ({get_server_url()})")
     if not payload["signed_in"]:
         typer.echo("Signed in: no   (run: agnes auth login)")
         return
@@ -801,6 +852,36 @@ def set_name(
         typer.echo(_json.dumps({"name": saved}))
     else:
         typer.echo(f"Display name set to: {saved}")
+
+
+@auth_app.command("sharepoint-refresh")
+def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Refresh which SharePoint documents you can read, now.
+
+    Your access to SharePoint documents follows your groups in Microsoft Entra ID.
+    After you are added to or removed from a group, run this instead of waiting for
+    the next scheduled update. Works once a minute.
+    """
+    resp = api_post("/api/me/sharepoint-access/membership-refresh")
+    if resp.status_code != 202:
+        detail = error_detail_object(resp)
+        code = detail.get("error") if isinstance(detail, dict) else None
+        if resp.status_code == 429 and isinstance(detail, dict):
+            message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
+        elif code == "no_linked_entra_identity":
+            message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
+        elif code == "document_read_model_off":
+            message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        else:
+            message = f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+        raise typer.Exit(1)
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps(resp.json()))
+    else:
+        typer.echo("Refresh started. Your SharePoint documents follow your groups within a minute.")
 
 
 @auth_app.command("import-token")
@@ -837,7 +918,6 @@ def import_token(
     Example:
 
         agnes auth import-token --server https://agnes.example.com
-        agnes auth import-token --token "$AGNES_PAT"
     """
     import os
 

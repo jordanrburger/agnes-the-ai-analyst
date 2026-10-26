@@ -297,7 +297,6 @@ def test_the_real_duckdb_factory_never_crashes_the_turn(manager, approvals, tmp_
 
     monkeypatch.setattr(ta, "_approved_keys", _REAL_APPROVED_KEYS)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("AGNES_STATE_BACKEND", raising=False)
 
     async def _run():
         live = await _api_live(manager)

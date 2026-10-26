@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from src.session_telemetry.ingest import ingest
 from tests.session_telemetry_fixtures import batches
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.pg_only]
 
 
 def _h(token: str) -> dict:

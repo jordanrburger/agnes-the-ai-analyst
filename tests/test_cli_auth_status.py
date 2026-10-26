@@ -45,8 +45,25 @@ def test_status_json_shape_when_signed_in(monkeypatch):
         },
     )
     body = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
-    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at"}
+    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at", "profile", "server"}
+    assert body["profile"] == "default"
     assert body["signed_in"] is True
+
+
+def test_status_json_server_is_the_effective_target_or_null_never_the_localhost_default(monkeypatch, tmp_path):
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    unconfigured = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert unconfigured["server"] is None
+
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "config.yaml").write_text("server: https://saved.example.com/\n")
+    saved = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert saved["server"] == "https://saved.example.com"
+
+    monkeypatch.setenv("AGNES_SERVER", "https://env.example.com")
+    from_env = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert from_env["server"] == "https://env.example.com"
 
 
 def test_status_json_when_signed_out_is_not_an_error(monkeypatch):

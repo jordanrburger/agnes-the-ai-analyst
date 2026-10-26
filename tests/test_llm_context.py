@@ -88,5 +88,6 @@ def test_workload_vocabulary_is_the_spec_list():
             "session_analysis",
             "artifacts",
             "wallet",
+            "personal_agent",
         }
     )

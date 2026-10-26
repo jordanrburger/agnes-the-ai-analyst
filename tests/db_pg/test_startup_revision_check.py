@@ -65,7 +65,7 @@ def pg_under_app(pg_engine, monkeypatch):
     against it. Tear down by disposing again so no other test inherits
     this engine.
     """
-    import src.db_pg as db_pg
+    from src import db_pg
 
     monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
@@ -305,32 +305,69 @@ def test_pg_revisions_no_migrationcontext_log_noise(pg_under_app, caplog):
 
     head, _prev = _head_and_prev()
     with caplog.at_level(logging.INFO, logger="alembic.runtime.migration"):
-        current, resolved_head, db_ahead = _pg_revisions()
+        revisions = _pg_revisions()
 
-    assert current == head
-    assert resolved_head == head
-    assert db_ahead is False
+    assert revisions.current == {head}
+    assert revisions.heads == {head}
+    assert revisions.at_head
+    assert not revisions.db_ahead
     noise = [r for r in caplog.records if r.name.startswith("alembic.runtime.migration")]
     assert not noise, f"health probe logged alembic migration noise: {[r.message for r in noise]}"
 
 
-def test_pg_revisions_multiple_heads_fail_closed(pg_under_app):
-    """A divergent DB (``alembic_version`` with >1 row — multiple heads or a
-    botched manual stamp) must fail closed, not silently pick the first row.
-    ``scalar_one_or_none()`` preserves the pre-plain-SELECT MigrationContext
-    behavior (``get_current_revision()`` raised on multiple rows)."""
+@pytest.fixture
+def parallel_heads_scripts(tmp_path, monkeypatch):
+    from alembic.config import Config
+
+    from src import db_pg
+
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    for rev, down in (("0001_base", None), ("0002_left", "0001_base"), ("0002_right", "0001_base")):
+        (versions / f"{rev}.py").write_text(
+            f'revision = "{rev}"\ndown_revision = {down!r}\nbranch_labels = None\ndepends_on = None\n\n'
+            "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n"
+        )
+    cfg = Config()
+    cfg.set_main_option("script_location", str(tmp_path))
+    monkeypatch.setattr(db_pg, "_alembic_config", lambda: cfg)
+    db_pg._build_script_directory.cache_clear()
+    yield db_pg._script_directory()
+    db_pg._build_script_directory.cache_clear()
+
+
+def _stamp_rows(engine, *rows: str) -> None:
     import sqlalchemy as sa
 
-    from src.db_pg import _pg_revisions, get_engine
-
-    engine = get_engine()
     with engine.begin() as conn:
-        conn.execute(sa.text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        conn.execute(sa.text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(255) NOT NULL)"))
         conn.execute(sa.text("DELETE FROM alembic_version"))
-        conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('aaaaaaaaaaaa'), ('bbbbbbbbbbbb')"))
+        for row in rows:
+            conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": row})
 
-    with pytest.raises(sa.exc.MultipleResultsFound):
-        _pg_revisions()
+
+def test_database_at_two_parallel_heads_is_at_head(pg_under_app, parallel_heads_scripts):
+    from src.db_pg import _pg_revisions, assert_pg_at_head
+
+    _stamp_rows(pg_under_app, "0002_left", "0002_right")
+    revisions = _pg_revisions()
+    assert revisions.heads == {"0002_left", "0002_right"}
+    assert revisions.at_head
+    assert_pg_at_head()
+
+    _stamp_rows(pg_under_app, "0002_left")
+    with pytest.raises(RuntimeError, match="behind the application"):
+        assert_pg_at_head()
+
+
+def test_unknown_row_next_to_known_heads_is_refused(pg_under_app, parallel_heads_scripts):
+    from src.db_pg import _pg_revisions, assert_pg_at_head
+
+    _stamp_rows(pg_under_app, "0002_left", "0002_right", "0009_from_a_newer_image")
+    assert not _pg_revisions().at_head
+    with pytest.raises(RuntimeError, match="AHEAD of the application") as exc:
+        assert_pg_at_head()
+    assert "0009_from_a_newer_image" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------
@@ -442,15 +479,17 @@ def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_und
     assert stamped == head
 
 
-def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(pg_under_app, tmp_path, monkeypatch):
+def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(
+    pg_under_app, tmp_path, monkeypatch
+):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
-    import src.db_pg as db_pg
     from scripts.dev.renumber_migration import Move, Revision, write_repairs
+    from src import db_pg
 
     stranded = "0271_memory_open_questions"
     move = Move(
@@ -506,3 +545,101 @@ def test_assert_pg_at_head_raises_stranded_not_ahead_on_the_legacy_state(pg_unde
     with pg_under_app.connect() as conn:
         stamped = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
     assert stamped == "0077_facts_ingest_runs"
+
+
+def test_ensure_refuses_before_any_repair_when_another_row_is_unknown(pg_under_app):
+    import sqlalchemy as sa
+
+    from src.db_pg import ensure_pg_at_head
+
+    _build_legacy_pre_renumber_state(pg_under_app)
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('0999_from_the_future')"))
+
+    with pytest.raises(RuntimeError, match="AHEAD"):
+        ensure_pg_at_head()
+
+    assert not sa.inspect(pg_under_app).has_table("ontology_drafts")
+    with pg_under_app.connect() as conn:
+        rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
+    assert rows == {"0077_facts_ingest_runs", "0999_from_the_future"}
+
+
+def test_ensure_refuses_an_unknown_row_written_while_it_waited_for_the_lock(pg_under_app):
+    import threading
+
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src.db_pg import _PG_MIGRATE_LOCK_KEY, ensure_pg_at_head
+    from tests._wait import wait_until
+
+    _head, prev = _head_and_prev()
+    command.upgrade(_alembic_config(str(pg_under_app.url)), prev)
+
+    errors: list[BaseException] = []
+
+    def run():
+        try:
+            ensure_pg_at_head()
+        except BaseException as exc:
+            errors.append(exc)
+
+    with pg_under_app.connect() as holder:
+        holder.execute(sa.text("SELECT pg_advisory_lock(:key)"), {"key": _PG_MIGRATE_LOCK_KEY})
+        worker = threading.Thread(target=run)
+        worker.start()
+        with pg_under_app.connect() as probe:
+            wait_until(
+                lambda: probe.execute(
+                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                ).scalar(),
+                timeout=30,
+            )
+        with pg_under_app.begin() as conn:
+            conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('0999_from_the_future')"))
+        holder.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _PG_MIGRATE_LOCK_KEY})
+        holder.commit()
+    worker.join(timeout=120)
+
+    assert len(errors) == 1 and "AHEAD" in str(errors[0])
+    with pg_under_app.connect() as conn:
+        rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
+    assert rows == {prev, "0999_from_the_future"}
+
+
+@pytest.mark.parametrize(
+    ("stranded", "base"),
+    [("0383_home_layout", "0379_agnes_ops_views"), ("0382_home_pins", "0379_agnes_ops_views")],
+)
+def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_under_app, stranded, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    stamp = RENUMBERED_REVISION_REPAIRS[stranded]["stamp"]
+    branch_revisions = ["0384_agent_avatars", "0385_agent_avatar_shape", "0386_home_pins", "0387_home_layout"]
+    branch_revisions = branch_revisions[: branch_revisions.index(stamp) + 1]
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for rev_id in branch_revisions:
+                script.get_revision(rev_id).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("artifact_working_copies")
+    assert "publish_token" in {c["name"] for c in inspector.get_columns("artifact_versions")}
+    assert "idx_usage_events_session_file" in {i["name"] for i in inspector.get_indexes("usage_events")}
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head

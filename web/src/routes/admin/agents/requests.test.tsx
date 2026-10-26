@@ -26,14 +26,6 @@ beforeEach(() => {
   handlers.clear()
   calls.length = 0
   window.localStorage.clear()
-  // The page reports through app.js's floating toast; render its message into
-  // the document so assertions read it the way a person would.
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    const el = document.createElement('div')
-    el.setAttribute('data-app-toast', opts.kind ?? 'info')
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -46,7 +38,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  document.querySelectorAll('[data-app-toast]').forEach((el) => el.remove())
 })
 
 const REQUEST_FINANCE = {
@@ -143,6 +134,9 @@ const TABS = [
 
 function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
   handlers.set('GET /api/admin/agents', () => json(INVENTORY))
+  handlers.set('GET /api/admin/share-requests', () =>
+    json({ data: [], total: 0, limit: 100, skip: 0 }),
+  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -180,7 +174,7 @@ describe('Agents → Requests tab', () => {
     expect(screen.getByText('Content')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Requests to share an agent with a group. Each one leaves this list once an admin decides.',
+        'Requests to share an agent or an agent template with a group. Each one leaves this list once an admin decides.',
       ),
     ).toBeInTheDocument()
   })
@@ -203,14 +197,14 @@ describe('Agents → Requests tab', () => {
     // Sales (3 Oct) has waited longest, then Everyone (5 Oct), then Finance (7 Oct).
     const [sales, everyone, finance] = rows
     expect(within(sales).getByText('Sales')).toBeInTheDocument()
-    expect(within(sales).getByText('5 days')).toBeInTheDocument()
+    expect(within(sales).getByText('5 days ago')).toBeInTheDocument()
     expect(within(sales).getByText('Revenue helper')).toBeInTheDocument()
     expect(within(everyone).getByText('140 people')).toBeInTheDocument()
     expect(within(everyone).getByText('Pipeline notes')).toBeInTheDocument()
     expect(within(finance).getByText('12 people besides Dana')).toBeInTheDocument()
     expect(within(finance).getByText('Dana Novak')).toBeInTheDocument()
     expect(screen.getByTestId('request-summary')).toHaveTextContent(
-      '3 waiting · oldest 5 days · 1 for everyone',
+      '3 waiting · oldest 5 days ago · 1 for everyone',
     )
   })
 
@@ -337,5 +331,59 @@ describe('Agents → Requests tab', () => {
       'Finance declined · Next for this agent: Everyone (1 left)',
     )
     expect(body).toEqual({ decision: 'reject', note: 'Not ready yet' })
+  })
+
+  it('lists template share requests as rows of the same table and approves one', async () => {
+    let body: unknown
+    let query = ''
+    const TEMPLATE_REQUEST = {
+      id: 'tr1',
+      resource_type: 'store_entity',
+      resource_id: 'e9',
+      resource_name: 'Month-end close check',
+      resource_kind: 'template',
+      resource_description: 'Checks the close for gaps before the books are final.',
+      requested_group_id: 'g7',
+      requested_group_name: 'Sales Ops',
+      is_everyone: false,
+      member_count: 4,
+      requested_by: 'u3',
+      requested_by_email: 'dana@example.com',
+      requested_by_name: 'Dana Novak',
+      status: 'pending',
+      created_at: '2026-10-06T12:00:00Z',
+    }
+    mount({
+      'GET /api/admin/share-requests': (req) => {
+        query = new URL(req.url).search
+        return json({ data: [TEMPLATE_REQUEST], total: 1, limit: 100, skip: 0 })
+      },
+      'PATCH /api/admin/share-requests/tr1': async (req) => {
+        body = await req.json()
+        return json({ ...TEMPLATE_REQUEST, status: 'approved' })
+      },
+    })
+    await waitingRows()
+    const row = await waitFor(() => {
+      const found = screen
+        .getAllByRole('row', { hidden: true })
+        .find((r) => within(r).queryByText('Month-end close check'))
+      expect(found).toBeDefined()
+      return found as HTMLElement
+    })
+    expect(within(row).getByText('Template')).toBeInTheDocument()
+    expect(within(row).getByText('Sales Ops')).toBeInTheDocument()
+    expect(within(row).getByText('4 people besides Dana')).toBeInTheDocument()
+    expect(screen.getByTestId('request-summary')).toHaveTextContent(/^4 waiting/)
+    expect(query).toContain('resource_type=store_entity')
+    expect(screen.getAllByRole('tab')[1]).toHaveTextContent('Requests 4')
+    await userEvent.click(within(row).getByRole('button', { name: /Month-end close check/ }))
+    const panel = await screen.findByRole('dialog')
+    expect(within(panel).getByRole('link', { name: 'Open the template' })).toHaveAttribute(
+      'href',
+      '/agents?view=templates&tpl=e9',
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(body).toEqual({ decision: 'approve' }))
   })
 })

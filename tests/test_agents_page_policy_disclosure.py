@@ -63,7 +63,7 @@ def analyst_with_policied_package(seeded_app, mock_extract_factory):
 
 def test_agents_page_flags_a_policied_data_package(analyst_with_policied_package):
     c = analyst_with_policied_package["client"]
-    resp = c.get("/agents", headers=_auth(analyst_with_policied_package["analyst_token"]))
+    resp = c.get("/agents/build", headers=_auth(analyst_with_policied_package["analyst_token"]))
     assert resp.status_code == 200, resp.text
     rows = _knowledge_data(resp.text)
     entry = next(r for r in rows if r["id"] == analyst_with_policied_package["pkg_id"])
@@ -90,7 +90,7 @@ def test_agents_page_does_not_flag_an_unpolicied_package(seeded_app, mock_extrac
         conn.close()
 
     c = seeded_app["client"]
-    resp = c.get("/agents", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200, resp.text
     rows = _knowledge_data(resp.text)
     entry = next(r for r in rows if r["id"] == pkg_id)

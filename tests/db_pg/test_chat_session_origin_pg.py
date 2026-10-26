@@ -9,6 +9,8 @@ import sqlalchemy as sa
 from app.chat.types import Surface
 from src.duckdb_conn import _open_duckdb
 
+pytestmark = pytest.mark.pg_only
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -237,8 +239,6 @@ def test_the_fork_routes_write_the_inherited_origin(monkeypatch):
     monkeypatch.setattr(chat_copresence, "_get_repo", lambda request: _Repo())
     monkeypatch.setattr(chat_copresence, "_engine_session_id", lambda request: None)
     monkeypatch.setattr(chat_copresence, "inherited_origin", lambda sid: f"inherited:{sid}")
-    import asyncio
-
-    out = asyncio.run(chat_copresence.fork("co_1", SimpleNamespace(), user={"id": "v1", "email": "v@x"}, conn=None))
+    out = chat_copresence.fork("co_1", SimpleNamespace(), user={"id": "v1", "email": "v@x"}, conn=None)
     assert out == {"session_id": "new"}
     assert calls[0]["origin"] == "inherited:co_1"

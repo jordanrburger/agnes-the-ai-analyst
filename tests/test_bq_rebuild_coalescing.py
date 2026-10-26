@@ -250,11 +250,14 @@ def test_sync_register_during_running_rebuild_rides_its_follow_up(fresh_slot, mo
 def test_register_timeout_does_not_schedule_a_second_rebuild(fresh_slot, monkeypatch, caplog):
     import logging
 
+    from tests._wait import wait_until
+
     calls = {"n": 0}
+    release = threading.Event()
 
     def slow_materialize():
         calls["n"] += 1
-        time.sleep(0.2)
+        release.wait(5)
         return {"errors": [{"table": "x", "error": "slow-rebuild failure"}]}
 
     monkeypatch.setattr(admin_mod, "_materialize_bigquery_extract", slow_materialize)
@@ -266,11 +269,10 @@ def test_register_timeout_does_not_schedule_a_second_rebuild(fresh_slot, monkeyp
         assert outcome == {"status": "timeout"}
         assert bg.tasks == [], "the daemon's pass already covers this write; no BackgroundTask rebuild behind it"
         # Nobody waits on the daemon's result any more, so it logs its own errors.
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not any(
-            "slow-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
-        ):
-            time.sleep(0.01)
+        release.set()
+        wait_until(
+            lambda: any("slow-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
+        )
         _wait_idle(fresh_slot)
 
     assert any("slow-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)

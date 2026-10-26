@@ -11,28 +11,30 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
-from cli.query_hints import volatile_count_lines
+from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
-    help="Corporate memory admin operations (requires admin role)",
+    help="Review and maintain corporate memory (admin only).",
     no_args_is_help=True,
 )
 
-signals_app = typer.Typer(help="List memory signals recorded by session analysis", no_args_is_help=True)
+signals_app = typer.Typer(
+    help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
+)
 memory_admin_app.add_typer(signals_app, name="signals")
 
-proposals_app = typer.Typer(help="Review memory proposals (rebuilt corporate memory)", no_args_is_help=True)
+proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
 memory_admin_app.add_typer(proposals_app, name="proposals")
 
-items_app = typer.Typer(help="Browse and retire memory items (rebuilt corporate memory)", no_args_is_help=True)
+items_app = typer.Typer(help="Browse and retire memory items.", no_args_is_help=True)
 memory_admin_app.add_typer(items_app, name="items")
 
 questions_app = typer.Typer(
-    help="Answer or dismiss open knowledge questions (rebuilt corporate memory)", no_args_is_help=True
+    help="Answer or dismiss open knowledge questions.", no_args_is_help=True
 )
 memory_admin_app.add_typer(questions_app, name="questions")
 
-checks_app = typer.Typer(help="List and re-run memory checks (rebuilt corporate memory)", no_args_is_help=True)
+checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
 
 
@@ -69,7 +71,7 @@ def signals_list(
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List memory signals, newest first."""
+    """List memory signals, newest first. Needs transcript access."""
     params: dict = {"limit": limit}
     if kind:
         params["kind"] = kind
@@ -93,7 +95,7 @@ def signals_list(
     typer.echo(f"Totals: {counts or 'none'}")
 
 
-_PROPOSAL_TARGETS = ("memory", "semantic_model")
+_PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
@@ -118,10 +120,10 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected, applied or merged"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
-    target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
+    target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
     action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
@@ -168,7 +170,7 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     domains = ", ".join(_plain_excerpt(d) for d in row["domain_ids"]) or "(none)"
     hint = f" (hint: {_plain_excerpt(row['audience_hint'])})" if row.get("audience_hint") else ""
-    typer.echo(f"Domains: {domains}  Audience: {_plain_excerpt(row['audience'])}{hint}")
+    typer.echo(f"Domains: {domains}  Scope: {_plain_excerpt(row.get('scope') or row.get('audience') or 'all')}{hint}")
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
@@ -205,9 +207,19 @@ def proposals_approve(
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
     text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you reviewed; the approval is refused if someone changed it since"
+    ),
+    as_new_item: bool = typer.Option(
+        False, "--as-new-item", help="The item it changes was retired: add the statement as a new item instead"
+    ),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if expected is not None:
+        body["expected_statement"] = expected
+    if as_new_item:
+        body["as_new_item"] = True
     if text:
         body["new_text"] = text
     if statement:
@@ -234,6 +246,70 @@ def proposals_reject(
     _decide(proposal_id, body, yes, "Reject")
 
 
+@proposals_app.command("edit")
+def proposals_edit(
+    proposal_id: str,
+    statement: str = typer.Option(..., "--statement", help="The new statement"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you started from; defaults to the current one"
+    ),
+    discard_original: bool = typer.Option(
+        False, "--discard-original", help="Also delete the stored original wording"
+    ),
+):
+    """Rewrite a waiting memory proposal's statement and run its checks again."""
+    if expected is None:
+        shown = api_get(f"/api/memory/proposals/{proposal_id}")
+        if shown.status_code != 200:
+            _fail(shown, "read memory proposal")
+        expected = shown.json()["statement"]
+    body: dict = {"statement": statement, "expected_statement": expected}
+    if title:
+        body["title"] = title
+    if discard_original:
+        body["discard_original"] = True
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/statement", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "edit memory proposal statement")
+    result = resp.json()
+    typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
+@proposals_app.command("merge")
+def proposals_merge(
+    keep_id: str = typer.Argument(..., help="The proposal that stays open and keeps both evidence sets"),
+    other_id: str = typer.Argument(..., help="The proposal merged into it; it closes as merged"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The combined statement; defaults to both statements, the kept one first"
+    ),
+    title: str | None = typer.Option(None, "--title"),
+):
+    """Merge a waiting memory proposal into another of the same domain."""
+    shown = {}
+    for proposal_id in (keep_id, other_id):
+        resp = api_get(f"/api/memory/proposals/{proposal_id}")
+        if resp.status_code != 200:
+            _fail(resp, "read memory proposal")
+        shown[proposal_id] = resp.json()["statement"]
+    body: dict = {
+        "other_id": other_id,
+        "statement": statement or f"{shown[keep_id]} {shown[other_id]}".strip(),
+        "expected_statement": shown[keep_id],
+        "expected_other_statement": shown[other_id],
+    }
+    if title:
+        body["title"] = title
+    resp = api_post(f"/api/memory/proposals/{keep_id}/merge", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "merge memory proposals")
+    result = resp.json()
+    typer.echo(
+        f"{other_id}: merged into {keep_id}; {result['moved_evidence']} evidence moved, "
+        f"checks {result['checks']}, {result['retired_checks']} retired"
+    )
+
+
 @proposals_app.command("retarget")
 def proposals_retarget(
     proposal_id: str,
@@ -249,6 +325,36 @@ def proposals_retarget(
     if resp.status_code != 201:
         _fail(resp, "retarget memory proposal")
     typer.echo(f"{proposal_id}: retargeted -> {resp.json()['id']}")
+
+
+@proposals_app.command("promote")
+def proposals_promote(
+    proposal_id: str,
+    to: str = typer.Option("memory", "--to", help="memory or semantic_model"),
+    statement: str | None = typer.Option(None, "--statement", help="Memory: replaces the gap's rule statement"),
+    domain: list[str] = typer.Option([], "--domain", help="Memory: domain id; repeat for several"),
+    address: str | None = typer.Option(None, "--address", help="Semantic layer: the address to annotate"),
+    op: str | None = typer.Option(None, "--op", help="Semantic layer: append_caveat or replace_text"),
+    text: str | None = typer.Option(None, "--text", help="Semantic layer: the proposed text"),
+):
+    """Promote a source gap into a memory or semantic-layer proposal.
+
+    Promote a source gap into a memory proposal in Review, or a semantic-layer proposal.
+    """
+    if to not in ("memory", "semantic_model"):
+        typer.echo(f"Unknown target {to!r} — expected memory or semantic_model", err=True)
+        raise typer.Exit(2)
+    body: dict = {"to": to}
+    if statement:
+        body["statement"] = statement
+    if domain:
+        body["domain_ids"] = list(domain)
+    if to == "semantic_model":
+        body.update({"address": address, "op": op, "new_text": text})
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/promotion", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "promote source gap")
+    typer.echo(f"{proposal_id}: promoted -> {resp.json()['id']}")
 
 
 @items_app.command("list")
@@ -267,12 +373,19 @@ def items_list(
     resp = api_get("/api/memory/items", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory items")
-    rows = resp.json()["items"]
+    body = resp.json()
+    rows = body["items"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
-        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}")
+        disputed = "  (disputed)" if row.get("disputed") else ""
+        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
+    total = body.get("total", len(rows))
+    if total > len(rows):
+        typer.echo(
+            f"Showing the {len(rows)} most recently updated of {total} items; raise --limit to see more.", err=True
+        )
 
 
 @items_app.command("show")
@@ -286,6 +399,8 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
         _echo_json(row)
         return
     typer.echo(f"{row['id']}  {row['status']}  revision {row['revision']}  ({row['provenance']})")
+    if row.get("disputed"):
+        typer.echo("disputed: an open proposal contradicts this item and waits for a decision")
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")
@@ -297,7 +412,10 @@ def items_usage(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show the conversations that received or retrieved a memory item, with their outcome."""
+    """Show the conversations that received or retrieved a memory item.
+
+    Show the conversations that received or retrieved a memory item, with their outcome.
+    """
     resp = api_get(f"/api/memory/items/{item_id}/usage", params={"limit": limit})
     if resp.status_code != 200:
         _fail(resp, "show memory item usage")
@@ -380,11 +498,22 @@ def checks_show(check_id: str, as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"{row['id']}  {row['status']}  {_plain_excerpt(row['title'])}")
     typer.echo(f"Question: {_plain_excerpt(row['question'])}")
+    if row.get("expected_answer"):
+        typer.echo(f"A right answer says: {_plain_excerpt(row['expected_answer'])}")
+    if row.get("must_not_say"):
+        typer.echo(f"A wrong answer says: {_plain_excerpt(', '.join(row['must_not_say']))}")
     typer.echo(f"Proposal: {row.get('proposal_id') or '-'}  Item: {row.get('item_id') or '-'}")
+    latest = row.get("latest")
+    if latest:
+        typer.echo(f"Verdict: {_plain_excerpt(latest['verdict'])}")
+        for answer in latest["answers"]:
+            typer.echo(f"{answer['label']}: {_plain_excerpt(answer['outcome'])}")
+            if answer.get("answer"):
+                typer.echo(f"  {_plain_excerpt(answer['answer'])}")
     for run in row["runs"]:
         typer.echo(
-            f"  {run['evaluation_id']}  {run['arm']:<9}  {run['role']:<10}  {run.get('verdict') or 'open':<6}  "
-            f"{run['passes']}/{run['attempts']}  ${run['cost_usd']:.2f}"
+            f"  {run['evaluation_id']}  {run.get('label') or run['arm']}  {_plain_excerpt(run.get('outcome') or '')}  "
+            f"${run['cost_usd']:.2f}"
         )
 
 
@@ -401,9 +530,13 @@ def checks_run(proposal: str = typer.Option(..., "--proposal", help="Proposal id
 
 def _echo_question(row: dict) -> None:
     reopened = " (reopened)" if row.get("reopened") else ""
+    wordings = row.get("wordings") or []
+    grouped = f"  wordings={len(wordings)}" if len(wordings) > 1 else ""
+    domain = row.get("domain")
+    owned = f"  domain={_plain_excerpt(domain['name'])}" if domain else ""
     typer.echo(
         f"{row['question_id']}  {row['status']:<9}{reopened}  people={row['distinct_users']}  "
-        f"conversations={row['conversations']}  {_plain_excerpt(row['subject'])}"
+        f"conversations={row['conversations']}{grouped}{owned}  {_plain_excerpt(row['subject'])}"
     )
 
 
@@ -413,7 +546,10 @@ def questions_list(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List open knowledge questions, most-asked first."""
+    """List open knowledge questions, grouped by paraphrase, most asked first.
+
+    List open knowledge questions, one row per group of paraphrases, most people first.
+    """
     params: dict = {"limit": limit, "include_decided": str(include_decided).lower()}
     resp = api_get("/api/memory/open-questions", params=params)
     if resp.status_code != 200:
@@ -426,9 +562,56 @@ def questions_list(
         _echo_question(row)
 
 
+@questions_app.command("show")
+def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Show one open knowledge question with its history and conversations.
+
+    Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations.
+
+    Server-only: open knowledge questions are corporate memory app-state on the server, never pulled locally.
+    """
+    resp = api_get(f"/api/memory/open-questions/{question_id}")
+    if resp.status_code != 200:
+        _fail_not_found(resp, "show open knowledge question", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    question = body["question"]
+    _echo_question(question)
+    versions = ", ".join(f"v{version}={n}" for version, n in sorted(question["versions"].items()))
+    typer.echo(f"  signals by prompt version: {versions or 'none'}")
+    for topic in question["topics"]:
+        typer.echo(
+            f"  topic {_plain_excerpt(topic['topic_id'])}  conversations={topic['conversations']}  "
+            f"{_plain_excerpt(topic['topic_name'])}"
+        )
+    for wording in question["wordings"][1:]:
+        typer.echo(
+            f"  wording {wording['question_id']}  people={wording['distinct_users']}  "
+            f"conversations={wording['conversations']}  {_plain_excerpt(wording['subject'])}"
+        )
+    owners = ", ".join(o["name"] for o in question["domain"]["owners"]) if question["domain"] else ""
+    if question["domain"]:
+        typer.echo(
+            f"  domain: {_plain_excerpt(question['domain']['name'])}  owners: {_plain_excerpt(owners) or 'admins'}"
+        )
+    for row in body["conversations"]:
+        typer.echo(
+            f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
+            f"{_plain_excerpt(row['conversation_end'])}"
+        )
+    if len(body["conversations"]) < question["conversations"]:
+        typer.echo(f"  showing the {len(body['conversations'])} most recent of {question['conversations']} conversations")
+    typer.echo("source: server")
+
+
 @questions_app.command("answer")
 def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer")):
-    """Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run."""
+    """Answer an open knowledge question.
+
+    Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run.
+    """
     resp = api_post(f"/api/memory/open-questions/{question_id}/answer", json={"answer": answer})
     if resp.status_code != 200:
         _fail(resp, "answer open knowledge question")
@@ -453,6 +636,50 @@ def questions_reopen(question_id: str):
     typer.echo(f"{question_id}: reopened")
 
 
+@questions_app.command("merge")
+def questions_merge(question_ids: list[str] = typer.Argument(..., help="Two or more question ids")):
+    """Merge the groups of the given open knowledge questions into one group."""
+    resp = api_post("/api/memory/open-questions/merge", json={"question_ids": question_ids})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "merge open knowledge questions", open_question_not_found_hint())
+    _echo_question(resp.json())
+
+
+@questions_app.command("split")
+def questions_split(question_id: str, undo: bool = typer.Option(False, "--undo", help="Let it group again")):
+    """Split an open knowledge question out of its group, or undo the split.
+
+    Split an open knowledge question out of its group, or with --undo let it group with its paraphrases again.
+    """
+    path = f"/api/memory/open-questions/{question_id}/split"
+    if undo:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail_not_found(resp, "undo the split of open knowledge question", open_question_not_found_hint())
+        typer.echo(f"{question_id}: may group with its paraphrases again")
+        return
+    resp = api_put(path, json={})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "split open knowledge question", open_question_not_found_hint())
+    _echo_question(resp.json())
+
+
+@questions_app.command("domain")
+def questions_domain(
+    question_id: str,
+    domain_id: str | None = typer.Argument(None, help="Domain id; omit with --clear"),
+    clear: bool = typer.Option(False, "--clear", help="Remove the group's domain"),
+):
+    """Set the owning domain of an open knowledge question's group, or clear it."""
+    if not clear and not domain_id:
+        typer.echo("Give a domain id, or --clear to remove the domain.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"/api/memory/open-questions/{question_id}/domain", json={"domain_id": None if clear else domain_id})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "set open knowledge question domain", open_question_not_found_hint())
+    _echo_question(resp.json())
+
+
 def _percent(value) -> str:
     return "—" if value is None else f"{value * 100:.0f}%"
 
@@ -462,7 +689,10 @@ def memory_pipeline(
     days: int = typer.Option(7, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show corporate memory's loop health: runs per stage, cost, signal volume and reviewer judgement."""
+    """Show the health of the corporate memory loop.
+
+    Show corporate memory's loop health: runs per stage, cost, signal volume and reviewer judgement.
+    """
     resp = api_get("/api/memory/pipeline", params={"days": days})
     if resp.status_code != 200:
         _fail(resp, "read the memory pipeline")
@@ -476,11 +706,32 @@ def memory_pipeline(
             f"{stage['kind']:<28} last={last.get('status') or '—'}  finished={last.get('finished_at') or '—'}  "
             f"queued={stage['counts'].get('queued', 0)}  running={stage['counts'].get('running', 0)}"
         )
-    typer.echo(f"checks today: ${body['check_spent_today_usd']:.2f} of ${body['check_budget_usd']:.2f}")
+    typer.echo(
+        f"checks today: ${body['check_spent_today_usd']:.2f} of ${body['check_budget_usd']:.2f}  "
+        f"budget={body.get('check_budget_state', '—')}  resets={body.get('check_budget_resets_at', '—')}  "
+        f"waiting={body.get('checks_waiting', 0)}"
+    )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):
         typer.echo(f"signals {kind}: {count}")
+    captures = body["captures"]
+    typer.echo(
+        f"signal references: found={captures['refs']} = stored={captures['stored']}  "
+        f"questions={captures['questions']}  dropped={sum(captures['dropped'].values())}  "
+        f"pending={captures['pending']}  abandoned={captures['abandoned']}  "
+        f"before-outcome-tracking={captures['untracked']}"
+    )
+    for reason, count in sorted(captures["dropped"].items()):
+        typer.echo(f"dropped {reason}: {count}")
+    typer.echo(
+        f"captures waiting for a retry: {captures['pending_conversations']}  "
+        f"abandoned: {captures['abandoned_conversations']}"
+    )
+    unbacked = body["unbacked_evidence"]
+    typer.echo(f"open memory proposals with evidence no stored signal backs: {unbacked['count']}")
+    for proposal in unbacked["proposals"]:
+        typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "
@@ -494,7 +745,11 @@ def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates."""
+    """Show how corporate memory affects chat and analyst conversations.
+
+    Show corporate memory's impact on conversations: proposals, verification, delivery and success rates,
+    per corpus and per Conversation Category and Topic.
+    """
     resp = api_get("/api/memory/impact", params={"days": days})
     if resp.status_code != 200:
         _fail(resp, "read memory impact")
@@ -507,11 +762,26 @@ def memory_impact(
     typer.echo(f"share approved: {_percent(body['share_approved'])}")
     typer.echo(f"share verified: {_percent(body['share_verified'])}")
     typer.echo(f"items delivered: {body['items_delivered']}")
+    for corpus in body["corpora"]:
+        if not corpus["attributable"]:
+            typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
+            continue
+        typer.echo(
+            f"{corpus['corpus']} conversations that used an item: {corpus['conversations_attributed']}"
+            f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
+        )
     typer.echo(
-        f"chat conversations that used an item: {body['conversations_attributed']}  "
+        f"conversations that used an item: {body['conversations_attributed']}  "
         f"succeeded: {_percent(body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
         f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
     )
+    for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
+        for row in rows[:10]:
+            typer.echo(
+                f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} used an item,"
+                f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} did not,"
+                f" {_percent(row['unattributed_success_rate'])} succeeded"
+            )

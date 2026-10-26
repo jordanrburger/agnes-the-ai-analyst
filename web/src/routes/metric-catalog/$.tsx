@@ -1,8 +1,8 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
-import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { DetailPage, Note, StateView, type DetailSection } from '../../patterns'
 import {
   MetricReference,
   type MetricReferenceBlock,
@@ -14,6 +14,7 @@ import { certificationApi } from '../../features/metrics/certificationApi'
 import { RequestCertification } from '../../features/metrics/RequestCertification'
 import { StateBadge, metricTitle } from '../../features/metrics/columns'
 import { DefinitionSection } from '../../features/metrics/DefinitionSection'
+import { WaitingSection } from '../../features/metrics/WaitingSection'
 import { LeaveGuard } from '../../features/metrics/LeaveGuard'
 import type { MetricRow } from '../../features/metrics/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
@@ -27,7 +28,6 @@ function MetricDetailRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
   const certification = useMemo(() => certificationApi(api), [api])
-  const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const metricId = metricIdFromHref(href)
   const fromChat = chatSessionId(
@@ -40,7 +40,35 @@ function MetricDetailRoute() {
     queryFn: () => client.detail(metricId),
   })
 
+  const waiting = useQuery({
+    queryKey: ['metrics', 'waiting', metricId],
+    queryFn: () => client.waiting(metricId),
+  })
+  const waitingCount = waiting.data ? waiting.data.findings.length + waiting.data.reports.length : 0
+
   const sections = (row: MetricRow): DetailSection[] => [
+    ...(waiting.isError && waiting.data === undefined
+      ? [
+          {
+            id: 'waiting',
+            title: 'Waiting on you',
+            body: (
+              <Note tone="neutral">
+                Could not load what waits on you for this metric. Reload the page to try again.
+              </Note>
+            ),
+          },
+        ]
+      : []),
+    ...(waiting.data && waitingCount > 0
+      ? [
+          {
+            id: 'waiting',
+            title: `Waiting on you (${waitingCount})`,
+            body: <WaitingSection waiting={waiting.data} client={client} toast={toast} />,
+          },
+        ]
+      : []),
     { id: 'definition', title: 'Definition', body: <DefinitionSection row={row} /> },
     {
       id: 'approval',

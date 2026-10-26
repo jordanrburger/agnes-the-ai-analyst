@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import html
 import os
+import re
 from typing import Any, Optional
 
 import httpx
@@ -35,6 +37,21 @@ def up_timeout() -> float:
         return float(os.environ.get(_UP_TIMEOUT_ENV, "") or _UP_TIMEOUT_DEFAULT)
     except ValueError:
         return _UP_TIMEOUT_DEFAULT
+
+
+RUNNER_DETAIL_MAX_CHARS = 300
+
+_BLOCK_TAGS_RE = re.compile(r"<(script|style|head)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_TAGS_RE = re.compile(r"<[^>]*>")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def plain_text_line(text: object, limit: int = RUNNER_DETAIL_MAX_CHARS) -> str:
+    stripped = _TAGS_RE.sub(" ", _BLOCK_TAGS_RE.sub(" ", str(text)))
+    line = _WHITESPACE_RE.sub(" ", html.unescape(stripped)).strip()
+    if len(line) > limit:
+        return line[: limit - 1].rstrip() + "…"
+    return line
 
 
 class RunnerUnavailable(RuntimeError):

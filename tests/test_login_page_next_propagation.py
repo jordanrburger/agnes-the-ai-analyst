@@ -13,7 +13,7 @@ rule (same-origin relative path only) predating that guard, so an app-origin
 ``next`` was silently blanked before it ever reached ``safe_next_path`` —
 the provider links rendered with no ``?next=`` at all, and after OAuth the
 visitor landed on the home route instead of back in the app. This file pins
-the rendered HTML, not just the helper, because the helper accepting the
+the login options the page reads, not just the helper, because the helper accepting the
 shape is not the same as the route actually using the helper.
 """
 
@@ -51,22 +51,22 @@ def apps_on(monkeypatch):
     monkeypatch.setenv("AGNES_DATA_APPS_SUBDOMAIN_BASE", BASE)
 
 
-# --- /login: provider links carry `next` -----------------------------------
+def _password_url(client, next_value: str) -> tuple[str, str]:
+    body = client.get("/api/auth/login-options", params={"next": next_value}).json()
+    [password] = [p for p in body["providers"] if p["name"] == "password"]
+    return body["next"], password["url"]
 
 
 def test_login_page_app_origin_next_survives_into_provider_link(web_client, apps_on):
-    resp = web_client.get("/login", params={"next": APP_ORIGIN})
-    assert resp.status_code == 200
-    expected = f'href="/login/password?next={quote(APP_ORIGIN, safe="")}"'
-    assert expected in resp.text, resp.text
+    next_path, url = _password_url(web_client, APP_ORIGIN)
+    assert next_path == APP_ORIGIN
+    assert url == f"/login/password?next={quote(APP_ORIGIN, safe='')}"
 
 
 def test_login_page_relative_next_survives_into_provider_link(web_client, apps_on):
-    """Regression: the existing same-origin-path contract must not break."""
-    resp = web_client.get("/login", params={"next": "/catalog"})
-    assert resp.status_code == 200
-    expected = f'href="/login/password?next={quote("/catalog", safe="")}"'
-    assert expected in resp.text, resp.text
+    next_path, url = _password_url(web_client, "/catalog")
+    assert next_path == "/catalog"
+    assert url == f"/login/password?next={quote('/catalog', safe='')}"
 
 
 @pytest.mark.parametrize(
@@ -74,54 +74,17 @@ def test_login_page_relative_next_survives_into_provider_link(web_client, apps_o
     ["//evil.example/", "http://evil.example/", "javascript:alert(1)", "dashboard", ""],
 )
 def test_login_page_hostile_next_is_blanked(web_client, apps_on, hostile):
-    resp = web_client.get("/login", params={"next": hostile})
-    assert resp.status_code == 200
-    assert 'href="/login/password?next=' not in resp.text, resp.text
-    assert 'href="/login/password"' in resp.text, resp.text
+    next_path, url = _password_url(web_client, hostile)
+    assert next_path == ""
+    assert url == "/login/password"
 
 
 def test_login_page_app_origin_next_blanked_when_data_apps_disabled(web_client, monkeypatch):
     monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
     monkeypatch.delenv("AGNES_DATA_APPS_SUBDOMAIN_BASE", raising=False)
-    resp = web_client.get("/login", params={"next": APP_ORIGIN})
-    assert resp.status_code == 200
-    assert 'href="/login/password?next=' not in resp.text, resp.text
-    assert 'href="/login/password"' in resp.text, resp.text
-
-
-# --- /login/password: hidden form field carries `next` ----------------------
-
-
-def test_login_password_page_renders_app_origin_next(web_client, apps_on):
-    """Pins RENDERING — the first half of the password journey.
-
-    This was named ``..._but_the_post_still_drops_it`` and its docstring said
-    not to rename it to anything reassuring without also fixing the POST
-    handler, because a green assertion on the rendered form was exactly what
-    would otherwise read as proof the journey worked. The handler is fixed in
-    this PR (``test_password_form_post_returns_the_visitor_to_the_app_origin``
-    below drives the real POST), so the warning has been earned out and the
-    name no longer has to carry it.
-    """
-    resp = web_client.get("/login/password", params={"next": APP_ORIGIN})
-    assert resp.status_code == 200
-    assert f'name="next" value="{APP_ORIGIN}"' in resp.text, resp.text
-
-
-def test_login_password_page_relative_next_survives_into_hidden_field(web_client, apps_on):
-    resp = web_client.get("/login/password", params={"next": "/catalog"})
-    assert resp.status_code == 200
-    assert 'name="next" value="/catalog"' in resp.text, resp.text
-
-
-@pytest.mark.parametrize(
-    "hostile",
-    ["//evil.example/", "http://evil.example/", "javascript:alert(1)", "dashboard", ""],
-)
-def test_login_password_page_hostile_next_is_blanked(web_client, apps_on, hostile):
-    resp = web_client.get("/login/password", params={"next": hostile})
-    assert resp.status_code == 200
-    assert 'name="next" value=""' in resp.text, resp.text
+    next_path, url = _password_url(web_client, APP_ORIGIN)
+    assert next_path == ""
+    assert url == "/login/password"
 
 
 # --- the terminal consumer: the password form's own POST handler -----------

@@ -39,10 +39,27 @@ def test_streamable_exposes_all_foundation_tools(seeded_app):
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp)
 
 
-def test_glossary_search_is_a_foundation_tool():
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("glossary_search", id="glossary_search"),
+        pytest.param("semantic_model_search", id="semantic_model_search"),
+        pytest.param("semantic_model_get", id="semantic_model_get"),
+        pytest.param("validate_semantic_query", id="validate_semantic_query"),
+        pytest.param("get_semantic_context", id="get_semantic_context"),
+        pytest.param("get_semantic_schema", id="get_semantic_schema"),
+        pytest.param("flag_semantic_issue", id="flag_semantic_issue"),
+        pytest.param("semantic_feedback_list", id="semantic_feedback_list"),
+        pytest.param("semantic_feedback_resolve", id="semantic_feedback_resolve"),
+        pytest.param("semantic_mutes_list", id="semantic_mutes_list"),
+        pytest.param("mute_semantic_check", id="mute_semantic_check"),
+        pytest.param("unmute_semantic_check", id="unmute_semantic_check"),
+    ],
+)
+def test_the_semantic_and_glossary_tools_are_foundation_tools(name):
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    assert "glossary_search" in FOUNDATION_TOOL_NAMES
+    assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_metric_registry_tools_are_foundation_tools():
@@ -76,49 +93,6 @@ def test_metric_registry_tools_are_declared_read_only():
 
     for name in ("metrics_list", "metric_get"):
         assert _tools_by_name(mcp_http.mcp)[name].annotations.read_only_hint is True
-
-
-def test_semantic_model_tools_are_foundation_tools():
-    """Open semantic-layer contract (Task 12)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("semantic_model_search", "semantic_model_get"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_validate_semantic_query_is_a_foundation_tool():
-    """Query-validation engine wiring (wave 3)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "validate_semantic_query" in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_context_and_schema_tools_are_foundation_tools():
-    """Agent read-parity tools (wave 4)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("get_semantic_context", "get_semantic_schema"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_feedback_tools_are_foundation_tools():
-    """Feedback channel (F4.5) — an agent that cannot ground its answer must be
-    able to say so from the same surface it answers on."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("flag_semantic_issue", "semantic_feedback_list", "semantic_feedback_resolve"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_mute_tools_are_foundation_tools():
-    """Muting a health check (F4.3). CONTRIBUTING.md's only standing MCP
-    exemptions are credential-provisioning writes and security-posture
-    diagnostics; "low-frequency admin action" is neither, so the pair rides the
-    same three surfaces as everything else on this page."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("semantic_mutes_list", "mute_semantic_check", "unmute_semantic_check"):
-        assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_mute_semantic_check_is_declared_a_write():
@@ -244,6 +218,9 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     for name in (
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
     ):
@@ -330,9 +307,14 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",
+        "data_app_usage",
+        "data_app_query_cost",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -340,6 +322,21 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_table_declare",
         "data_app_table_append",
         "data_app_table_delete",
+        "data_app_files_list",
+        "data_app_file_put",
+        "data_app_file_delete",
+        "data_app_set_settings",
+        "data_app_secrets_list",
+        "data_app_secret_unset",
+        "data_app_readiness",
+        "data_app_stop",
+        "data_app_delete",
+        "data_app_deployments_list",
+        "data_app_deployment_get",
+        "data_app_deployment_rollback",
+        "data_app_deployment_approve",
+        "data_app_deployment_note",
+        "data_app_deployment_unapprove",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -535,6 +532,7 @@ _TITLE_VERBS = {
     "report",
     # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
     "download",
+    "stop",
     "buy",
     "approve",
     "decline",

@@ -182,6 +182,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.admin_sharepoint_models import (
+    SCOPE_RESPONSE,
+    SCOPES_RESPONSE,
+    SEARCH_RESPONSE,
+    TREE_RESPONSE,
+    ScopeCollectionRef,
+    ScopeRemovalOut,
+)
+
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
@@ -206,6 +215,7 @@ from connectors.sharepoint.graph_client import (
 )
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.site_split import format_group_name, pack_folders_into_groups
+from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
@@ -226,7 +236,7 @@ GRANT_SOURCE = "sharepoint_wizard"
 logger = logging.getLogger(__name__)
 
 
-def _require_sharepoint_enabled() -> None:
+def _require_sharepoint_enabled(admin: dict = Depends(require_admin)) -> None:
     """Router-level dependency: refuse the whole SharePoint admin surface
     with a typed ``409 feature_disabled`` when the ``sharepoint`` switch
     (``app/switches.py``) is off.
@@ -341,24 +351,6 @@ class ConfirmScopeBody(BaseModel):
     # ``400 invalid_min_modified`` for anything that is not a parseable ISO
     # date.
     min_modified: Optional[str] = None
-
-
-class ScopeCollectionRef(BaseModel):
-    """The collection a scope maps to — same trio ``_scope_out`` projects."""
-
-    id: str
-    slug: str
-    name: str
-
-
-class ScopeRemovalOut(BaseModel):
-    """What untick did to the scope's collection (see :func:`remove_scope`):
-    ``collection_kept=True`` carries the kept collection's ref so the wizard
-    can point the admin at the Library for the deliberate delete; ``False``
-    means it was empty and tidied away (or already gone)."""
-
-    collection_kept: bool
-    collection: Optional[ScopeCollectionRef] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -1250,10 +1242,9 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
         }
 
     try:
-        import markitdown  # noqa: F401
-        import pypdfium2  # noqa: F401
+        from src.ingest.convert import import_conversion_backends
 
-        import src.ingest.convert  # noqa: F401
+        import_conversion_backends()
     except ImportError:
         return False, {
             "error": "extraction_dependencies_missing",
@@ -1394,7 +1385,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
 # ---------------------------------------------------------------------------
 
 
-@router.get("/connections/{connection_id}/tree")
+@router.get("/connections/{connection_id}/tree", **TREE_RESPONSE)
 async def browse_tree(
     connection_id: str,
     site_id: Optional[str] = None,
@@ -1625,7 +1616,7 @@ _SEARCH_MAX_VISITED_CAP = 20000
 _SEARCH_TRUNCATED_HINT = "Scope the search to a site or folder, or narrow the pattern."
 
 
-@router.get("/connections/{connection_id}/tree/search")
+@router.get("/connections/{connection_id}/tree/search", **SEARCH_RESPONSE)
 async def search_tree(
     connection_id: str,
     q: str = Query(..., min_length=2),
@@ -1761,8 +1752,8 @@ def read_acl_snapshot(
     return result
 
 
-@router.get("/connections/{connection_id}/scopes")
-async def list_scopes(
+@router.get("/connections/{connection_id}/scopes", **SCOPES_RESPONSE)
+def list_scopes(
     connection_id: str,
     user: dict = Depends(require_admin),
 ):
@@ -1799,30 +1790,16 @@ def facts_graph_counts(
     than computed as part of ``/admin/data-sources`` itself (perf
     follow-up, 2026-09-03 live finding).
 
-    Production incident, same day, immediately after the fix above shipped:
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
-    edges_for_collections`` are correct and deliberately per-collection —
-    each is one query PER corpus_id, because the caller's own readable set
-    is resolved once but the count itself is a genuinely separate,
-    security-scoped read every time (see their own docstrings). Scoping the
-    call to one connection (this endpoint's whole reason to exist) was not
-    enough on an instance with ~390 collections: a `pg_stat_activity`
-    sample during the outage showed ONE of these CTEs running 250-316s —
-    long enough to starve the shared Postgres connection pool for minutes,
-    which is what actually took the whole app down (every other request
-    needing a connection queued behind it), not an event-loop-blocking bug
-    in this handler's own dispatch (proved by
-    `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
-    EventLoop`, which keeps a slow repo call from delaying a concurrent
-    `/healthz` — that dispatch was always correct; the query cost itself
-    was not survivable). Replaced with ``graph_repo().approximate_counts_
-    for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
-    per-caller visibility resolution, capped at a 5s `statement_timeout` so
-    a pathological corpus_id list fails fast instead of repeating the
-    incident (see that method's own docstring for exactly what it does not
-    account for). ``graph_counts_kind: "approximate"`` names the tradeoff
-    in the response rather than silently passing off a cheaper number as
-    the old row-visibility-filtered one.
+    edges_for_collections`` are one query PER corpus_id; on an instance with
+    ~390 collections one of them ran 250-316s and starved the shared
+    Postgres pool (production incident, 2026-09-03). An unrestricted caller
+    therefore reads ``graph_repo().approximate_counts_for_collections`` — one
+    flat, indexed `GROUP BY` over `claims`, capped at a 5s
+    `statement_timeout` (see that method's own docstring for what it does
+    not account for). A caller the read scope restricts (``document`` read
+    mode, no full-access credential) gets null counts and
+    ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -1836,15 +1813,18 @@ def facts_graph_counts(
         return {"facts": 0, "edges": 0, "graph_counts_kind": "approximate"}
 
     from src.repositories import graph_repo
+    from src.sharepoint_access.scope import read_scope_for_request
 
+    if not read_scope_for_request(_user).admin_fast_path(True):
+        return {"facts": None, "edges": None, "graph_counts_kind": "unavailable"}
     counts = graph_repo().approximate_counts_for_collections(scope_ids)
     nodes_count = sum(c["facts"] for c in counts.values())
     edges_count = sum(c["edges"] for c in counts.values())
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
-@router.post("/connections/{connection_id}/scopes", status_code=201)
-async def confirm_scope(
+@router.post("/connections/{connection_id}/scopes", status_code=201, **SCOPE_RESPONSE)
+def confirm_scope(
     connection_id: str,
     body: ConfirmScopeBody,
     user: dict = Depends(require_admin),
@@ -4060,21 +4040,19 @@ async def rotate_webhook_secret(
     notification signed with the old secret is dropped silently by the
     receiver until you do.
 
-    Unlike the outbound-webhook secret, this one is NOT hidden after
-    creation: it lives in this connection's own ``config.webhook_secret``
-    (see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust
-    boundary ``config.tenant_id``/``client_id`` already sit behind, so any
-    admin who can ``GET`` this connection can also read it back later. That
-    is an admin-to-admin visibility question, not a public one — the
-    receiver route (``app/api/sharepoint_webhooks.py``) never returns it and
-    verifies every notification's ``clientState`` against it in constant
-    time.
+    Until the connection reads walked libraries in the ``document`` read
+    model the secret lives in this connection's own ``config.webhook_secret``
+    and is returned here; from then on (or once a vault row exists) it is
+    written to the vault and never returned
+    (``{"webhook_url", "has_secret": true}``). The receiver verifies every
+    notification's ``clientState`` against it in constant time.
     """
     row = _sharepoint_connection_or_404(connection_id)
     secret = secrets.token_hex(32)
-    new_config = {**(row.get("config") or {}), "webhook_secret": secret}
-    source_connections_repo().update(connection_id, config=new_config)
-
+    vaulted = store_rotated_secret(connection_id, secret)
+    if not vaulted:
+        new_config = {**(row.get("config") or {}), "webhook_secret": secret}
+        source_connections_repo().update(connection_id, config=new_config)
     webhook_url = f"{public_base_url(request=request)}/api/webhooks/sharepoint/{connection_id}"
     log_safe(
         user_id=user.get("id"),
@@ -4082,7 +4060,7 @@ async def rotate_webhook_secret(
         resource=f"source_connection:{connection_id}",
     )
     logger.info("sharepoint connection %s: webhook secret rotated", connection_id)
-    return {"webhook_url": webhook_url, "secret": secret}
+    return {"webhook_url": webhook_url, **({"has_secret": True} if vaulted else {"secret": secret})}
 
 
 class ExtractionRunOptions(BaseModel):

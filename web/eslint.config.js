@@ -3,6 +3,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
+import oxlint from 'eslint-plugin-oxlint'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -174,16 +175,21 @@ const agnes = {
 }
 
 const designSystemInstead = {
-  select: 'field.SelectField or MultiComboboxField',
-  input: 'TextInput, field.CheckboxField or field.SwitchField',
-  button: 'Button or ButtonInline',
-  table: 'Table, or the IndexBody pattern',
-  textarea: 'Textarea',
+  select: 'field.SelectField or MultiComboboxField from @keboola/design',
+  input: 'TextInput, field.CheckboxField or field.SwitchField from @keboola/design',
+  button: 'Button or ButtonInline from @keboola/design',
+  table: 'Table from @keboola/design, or the IndexBody pattern',
+  textarea: 'Textarea from @keboola/design',
+  a: 'Link from @tanstack/react-router for an in-app path, Link from @keboola/design for an external URL (it opens a new tab)',
+  label: 'Label from @keboola/design',
+  details: 'Collapsible or CollapsiblePanel from @keboola/design',
+  kbd: 'Kbd from @keboola/design',
+  hr: 'Separator from @keboola/design',
 }
 
 const nativeElements = Object.entries(designSystemInstead).map(([tag, replacement]) => ({
   selector: `JSXOpeningElement[name.name='${tag}']`,
-  message: `Use ${replacement} from @keboola/design (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
+  message: `Use ${replacement} (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
 }))
 
 const pageCssMessage =
@@ -196,6 +202,12 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
+const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
+  name,
+  message:
+    'Motion goes through web/src/patterns/motion (AiBeam, ThinkingOrb, VoiceGlow, useAvatarLife): tokens, reduced motion and the new-look gate live there (D54).',
+}))
+
 export default defineConfig([
   {
     ignores: [
@@ -204,10 +216,12 @@ export default defineConfig([
       'storybook-static/',
       'src/routeTree.gen.ts',
       'src/api/schema.d.ts',
+      'src/api/chatFrames.d.ts',
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  ...oxlint.buildFromOxlintConfigFile(join(import.meta.dirname, '.oxlintrc.json')),
   {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
@@ -215,7 +229,46 @@ export default defineConfig([
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/patterns/toast.tsx', 'src/test-setup.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@keboola/design',
+              importNames: ['toast', 'Toaster', 'useNotification'],
+              message:
+                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+            },
+            {
+              name: 'sonner',
+              message:
+                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+            },
+            ...MOTION_LIBRARIES,
+          ],
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'window',
+          property: 'appToast',
+          message:
+            'window.appToast is the Jinja pages’ toast; React code uses `toast` from web/src/patterns/toast (#3333).',
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/patterns/motion/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': 'off',
     },
   },
   {
@@ -247,6 +300,11 @@ export default defineConfig([
   {
     files: ['src/patterns/ProseView.tsx'],
     rules: { 'no-restricted-syntax': 'off' },
+  },
+  {
+    files: ['src/patterns/Note.tsx'],
+    plugins: { agnes },
+    rules: { 'agnes/button-variant': 'off' },
   },
   {
     files: ['src/routes/**/*.tsx', 'src/features/**/*.tsx'],

@@ -2,26 +2,19 @@ import {
   type InfiniteData,
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type RefObject,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   FacetChips,
   FacetFilter,
+  KeyHints,
+  listKeyHints,
+  LoadMore,
   StateView,
   useFacetMenu,
   type Facet,
@@ -32,7 +25,7 @@ import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
 import { isHandled, type CellState } from './state'
-import { InboxList } from './InboxList'
+import { InboxLeadRow, InboxList, type InboxLeadGroup } from './InboxList'
 import { RowMenu, RowSheet } from './RowMenu'
 import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
 import { InboxToolbar } from './InboxToolbar'
@@ -43,17 +36,22 @@ import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { isBacklog, kindLabel } from './kinds'
 import { ListSkeleton } from './skeletons'
-import { LoadMore } from './LoadMore'
-import { syncRailBadge } from './railBadge'
+import { LoadMore as ClassicLoadMore } from './LoadMore'
+import { useLookNext } from '../../patterns/look'
+import { NEEDS_YOU_KEY, useNeedsYou } from '../dashboard/needsYouSource'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
-import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { SplitView } from '../../patterns/SplitView'
+import { InlineAnswer } from '../../patterns'
+import { agentFix } from '../agent-fixes/model'
+import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
+import { syncRailBadge } from './railBadge'
+import { LeadResolve, NotificationResolve } from './ResolveActions'
+import { inlineKind, useInboxResolve } from './useInboxResolve'
+import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 
-const SPLIT_QUERY = '(max-width: 1023px)'
-
-const NEEDS_YOU = ['notifications', 'needs_you'] as const
+const NEEDS_YOU = NEEDS_YOU_KEY
 const UPDATES = ['notifications', 'updates'] as const
-const COUNTS = ['notifications', 'counts'] as const
 const INBOX_MUTATION = ['inbox'] as const
 const REFRESH_MS = 60_000
 export const inboxTiming = { staleMs: 3_000 }
@@ -64,45 +62,22 @@ const TYPE_FACET: Facet<NotificationItem> = {
   values: (item) => (isBacklog(item) ? [] : [kindLabel(item)]),
 }
 
+const LEAD_GROUPS = [
+  { key: 'lead-agents', label: 'Agents', kind: 'agent' },
+  { key: 'lead-admin', label: 'Admin checks', kind: 'signal' },
+] as const
+
 const UNAVAILABLE =
   'The Inbox is not available on this instance: it needs the Postgres app-state backend.'
 
-const MIN_SPLIT_HEIGHT = 384
 const LIST_STYLE: CSSProperties = {
-  flex: '0 0 400px',
-  minWidth: 0,
-  height: '100%',
-  display: 'flex',
-  flexDirection: 'column',
-  borderRight: '1px solid var(--ds-border)',
-}
-const LIST_ALONE_STYLE: CSSProperties = {
   flex: '1 1 auto',
-  minWidth: 0,
-  height: '100%',
+  minHeight: 0,
   display: 'flex',
   flexDirection: 'column',
 }
 const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto' }
-const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
 const PHONE_SCROLL_PADDING = 'calc(env(safe-area-inset-bottom) + 64px)'
-
-function useViewportRest(ref: RefObject<HTMLElement | null>, active: boolean): number {
-  const [height, setHeight] = useState(0)
-  useLayoutEffect(() => {
-    if (!active) return
-    const measure = () => {
-      const el = ref.current
-      if (!el) return
-      const top = el.getBoundingClientRect().top + window.scrollY
-      setHeight(Math.max(MIN_SPLIT_HEIGHT, window.innerHeight - top))
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [ref, active])
-  return height
-}
 
 function failedText(error: Error): string {
   return error instanceof ApiError && error.status === 501
@@ -114,76 +89,30 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-const KBD: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  height: 20,
-  padding: '0 6px',
-  borderRadius: 4,
-  border: '1px solid var(--ds-border)',
-  fontSize: 11,
-  fontFamily: 'inherit',
-  color: 'var(--ds-text-muted)',
-  boxSizing: 'border-box',
-}
-
-function Hint() {
+function MoreRows({ busy, onLoad }: { busy: boolean; onLoad: () => void }) {
+  const lookNext = useLookNext()
+  if (!lookNext) return <ClassicLoadMore busy={busy} onClick={onLoad} />
   return (
-    <p
-      className="tw:m-0"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        fontSize: 12,
-        color: 'var(--ds-text-muted)',
-      }}
-    >
-      <kbd style={KBD}>↑</kbd>
-      <kbd style={KBD}>↓</kbd>
-      <span>move</span>
-      <span aria-hidden>·</span>
-      <kbd style={KBD}>↵</kbd>
-      <span>open</span>
-      <span aria-hidden>·</span>
-      <kbd style={KBD}>Esc</kbd>
-      <span>close</span>
-    </p>
+    <div style={{ padding: '0 18px 12px' }}>
+      <LoadMore hasMore busy={busy} onLoad={onLoad} />
+    </div>
   )
 }
 
 function ListEmpty({ tab }: { tab: InboxTab }) {
   return (
-    <div
-      data-list-empty
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 8,
-        padding: '56px 24px',
-        textAlign: 'center',
-      }}
-    >
-      <InboxIcon
-        aria-hidden
-        size={32}
-        strokeWidth={1.25}
-        style={{ color: 'var(--ds-text-disabled)' }}
+    <div data-list-empty className="tw:flex tw:h-full tw:flex-col">
+      <StateView
+        state="empty"
+        size="page"
+        icon={<InboxIcon aria-hidden />}
+        title={tab === 'updates' ? 'No updates yet' : 'Nothing needs you right now'}
+        message={
+          tab === 'updates'
+            ? 'When someone mentions you, shares something with you or your work changes, it appears here.'
+            : 'Questions from your agents, approvals and access requests land here when they need you.'
+        }
       />
-      <p
-        className="tw:m-0"
-        style={{ fontSize: 14, fontWeight: 500, color: 'var(--ds-text-secondary)' }}
-      >
-        {tab === 'updates' ? 'No updates yet' : 'Nothing needs you right now'}
-      </p>
-      {tab === 'updates' && (
-        <p className="tw:m-0" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          When someone mentions you, shares something with you or your work changes, it appears
-          here.
-        </p>
-      )}
     </div>
   )
 }
@@ -192,40 +121,31 @@ function EmptyPane({
   text,
   link,
 }: {
-  text: string
+  text: PaneText
   link?: { label: string; onClick: () => void }
 }) {
   return (
-    <div
-      className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center"
-      style={{ gap: 12 }}
-    >
-      <InboxIcon
-        aria-hidden
-        size={40}
-        strokeWidth={1.25}
-        style={{ color: 'var(--ds-text-disabled)' }}
-      />
-      <p
-        className="tw:m-0"
-        style={{ fontSize: 14, fontWeight: 500, color: 'var(--ds-text-secondary)' }}
-      >
-        {text}
-      </p>
-      {link && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          style={{ fontSize: 13 }}
-          onClick={link.onClick}
-        >
-          {link.label}
-        </Button>
-      )}
-      <Hint />
-    </div>
+    <StateView
+      state="empty"
+      size="page"
+      icon={<InboxIcon aria-hidden />}
+      title={text.title}
+      message={text.message}
+      action={
+        link && (
+          <Button type="button" variant="secondary" size="small" onClick={link.onClick}>
+            {link.label}
+          </Button>
+        )
+      }
+      hint={<KeyHints hints={listKeyHints} />}
+    />
   )
+}
+
+export interface PaneText {
+  title: string
+  message?: string
 }
 
 export function emptyPaneText({
@@ -240,14 +160,30 @@ export function emptyPaneText({
   needsYou: number
   updatesUnread: number
   forYou: number
-}): string {
+}): PaneText {
   if (tab === 'updates')
-    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'Nothing new in Updates'
-  if (needsYou <= 0) return 'Nothing needs you right now'
-  const lead = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
-  if (!isAdmin) return lead
+    return updatesUnread > 0
+      ? {
+          title: `${cappedCount(updatesUnread)} unread ${updatesUnread === 1 ? 'update' : 'updates'}`,
+          message: 'Pick one to read it here.',
+        }
+      : { title: 'Pick an update to see it here' }
+  if (needsYou <= 0) return { title: 'Nothing needs you right now' }
+  const title = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
+  if (!isAdmin) return { title, message: 'Pick one to act on it here.' }
   const mine = Math.min(forYou, needsYou)
-  return `${lead} · ${mine} for you, ${needsYou - mine} in admin queues`
+  return { title, message: `${mine} for you, ${needsYou - mine} in admin queues.` }
+}
+
+export function firstInboxTab(
+  needsYouTotal: number | undefined,
+  updates: { pages: { items: unknown[] }[] } | undefined,
+  updatesFailed: boolean,
+): InboxTab | null {
+  if (needsYouTotal === undefined) return null
+  if (needsYouTotal > 0 || updatesFailed) return 'needs_you'
+  if (!updates) return null
+  return updates.pages.some((page) => page.items.length > 0) ? 'updates' : 'needs_you'
 }
 
 export interface InboxPageProps {
@@ -257,6 +193,7 @@ export interface InboxPageProps {
   onSearch: (next: InboxSearch, replace?: boolean) => void
   onLeave: (href: string) => void
   isAdmin?: boolean
+  inboxNext?: boolean
 }
 
 export function InboxPage({
@@ -266,27 +203,36 @@ export function InboxPage({
   onSearch,
   onLeave,
   isAdmin = false,
+  inboxNext = false,
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const narrow = useNarrow(SPLIT_QUERY)
   const phone = useNarrow(PHONE_QUERY)
   const refocus = useRef<string | null>(null)
-  const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
-  const split = useRef<HTMLDivElement>(null)
-  const splitHeight = useViewportRest(split, true)
-  const tab: InboxTab = search.tab ?? 'needs_you'
+  const rows = useRef<Map<string, HTMLElement>>(new Map())
   const openId = search.item
 
-  const needsYou = useInfiniteQuery({
-    queryKey: NEEDS_YOU,
-    queryFn: ({ pageParam }) => client.list('needs_you', pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    refetchInterval: REFRESH_MS,
-    staleTime: inboxTiming.staleMs,
-  })
+  const needs = useNeedsYou(
+    api,
+    isAdmin,
+    { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
+    { agents: inboxNext },
+  )
+  const focusOrder = useRef<string[]>([])
+  const focusNext = useCallback((id: string) => {
+    const ids = focusOrder.current
+    const at = ids.indexOf(id)
+    const active = document.activeElement
+    const row = rows.current.get(id)
+    const wrap = row?.closest('li')
+    if (at < 0 || !active || !(wrap?.contains(active) || row === active)) return
+    const next = ids[at + 1] ?? ids[at - 1]
+    if (!next) return
+    rows.current.get(next)?.focus()
+  }, [])
+  const resolve = useInboxResolve({ api, onFocusNext: focusNext })
+  const needsYou = needs.notifications
   const updates = useInfiniteQuery({
     queryKey: UPDATES,
     queryFn: ({ pageParam }) => client.list('updates', pageParam),
@@ -295,16 +241,19 @@ export function InboxPage({
     refetchInterval: REFRESH_MS,
     staleTime: inboxTiming.staleMs,
   })
-  const counts = useQuery({
-    queryKey: COUNTS,
-    queryFn: async () => {
-      const latest = await client.unreadCount()
-      syncRailBadge(latest)
-      return latest
-    },
-    refetchInterval: REFRESH_MS,
-    staleTime: inboxTiming.staleMs,
-  })
+  const counts = needs.counts
+  const firstTab = useRef<InboxTab | null>(null)
+  if (firstTab.current === null)
+    firstTab.current = inboxNext
+      ? firstInboxTab(needs.total, updates.data, updates.isError)
+      : 'needs_you'
+  const bellNow = counts.data
+  const bellAt = counts.dataUpdatedAt
+  useEffect(() => {
+    if (!inboxNext && bellNow) syncRailBadge(bellNow)
+  }, [inboxNext, bellNow, bellAt])
+  const decidingTab = !search.tab && firstTab.current === null
+  const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const refetchCounts = counts.refetch
   const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
   const listStamps = useRef({ needs: 0, updates: 0 })
@@ -503,16 +452,17 @@ export function InboxPage({
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
     toast('Handled · moved to Updates', 'success')
-  }, [needsRows, updateRows, openId, tab, pinned, toast])
+  }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
     const next = [...needsRows]
     next.splice(Math.min(pinned.index, next.length), 0, pinned.item)
     return next
   }, [needsRows, pinned])
+  const resolvedGone = resolve.gone
   const visibleNeeds = useMemo(
-    () => needsWithPinned.filter((item) => !hidden.has(item.id)),
-    [needsWithPinned, hidden],
+    () => needsWithPinned.filter((item) => !hidden.has(item.id) && !resolvedGone.has(item.id)),
+    [needsWithPinned, hidden, resolvedGone],
   )
   const tabRows = tab === 'updates' ? visibleUpdates : visibleNeeds
   const readUpdateCount = visibleUpdates.filter((item) => item.read_at).length
@@ -533,7 +483,55 @@ export function InboxPage({
     [shown, display, isNew, now, sections, pinned],
   )
 
+  const leadItems =
+    inboxNext && tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
+      ? needs.group.items
+      : []
+  const schedules = needs.summary.schedules
+  const leadAction = (item: (typeof leadItems)[number], rowKey: string) => {
+    if (!inboxNext || item.kind !== 'agent') return undefined
+    const { fix, schedules: asking } = agentFix(item.agent.id, schedules)
+    return (
+      <LeadResolve
+        api={api}
+        rowKey={rowKey}
+        name={item.title}
+        fix={fix}
+        link={item.action}
+        scheduleIds={asking.map((schedule) => schedule.id)}
+        resolve={resolve}
+        onLeave={onLeave}
+      />
+    )
+  }
+  const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
+    key,
+    label,
+    summary:
+      inboxNext && kind === 'agent' ? (
+        <AgentsTodayLine api={api} agents={needs.summary.agents} schedules={schedules} />
+      ) : undefined,
+    rows: leadItems
+      .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
+      .map((item) => ({
+        key: `lead:${item.id}`,
+        href: item.action.href,
+        node: (
+          <InboxLeadRow
+            item={item}
+            now={now}
+            phone={phone}
+            action={leadAction(item, `lead:${item.id}`)}
+          />
+        ),
+      })),
+  })).filter((group) => group.rows.length > 0)
+  const agentCount = lead.find((group) => group.key === 'lead-agents')?.rows.length ?? 0
+
   const [folded, toggleGroup] = useFoldedGroups()
+  const leadOrder = lead
+    .filter((group) => !folded.has(group.key))
+    .flatMap((group) => group.rows.map((row) => ({ id: row.key, href: row.href })))
   const order = useMemo(
     () =>
       groups.flatMap((group) =>
@@ -545,6 +543,7 @@ export function InboxPage({
       ),
     [groups, folded],
   )
+  focusOrder.current = [...leadOrder.map((row) => row.id), ...order.map((item) => item.id)]
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
       updateRows.find((item) => item.id === openId))
@@ -612,7 +611,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, dropFromCache, unhide, queryClient, toast],
+    [client, dropFromCache, unhide, queryClient],
   )
   const flushRemovals = useCallback(
     (init: { keepalive?: boolean } = {}) => {
@@ -652,7 +651,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, patchRead, refetchCounts, queryClient, toast],
+    [client, patchRead, refetchCounts, queryClient],
   )
   const toggleRead = useCallback(
     (item: NotificationItem) => setRead(item, !item.read_at),
@@ -682,7 +681,7 @@ export function InboxPage({
       })
       pendingRemovals.current.set(item.id, { timer, item, dismiss })
     },
-    [openId, close, commitRemoval, toast, unhide],
+    [openId, close, commitRemoval, unhide],
   )
   const swipe = useCallback(
     (item: NotificationItem) => {
@@ -697,21 +696,18 @@ export function InboxPage({
         action: { label: 'Undo', onClick: () => setRead(item, !read) },
       })
     },
-    [tab, remove, setRead, toast],
+    [tab, remove, setRead],
   )
-  const copyLink = useCallback(
-    (item: NotificationItem) => {
-      const write = navigator.clipboard?.writeText(itemLink(item))
-      if (!write) {
-        toast('Could not copy the link', 'error')
-        return
-      }
-      write
-        .then(() => toast('Link copied', 'success'))
-        .catch(() => toast('Could not copy the link', 'error'))
-    },
-    [toast],
-  )
+  const copyLink = useCallback((item: NotificationItem) => {
+    const write = navigator.clipboard?.writeText(itemLink(item))
+    if (!write) {
+      toast('Could not copy the link', 'error')
+      return
+    }
+    write
+      .then(() => toast('Link copied', 'success'))
+      .catch(() => toast('Could not copy the link', 'error'))
+  }, [])
   const openMutate = openPage.mutate
   const openFull = useCallback(
     (item: NotificationItem) => {
@@ -740,9 +736,29 @@ export function InboxPage({
     },
   })
 
-  useInboxKeys({ order, openId, rows: rows.current, open, close, paused: menu.open, actions })
+  useInboxKeys({
+    order,
+    lead: leadOrder,
+    follow: onLeave,
+    next: inboxNext,
+    openId,
+    rows: rows.current,
+    open,
+    close,
+    paused: menu.open,
+    actions,
+    decide: (item, decision) => {
+      if (!inboxNext || tab !== 'needs_you' || inlineKind(item) !== 'access') return false
+      resolve.decide(item, decision)
+      return true
+    },
+  })
 
-  const setTab = (value: string) => onSearch(value === 'updates' ? { tab: 'updates' } : {}, false)
+  const setTab = (value: string) =>
+    onSearch(
+      value === 'updates' ? { tab: 'updates' } : inboxNext ? { tab: 'needs_you' } : {},
+      false,
+    )
   const selection: FacetSelection = { type: types }
   const setSelection = (next: FacetSelection) => onSearch(withTypes(search, next.type ?? []), true)
 
@@ -750,67 +766,105 @@ export function InboxPage({
   const listError = query.error
   const cellState: CellState = { isNew, needsYouTab: tab === 'needs_you', phone }
 
-  const listBody = query.isPending ? (
-    <ListSkeleton phone={phone} />
-  ) : listError ? (
-    <StateView
-      state="failed"
-      message={failedText(listError)}
-      action={
-        <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
-          Try again
-        </Button>
-      }
-    />
-  ) : groups.length === 0 && types.length > 0 ? (
-    <>
+  const listBody =
+    query.isPending || decidingTab ? (
+      <ListSkeleton phone={phone} />
+    ) : listError ? (
       <StateView
-        state="nothing_found"
-        message={`Nothing of type ${types.join(' or ')} in ${query.hasNextPage ? 'what is loaded of ' : ''}${tab === 'updates' ? 'Updates' : 'Needs you'}.`}
+        state="failed"
+        message={failedText(listError)}
+        action={
+          <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
+            Try again
+          </Button>
+        }
       />
-      {query.hasNextPage && (
-        <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
-      )}
-    </>
-  ) : groups.length === 0 ? (
-    query.hasNextPage ? (
-      <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
+    ) : groups.length === 0 && lead.length === 0 && types.length > 0 ? (
+      <>
+        <StateView
+          state="nothing_found"
+          message={`Nothing of type ${types.join(' or ')} in ${query.hasNextPage ? 'what is loaded of ' : ''}${tab === 'updates' ? 'Updates' : 'Needs you'}.`}
+        />
+        {query.hasNextPage && (
+          <MoreRows busy={query.isFetchingNextPage} onLoad={() => void query.fetchNextPage()} />
+        )}
+      </>
+    ) : groups.length === 0 && lead.length === 0 ? (
+      query.hasNextPage ? (
+        <MoreRows busy={query.isFetchingNextPage} onLoad={() => void query.fetchNextPage()} />
+      ) : narrow ? (
+        <ListEmpty tab={tab} />
+      ) : null
     ) : (
-      <ListEmpty tab={tab} />
+      <InboxList
+        search={search}
+        lead={lead}
+        groups={groups}
+        openId={openId}
+        state={cellState}
+        now={now}
+        actions={actions}
+        folded={folded}
+        onToggleGroup={toggleGroup}
+        menuId={rowMenu?.item.id}
+        onMenu={(item, x, y) => setRowMenu({ item, x, y })}
+        onLongPress={setSheetItem}
+        onOpen={(item) => open(item)}
+        rowRef={(id, el) => {
+          if (el) rows.current.set(id, el)
+          else rows.current.delete(id)
+        }}
+        next={inboxNext}
+        leaving={resolve.leaving}
+        rowAction={(item) =>
+          inboxNext && tab === 'needs_you' && inlineKind(item) ? (
+            <NotificationResolve item={item} resolve={resolve} />
+          ) : undefined
+        }
+        rowBelow={(item) =>
+          resolve.answering === item.id ? (
+            <div style={{ padding: '0 18px' }}>
+              <InlineAnswer
+                label={`Answer: ${item.title}`}
+                busy={resolve.busy.has(item.id)}
+                onSend={(text) => resolve.answer(item, text)}
+                onCancel={() => resolve.setAnswering(null)}
+              />
+            </div>
+          ) : null
+        }
+        footer={
+          query.hasNextPage ? (
+            <MoreRows busy={query.isFetchingNextPage} onLoad={() => void query.fetchNextPage()} />
+          ) : undefined
+        }
+      />
     )
-  ) : (
-    <InboxList
-      search={search}
-      groups={groups}
-      openId={openId}
-      state={cellState}
-      now={now}
-      actions={actions}
-      folded={folded}
-      onToggleGroup={toggleGroup}
-      menuId={rowMenu?.item.id}
-      onMenu={(item, x, y) => setRowMenu({ item, x, y })}
-      onLongPress={setSheetItem}
-      onOpen={(item) => open(item)}
-      rowRef={(id, el) => {
-        if (el) rows.current.set(id, el)
-        else rows.current.delete(id)
-      }}
-      footer={
-        query.hasNextPage ? (
-          <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
-        ) : undefined
-      }
-    />
-  )
 
   const hiddenUnread = updateRows.filter(
     (item) => hidden.has(item.id) && !item.read_at && !item.resolved_at,
   ).length
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
-  const needsYouCount = counts.data?.needs_you ?? 0
+  const listedIds = new Set([
+    ...needsRows.map((item) => item.id),
+    ...leadItems.map((item) => `lead:${item.id}`),
+  ])
+  const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
+  const needsYouCount = Math.max(
+    0,
+    ((inboxNext ? needs.total : undefined) ?? counts.data?.needs_you ?? 0) - resolvedListed,
+  )
+  const bell = counts.data
+  useEffect(() => {
+    if (!bell || resolvedListed === 0) return
+    syncRailBadge({
+      needs_you: needsYouCount,
+      needs_you_new: bell.needs_you_new,
+      updates_unread: bell.updates_unread,
+    })
+  }, [bell, resolvedListed, needsYouCount])
   const list = (
-    <div data-pane="list" style={narrow ? LIST_ALONE_STYLE : LIST_STYLE}>
+    <div data-pane="list" style={LIST_STYLE}>
       <InboxToolbar
         tab={tab}
         needsYouCount={needsYouCount}
@@ -837,7 +891,7 @@ export function InboxPage({
         phone={phone}
       />
       {types.length > 0 && (
-        <div style={{ padding: '8px 16px' }}>
+        <div style={{ padding: '8px 18px' }}>
           <FacetChips
             facets={[TYPE_FACET]}
             selection={selection}
@@ -847,6 +901,7 @@ export function InboxPage({
         </div>
       )}
       <div
+        className="inbox-list"
         style={
           phone ? { ...LIST_SCROLL_STYLE, paddingBottom: PHONE_SCROLL_PADDING } : LIST_SCROLL_STYLE
         }
@@ -875,39 +930,44 @@ export function InboxPage({
     />
   ) : null
 
-  const forYou = needsRows.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
-  const body = narrow ? (
-    <div style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}>{pane ?? list}</div>
-  ) : (
-    <>
-      {list}
-      <div style={PANE_STYLE}>
-        {pane ??
-          (counts.data && tabRows.length > 0 ? (
-            <EmptyPane
-              link={
-                tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
-                  ? {
-                      label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
-                      onClick: () => setTab('needs_you'),
-                    }
-                  : undefined
-              }
-              text={emptyPaneText({
-                tab,
-                isAdmin,
-                needsYou: needsYouCount,
-                updatesUnread,
-                forYou,
-              })}
-            />
-          ) : null)}
-      </div>
-    </>
-  )
+  const forYou =
+    agentCount +
+    (inboxNext ? visibleNeeds : needsRows).filter(
+      (item) => !isHandled(item) && item.kind !== 'admin_queue',
+    ).length
+  const allClear =
+    !narrow &&
+    !decidingTab &&
+    !query.isPending &&
+    !query.isError &&
+    groups.length === 0 &&
+    lead.length === 0 &&
+    !query.hasNextPage &&
+    types.length === 0
+  const empty = allClear ? (
+    <ListEmpty tab={tab} />
+  ) : counts.data && !decidingTab && (tabRows.length > 0 || lead.length > 0) ? (
+    <EmptyPane
+      link={
+        tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
+          ? {
+              label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+              onClick: () => setTab('needs_you'),
+            }
+          : undefined
+      }
+      text={emptyPaneText({
+        tab,
+        isAdmin,
+        needsYou: needsYouCount,
+        updatesUnread,
+        forYou,
+      })}
+    />
+  ) : null
   return (
-    <div ref={split} style={{ display: 'flex', height: splitHeight || '100dvh' }}>
-      {body}
+    <>
+      <SplitView list={list} pane={pane} empty={empty} />
       <RowMenu target={rowMenu} actions={actions} onClose={() => setRowMenu(null)} />
       <RowSheet item={sheetItem} actions={actions} onClose={() => setSheetItem(null)} />
       {confirmDelete && (
@@ -922,6 +982,6 @@ export function InboxPage({
           onConfirm={() => deleteRead.mutate()}
         />
       )}
-    </div>
+    </>
   )
 }

@@ -24,21 +24,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WEBHOOKS = [{"id": "wh_a"}, {"id": "wh_b"}]
 
 
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-
 @pytest.fixture
-def env(pg_engine, monkeypatch, tmp_path):
-    _upgrade(pg_engine)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def env(pg_engine_at_head, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -83,12 +71,12 @@ def env(pg_engine, monkeypatch, tmp_path):
     )
     register_agent_job_outcome_processor(agent_jobs.process_envelope)
     yield SimpleNamespace(
-        engine=pg_engine,
+        engine=pg_engine_at_head,
         mgr=mgr,
         provider=provider,
-        protocol=AgentJobProtocolPgRepository(pg_engine),
-        jobs=JobsPgRepository(pg_engine),
-        runs=AgentRunsPgRepository(pg_engine),
+        protocol=AgentJobProtocolPgRepository(pg_engine_at_head),
+        jobs=JobsPgRepository(pg_engine_at_head),
+        runs=AgentRunsPgRepository(pg_engine_at_head),
     )
     register_agent_job_outcome_processor(None)
     set_current_chat_manager(None)
@@ -255,7 +243,9 @@ def test_a_reclaim_after_dispatch_resolves_without_resending(env):
     assert env.provider.spawned == []
     job = env.jobs.get(job_id)
     assert job["status"] == "failed"
-    assert "outcome unknown" in job["error"]
+    from src.repositories.agent_job_protocol_pg import SERVER_RESTART_ERROR
+
+    assert job["error"] == SERVER_RESTART_ERROR
     assert env.runs.get("run_1")["error_code"] == "outcome_unknown"
     assert len(_deliveries(env, job_id)) == 2
 
@@ -507,8 +497,8 @@ def test_handed_off_and_deferred_results_are_settled_in_the_shutdown_drain_too(e
         deferred = env.jobs.claim_next(kinds=["agent_run_other"], worker_id="w1")
         deferred_future = loop.create_future()
         deferred_future.set_result(Deferred(run_after=datetime.now(UTC) + timedelta(seconds=30)))
-        hb = asyncio.create_task(asyncio.sleep(3600))
-        hb2 = asyncio.create_task(asyncio.sleep(3600))
+        hb = asyncio.create_task(asyncio.Event().wait())
+        hb2 = asyncio.create_task(asyncio.Event().wait())
         in_flight = {
             handed["id"]: runtime._InFlightJob(
                 job_id=handed["id"],
@@ -610,8 +600,10 @@ def test_a_durable_turn_survives_detaching_the_starter_sink_when_on_detach_is_ki
         )
         chat_id = env.protocol.get_binding(claimed["id"])["chat_id"]
         handle = env.mgr._live[chat_id].handle
-        await asyncio.sleep(0.3)
-        alive_mid_turn = chat_id in env.mgr._live
+        kill_deferred = await _wait_until(
+            lambda: (live := env.mgr._live.get(chat_id)) is not None and live.linger_task is not None, timeout=10
+        )
+        alive_mid_turn = kill_deferred and chat_id in env.mgr._live
         handle.emit({"type": "assistant_message", "content": "the answer"})
         handle.emit({"type": "done"})
         await _wait_until(lambda: env.jobs.get(claimed["id"])["status"] != "running", timeout=10)
@@ -877,7 +869,7 @@ def test_a_timed_out_dispatch_step_is_cancelled_and_leaves_no_live_session(env, 
         set_current_chat_manager(slow)
         claimed = _create_and_claim(env)
         await runtime._run_one(claimed, kind, "w1", {})
-        await asyncio.sleep(0.8)
+        await _wait_until(lambda: slow.cancelled and not env.mgr._live, timeout=10)
         live = list(env.mgr._live)
         await _shutdown(env)
         return claimed, live

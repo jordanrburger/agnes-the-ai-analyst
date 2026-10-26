@@ -15,13 +15,13 @@
    tab. All colour from --ds-* tokens; the terminal is the one dark surface.
    ═══════════════════════════════════════════════════════════════════ */
 
-.aic-flow { display: flex; flex-direction: column; gap: 24px; max-width: 860px; margin: 0 auto; }
+.aic-flow { display: flex; flex-direction: column; gap: 24px; max-width: 860px; }
 
 /* ── 1. Hero (borderless — whitespace, not chrome) ───────────────── */
 .aic-hero { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 32px; align-items: center; padding: 8px 0 4px; }
-.aic-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--ds-primary); margin: 0 0 10px; }
-.aic-hero h1 { font-size: 28px; line-height: 1.12; letter-spacing: -0.02em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 12px; }
-.aic-hero-desc { font-size: 15px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 42ch; }
+.aic-eyebrow { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .09em); text-transform: var(--tt-label, uppercase); color: var(--ds-primary); margin: 0 0 10px; }
+.aic-hero h1 { font-size: var(--fs-28, 28px); line-height: 1.12; letter-spacing: -0.02em; font-weight: var(--fw-800, 800); color: var(--ds-text-primary); margin: 0 0 12px; }
+.aic-hero-desc { font-size: var(--fs-15, 15px); line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 42ch; }
 /* The three reassurances are a single wrapped footnote row rather than the
    stacked column they started as — three full lines in the most valuable
    space on the page, answering a question ("is this safe?") the reader has
@@ -29,13 +29,13 @@
 .aic-benefits { display: flex; flex-wrap: wrap; gap: 7px 18px; }
 .aic-benefit { display: flex; align-items: center; gap: 7px; }
 .aic-benefit .ui-ico { color: var(--ds-primary); flex-shrink: 0; }
-.aic-benefit span { font-size: 12.5px; line-height: 1.4; color: var(--ds-text-secondary); }
+.aic-benefit span { font-size: var(--fs-12-5, 12.5px); line-height: 1.4; color: var(--ds-text-secondary); }
 
 /* Hero illustration — Agnes is the hub; knowledge + tools connect to it */
 .aic-art { display: flex; align-items: center; justify-content: center; min-height: 200px; }
 .aic-art-knowledge { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .aic-art-node { width: 46px; height: 46px; border-radius: 12px; background: var(--ds-surface); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
-.aic-art-node-label { font-size: 10.5px; color: var(--ds-text-muted); max-width: 76px; text-align: center; line-height: 1.3; }
+.aic-art-node-label { font-size: var(--fs-10-5, 10.5px); color: var(--ds-text-muted); max-width: 76px; text-align: center; line-height: 1.3; }
 .aic-art-wire { width: 30px; height: 1px; border-top: 1px dashed var(--ds-border); flex-shrink: 0; }
 .aic-hub { position: relative; width: 156px; height: 156px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .aic-hub::before, .aic-hub::after { content: ""; position: absolute; border-radius: 50%; border: 1px solid var(--ds-border); }
@@ -46,13 +46,13 @@
 .aic-art-tools { display: flex; flex-direction: column; gap: 10px; }
 .aic-art-tool { width: 40px; height: 40px; border-radius: 11px; background: var(--ds-surface); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; }
 .aic-art-tool img { width: 21px; height: 21px; }
-.aic-art-tool--more { color: var(--ds-text-muted); font-size: 20px; font-weight: 300; }
+.aic-art-tool--more { color: var(--ds-text-muted); font-size: var(--fs-20, 20px); font-weight: var(--fw-300, 300); }
 
 /* ── Section head (plain — no state-bearing circle) ──────────────── */
 .aic-sec-head { margin-bottom: 18px; }
-.aic-sec-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--ds-text-primary); margin: 0; }
-.aic-sec-num { color: var(--ds-text-muted); font-weight: 700; margin-right: 6px; }
-.aic-sec-desc { font-size: 13px; color: var(--ds-text-secondary); margin: 4px 0 0; line-height: 1.5; }
+.aic-sec-title { font-size: var(--fs-17, 17px); font-weight: var(--fw-700, 700); letter-spacing: -0.01em; color: var(--ds-text-primary); margin: 0; }
+.aic-sec-num { color: var(--ds-text-muted); font-weight: var(--fw-700, 700); margin-right: 6px; }
+.aic-sec-desc { font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); margin: 4px 0 0; line-height: 1.5; }
 
 /* Card primitive — hairline border, no shadow, soft radius */
 .aic-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 24px; }
@@ -65,16 +65,16 @@
 
 /* ── Connector URL ───────────────────────────────────────────────── */
 .aic-url-box { display: flex; align-items: center; gap: 16px; background: var(--ds-surface-sunken, var(--ds-surface-dim)); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px 16px; }
-.aic-url { flex: 1; font-family: var(--ds-font-mono, monospace); font-size: 15px; color: var(--ds-text-primary); word-break: break-all; }
-.aic-url-note { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; color: var(--ds-text-muted); }
+.aic-url { flex: 1; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-15, 15px); color: var(--ds-text-primary); word-break: break-all; }
+.aic-url-note { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
 .aic-url-note .ui-ico { flex-shrink: 0; }
 
 /* ── Configure — tabs + single vertical flow ─────────────────────── */
 /* Segmented tab control — one container, not separate buttons */
 .aic-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface-dim); margin-bottom: 24px; overflow-x: auto; }
-.aic-tab { display: flex; align-items: center; gap: 7px; padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: 13.5px; font-weight: 500; color: var(--ds-text-secondary); white-space: nowrap; transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
+.aic-tab { display: flex; align-items: center; gap: 7px; padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); white-space: nowrap; transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
 .aic-tab:hover { color: var(--ds-text-primary); }
-.aic-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-tab img { width: 17px; height: 17px; }
 .aic-panel { display: none; }
@@ -91,8 +91,8 @@
 .aic-mode-tabs { display: flex; border-bottom: 1px solid var(--ds-border); background: var(--ds-surface-dim); }
 .aic-mode-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 13px 16px; border: 0; background: transparent; cursor: pointer; color: var(--ds-text-secondary); transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
 .aic-mode-tab + .aic-mode-tab { border-left: 1px solid var(--ds-border); }
-.aic-mode-tab-label { font-size: 14.5px; font-weight: 600; }
-.aic-mode-tab-sub { font-size: 12px; font-weight: 500; color: var(--ds-text-muted); }
+.aic-mode-tab-label { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-600, 600); }
+.aic-mode-tab-sub { font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted); }
 .aic-mode-tab:hover { color: var(--ds-text-primary); background: var(--ds-surface); }
 .aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: #fff; }
 .aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
@@ -115,12 +115,12 @@
    they open it. Collapsed: title + what it costs, on one line. Open: the
    prose comes back above the walkthrough. */
 .aic-tut > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto 20px; gap: 13px; align-items: center; }
-.aic-tut > summary .aic-sec-title { font-size: 15px; }
-.aic-tut > summary .aic-sec-desc { margin-top: 5px; font-size: 13px; }
+.aic-tut > summary .aic-sec-title { font-size: var(--fs-15, 15px); }
+.aic-tut > summary .aic-sec-desc { margin-top: 5px; font-size: var(--fs-13, 13px); }
 .aic-tut:not([open]) > summary .aic-sec-desc { display: none; }
 .aic-tut:not([open]) { padding: 15px 20px; }
 .aic-tut[open] { padding: 20px; }
-.aic-tut-meta { font-size: 12px; color: var(--ds-text-muted); white-space: nowrap; }
+.aic-tut-meta { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); white-space: nowrap; }
 /* Anything that exists for one platform only rides the tab's switch, so
    the promise in the OS bar holds for EVERY command on the page — not
    just the ones that happen to have both shapes. */
@@ -131,9 +131,9 @@
 .aic-tut-body { margin-top: 20px; }
 /* OS toggle — one segmented control; choice applies to every step via [data-os] */
 .aic-tut-os { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); margin-bottom: 16px; }
-.aic-tut-os-btn { border: 0; border-radius: 7px; background: transparent; cursor: pointer; padding: 6px 12px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-secondary); }
+.aic-tut-os-btn { border: 0; border-radius: 7px; background: transparent; cursor: pointer; padding: 6px 12px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); }
 .aic-tut-os-btn:hover { color: var(--ds-text-primary); }
-.aic-tut-os-btn.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-tut-os-btn.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-tut-os-btn:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 /* Step 1's masked credential command. `user-select: none` is the first
    line of defence (the JS copy/cut suppression is the fallback): the
@@ -147,6 +147,7 @@
    no way to scroll or select it back. This block is the one terminal body on the
    page nobody needs to read to the end of, so it wraps instead. */
 .aic-term-body.install-cmd-masked { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-term-body:focus-visible { outline: var(--ds-focus-outline); outline-offset: calc(-1 * var(--ds-focus-outline-offset)); }
 .install-cmd-masked:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 /* Install steps run in ONE column under the card head. `.aic-sub`'s 34px
    icon gutter is right for the MCP tab, where three sibling sub-steps each
@@ -168,17 +169,17 @@
 #cli > .aic-card + .aic-card { margin-top: 0; }
 #cli > .aic-card:not(.aic-tut) + .aic-card:not(.aic-tut) { padding-top: 24px; border-top: 1px solid var(--ds-border); }
 #cli > .aic-tut + .aic-card { margin-top: 6px; }
-.hiw-osbar-label { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ds-text-muted); }
+.hiw-osbar-label { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, .04em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); }
 .hiw-os-tabs { margin-bottom: 0; }
 /* CSS-driven OS switch: hide the command block that doesn't match the toggle */
 .aic-tut[data-os="unix"] .aic-term[data-os="windows"],
 .aic-tut[data-os="windows"] .aic-term[data-os="unix"] { display: none; }
 /* Step tabs */
 .aic-step-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 11px; background: var(--ds-surface-dim); margin-bottom: 20px; overflow-x: auto; }
-.aic-step-tab { display: flex; align-items: center; gap: 8px; padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ds-text-secondary); white-space: nowrap; }
+.aic-step-tab { display: flex; align-items: center; gap: 8px; padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); white-space: nowrap; }
 .aic-step-tab:hover { color: var(--ds-text-primary); }
-.aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: 11px; font-weight: 700; color: var(--ds-text-muted); }
-.aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
+.aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
 .aic-step-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-step-panel { display: none; }
@@ -190,74 +191,78 @@
 .aic-sub + .aic-sub { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--ds-border); }
 .aic-sub-icon { width: 34px; height: 34px; border-radius: 50%; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-sub-icon .ui-ico { width: 17px; height: 17px; }
-.aic-sub-title { font-size: 15px; font-weight: 700; color: var(--ds-text-primary); margin: 5px 0 0; }
-.aic-sub-req { font-size: 12.5px; color: var(--ds-text-muted); margin: 4px 0 0; }
-.aic-sub-desc { font-size: 13.5px; color: var(--ds-text-secondary); margin: 5px 0 0; line-height: 1.55; }
-.aic-substep { font-size: 13px; font-weight: 700; color: var(--ds-text-primary); margin: 16px 0 6px; }
+.aic-sub-title { font-size: var(--fs-15, 15px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 5px 0 0; }
+.aic-sub-req { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 4px 0 0; }
+.aic-sub-desc { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary); margin: 5px 0 0; line-height: 1.55; }
+.aic-substep { font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 16px 0 6px; }
 
 /* Terminal — the primary action, strongest emphasis (dark surface) */
 .aic-term { border-radius: 12px; overflow: hidden; border: 1px solid var(--ds-hero-line, rgba(0,0,0,.12)); margin: 14px 0 0; }
 .aic-term-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; background: var(--ds-hero-bg, #14181f); border-bottom: 1px solid rgba(255,255,255,.08); }
-.aic-term-file { font-family: var(--ds-font-mono, monospace); font-size: 12px; color: var(--ds-hero-ink, #cfd6df); opacity: .65; }
-.aic-term-copy { appearance: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ds-hero-ink, #e6e9ee); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px; }
+.aic-term-file { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); color: var(--ds-hero-ink, #cfd6df); opacity: .65; }
+.aic-term-copy { appearance: none; cursor: pointer; font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-hero-ink, #e6e9ee); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px; }
 .aic-term-copy:hover { background: rgba(255,255,255,.16); }
-.aic-term-body { margin: 0; padding: 16px; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: 14px; line-height: 1.6; white-space: pre; overflow-x: auto; }
+.aic-term-body { margin: 0; padding: 16px; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-14, 14px); line-height: 1.6; white-space: pre; overflow-x: auto; }
 .aic-term-url { color: #7ee787; }
 
 /* Light JSON code block */
 .aic-codeblock { border-radius: 12px; overflow: hidden; border: 1px solid var(--ds-border); margin: 14px 0 0; }
 .aic-codeblock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--ds-surface); border-bottom: 1px solid var(--ds-border); }
-.aic-codeblock-file { font-family: var(--ds-font-mono, monospace); font-size: 12px; color: var(--ds-text-muted); }
-.aic-codeblock pre { margin: 0; padding: 14px 16px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: 13px; line-height: 1.55; white-space: pre; overflow-x: auto; }
+.aic-codeblock-file { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+.aic-codeblock pre { margin: 0; padding: 14px 16px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); line-height: 1.55; white-space: pre; overflow-x: auto; }
 
 /* Callouts — informational, never success/completion */
-.aic-callout { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.5; }
+.aic-callout { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); line-height: 1.5; }
 .aic-callout .ui-ico { color: var(--ds-text-muted); flex-shrink: 0; margin-top: 1px; }
 .aic-callout .aic-admin-row { margin-top: 10px; }
 
 /* Auth as a visual numbered checklist (local order, not page progress) */
 .aic-checklist { list-style: none; margin: 10px 0 0; padding: 0; counter-reset: aic-ck; display: flex; flex-direction: column; gap: 9px; }
-.aic-checklist li { counter-increment: aic-ck; display: flex; align-items: flex-start; gap: 11px; font-size: 13.5px; color: var(--ds-text-primary); line-height: 1.45; }
-.aic-checklist li::before { content: counter(aic-ck); flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.aic-checklist li { counter-increment: aic-ck; display: flex; align-items: flex-start; gap: 11px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); line-height: 1.45; }
+.aic-checklist li::before { content: counter(aic-ck); flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700); display: flex; align-items: center; justify-content: center; }
 
-.aic-code { font-family: var(--ds-font-mono, monospace); font-size: 12.5px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; }
-.aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: 13px; color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
+.aic-code { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12-5, 12.5px); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+.aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
 
 /* ── CLI quick-install — one-click token → clipboard ─────────────── */
-.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 600; color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 .aic-oneclick .ui-ico { color: currentColor; }
 .aic-oneclick:hover { background: var(--ds-primary-dark, var(--ds-primary)); transform: translateY(-1px); }
 .aic-oneclick[disabled] { opacity: .7; cursor: wait; transform: none; }
 .aic-oneclick.copied { background: var(--ds-primary-dark, var(--ds-primary)); }
 .aic-oneclick:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-.aic-oneclick-note { font-size: 12.5px; color: var(--ds-text-muted); margin: 8px 0 0; }
+.aic-oneclick-note { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 8px 0 0; }
+.hiw-macos-steps { margin: 14px 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--fs-14, 14px); color: var(--ds-text-primary); }
+a.aic-oneclick { text-decoration: none; }
+.hiw-macos-sha { word-break: break-all; }
+.hiw-macos-downloads { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 /* Neutral pointer to the token fallback (/mcp-connect) — deliberately muted,
    not a callout: warning colours would over-signal an ordinary alternative
    path. */
-.aic-token-fallback { font-size: 12.5px; color: var(--ds-text-muted); margin: 18px 0 0; }
-.aic-oneclick-error { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ds-accent-warn-line, var(--ds-border)); border-left-width: 3px; border-radius: 8px; background: var(--ds-accent-warn-bg, var(--ds-surface-dim)); color: var(--ds-accent-warn-ink, var(--ds-text-primary)); font-size: 13px; }
+.aic-token-fallback { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 18px 0 0; }
+.aic-oneclick-error { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ds-accent-warn-line, var(--ds-border)); border-left-width: 3px; border-radius: 8px; background: var(--ds-accent-warn-bg, var(--ds-surface-dim)); color: var(--ds-accent-warn-ink, var(--ds-text-primary)); font-size: var(--fs-13, 13px); }
 
 /* Collapsible preview / manual aside — shared summary affordance */
 .aic-preview { margin-top: 14px; }
-.aic-preview > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); user-select: none; }
+.aic-preview > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); user-select: none; }
 .aic-preview > summary::-webkit-details-marker { display: none; }
 .aic-preview > summary:hover { color: var(--ds-text-primary); }
 .aic-preview > summary:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 6px; }
-.aic-preview-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 10px 0; line-height: 1.5; }
+.aic-preview-sub { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 10px 0; line-height: 1.5; }
 
 /* Read-only setup-script preview — markup emitted by _claude_setup_instructions.jinja */
-.setup-preview-pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; max-height: 360px; overflow: auto; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.setup-preview-pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; max-height: 360px; overflow: auto; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12-5, 12.5px); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .setup-preview-code { font-family: inherit; font-size: inherit; }
 .setup-preview-pre .placeholder-token { background: rgba(249, 226, 175, .14); color: #f9e2af; padding: 0 4px; border-radius: 3px; font-style: italic; }
 
 /* Clipboard-blocked fallback modal — built in JS */
 .setup-fallback-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
 .setup-fallback-modal { display: flex; flex-direction: column; gap: 12px; width: calc(100% - 32px); max-width: 720px; max-height: calc(100vh - 64px); padding: 20px; border-radius: 14px; background: var(--ds-surface); box-shadow: 0 20px 48px rgba(0,0,0,.3); }
-.setup-fallback-modal h4 { margin: 0; font-size: 15px; color: var(--ds-text-primary); }
-.setup-fallback-modal p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
-.setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: 12px; resize: vertical; }
+.setup-fallback-modal h4 { margin: 0; font-size: var(--fs-15, 15px); color: var(--ds-text-primary); }
+.setup-fallback-modal p { margin: 0; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+.setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); resize: vertical; }
 .setup-fallback-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: 13px; font-weight: 500; cursor: pointer; }
+.setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); cursor: pointer; }
 .setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
 
 /* Shared collapsible chevron (rotates on open) */
@@ -277,11 +282,11 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .aic-issue:hover { border-color: var(--ds-text-muted); }
 .aic-issue-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-issue-icon .ui-ico { width: 17px; height: 17px; }
-.aic-issue-title { display: block; font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); line-height: 1.35; }
-.aic-issue-preview { display: block; font-size: 12.5px; color: var(--ds-text-muted); margin-top: 5px; line-height: 1.5; }
+.aic-issue-title { display: block; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); line-height: 1.35; }
+.aic-issue-preview { display: block; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin-top: 5px; line-height: 1.5; }
 .aic-issue[open] .aic-issue-preview { display: none; }
 .aic-issue .aic-chev { margin-top: 2px; }
-.aic-issue-body { padding: 0 16px 16px 62px; font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.65; }
+.aic-issue-body { padding: 0 16px 16px 62px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); line-height: 1.65; }
 .aic-issue-body p { margin: 0; }
 
 /* ── Advanced & reference — one collapsed card, compact rows ─────── */
@@ -291,10 +296,10 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .aic-adv-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-adv-body { margin-top: 18px; border-top: 1px solid var(--ds-border); }
 .aic-adv-row { border-bottom: 1px solid var(--ds-border); }
-.aic-adv-row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 14px 2px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+.aic-adv-row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 14px 2px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
 .aic-adv-row > summary::-webkit-details-marker { display: none; }
 .aic-adv-row > summary:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 6px; }
-.aic-adv-count { font-size: 11px; font-weight: 700; color: var(--ds-text-muted); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 999px; padding: 1px 8px; }
+.aic-adv-count { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 999px; padding: 1px 8px; }
 .aic-adv-row > summary .aic-adv-count { margin-left: auto; }
 .aic-adv-row:last-child { border-bottom: 0; }
 .aic-adv-row-body { padding: 2px 2px 18px; }
@@ -305,27 +310,27 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .cowork-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .cowork-tool-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; }
 .cowork-tool-card.is-passthrough { border-color: var(--ds-accent-info-line); background: var(--ds-accent-info-bg); }
-.cowork-tool-card .tool-name { font-family: var(--ds-font-mono, monospace); font-size: var(--text-sm); font-weight: 600; color: var(--ds-primary); margin-bottom: 4px; }
+.cowork-tool-card .tool-name { font-family: var(--ds-font-mono, monospace); font-size: var(--text-sm); font-weight: var(--fw-600, 600); color: var(--ds-primary); margin-bottom: 4px; }
 .cowork-tool-card.is-passthrough .tool-name { color: var(--ds-accent-info-ink); }
 .cowork-tool-card .tool-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); line-height: var(--leading-normal); margin: 0; }
-.cowork-tool-card .tool-source { margin-top: 8px; font-size: 11px; color: var(--ds-text-muted); }
+.cowork-tool-card .tool-source { margin-top: 8px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-skills-list { display: flex; flex-direction: column; gap: 8px; }
 .cowork-skill-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; }
-.cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: 11.5px; font-weight: 600; color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
-.cowork-skill-inv.no-inv { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
-.cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: 600; color: var(--ds-text-primary); margin: 0 0 2px; }
+.cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
+.cowork-skill-inv.no-inv { font-family: inherit; background: none; padding: 0; }
+.cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); margin: 0 0 2px; }
 .cowork-skill-body .skill-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); margin: 0; line-height: var(--leading-normal); }
-.cowork-skill-body .skill-plugin { margin-top: 4px; font-size: 11px; color: var(--ds-text-muted); }
+.cowork-skill-body .skill-plugin { margin-top: 4px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-empty { text-align: center; padding: 40px 16px; color: var(--ds-text-secondary); font-size: var(--text-sm); border: 1px dashed var(--ds-border); border-radius: var(--radius-lg, 12px); }
-.cowork-empty .big { font-size: var(--text-base); font-weight: 500; color: var(--ds-text-primary); margin-bottom: 4px; }
+.cowork-empty .big { font-size: var(--text-base); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); margin-bottom: 4px; }
 .cowork-plugin-list { display: flex; flex-direction: column; gap: 8px; }
 .cowork-plugin-empty { font-size: var(--text-sm); color: var(--ds-text-muted); margin: 4px 0; }
 .cowork-plugin-empty a { color: var(--ds-primary); }
 a.cowork-plugin-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: var(--radius-lg, 12px); background: var(--ds-surface-dim); text-decoration: none; color: var(--ds-text-primary); font-size: var(--text-sm); transition: border-color 0.12s ease, background 0.12s ease; }
 a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--ds-surface); }
-.cowork-plugin-name { font-weight: 600; }
+.cowork-plugin-name { font-weight: var(--fw-600, 600); }
 .cowork-plugin-ver { color: var(--ds-text-muted); font-family: var(--ds-font-mono, monospace); font-size: var(--text-xs); }
-.cowork-plugin-dl { margin-left: auto; color: var(--ds-primary); font-weight: 600; white-space: nowrap; }
+.cowork-plugin-dl { margin-left: auto; color: var(--ds-primary); font-weight: var(--fw-600, 600); white-space: nowrap; }
 
 /* ═══════════════════════════════════════════════════════════════════
    Consolidated-page chrome (.hiw-*) — the orientation sections that
@@ -382,7 +387,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    the same level paint in DOM order, so the hub and its two rings painted
    THROUGH the open panel: ring strokes crossing the labels, over an opaque
    backdrop. The panel is a flyout and must own the top layer. */
-.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: 13px; height: 0; z-index: 20; }
+.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: var(--fs-13, 13px); height: 0; z-index: 20; }
 .hiw-toc-inner { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 8px 9px; border: 1px solid transparent; border-radius: 10px; transition: background var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), border-color var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), box-shadow var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 /* Open state — a floating layer over the gutter. Backdropped because on a
    narrow window the labels reach across the content column's right margin,
@@ -396,7 +401,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    invisible panel lying over the content column's right edge, intercepting
    clicks on anything beneath it. Collapsed, the panel must measure exactly
    the tick plus its padding. */
-.hiw-toc-h { margin: 0; width: 0; font-size: 10.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; max-height: 0; opacity: 0; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
+.hiw-toc-h { margin: 0; width: 0; font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-800, 800); letter-spacing: var(--ls-label, .09em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; max-height: 0; opacity: 0; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 .hiw-toc:hover .hiw-toc-h,
 .hiw-toc:focus-within .hiw-toc-h { max-height: 20px; width: auto; opacity: 1; margin: 0 0 8px; }
 
@@ -418,7 +423,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 .hiw-toc-tick { display: block; flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--ds-border-strong, #cbd5e1); transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), background var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease); }
 .hiw-toc a:hover { color: var(--ds-text-primary); }
 .hiw-toc a:hover .hiw-toc-tick { background: var(--ds-text-muted); width: 20px; }
-.hiw-toc a.is-active { color: var(--ds-primary); font-weight: 600; }
+.hiw-toc a.is-active { color: var(--ds-primary); font-weight: var(--fw-600, 600); }
 /* The active tick carries its OWN class, written by the scroll-spy alongside
    the link's. A single-class selector at the same level as the base rule
    above it — the descendant form (`.hiw-toc a.is-active .hiw-toc-tick`)
@@ -431,7 +436,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 .hiw-toc-foot { display: flex; flex-direction: column; gap: 8px; width: 0; max-height: 0; opacity: 0; overflow: hidden; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), padding var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 .hiw-toc:hover .hiw-toc-foot,
 .hiw-toc:focus-within .hiw-toc-foot { width: auto; max-height: 120px; opacity: 1; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--ds-border); }
-.hiw-toc-foot a { justify-content: flex-end; font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; }
+.hiw-toc-foot a { justify-content: flex-end; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; }
 .hiw-toc-foot a:hover { color: var(--ds-text-primary); }
 
 /* Motion is decoration here — the open/closed states must be instant for
@@ -444,8 +449,8 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* scroll-margin so an anchored jump doesn't tuck the heading under the
    sticky TOC bar in the stacked layout below. */
 .hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
-.hiw-sec > h2, .hiw-fold > summary h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.021em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 10px; }
-.hiw-lede { font-size: 14.5px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
+.hiw-sec > h2, .hiw-fold > summary h2 { font-size: var(--fs-23, 23px); line-height: 1.15; letter-spacing: -.021em; font-weight: var(--fw-800, 800); color: var(--ds-text-primary); margin: 0 0 10px; }
+.hiw-lede { font-size: var(--fs-14-5, 14.5px); line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
 
 /* ── Section folds — every section is one collapsed row ───────────────
    Fully expanded this page is ~4,000px of six sections all shaped alike
@@ -476,10 +481,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* Inside a summary the three text lines are one block, so they drop the
    section-level margins they carry in the open flow. */
 .hiw-fold > summary .aic-eyebrow { margin: 0 0 6px; }
-.hiw-fold > summary h2 { margin: 0; font-size: 20px; transition: color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.hiw-fold > summary h2 { margin: 0; font-size: var(--fs-20, 20px); transition: color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 /* The lede is the closed row's whole answer, so it stays in the summary at
    every state rather than disappearing into the body on open. */
-.hiw-fold > summary .hiw-lede { margin: 7px 0 0; font-size: 13.5px; }
+.hiw-fold > summary .hiw-lede { margin: 7px 0 0; font-size: var(--fs-13-5, 13.5px); }
 .hiw-fold-body { padding-top: 18px; }
 /* The fold rules are the section list's separators, so the closing CTA carries
    the last one — otherwise the list runs off the bottom of the page unclosed. */
@@ -491,16 +496,16 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    because there is nothing to click: promising one and doing nothing is worse
    than a plain card. */
 .hiw-pillar { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px 16px; }
-.hiw-pillar-t { font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 3px; }
-.hiw-pillar-d { font-size: 12.5px; color: var(--ds-text-muted); line-height: 1.45; margin: 0; }
+.hiw-pillar-t { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 3px; }
+.hiw-pillar-d { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); line-height: 1.45; margin: 0; }
 
 /* ── #surfaces — the rewritten "Four places" ─────────────────────── */
 .hiw-surfaces { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .hiw-surface { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 16px; }
-.hiw-surface-ey { font-size: 10px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--ds-text-muted); margin: 0 0 7px; }
-.hiw-surface h3 { font-size: 14.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 5px; }
-.hiw-surface p { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); margin: 0 0 11px; }
-.hiw-surface a { font-size: 12.5px; font-weight: 600; color: var(--ds-primary); text-decoration: none; }
+.hiw-surface-ey { font-size: var(--fs-10, 10px); font-weight: var(--fw-800, 800); letter-spacing: var(--ls-label, .07em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); margin: 0 0 7px; }
+.hiw-surface h3 { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 5px; }
+.hiw-surface p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0 0 11px; }
+.hiw-surface a { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-primary); text-decoration: none; }
 .hiw-surface a:hover { text-decoration: underline; }
 /* "You are here" — the surface the reader is already using. Tinted with
    --ds-agnes (the platform green) rather than --ds-primary, which the
@@ -511,20 +516,21 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── #first-run — three beats ────────────────────────────────────── */
 .hiw-beats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
 .hiw-beat { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px; }
-.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 800; margin-bottom: 9px; }
-.hiw-beat h3 { font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 4px; }
-.hiw-beat p { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
+.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
+.hiw-beat h3 { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 4px; }
+.hiw-beat p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
 
 /* ── #privacy ────────────────────────────────────────────────────── */
-.hiw-priv-row { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: 13.5px; line-height: 1.55; color: var(--ds-text-secondary); }
+.hiw-priv-row { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: var(--fs-13-5, 13.5px); line-height: 1.55; color: var(--ds-text-secondary); }
 .hiw-priv-row + .hiw-priv-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ds-border-light); }
 .hiw-priv-row strong { color: var(--ds-text-primary); }
-.hiw-priv-mark { font-weight: 800; color: var(--ds-agnes); }
+.hiw-priv-mark { font-weight: var(--fw-800, 800); color: var(--ds-agnes); }
 .hiw-priv-mark.is-flow { color: var(--ds-accent-warn-ink, var(--ds-text-secondary)); }
+.aic-sub-desc + .hiw-surfaces { margin-top: 12px; }
 
 /* ── Keep going ──────────────────────────────────────────────────── */
 .hiw-next { display: flex; flex-wrap: wrap; gap: 10px; }
-.hiw-next a { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 8px 15px; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); text-decoration: none; }
+.hiw-next a { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 8px 15px; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); text-decoration: none; }
 .hiw-next a:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
 /* The same pills used as a section's own hand-off row rather than the page
    foot, so they sit closer to the cards they follow. */
@@ -553,7 +559,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc-inner { position: static; background: var(--ds-surface); border-color: var(--ds-border); border-radius: 10px; padding: 10px 13px; box-shadow: none; }
   .hiw-toc-h, .hiw-toc-foot { display: none; }
   .hiw-toc ol { flex-direction: row; flex-wrap: wrap; gap: 4px; }
-  .hiw-toc a { justify-content: center; gap: 0; padding: 4px 9px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-dim); font-size: 12px; }
+  .hiw-toc a { justify-content: center; gap: 0; padding: 4px 9px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-dim); font-size: var(--fs-12, 12px); }
   .hiw-toc a.is-active { background: var(--ds-primary-light); }
   .hiw-toc-tick { display: none; }
   .hiw-toc-label, .hiw-toc:hover .hiw-toc-label { max-width: none; opacity: 1; }
@@ -568,7 +574,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc a { white-space: nowrap; min-height: 32px; }
 }
 @media (max-width: 900px) {
-  .aic-hero, .aic-help-grid { grid-template-columns: 1fr; }
+  .aic-hero, .aic-help-grid { grid-template-columns: minmax(0, 1fr); }
   .aic-hero { gap: 24px; }
   .aic-art { order: 2; }           /* illustration sits below the copy */
   .hiw-pillars, .hiw-surfaces, .hiw-beats { grid-template-columns: 1fr; }
@@ -1001,11 +1007,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">Claude Code is the app that runs Claude in your terminal &mdash; that is what {{ instance_brand_short }} plugs into. <strong>~3&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</pre>
+              <pre class="aic-term-body" id="tut-claude-unix" tabindex="0">curl -fsSL https://claude.ai/install.sh | bash</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-win">irm https://claude.ai/install.ps1 | iex</pre>
+              <pre class="aic-term-body" id="tut-claude-win" tabindex="0">irm https://claude.ai/install.ps1 | iex</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>No terminal open yet?</strong> On macOS press <span class="aic-code">⌘ Space</span>, type <em>Terminal</em>, hit Enter. On Windows press <span class="aic-code">⊞</span>, type <em>PowerShell</em>, hit Enter.</span></div>
             <p class="aic-sub-desc" style="margin-top:12px;">Once it finishes, verify with <span class="aic-code">claude --version</span>, then sign in with <span class="aic-code">claude</span> (one-time OAuth in your browser). No Claude license yet? Ask your admin which plan your organization uses — Pro, Max 5×, Max 20× or Enterprise.</p>
@@ -1017,11 +1023,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: keep it in your home folder.</strong> <span class="aic-code">~/{{ workspace_dir }}</span> on macOS and Linux, <span class="aic-code">%USERPROFILE%\{{ workspace_dir }}</span> on Windows — the same folder the setup prompt on /home uses. Desktop and Documents are often cloud-synced, and the workspace holds company data.</span></div>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-mkdir-unix" tabindex="0">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-mkdir-win" tabindex="0">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder in your home directory.</span></div>
           </div>
@@ -1031,11 +1037,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">You need to "be in" the <span class="aic-code">{{ workspace_dir }}</span> folder before you launch Claude. The <span class="aic-code">cd</span> in step 2 already put you there — this is how to get back if you closed the terminal. <strong>~1&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-unix">cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-cd-unix" tabindex="0">cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-cd-win" tabindex="0">Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Prefer drag-and-drop?</strong> Type <span class="aic-code">cd</span> and a space, then drag the <span class="aic-code">{{ workspace_dir }}</span> folder onto the terminal window — it pastes the path. Hit Enter.</span></div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>Claude Code is ready. Leave this terminal open and carry on with <strong>step&nbsp;1</strong> below.</span></div>
@@ -1071,7 +1077,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 
           <details class="aic-preview" aria-label="What this command does">
             <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> See the command, and what it does</summary>
-            <p class="aic-preview-sub">It saves a login token to a file on this machine (<span class="aic-code">~/.agnes/token</span>){% if home_automode.show %}, then starts Claude{% endif %}. Keep it out of the Claude chat: in your terminal the token goes straight to that file, in a conversation it would stay in the transcript. Step&nbsp;2's script reads the file and stops without it. Tokens are listed and revocable on <a href="/me/profile#tokens">your profile</a>.</p>
+            <p class="aic-preview-sub">It saves a login token to a file on this machine (<span class="aic-code">~/.agnes/token</span>){% if home_automode.show %}, then starts Claude{% endif %}. Keep it out of the Claude chat: in your terminal the token goes straight to that file, in a conversation it would stay in the transcript. Step&nbsp;2's script reads the file and stops without it. Tokens are listed and revocable in <a href="/settings/api">Settings › API &amp; CLI</a>.</p>
 {% if home_automode.show %}
             {# Launch-and-login, mirroring /home's automode branch: the
                pasted script expects an auto-mode session with the `agnes`
@@ -1143,7 +1149,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
                  is actually true on each platform. #}
               <div class="aic-term" data-os-only="unix">
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
+                <pre class="aic-term-body" id="cli-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
+              </div>
+              <p class="aic-preview-sub" data-os-only="unix">Already use {{ instance_brand_short }} for another instance? Install into a separate CLI profile, so both keep working, and run its commands as <span class="aic-code">agnes --profile {{ cli_profile_name }} &lt;command&gt;</span>:</p>
+              <div class="aic-term" data-os-only="unix">
+                <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-profile-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
+                <pre class="aic-term-body" id="cli-profile-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
               </div>
               <p class="aic-preview-sub" data-os-only="windows">There is no one-line installer for Windows. Install <span class="aic-code">uv</span> first (<span class="aic-code">winget install --id=astral-sh.uv</span>), then use step&nbsp;2 &mdash; the script downloads and installs the tools for you.</p>
               <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
@@ -1162,11 +1173,47 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="aic-step-body">
             <div class="aic-term">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-verify">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cli-verify">agnes catalog</pre>
+              <pre class="aic-term-body" id="cli-verify" tabindex="0">agnes catalog</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>A list of your tables? You're set up. Start Claude again with <span class="aic-code">claude</span> whenever you want to ask {{ instance_brand_short }} something from this folder.</span></div>
         </div>
       </div>{# /.aic-card — step 3 #}
+      {% if macos_app %}
+      <div class="aic-card" id="macos-app" aria-label="The macOS app">
+        <div class="aic-sec-head">
+          <h2 class="aic-sec-title">macOS app</h2>
+          <p class="aic-sec-desc">A native {{ instance_brand_short }} app for your Mac. The Apple Silicon and Intel downloads come with their own copy of the {{ instance_brand_short }} CLI, so there is nothing else to install. Version {{ macos_app.version }} &middot; Apple Silicon and Intel &middot; macOS {{ macos_app.min_macos }} or later.</p>
+        </div>
+        <div class="aic-step-body">
+          {% set apple_silicon = macos_app.variants|selectattr('id', 'equalto', 'arm64')|first %}
+          {% set intel = macos_app.variants|selectattr('id', 'equalto', 'x86_64')|first %}
+          {% set light = macos_app.variants|selectattr('id', 'equalto', 'lite')|first %}
+          <div class="hiw-macos-downloads" id="hiw-macos-downloads">
+            {% call ds.button(variant='primary', href=apple_silicon.download_path, attrs='data-macos-arch="arm64" download') %}{{ ico.icon('package', 16) }} Apple Silicon (M1 and later) &middot; {{ "%.0f"|format(apple_silicon.size / 1048576) }}&nbsp;MB{% endcall %}
+            {% call ds.button(variant='secondary', href=intel.download_path, attrs='data-macos-arch="x86_64" download') %}{{ ico.icon('package', 16) }} Intel &middot; {{ "%.0f"|format(intel.size / 1048576) }}&nbsp;MB{% endcall %}
+          </div>
+          <p class="aic-preview-sub" id="hiw-macos-picked" hidden></p>
+          <p class="aic-preview-sub">Not sure which Mac you have? Choose the Apple menu &rarr; <strong>About This Mac</strong>. A Mac that lists a <strong>Chip</strong> (Apple M1, M2 and later) is Apple Silicon; a Mac that lists a <strong>Processor</strong> (Intel Core) is Intel.</p>
+          <p class="aic-preview-sub">Already have the {{ instance_brand_short }} CLI? <a href="{{ light.download_path }}" download>Download the light version</a> ({{ "%.0f"|format(light.size / 1048576) }}&nbsp;MB, Apple Silicon and Intel). It does not include the CLI and uses the one you installed.</p>
+          <ol class="hiw-macos-steps">
+            <li>Unzip the download and move <span class="aic-code">Agnes.app</span> to your Applications folder.</li>
+            <li>Open the app once. If macOS blocks it because Apple cannot verify it, open <strong>System Settings &rarr; Privacy &amp; Security</strong>, find the message about the app, choose <strong>Open Anyway</strong> and confirm. The button stays there for about an hour after you tried to open the app.</li>
+            <li>Choose <strong>Sign in</strong> and finish signing in in your browser. The app is ready.</li>
+          </ol>
+          <div class="aic-callout">{{ ico.icon('info', 16) }}<span>This preview is not Developer ID signed or notarized by Apple. Your organization's device policy may prevent it from opening; if no approval is available, contact your IT team.</span></div>
+          {% if macos_app_connect_url %}
+          <p class="aic-preview-sub">Already installed? <a href="{{ macos_app_connect_url }}">Open in the Agnes app</a> to sign in to this instance. The link only names this instance; the app asks you to confirm before it does anything.</p>
+          {% endif %}
+          <p class="aic-preview-sub">From a terminal instead: <span class="aic-code">agnes desktop download</span> picks the right one for this computer, saves it and checks it for you (<span class="aic-code">--lite</span> for the light version).</p>
+          <p class="aic-preview-sub">SHA-256 checksums:</p>
+          <ul class="hiw-macos-steps">
+            <li>Apple Silicon: <span class="aic-code hiw-macos-sha">{{ apple_silicon.sha256 }}</span></li>
+            <li>Intel: <span class="aic-code hiw-macos-sha">{{ intel.sha256 }}</span></li>
+            <li>Light: <span class="aic-code hiw-macos-sha">{{ light.sha256 }}</span></li>
+          </ul>
+        </div>
+      </div>
+      {% endif %}
     </div>{# /.aic-mode-panel[cli] #}
     </div>{# /.aic-modecard #}
         </div>{# /.hiw-fold-body #}
@@ -1209,7 +1256,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
       </div>
       <details class="aic-card">
-        <summary style="cursor:pointer;font-size:14px;font-weight:600;">Working in the terminal instead? See the five-beat CLI session</summary>
+        <summary style="cursor:pointer;font-size:var(--fs-14, 14px);font-weight:var(--fw-600, 600);">Working in the terminal instead? See the five-beat CLI session</summary>
         <p class="aic-sub-desc" style="margin-top:12px;">Launch your workspace &rarr; pick a project &rarr; Claude loads that project's memory &rarr; ask anything &rarr; close when done. Everything you need to get there is in <a href="#cli">Terminal &amp; data</a> above.</p>
       </details>
         </div>
@@ -1229,15 +1276,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
        hand a connector directory. The two share these four guarantees on
        purpose; edit them here and edit `privacy.html` too. #}
     <section class="hiw-sec" id="privacy">
-      {# Collapsed by default — see `.hiw-fold`. The lede IS the answer for most
-         readers; the four rows are for the one who needs to be precise about
-         what does and doesn't travel. #}
       <details class="hiw-fold">
         <summary>
           <div>
             <p class="aic-eyebrow">Trust</p>
             <h2>Where your data goes</h2>
-            <p class="hiw-lede">The short version: {{ instance_brand }} is self-hosted by your own company. Your rows do not leave your infrastructure to reach a vendor. Open for the four guarantees in full.</p>
+            <p class="hiw-lede">The short version: {{ instance_brand }} is self-hosted by your own company. Your rows do not leave your infrastructure to reach a vendor. Your AI sessions do reach {{ instance_brand_short }} &mdash; open for how they get here, who can read them and how to keep one private.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -1249,16 +1293,75 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>Query results stay local.</strong> With the CLI, data packages sync to your machine and analysis runs there.</div>
+          <div><strong>Query results stay local.</strong> With the CLI, data packages sync to your machine and analysis runs there. Raw data rows you query locally do not travel.</div>
+        </div>
+      </div>
+
+      <p class="aic-substep">How your AI sessions reach {{ instance_brand_short }}</p>
+      <p class="aic-sub-desc">{% if session_telemetry_available %}A Claude Code or Codex session can arrive in two independent ways. Both can be on at the same time; a session that arrives both ways is merged into one.{% else %}A Claude Code or Codex session you run in your workspace folder is uploaded when it ends.{% endif %} Your team uses the sessions to spot failure patterns and close knowledge gaps.</p>
+      <div class="hiw-surfaces">
+        <div class="hiw-surface">
+          <p class="hiw-surface-ey">On by default &middot; your workspace folder</p>
+          <h3>Upload after the session</h3>
+          <p>When a session in the folder you set up with <span class="aic-code">agnes init</span> ends, its full transcript is uploaded in the background. It does not slow you down, and a failed upload is retried after your next session there. A session you continue later is uploaded again. {{ instance_brand_short }} access tokens are removed first; other passwords and keys are not, so never paste them into a session. Nothing is uploaded this way from other folders.</p>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-surface">
+          <p class="hiw-surface-ey">Only when turned on &middot; any folder</p>
+          <h3>Live telemetry</h3>
+          <p>Your organization can turn it on for your computer centrally, or you can run <span class="aic-code">agnes telemetry enable</span>. The session is then sent while it runs, from any folder. Turned on with <span class="aic-code">agnes telemetry enable</span>, it carries everything: your prompts, the answers, tool calls with their content, and token counts. Turned on centrally, your organization decides whether it carries content or only usage numbers.</p>
+          <a href="/documentation/session-telemetry">How live telemetry works &rarr;</a>
+        </div>
+        {% endif %}
+      </div>
+      <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>This covers Claude Code and Codex on your own computer, including the Code tab of the Claude desktop app. Sessions in Claude Code on the web, Codex cloud and Claude Cowork do not reach {{ instance_brand_short }}.</span></div>
+
+      <p class="aic-substep">Who can read them</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>You,</strong> in your <a href="/me/activity">Activity center</a>{% if session_telemetry_available %} &mdash; with live telemetry while the session runs, with upload only after it ends{% endif %}.</div>
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
-          <div><strong>Session transcripts are collected.</strong> Prompts, tool calls and tool responses flow back to the catalog so your team can spot failure patterns and close knowledge gaps. Raw data rows you query locally do not travel.</div>
+          <div><strong>The administrators of this instance,</strong> in their session overviews.</div>
+        </div>
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
+          <div><strong>Other analysts, as shared knowledge only.</strong> When corporate memory is on, what you teach or correct in a session can become shared knowledge, but only after an administrator or curator approves it. Your conversation itself is not shown to them.</div>
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>You can go off the record.</strong> Run <span class="aic-code">/agnes-private</span> in Claude Code to disable telemetry for that session &mdash; nothing from it reaches the catalog.</div>
+          <div><strong>How long they are kept</strong> is set by your administrators; until they set a limit, sessions are kept.{% if session_telemetry_available %} The raw copy of live telemetry, kept as a technical backup, is deleted after 7 days.{% endif %}</div>
         </div>
+      </div>
+
+      <p class="aic-substep">Keeping a session private</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. Work in your workspace folder. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
+          <div><strong>Live telemetry keeps it without its content.</strong> The server erases the messages, replies and tool inputs and outputs live telemetry already sent and stores what it sends afterwards without them; the session stays listed with its usage and the tools it used. To keep a session out of {{ instance_brand_short }} completely, turn live telemetry off before you start it.</div>
+        </div>
+        {% endif %}
+      </div>
+
+      <p class="aic-substep">Turning it off</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Upload after the session:</strong> in your workspace folder, set <span class="aic-code">"session_content_export": false</span> in <span class="aic-code">.claude/agnes/content-export.json</span>.</div>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Live telemetry:</strong> <span class="aic-code">agnes telemetry disable</span>. If your organization turned it on centrally, they decide.</div>
+        </div>
+        {% endif %}
       </div>
         </div>
       </details>
@@ -1296,7 +1399,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       </div>
       <div class="aic-term">
         <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#usage-example">{{ ico.icon('doc', 13) }} Copy</button></div>
-        <pre class="aic-term-body" id="usage-example">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
+        <pre class="aic-term-body" id="usage-example" tabindex="0">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
   COUNT(*) AS sessions, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
   SUM(cache_read_tokens) AS cache_read
 FROM agnes_sessions GROUP BY 1"</pre>
@@ -1304,7 +1407,7 @@ FROM agnes_sessions GROUP BY 1"</pre>
       <div class="aic-card">
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
-          <div><strong>Counts, never content.</strong> These tables are filtered to your own rows by construction &mdash; the same query in an admin&rsquo;s hands reports the whole instance &mdash; and they carry token counts and metadata only. Transcripts stay admin-side, and <span class="aic-code">/agnes-private</span> sessions never enter the ledger at all.</div>
+          <div><strong>Counts, never content.</strong> These tables are filtered to your own rows by construction &mdash; the same query in an admin&rsquo;s hands reports the whole instance &mdash; and they carry token counts and metadata only. Transcripts stay admin-side, and a session you mark with <span class="aic-code">/agnes-private</span> before it is uploaded never enters the ledger{% if session_telemetry_available %} unless live telemetry already sent it{% endif %}.</div>
         </div>
       </div>
         </div>
@@ -1466,7 +1569,7 @@ FROM agnes_sessions GROUP BY 1"</pre>
             <div class="cowork-skills-list">
               {% for s in skills %}
               <div class="cowork-skill-card">
-                <div class="cowork-skill-inv {% if not s.invocation %}no-inv{% endif %}">{{ s.invocation or 'no invocation' }}</div>
+                {% if s.invocation %}<div class="cowork-skill-inv">{{ s.invocation }}</div>{% else %}{{ ds.status_mark('unavailable', 'No invocation', klass='cowork-skill-inv no-inv') }}{% endif %}
                 <div class="cowork-skill-body">
                   <div class="skill-name">{{ s.name }}</div>
                   {% if s.description %}<p class="skill-desc">{{ s.description }}</p>{% endif %}
@@ -1533,6 +1636,38 @@ Thanks!</pre>
 {% endblock %}
 
 {% block scripts %}
+{% if macos_app %}
+<script>
+(function () {
+  var box = document.getElementById('hiw-macos-downloads');
+  var hints = navigator.userAgentData;
+  if (!box || !hints || hints.platform !== 'macOS' || typeof hints.getHighEntropyValues !== 'function') return;
+  var names = { arm64: 'Apple Silicon', x86_64: 'Intel' };
+  var detected;
+  try {
+    detected = hints.getHighEntropyValues(['architecture']);
+  } catch (error) {
+    return;
+  }
+  detected.then(function (values) {
+    var reported = values && values.architecture;
+    var pick = reported === 'arm' ? 'arm64' : reported === 'x86' ? 'x86_64' : null;
+    var picked = pick && box.querySelector('[data-macos-arch="' + pick + '"]');
+    if (!picked) return;
+    box.querySelectorAll('[data-macos-arch]').forEach(function (link) {
+      link.classList.toggle('btn-primary', link === picked);
+      link.classList.toggle('btn-secondary', link !== picked);
+    });
+    box.insertBefore(picked, box.firstChild);
+    var note = document.getElementById('hiw-macos-picked');
+    if (note) {
+      note.textContent = 'This looks like an ' + names[pick] + ' Mac, so that download comes first. The other one is still here if you need it.';
+      note.hidden = false;
+    }
+  }).catch(function () {});
+})();
+</script>
+{% endif %}
 <script>
 (function () {
   // ── Copy helpers ─────────────────────────────────────────────────
@@ -1892,7 +2027,7 @@ Thanks!</pre>
           if (plugins.length) pkgBadge.classList.add('badge--info');
         }
         if (!plugins.length) {
-          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from your <a href="/library">Library</a>.</p>';
+          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from {% if plugins_destination_enabled() %}<a href="/plugins">Plugins</a>{% else %}your <a href="/library">Library</a>{% endif %}.</p>';
           return;
         }
         var rows = plugins.map(function (p) {
@@ -1912,7 +2047,7 @@ Thanks!</pre>
         rows.forEach(function (a) { coworkList.appendChild(a); });
       })
       .catch(function () {
-        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try your <a href="/library">Library</a>.</p>';
+        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try {% if plugins_destination_enabled() %}<a href="/plugins">Plugins</a>{% else %}your <a href="/library">Library</a>{% endif %}.</p>';
       });
   }
 

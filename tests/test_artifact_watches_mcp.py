@@ -27,9 +27,10 @@ _TOOLS = (
 
 
 def test_watch_tools_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    mod = _import_mod()
+    listed = {tool.name for tool in _run(mod.mcp.list_tools())}
 
-    assert not [t for t in _TOOLS if t not in FOUNDATION_TOOL_NAMES]
+    assert sorted(set(_TOOLS) - listed) == []
 
 
 @pytest.mark.parametrize(

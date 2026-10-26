@@ -30,6 +30,7 @@ Okta admin sends it back; the source cannot be turned on until both are set.
 | 4. Paste the client ID the Okta admin sends back | Client ID, then **Save** | `agnes admin group-source okta set --client-id <id>` |
 | 5. Test: Agnes looks up your own account in Okta and lists the groups it found | **Test** | `agnes admin group-source okta test` (`--login` for another login) |
 | 6. Optionally set a group prefix, then turn the source on | Group prefix, **Save**, then **Turn on** | `agnes admin group-source okta set --group-prefix <prefix>`, then `agnes admin group-source okta enable` |
+| 7. Optionally let one Okta group confer the Admin role, see [Admin from a directory group](#admin-from-a-directory-group) | Admin group, then **Save** | `agnes admin group-source okta set --admin-group <group id>` |
 
 Turning the source on runs the test for your own login again and enables the
 source only if it passes. The signing key is stored encrypted in the vault, so
@@ -143,8 +144,10 @@ finds them by key or by name.
   skipped.
 - With a group prefix set, only groups whose name starts with it (ignoring
   case) are mirrored.
-- An Okta group never maps to Admin or Everyone. Keys are always `okta:<id>`,
-  so an Okta group called "Admin" is just another group.
+- An Okta group never maps to Everyone, and it maps to Admin only through the
+  one explicit setting in
+  [Admin from a directory group](#admin-from-a-directory-group). Keys are
+  always `okta:<id>`, so an Okta group called "Admin" is just another group.
 - If a group with that key already exists but was not created by this source,
   it is skipped.
 
@@ -189,7 +192,8 @@ concern one account each and are counted separately, and accounts with
 ## Turning it off
 
 **Turn off** (`agnes admin group-source okta disable`) removes every
-membership that came from Okta, and works even when the source is already off.
+membership that came from Okta, the Admin role mapped by the admin group
+included, and works even when the source is already off.
 The groups themselves and the grants given to them stay, so nothing needs to
 be granted again. Turning the source on again restores memberships within 15
 minutes of each user's next request.
@@ -259,6 +263,7 @@ the Postgres app-state backend; on the DuckDB backend its endpoints answer
 | 3. Store the client secret | Client secret | `agnes admin group-source entra set-secret` (hidden prompt) |
 | 4. Test: Agnes looks up your own address and lists the groups it found | **Test with my login** | `agnes admin group-source entra test` (`--login` for another address) |
 | 5. Optionally set a group prefix, then turn the source on | Group name prefix, **Save**, then **Switch group sync on** | `agnes admin group-source entra set --group-prefix <prefix>`, then `agnes admin group-source entra enable` |
+| 6. Optionally let one Entra group confer the Admin role, see [Admin from a directory group](#admin-from-a-directory-group) | Admin group, then **Save** | `agnes admin group-source entra set --admin-group <group object id>` |
 
 Both IDs are GUIDs as shown on the app registration's Overview page; a
 verified domain is not accepted for the tenant, because the binding below
@@ -350,7 +355,8 @@ same rule as `AGNES_MICROSOFT_GROUP_PREFIX`.
 
 **Switch group sync off** (`agnes admin group-source entra disable`) removes
 every `microsoft_sync` membership — including those a Microsoft sign-in
-wrote, since they are the same rows — while groups and their grants stay. The
+wrote, since they are the same rows, and the Admin role mapped by the admin
+group — while groups and their grants stay. The
 sign-in sync, if enabled, writes them again at each person's next sign-in,
 and turning the source back on restores them within 15 minutes of each
 user's next request.
@@ -363,3 +369,85 @@ user's next request.
   supported.
 - **Test** and **Switch on** each allow 20 requests per hour per client IP.
 
+## Admin from a directory group
+
+By default no directory group confers Admin. Each group source, Okta and
+Microsoft Entra ID, has one optional **admin group**: set it to a group's ID
+and everyone in that group also holds the Admin role. It is the group's own ID
+and never its name, so renaming the group in the directory cannot silently
+change who is an admin. Empty, the default, turns the mapping off; an instance
+that never sets it behaves exactly as described elsewhere on this page. Google
+group sync keeps its older, separate mapping of one Workspace group to Admin
+(`AGNES_GROUP_ADMIN_EMAIL`, see [`auth-groups.md`](auth-groups.md)); nothing
+here changes it.
+
+| | Okta | Microsoft Entra ID |
+|---|---|---|
+| The ID | the Okta group ID, for example `00g27txmvahEr5b0B1d8` (it ends the group page's URL in the Okta admin console) | the group's object ID, a GUID such as `11111111-2222-3333-4444-555555555555`, shown on its Entra page |
+| Panel (`/admin/server-config`) | Okta group sync card, **Admin group**, then **Save** | Entra group sync card, **Admin group**, then **Save** |
+| Set from the CLI | `agnes admin group-source okta set --admin-group <id>` | `agnes admin group-source entra set --admin-group <id>` |
+| Clear | `--admin-group ""` | `--admin-group ""` |
+| Show | `agnes admin group-source okta status` (`Admin group:`) | `agnes admin group-source entra status` (`Admin group:`) |
+| Check | **Test** and `okta test` | **Test with my login** and `entra test` |
+
+Saving it does not turn the source off, and the setting cannot be changed
+through the generic server configuration editor, only here, where the change is
+audited as `group_source.config_update` with the group ID. Both sources write
+it through the same code: `apply_fetch(..., admin_key=...)` in
+`app/auth/group_sources/apply.py`, so the guarantees below are identical.
+
+What it does:
+
+- A member of that group also holds the Admin role. Agnes writes it in the same
+  refresh as the person's other memberships from that source, as a membership
+  of that source (`okta_sync` or `microsoft_sync`), next to the mirrored group
+  (`okta:<id>` or `entra:<id>`), which the person keeps. It adds a membership
+  to the existing system Admin group and never creates one; a directory group
+  that is literally named "Admin" still maps to nothing.
+- The group must be one Agnes reads. For Okta in group mode it must be found by
+  the group prefix or listed in the group IDs. For Okta per user and for Entra,
+  a group the prefix skips is not mirrored and so confers nothing. **Test** and
+  `test` report whether the admin group was read (its name and, for Okta in
+  group mode, its member count), whether the tested login is in it, and warn
+  plainly when it cannot be read, because then nobody gets Admin from it.
+- Entra reads a person's transitive groups, so a member of a group nested in
+  the admin group also gets Admin. Okta has no nested groups, so only direct members count.
+- Removing someone from the directory group removes the Admin membership at
+  their next refresh, within about 15 minutes of their next request; the
+  request that starts that refresh is still served with the groups they held.
+  A suspended, disabled or deleted directory user loses every membership of
+  that source, Admin included.
+- When the directory cannot be reached, the refresh changes nothing: nobody
+  gains or loses Admin because of an outage. The admin group follows the same
+  rule as every other group when only it fails: Okta leaves a group it refuses
+  or no longer finds out of the refresh and keeps memberships already held from
+  it (see the group-mode notes above), Admin included.
+- Turning the source off removes every membership that came from it, the Admin
+  ones included. Clearing or changing the admin group takes effect the same way
+  as a removal, at each person's next refresh.
+- An Admin membership with any other origin is never touched: one added by
+  hand on Access or with `agnes admin group add-member`, one from Google group
+  sync, and the first admin set up when the instance was deployed. A person who
+  was added by hand and is also in the directory group keeps the hand-added
+  membership when they leave the group. A person who already holds Admin
+  through a directory cannot be added by hand (`409 User already a member`);
+  add them by hand first, or remove them from the directory group first.
+- The Admin membership that came from a directory is read-only on Access: it
+  cannot be removed there, change the directory group instead. The last-admin
+  guard on Access does not apply to a removal that a directory drives, so
+  **keep at least one admin added by hand who does not rely on a directory**
+  (the break-glass admin). If the directory, the app's access or the group is
+  lost, that account is how you get back in.
+- Only people who get groups from the source at all can get Admin this way: for
+  Okta, accounts with a verified Google or external SSO sign-in (see
+  [Who gets groups](#who-gets-groups)); for Entra, see
+  [Who gets groups, and how a user is identified](#who-gets-groups-and-how-a-user-is-identified).
+  Service accounts never do.
+- Entra shares its `microsoft_sync` rows with the Microsoft sign-in group sync
+  ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md)), which replaces the
+  whole set on every Microsoft sign-in. While the Entra source is on with an
+  admin group, the sign-in sync applies the same rule to the groups the token
+  returns (the source's group prefix included, and only for a sign-in through
+  the source's own tenant and a mapped group row a directory sync owns), so a
+  sign-in keeps the Admin membership of someone in the admin group instead of
+  dropping it until the next refresh.

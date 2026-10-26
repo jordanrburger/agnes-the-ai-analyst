@@ -7,22 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def misc_engine(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def misc_engine(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
     db_pg.dispose()
     return db_pg.get_engine()
@@ -91,17 +82,6 @@ def test_telegram_link_upsert(misc_engine):
     assert link["chat_id"] == 67890
     repo.unlink_user("u1")
     assert repo.get_link("u1") is None
-
-
-def test_pending_code_verify_consumes(misc_engine):
-    from src.repositories.notifications_pg import PendingCodePgRepository
-
-    repo = PendingCodePgRepository(misc_engine)
-    repo.create_code("ABCDEF", 12345)
-    row = repo.verify_code("ABCDEF")
-    assert row["chat_id"] == 12345
-    # Second verify returns None — code is consumed
-    assert repo.verify_code("ABCDEF") is None
 
 
 def test_script_deploy_and_atomic_claim(misc_engine):

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-import pytest
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fixtures)
     CORPUS_A,
@@ -132,7 +132,7 @@ def test_edges_lists_visible_edges_of_one_type_with_both_endpoints_projected(pg_
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by")
+    result = repo.edges(_scope(rex), edge_type="owned_by")
 
     assert {e["id"] for e in result["edges"]} == {ids["e_c1_sponsor"], ids["e_c2_sponsor"]}
     by_id = {e["id"]: e for e in result["edges"]}
@@ -159,7 +159,7 @@ def test_edges_unknown_type_is_an_empty_result_not_an_error(pg_env, repo):
     _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="no_such_relationship")
+    result = repo.edges(_scope(rex), edge_type="no_such_relationship")
     assert result["edges"] == [] and result["nodes"] == []
 
 
@@ -174,7 +174,7 @@ def test_edges_s3_edge_with_only_unreadable_claim_is_never_returned(pg_env, repo
     _claim(repo, edge_id=hidden_edge, corpus=CORPUS_B, file_id="cf_b1", quote="hidden owned by Acme.")
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    result = repo.edges(alice, edge_type="owned_by")
+    result = repo.edges(_scope(alice), edge_type="owned_by")
     assert hidden_edge not in {e["id"] for e in result["edges"]}
     assert hidden_client not in {n["id"] for n in result["nodes"]}
 
@@ -191,7 +191,7 @@ def test_edges_excludes_an_edge_into_a_withheld_endpoint(pg_env, repo):
     )
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by")
+    result = repo.edges(_scope(rex), edge_type="owned_by")
     assert {e["id"] for e in result["edges"]} == {ids["e_c1_sponsor"]}
     assert ids["c2"] not in {n["id"] for n in result["nodes"]}
 
@@ -201,13 +201,13 @@ def test_edges_endpoint_type_and_id_filters_narrow_in_sql(pg_env, repo):
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    only_c2 = repo.edges(rex, edge_type="owned_by", src_id=ids["c2"])
+    only_c2 = repo.edges(_scope(rex), edge_type="owned_by", src_id=ids["c2"])
     assert [e["id"] for e in only_c2["edges"]] == [ids["e_c2_sponsor"]]
 
-    by_dst_type = repo.edges(rex, edge_type="owned_by", dst_type="industry")
+    by_dst_type = repo.edges(_scope(rex), edge_type="owned_by", dst_type="industry")
     assert by_dst_type["edges"] == []
 
-    by_src_type = repo.edges(rex, edge_type="in_industry", src_type="client", dst_id=ids["i1"])
+    by_src_type = repo.edges(_scope(rex), edge_type="in_industry", src_type="client", dst_id=ids["i1"])
     assert [e["id"] for e in by_src_type["edges"]] == [ids["e_c1_i1"]]
 
 
@@ -224,10 +224,10 @@ def test_edges_truncation_flag_is_the_callers_own_shortfall_never_a_grant_oracle
     _claim(repo, edge_id=e3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 owned by Acme.")
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    short = repo.edges(alice, edge_type="owned_by", limit=1)
+    short = repo.edges(_scope(alice), edge_type="owned_by", limit=1)
     assert len(short["edges"]) == 1 and short["truncated"]["result"] is True
 
-    exact = repo.edges(alice, edge_type="owned_by", limit=2)
+    exact = repo.edges(_scope(alice), edge_type="owned_by", limit=2)
     assert len(exact["edges"]) == 2 and exact["truncated"]["result"] is False
 
 
@@ -245,7 +245,7 @@ def test_edges_extension_hop_follows_a_second_edge_type_from_the_chosen_endpoint
     _claim(repo, edge_id=e_hidden, corpus=CORPUS_B, file_id="cf_b1", quote="c1 in i3.")
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    result = repo.edges(alice, edge_type="owned_by", extend_edge_type="in_industry", extend_from="src")
+    result = repo.edges(_scope(alice), edge_type="owned_by", extend_edge_type="in_industry", extend_from="src")
 
     edge_ids = {e["id"] for e in result["edges"]}
     assert edge_ids == {ids["e_c1_sponsor"], ids["e_c2_sponsor"], ids["e_c1_i1"], ids["e_c2_i2"]}
@@ -261,7 +261,7 @@ def test_edges_extension_is_capped_and_flagged_independently(pg_env, repo):
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by", extend_edge_type="in_industry", extend_from="src", limit=1)
+    result = repo.edges(_scope(rex), edge_type="owned_by", extend_edge_type="in_industry", extend_from="src", limit=1)
     # primary capped at 1 (of 2) -> result truncated; extension from that one
     # client yields exactly one in_industry edge -> not truncated.
     assert result["truncated"]["result"] is True
@@ -277,9 +277,9 @@ def test_edges_s5_restricted_agent_principal_sees_its_scoped_subset(pg_env, repo
     e3 = repo.create_edge(src=c3, type="owned_by", dst=ids["sponsor"])
     _claim(repo, edge_id=e3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 owned by Acme.")
 
-    scoped = repo.edges(_agent_principal([CORPUS_A]), edge_type="owned_by")
+    scoped = repo.edges(_scope(_agent_principal([CORPUS_A])), edge_type="owned_by")
     assert {e["id"] for e in scoped["edges"]} == {ids["e_c1_sponsor"], ids["e_c2_sponsor"]}
-    wide = repo.edges(_agent_principal([CORPUS_A, CORPUS_B]), edge_type="owned_by")
+    wide = repo.edges(_scope(_agent_principal([CORPUS_A, CORPUS_B])), edge_type="owned_by")
     assert e3 in {e["id"] for e in wide["edges"]}
 
 
@@ -296,7 +296,7 @@ def test_edges_applies_a_statement_timeout(pg_env, repo):
 
     event.listen(repo._engine, "before_cursor_execute", _capture)
     try:
-        repo.edges(rex, edge_type="owned_by")
+        repo.edges(_scope(rex), edge_type="owned_by")
     finally:
         event.remove(repo._engine, "before_cursor_execute", _capture)
     assert any("SET LOCAL statement_timeout" in s for s in statements)
@@ -317,7 +317,7 @@ def test_edges_include_claims_attaches_the_k_newest_readable_claims_per_edge(pg_
     _claim(repo, edge_id=e, file_id="cf_a2", quote="Middle dated.", date=D(2022, 3, 3))
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by", src_id=ids["c1"], include_claims=2)
+    result = repo.edges(_scope(rex), edge_type="owned_by", src_id=ids["c1"], include_claims=2)
     edge = result["edges"][0]
     assert [c["quote"] for c in edge["claims"]] == ["Newest dated.", "Middle dated."]
     assert edge["claims"][0]["document"]["name"] == "cf_a1.md"
@@ -331,7 +331,7 @@ def test_edges_include_claims_zero_attaches_nothing(pg_env, repo):
     _seed_two_collections()
     _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
-    result = repo.edges(rex, edge_type="owned_by")
+    result = repo.edges(_scope(rex), edge_type="owned_by")
     assert all("claims" not in e for e in result["edges"])
 
 
@@ -345,7 +345,7 @@ def test_edges_include_claims_never_carries_an_unreadable_claim(pg_env, repo):
     _claim(repo, edge_id=e, corpus=CORPUS_B, file_id="cf_b1", quote="Secret newest.", date=D(2030, 1, 1))
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    result = repo.edges(alice, edge_type="owned_by", src_id=ids["c1"], include_claims=3)
+    result = repo.edges(_scope(alice), edge_type="owned_by", src_id=ids["c1"], include_claims=3)
     quotes = [c["quote"] for c in result["edges"][0]["claims"]]
     assert "Secret newest." not in quotes
     assert quotes == ["c1 is owned by Acme Capital."]
@@ -395,7 +395,7 @@ def test_edges_include_claims_counts_k_after_audience_dedup(pg_env, repo, monkey
     _add_member("topclass", reader_gid)
     _add_member("topclass", full_gid)
 
-    result = repo.edges(_dict_user("topclass"), edge_type="related_to", include_claims=2)
+    result = repo.edges(_scope(_dict_user("topclass")), edge_type="related_to", include_claims=2)
     quotes = [c["quote"] for c in result["edges"][0]["claims"]]
     assert quotes == ["Deal size $20k.", "Plain older evidence."]
 
@@ -413,7 +413,7 @@ def test_edges_include_claims_on_a_revealed_edge_withholds_quotes_and_opaque_doc
     )
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    result = repo.edges(alice, edge_type="advised_by", include_claims=1)
+    result = repo.edges(_scope(alice), edge_type="advised_by", include_claims=1)
     assert [x["id"] for x in result["edges"]] == [e]
     claim = result["edges"][0]["claims"][0]
     assert claim["quote"] == ""
@@ -429,7 +429,7 @@ def test_edges_include_claims_truncates_long_quotes_and_says_so(pg_env, repo):
     _claim(repo, edge_id=ids["e_c2_sponsor"], quote=long_quote, date=D(2025, 1, 1))
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by", src_id=ids["c2"], include_claims=1)
+    result = repo.edges(_scope(rex), edge_type="owned_by", src_id=ids["c2"], include_claims=1)
     claim = result["edges"][0]["claims"][0]
     assert len(claim["quote"]) == graph_pg.INLINE_QUOTE_MAX_CHARS
     assert claim["quote_truncated"] is True
@@ -443,7 +443,7 @@ def test_edges_include_claims_respects_the_total_budget_and_flags_it(pg_env, rep
     _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.edges(rex, edge_type="owned_by", include_claims=1)
+    result = repo.edges(_scope(rex), edge_type="owned_by", include_claims=1)
     attached = sum(len(e.get("claims", [])) for e in result["edges"])
     assert attached == 1
     assert result["truncated"]["claims"] is True
@@ -454,7 +454,7 @@ def test_neighbors_include_claims_attaches_claims_to_edges(pg_env, repo):
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.neighbors(rex, ids["sponsor"], edge_types=["owned_by"], include_claims=1)
+    result = repo.neighbors(_scope(rex), ids["sponsor"], edge_types=["owned_by"], include_claims=1)
     edges = {e["id"]: e for e in result["edges"]}
     assert edges[ids["e_c1_sponsor"]]["claims"][0]["quote"] == "c1 is owned by Acme Capital."
     assert result["truncated"]["claims"] is False
@@ -464,7 +464,7 @@ def test_neighbors_without_include_claims_is_byte_identical_to_before(pg_env, re
     _seed_two_collections()
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
-    result = repo.neighbors(rex, ids["sponsor"])
+    result = repo.neighbors(_scope(rex), ids["sponsor"])
     assert all("claims" not in e for e in result["edges"])
     assert all("claims" not in n for n in result["nodes"])
     assert set(result["truncated"]) == {"depth", "fanout", "result"}
@@ -475,7 +475,7 @@ def test_search_include_claims_attaches_claims_to_subjects(pg_env, repo):
     ids = _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.search(rex, type="sponsor", include_claims=1)
+    result = repo.search(_scope(rex), type="sponsor", include_claims=1)
     assert result["subjects"][0]["id"] == ids["sponsor"]
     assert result["subjects"][0]["claims"][0]["quote"] == "Acme Capital is a sponsor."
     assert result["claims_truncated"] is False
@@ -493,11 +493,11 @@ def test_claims_caps_at_limit_newest_first_and_signals_the_callers_own_shortfall
         _claim(repo, fact_id=fact, quote=f"q{i}", date=d, file_id="cf_a1" if i % 2 else "cf_a2")
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.claims(rex, fact, limit=3)
+    result = repo.claims(_scope(rex), fact, limit=3)
     assert [c["quote"] for c in result["claims"]] == ["q4", "q1", "q2"]
     assert result["limit_applied"] is True
 
-    full = repo.claims(rex, fact, limit=10)
+    full = repo.claims(_scope(rex), fact, limit=10)
     assert [c["quote"] for c in full["claims"]] == ["q4", "q1", "q2", "q0", "q3"]
     assert full["limit_applied"] is False
 
@@ -513,7 +513,7 @@ def test_claims_limit_applied_never_counts_unreadable_claims(pg_env, repo):
         _claim(repo, fact_id=fact, corpus=CORPUS_B, file_id="cf_b1", quote=f"secret {i}")
     alice = _reader(pg_env, "alice", CORPUS_A)
 
-    result = repo.claims(alice, fact, limit=3)
+    result = repo.claims(_scope(alice), fact, limit=3)
     assert len(result["claims"]) == 2
     assert result["limit_applied"] is False
 
@@ -527,7 +527,7 @@ def test_claims_limit_is_clamped_to_the_repository_ceiling(pg_env, repo):
         _claim(repo, fact_id=fact, quote=f"q{i}")
     rex = _reader(pg_env, "rex", CORPUS_A)
 
-    result = repo.claims(rex, fact, limit=10_000)
+    result = repo.claims(_scope(rex), fact, limit=10_000)
     assert len(result["claims"]) == graph_pg.MAX_CLAIMS_LIMIT
     assert result["limit_applied"] is True
 
@@ -560,7 +560,7 @@ def test_neighbors_checks_endpoint_visibility_once_per_hop_not_per_node(pg_env, 
 
     event.listen(repo._engine, "before_cursor_execute", _capture)
     try:
-        result = repo.neighbors(rex, hub, depth=1)
+        result = repo.neighbors(_scope(rex), hub, depth=1)
     finally:
         event.remove(repo._engine, "before_cursor_execute", _capture)
 

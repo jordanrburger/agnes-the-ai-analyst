@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from connectors.sharepoint import content_delta, graph_client
+from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.settings import SharePointSettings
+from src.repositories import corpus_file_sources_repo, source_connections_repo
+from tests.db_pg.test_graph_audience import (  # noqa: F401
+    _seed_collection,
+    _seed_corpus_file,
+    _seed_uploader,
+    pg_env,
+)
+
+DRIVE = "b!drive"
+SITE_ID = "contoso.sharepoint.com,site-guid,web-guid"
+SETTINGS = SharePointSettings(tenant_id="t1", client_id="c1", private_key="pem", credential_source="vault")
+DELTA = f"https://graph.microsoft.com/v1.0/drives/{DRIVE}/root/delta"
+ITEM_PREFIX = f"/v1.0/drives/{DRIVE}/items/"
+
+
+def _file(item_id: str, parent: str, ctag: str = "c1") -> dict:
+    return {
+        "id": item_id,
+        "name": f"{item_id}.docx",
+        "size": 10,
+        "cTag": ctag,
+        "file": {"mimeType": "application/octet-stream"},
+        "parentReference": {
+            "id": parent,
+            "path": f"/drives/{DRIVE}/root:/{'folder-a' if parent == 'folder-a' else 'folder-b'}",
+        },
+    }
+
+
+class FakeGraph:
+    def __init__(self) -> None:
+        self.page: list[dict] = []
+        self.downloads: list[str] = []
+        self.next_cursor = f"{DELTA}?token=c1"
+        self.delta_urls: list[str] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = urlsplit(str(request.url)).path
+        if path == f"/v1.0/drives/{DRIVE}/root/delta":
+            self.delta_urls.append(str(request.url))
+            if request.url.params.get("token") == "latest":
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DELTA}?token=seed"})
+            return httpx.Response(200, json={"value": self.page, "@odata.deltaLink": self.next_cursor})
+        if path.endswith("/content"):
+            self.downloads.append(path.split("/items/")[1].split("/")[0])
+            return httpx.Response(200, content=b"bytes")
+        if path.startswith(ITEM_PREFIX):
+            item_id = path.removeprefix(ITEM_PREFIX)
+            bodies = {
+                "folder-a": {
+                    "id": "folder-a",
+                    "name": "folder-a",
+                    "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
+                },
+                "folder-b": {
+                    "id": "folder-b",
+                    "name": "folder-b",
+                    "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
+                },
+                "folder-x": {
+                    "id": "folder-x",
+                    "name": "folder-x",
+                    "parentReference": {"id": "folder-a", "path": f"/drives/{DRIVE}/root:/folder-a"},
+                },
+                "root": {"id": "root", "root": {}},
+            }
+            return httpx.Response(200, json=bodies[item_id]) if item_id in bodies else httpx.Response(404)
+        return httpx.Response(404)
+
+
+class PgIngestor:
+    def ingest(
+        self, *, collection_id, stable_id, path, filename, markdown, source_sha256, image_count=0, source_url=None
+    ):
+        file_id = f"f-{stable_id.removeprefix('graph:')}"
+        _seed_corpus_file(corpus_id=collection_id, file_id=file_id, sha256=source_sha256, path=path)
+        _link(file_id, collection_id, stable_id)
+        return file_id, True
+
+    def has_file(self, collection_id, stable_id):
+        return corpus_file_sources_repo().resolve(collection_id, stable_id) is not None
+
+    def rename(self, **_kwargs):
+        return False
+
+    def delete(self, collection_id, stable_id):
+        file_id = corpus_file_sources_repo().resolve(collection_id, stable_id)
+        if not file_id:
+            return False
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("DELETE FROM corpus_files WHERE id = :f"), {"f": file_id})
+        return True
+
+
+class FakePool:
+    def __init__(self, *_args, **_kwargs) -> None:
+        pass
+
+    def start(self) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
+    def repair(self) -> None:
+        pass
+
+    def convert(self, *_args, **_kwargs):
+        return SimpleNamespace(ok=True, markdown="# converted", rescue="", image_count=0)
+
+
+def _link(file_id: str, collection_id: str, stable_id: str) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_file_sources (corpus_file_id, corpus_id, source_stable_id) VALUES (:f, :c, :s)"
+            ),
+            {"f": file_id, "c": collection_id, "s": stable_id},
+        )
+
+
+def _rows(engine, sql: str) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(sa.text(sql))]
+
+
+@pytest.fixture
+def env(pg_env, monkeypatch):  # noqa: F811
+    from src.repositories import sharepoint_acl_repo
+
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id="col_a", created_by="uploader1")
+    source_connections_repo().create(
+        id="conn1",
+        name="conn1",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "drive_id": DRIVE, "collection_id": "col_a"}]},
+    )
+    sharepoint_acl_repo().ensure_drive("conn1", DRIVE, SITE_ID, "https://contoso.sharepoint.com/sites/x")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_drives SET delta_synced_at = now(), content_cursor = :c, requested_gen = 1, "
+                "content_read_at = now() "
+                "WHERE drive_id = :d"
+            ),
+            {"c": f"{DELTA}?token=c0", "d": DRIVE},
+        )
+    graph = FakeGraph()
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")
+
+    async def token(*_a, **_k):
+        return "tok"
+
+    monkeypatch.setattr(graph_client, "get_app_token", token)
+    monkeypatch.setattr(
+        graph_client,
+        "_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(graph.handler), timeout=10),
+    )
+    monkeypatch.setattr(
+        content_delta,
+        "AccessHttp",
+        lambda settings, **kw: AccessHttp(settings, transport=httpx.MockTransport(graph.handler), **kw),
+    )
+    monkeypatch.setattr(content_delta, "resolve_sharepoint_settings", lambda _c: SETTINGS)
+    monkeypatch.setattr(content_delta, "_Ingestor", PgIngestor)
+    monkeypatch.setattr(content_delta, "_ConvertProcessPool", FakePool)
+    return graph
+
+
+def test_new_file_in_scope_is_ingested_and_gets_an_unverified_binding(env, pg_env):  # noqa: F811
+    env.page = [_file("item-new", "folder-a")]
+    result = content_delta.run_content_delta("conn1", DRIVE)
+    assert result["status"] == "done" and result["new"] == 1
+    assert env.downloads == ["item-new"]
+    assert _rows(pg_env, "SELECT corpus_file_id, item_id, parent_item_id, binding_state FROM sp_file_bindings") == [
+        ("f-item-new", "item-new", "folder-a", "unverified")
+    ]
+    assert _rows(pg_env, "SELECT content_cursor, content_completed_gen, requested_gen FROM sp_drives") == [
+        (f"{DELTA}?token=c1", 1, 2)
+    ]
+
+
+def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811
+    _seed_corpus_file(corpus_id="col_a", file_id="f-item-moved", path="folder-a/item-moved.md")
+    _link("f-item-moved", "col_a", "graph:item-moved")
+    env.page = [_file("item-moved", "folder-b")]
+    result = content_delta.run_content_delta("conn1", DRIVE)
+    assert result["status"] == "done" and result["deleted"] == 1
+    assert env.downloads == []
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_file_moved_into_another_scope_leaves_its_old_collection(env, pg_env):  # noqa: F811
+    _seed_collection(collection_id="col_b", created_by="uploader1")
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {"source_scope_id": "folder-a", "drive_id": DRIVE, "collection_id": "col_a"},
+                {"source_scope_id": "folder-b", "drive_id": DRIVE, "collection_id": "col_b"},
+            ]
+        },
+    )
+    _seed_corpus_file(corpus_id="col_a", file_id="f-old-copy", path="folder-a/item-moved.md")
+    _link("f-old-copy", "col_a", "graph:item-moved")
+    env.page = [_file("item-moved", "folder-b")]
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["status"] == "done" and result["new"] == 1 and result["deleted"] == 1
+    assert _rows(pg_env, "SELECT corpus_id, id FROM corpus_files ORDER BY corpus_id") == [("col_b", "f-item-moved")]
+
+
+def test_resent_row_with_unchanged_ctag_downloads_nothing(env, pg_env):  # noqa: F811
+    env.page = [_file("item-new", "folder-a")]
+    content_delta.run_content_delta("conn1", DRIVE)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_drives SET requested_gen = 5"))
+    result = content_delta.run_content_delta("conn1", DRIVE)
+    assert result["status"] == "done" and result["new"] == 0
+    assert env.downloads == ["item-new"]
+
+
+def test_file_in_an_excluded_subtree_is_not_ingested_without_a_path(env, pg_env):  # noqa: F811
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": "folder-a",
+                    "drive_id": DRIVE,
+                    "collection_id": "col_a",
+                    "excluded_subtrees": [{"kind": "folder", "item_id": "folder-x"}],
+                }
+            ]
+        },
+    )
+    row = _file("item-secret", "folder-x")
+    row["parentReference"] = {"id": "folder-x"}
+    env.page = [row]
+    result = content_delta.run_content_delta("conn1", DRIVE)
+    assert result["status"] == "done"
+    assert env.downloads == []
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_collection_mode_skips_the_content_stream(env, monkeypatch):
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "collection")
+    env.page = [_file("item-new", "folder-a")]
+    assert content_delta.run_content_delta("conn1", DRIVE) == {"status": "skipped", "reason": "drive_not_managed"}
+    assert env.downloads == [] and env.delta_urls == []
+
+
+def test_first_activation_seeds_the_latest_cursor_and_asks_for_the_catch_up_once(env, pg_env):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_drives SET content_read_at = NULL"))
+    seen = []
+    first = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    second = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    assert first["status"] == second["status"] == "done"
+    assert seen == [1]
+    assert [u for u in env.delta_urls if "token=seed" in u] != []
+    assert not any(u.endswith("token=c0") for u in env.delta_urls)
+    assert _rows(pg_env, "SELECT content_read_at IS NOT NULL FROM sp_drives") == [(True,)]

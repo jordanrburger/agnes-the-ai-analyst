@@ -6,7 +6,8 @@ macOS where Claude Code delivers empty hook stdin): the workspace root is read
 from the Agnes config (``workspace_root``, written by ``agnes init`` and
 back-filled by ``agnes self-upgrade``). push encodes it to Claude Code's
 projects-dir folder name (``cli/lib/session_paths.py``) and lists the
-``*.jsonl`` transcripts there. Each file's stem is its ``session_id``.
+``*.jsonl`` transcripts there, and in the folders of the workspace repository's
+git worktrees. Each file's stem is its ``session_id``.
 
 Dedup is by ``session_id`` + byte size against the upload ledger
 (``cli/lib/upload_log.py``): unseen -> upload; same size -> skip; larger size
@@ -34,6 +35,11 @@ setup session's transcript. The upload ledger still records the on-disk
 file size (not the redacted upload size) so size-based dedup/grow detection
 is unaffected.
 
+A transcript whose redacted bytes exceed the server's per-session cap is
+uploaded as a compacted copy (``cli/lib/transcript_compact.py``): long string
+values are cut, everything else stays. The local file is never changed, and the
+ledger still records its on-disk size, so an unchanged session is not re-sent.
+
 Client-reported audit events (F3 — audit-full-coverage plan, Task 9): after
 sessions and CLAUDE.local.md, push also drains ``cli.lib.audit_spool`` (up
 to 500 events accumulated by offline ``agnes query``/``agnes explore`` local
@@ -45,9 +51,11 @@ intact for the next push to retry, never fails the command.
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import os
 import re
+from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -61,17 +69,18 @@ from cli.error_render import render_error
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
+from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
-from cli.lib.session_paths import list_session_files
+from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
+from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.session_retract import (
-    FAILED,
     RETRACTED,
-    UNSUPPORTED,
     pending_keys_for,
     retract_uploaded,
     server_supports_retract,
 )
+from cli.lib.transcript_compact import compactions
 from cli.lib.transcript_redact import redact_bytes, redact_text
 from cli.lib.upload_log import (
     mark_failed_permanent,
@@ -79,6 +88,7 @@ from cli.lib.upload_log import (
     mark_session_skipped,
     mark_uploaded,
     read_failed_sessions,
+    read_private_failures,
     read_private_skipped_sessions,
     read_uploaded,
     session_skip_logged,
@@ -86,6 +96,7 @@ from cli.lib.upload_log import (
 )
 
 _CLAUDE = "claude-code"
+_SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
@@ -145,7 +156,16 @@ def _local_md_limit_warning(limit: int) -> None:
     typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
-def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
+def _post_session(payload: bytes, name: str, use_gzip: bool, data: dict | None):
+    if use_gzip:
+        payload = gzip.compress(payload)
+        name = f"{name}.gz"
+    return api_post("/api/upload/sessions", files={"file": (name, BytesIO(payload))}, data=data)
+
+
+def _upload_one(
+    transcript: Path, use_gzip: bool = False, name: str | None = None, memory_manifest: list[dict] | None = None
+) -> tuple[bool, dict]:
     """Upload a single session jsonl. Returns (success, error_or_meta).
 
     The on-disk bytes are redacted (JWT-shaped tokens stripped, #753) into an
@@ -159,19 +179,27 @@ def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = Non
     if not transcript.exists():
         return False, {"file": transcript.name, "error": "file not found on disk"}
     try:
-        raw = transcript.read_bytes()
-        payload = redact_bytes(raw)
+        payload = redact_bytes(transcript.read_bytes())
         name = name or transcript.name
-        if use_gzip:
-            payload = gzip.compress(payload)
-            name = f"{name}.gz"
-        buf = BytesIO(payload)
-        resp = api_post("/api/upload/sessions", files={"file": (name, buf)})
+        data = {"memory_manifest": json.dumps(memory_manifest)} if memory_manifest else None
+        if len(payload) > _SERVER_SESSION_MAX_BYTES:
+            candidates = compactions(payload, _SERVER_SESSION_MAX_BYTES)
+        else:
+            candidates = itertools.chain((payload,), compactions(payload, len(payload) - 1))
+        resp = None
+        compacted = False
+        for body in candidates:
+            compacted = body is not payload
+            resp = _post_session(body, name, use_gzip, data)
+            if resp.status_code != 413:
+                break
+        if resp is None:
+            return False, {"file": transcript.name, "status": 413, "compacted": True}
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
-        return True, {"file": transcript.name}
-    return False, {"file": transcript.name, "status": resp.status_code}
+        return True, {"file": transcript.name, "compacted": compacted}
+    return False, {"file": transcript.name, "status": resp.status_code, "compacted": compacted}
 
 
 def _other_client_candidates(
@@ -223,7 +251,6 @@ def _partition(
       permanently-rejected entry; without this the same 4xx-rejected file would
       re-upload (and re-fail, and re-log) on every SessionEnd hook
     - already uploaded at the same byte size -> ``skipped_unchanged``
-    - everything else (new or grown) -> ``to_upload``
     """
     clients = clients or [_CLAUDE]
     candidates: list[tuple[str, str, Path]] = []
@@ -234,6 +261,7 @@ def _partition(
                 candidates.append((transcript.stem, transcript.stem, transcript))
         else:
             candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
+    claude_paths = {p for _, _, p in candidates}
     if other is None:
         other, _skips = _other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
@@ -257,35 +285,84 @@ def _partition(
         except OSError:
             continue
         prev = uploaded.get(sid)
-        if prev is not None and prev == size:
+        if prev is not None and (prev == size or (p in claude_paths and size < prev)):
             skipped_unchanged += 1
+            continue
+        if size == 0 or (p in claude_paths and not has_conversation(p)):
             continue
         to_upload.append((sid, p, size))
     return to_upload, private_hits, skipped_unchanged, skipped_failed
 
 
+def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    from cli.lib.telemetry_private import pending_private
+
+    copies = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    return copies, pending_private(workspace)
+
+
 def _retract_private_hits(workspace: Path, results: dict) -> None:
-    pending = [key for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    copies, telemetry = _pending_private_removal(workspace)
+    _retract_uploaded_private(workspace, copies, results)
+    _hide_private_telemetry(workspace, telemetry, results)
+
+
+def _private_results() -> dict:
+    return {
+        "retracted": 0,
+        "retract_failed": 0,
+        "retract_timed_out": 0,
+        "retract_unsupported": 0,
+        "private_removed": [],
+        "private_unresolved": {},
+    }
+
+
+_UNRESOLVED_COUNTERS = {FAILED: "retract_failed", TIMEOUT: "retract_timed_out", UNSUPPORTED: "retract_unsupported"}
+
+
+def _record_removal(results: dict, session_id: str, outcome: Outcome) -> None:
+    from cli.lib.telemetry_private import REMOVED
+
+    if outcome.kind in (RETRACTED, REMOVED):
+        results["retracted"] += 1
+        if session_id not in results["private_removed"]:
+            results["private_removed"].append(session_id)
+        return
+    counter = _UNRESOLVED_COUNTERS.get(outcome.kind)
+    if counter is None:
+        return
+    results[counter] += 1
+    seen = results["private_unresolved"].setdefault(session_id, [])
+    entry = asdict(outcome)
+    if entry not in seen:
+        seen.append(entry)
+
+
+def _retract_uploaded_private(workspace: Path, pending: list[tuple[str, str]], results: dict) -> None:
     if not pending:
         return
-    if not server_supports_retract():
-        results["retract_unsupported"] = len(pending)
+    supported = server_supports_retract()
+    for sid, key in pending:
+        _record_removal(results, sid, retract_uploaded(workspace, key) if supported else unsupported())
+
+
+def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) -> None:
+    from cli.lib import telemetry_private
+
+    if not pending or not telemetry_private.server_supports_private():
         return
-    for key in pending:
-        outcome = retract_uploaded(workspace, key)
-        if outcome == RETRACTED:
-            results["retracted"] += 1
-        elif outcome == UNSUPPORTED:
-            results["retract_unsupported"] += 1
-        elif outcome == FAILED:
-            results["retract_failed"] += 1
+    failures = read_private_failures(workspace)
+    for session_id in pending:
+        outcome = telemetry_private.send_private_when_due(workspace, session_id, failures.get(session_id, []))
+        _record_removal(results, session_id, outcome)
 
 
 def retract_pending_private(workspace: Path) -> dict | None:
     with acquire_or_skip(workspace) as lock:
         if lock is None:
-            return None
-        results = {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
+            return None if any(_pending_private_removal(workspace)) else _private_results()
+        results = _private_results()
         _retract_private_hits(workspace, results)
         return results
 
@@ -357,7 +434,7 @@ def push(
                 {
                     "detail": {
                         "kind": "server_unreachable",
-                        "hint": "No server configured. Run: agnes init --server-url <URL> --token <PAT>",
+                        "hint": "No server configured. Run: agnes init --server-url <URL> --token-file <path>",
                     }
                 },
             ),
@@ -373,7 +450,7 @@ def push(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),
@@ -401,12 +478,11 @@ def push(
                         "local_md": False,
                         "errors": [],
                         "private_skipped": 0,
-                        "retracted": 0,
-                        "retract_failed": 0,
-                        "retract_unsupported": 0,
+                        **_private_results(),
                         "dropped_permanent": 0,
                         "skipped_unchanged": 0,
                         "skipped_failed": 0,
+                        "compacted": 0,
                         "workspace_root": None,
                         "content_export": None,
                     }
@@ -513,10 +589,9 @@ def push(
             "local_md": False,
             "errors": [],
             "private_skipped": 0,
-            "retracted": 0,
-            "retract_failed": 0,
-            "retract_unsupported": 0,
+            **_private_results(),
             "dropped_permanent": 0,
+            "compacted": 0,
             "skipped_unchanged": skipped_unchanged,
             "skipped_failed": skipped_failed,
             "workspace_root": str(workspace),
@@ -543,16 +618,19 @@ def push(
         use_gzip = bool(to_upload) and _server_accepts_gzip()
 
         for sid, p, size in to_upload:
-            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl")
+            manifest = manifest_for_session(workspace, p) if sid == p.stem else None
+            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok:
                 results["sessions"] += 1
+                if info.get("compacted"):
+                    results["compacted"] += 1
                 # Record immediately (crash-safe): the next push won't re-send.
                 mark_uploaded(workspace, sid, size, now)
                 continue
             results["errors"].append(info)
             if _is_permanent_failure(info):
                 # 4xx (except 401 / 408 / 429): server will never accept it.
-                mark_failed_permanent(workspace, sid, p, info["status"], now)
+                mark_failed_permanent(workspace, sid, p, info["status"], now, after_compaction=info["status"] == 413)
                 results["dropped_permanent"] += 1
             # Transient (401 / 408 / 429 / 5xx / network / file-not-found):
             # leave it OUT of the ledger so the next push retries.
@@ -616,14 +694,26 @@ def push(
         typer.echo(f"{describe_policy(export_policy)}; no session content or CLAUDE.local.md was uploaded.")
     else:
         typer.echo(f"Uploaded {results['sessions']} sessions")
+        if results["compacted"]:
+            typer.echo(
+                f"Shortened {results['compacted']} session(s) over the server size limit before upload; "
+                f"your local transcripts are unchanged"
+            )
     if results["private_skipped"]:
         typer.echo(
             f"Skipped {results['private_skipped']} private session(s) (see .claude/agnes-sessions-private-skipped.txt)"
         )
     if results["retracted"]:
-        typer.echo(f"Removed {results['retracted']} already uploaded copy(ies) of private session(s)")
+        typer.echo(f"Removed {results['retracted']} copy(ies) of private session(s) already on the server")
     if results["retract_failed"]:
-        typer.echo(f"Could not remove {results['retract_failed']} uploaded copy(ies) of private session(s); will retry")
+        typer.echo(
+            f"Could not remove {results['retract_failed']} copy(ies) of private session(s) from the server; will retry"
+        )
+    if results["retract_timed_out"]:
+        typer.echo(
+            f"Removing {results['retract_timed_out']} copy(ies) of private session(s) timed out; "
+            f"the server may have finished it, checked again on the next push"
+        )
     if results["retract_unsupported"]:
         typer.echo(
             f"This server cannot remove {results['retract_unsupported']} already uploaded copy(ies) of private "

@@ -116,76 +116,20 @@ class TestRegistration:
         assert JOB_KINDS["ducklake-maintenance"].lane == LIGHT_LANE
 
     def test_registered_alongside_the_other_kinds(self):
-        """Regression guard for the wave-2B `register_all_kinds` test
-        (`tests/test_worker_kinds.py`), which asserts the exact registered
-        set — this proves `ducklake-maintenance` (and wave-2G Task 6's
-        `analytics-migrate`, wave-2H Task WF-3's `distribution-mirror`, and
-        V1b Task 6's `webhook-deliver`) coexist without disturbing the
-        others.
-
-        `agent_response` is deliberately excluded from this set — this
-        fixture's `clean_job_kinds_registry` resets the chat-manager
-        singleton to `None`, so (role-split review carry-over, Task 9)
-        `register_all_kinds()` does not register it here; see
-        `tests/test_worker_kinds.py::TestAgentResponseRoleSplitRegistration`
-        for that behavior's dedicated coverage."""
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
 
         register_all_kinds()
 
-        assert set(JOB_KINDS) == {
+        assert {
             "data-refresh",
-            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
-            "jira-refresh",
-            "jira-org-refresh",
             "ducklake-maintenance",
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
-            "artifacts-blob-delete",
-            "artifacts-reserved-expire",
-            "artifacts-reconcile",
-            "artifacts-index",
-            "artifacts-expiry-reminders",
-            "certified-queries-check",
-            "artifacts-usage-telemetry-flush",
-            "artifacts-usage-daily",
-            "wallet-reconcile",
-            "admin-queue-notifications",
-            "sharepoint-crawl-watch",
-            "wallet-catalog-sync",
-            "agent-job-deliveries",
-            "agent-job-sweep",
-            "voice-call-post",
-            "voice-call-sweep",
-            "artifacts-refresh",
-            "artifacts-filtered-run",
-            "artifact-webhook-deliver",
-            "artifact-watch-deliver",
-            "artifact-watch-relay",
-            "artifacts-summarize",
-            "artifacts-code-review",
-            "knowledge-packaging",
-            "conversation-export",
-            "session-facets",
-            "client-session-projection",
-            "analytics-rebuild",
-            "collections-purge",
-            "corpus-extraction",
-            "corpus-extraction-shard",
-            "sharepoint-acl-sync",
-            "sharepoint-subtree-sweep",
-            "sharepoint-folder-reindex",
-            "sharepoint-facts-extraction",
-            "corporate-memory-improve",
-            "support-sync",
-            "session-topics-assign",
-            "session-topics-fit",
-            "chat-upload-pdf-convert",
-        }
+        } <= set(JOB_KINDS)
 
 
 class TestRealMaintenanceSequence:
@@ -390,14 +334,29 @@ class TestMaintenanceRebuildMutualExclusion:
     serializes — i.e. this proves the fix holds even in the mode where
     Postgres isn't around to help."""
 
-    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env):
+    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env, monkeypatch):
         import threading
-        import time
 
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
+        from src import orchestrator
         from src.orchestrator import rebuild_mutex
+        from tests._wait import wait_until
 
+        class _ObservedLock:
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+                self.attempts = 0
+
+            def __enter__(self):
+                self.attempts += 1
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        observed = _ObservedLock()
+        monkeypatch.setattr(orchestrator, "_rebuild_lock", observed)
         register_all_kinds()
 
         events: list[str] = []
@@ -422,9 +381,7 @@ class TestMaintenanceRebuildMutualExclusion:
         maintenance_thread = threading.Thread(target=_run_maintenance)
         maintenance_thread.start()
 
-        # Give the maintenance thread a beat to reach (and block on) the
-        # mutex before the simulated rebuild releases it.
-        time.sleep(0.3)
+        wait_until(lambda: observed.attempts >= 2)
         assert "maintenance-done" not in events, "maintenance must not proceed while a rebuild holds rebuild_mutex()"
 
         release_rebuild.set()

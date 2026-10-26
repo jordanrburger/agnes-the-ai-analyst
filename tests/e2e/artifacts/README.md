@@ -18,8 +18,7 @@ the chat stack would mean threading Postgres and a bucket through a compose
 file built for neither, so this directory gets its own:
 
 - `docker-compose.yml` — Postgres, SeaweedFS (+ a one-shot bucket-creation
-  init step), an `alembic upgrade head` migration step, the app, and a
-  `caddy` TLS terminator.
+  init step), an `alembic upgrade head` migration step and the app.
 - `instance.yaml` — the handful of top-level fields `config/loader.py`
   expects; every Artifacts-specific setting rides environment variables
   instead (`AGNES_ARTIFACTS_*` in the compose file), matching how a real
@@ -27,16 +26,11 @@ file built for neither, so this directory gets its own:
 - `seaweedfs-s3-config.json` — one fixed access/secret key pair for the S3
   gateway, so the app's HMAC-shaped credentials resolve exactly the way a
   GCS S3-interop key pair would in production.
-- `Caddyfile` — `tls internal` (Caddy-managed, self-signed) termination for
-  `hub.localhost` on port 443 ONLY. The instance handoff redirects the
-  browser to a hardcoded `https://<host>/_handoff` with no port (the same
-  shape `reader_urls()` builds for production, where the reader host really
-  is served on 443 behind TLS) — without a real listener there,
-  `test_instance_handoff_round_trip` cannot follow that redirect. Every
-  other test in the suite talks to the app directly over plain HTTP and
-  does not need this. Requires port 443 free on the host; comment the
-  `caddy` service out (and accept that one test skipping/failing) if it
-  isn't.
+
+A reader host named `*.localhost` takes its scheme and port from
+`server.public_url` (`app.instance_config.artifacts_origin`), so the handoff
+and every reader link point at `http://hub.localhost:<port>` and the whole
+suite talks to the app over plain HTTP; no TLS terminator is needed.
 
 ## `hub.localhost`
 
@@ -83,7 +77,6 @@ Needs, on top of `AGNES_E2E_ARTIFACTS=1`:
   `pip install -e ".[dev]"` then `playwright install chromium --with-deps`.
   Missing either skips only the browser tests, not the fixture.
 - `httpx` (already a project dependency) for the API-only steps.
-- Port 443 free on the host, for the `caddy` service (see above).
 
 Override the published port with `AGNES_E2E_ARTIFACTS_PORT` (default
 `8010`) if it collides with something else already bound on your host.

@@ -1,7 +1,15 @@
 {
   "path": "/admin/activity",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Audit log",
+    "chrome": "admin",
+    "admin": true,
+    "requires": "audit_log_access",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

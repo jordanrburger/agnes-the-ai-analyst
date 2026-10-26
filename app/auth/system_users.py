@@ -128,4 +128,7 @@ def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
         user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
         logger.info("Seeded memory-check-runner service user: %s", MEMORY_CHECK_RUNNER_USER_EMAIL)
 
+    from app.auth.group_sync import ensure_everyone_membership
+
+    ensure_everyone_membership(user["id"], added_by="app.auth.system_users:ensure_memory_check_runner_user")
     return user

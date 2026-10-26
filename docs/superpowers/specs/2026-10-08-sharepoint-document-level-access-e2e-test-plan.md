@@ -1,11 +1,13 @@
 # SharePoint document-level access (TEAG-90): acceptance test plan for per-document permissions
 
-Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 3 · Updated: 2026-10-11 · Evidence as of: 2026-10-10
+Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 5 · Updated: 2026-10-12 · Evidence as of: 2026-10-10
 
-Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). The exceptions are the ones tables have today, kept on purpose (N3–N8, decided 2026-10-11): an Agnes admin's browser session reads everything, and schedules, triggers and Slack channels bound to an agent read as the agent owner. Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 29 P1 scenarios pass, at least 10 of 11 P2 pass, and no high-severity defect is open.
+Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). The exceptions are the ones tables have today, kept on purpose (N3–N8, decided 2026-10-11): an Agnes admin's browser session reads everything, schedules and triggers read as the agent owner, and a Slack channel answer, built with the access of the person who mentioned the bot, is posted for the whole channel. Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 29 P1 scenarios pass, at least 10 of 11 P2 pass, and no high-severity defect is open.
 
 <!-- cs:changes -->
 ## What changed
+
+Since version 4: N4 re-decided (A) on 2026-10-12: every Slack channel, bound to an agent or not, runs as the person who mentioned the bot and posts in the thread, as for tables; there is no hold (H2 dropped). S20 rewritten. Counts unchanged.
 
 Since version 3: O4 decided (b) on 2026-10-12: Folder Reindex may be started only by a caller who can open the folder in SharePoint. New F12 (a reader of one file in a folder, who cannot open the folder, is refused). P1 28 → 29.
 
@@ -73,7 +75,7 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Stale data served, or hidden too early | P1 | F02, F03 |
 | Folder Reindex widens access or counts (O4) | P1 | S16, S17, F05, F12 |
 | Late grants, people links, re-broken inheritance, redeemed links | P2 | S15, S18, S19, S27 |
-| Channel answer exposes content (H2, N4) | P2 | S20 |
+| Channel answer uses the wrong identity (N4) | P2 | S20 |
 | Old chat: new tool calls return revoked content (N7) | P2 | S24 |
 | Memory auto-applied before its manifest exists (N6) | P2 | S29 |
 | Disabled account keeps access | P2 | F06 |
@@ -128,7 +130,7 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **S19 Grant arrives.** Grant `p-none` read on `C/`. Expect: found within 5 min.
 
-**S20 Channel answers.** 1. As `p-full`, mention Agnes in a Slack channel not bound to an agent, then in a linked Telegram group, with S02's question. 2. In the channel bound to `p-full`'s agent, `p-none` mentions the agent with the same question. Expect: step 1, no public answer and a private prompt with three choices (H2); step 2, a public answer built with `p-full`'s access (N4, as for tables), and the agent's `/agents` page warns that its scope includes the SharePoint collection.
+**S20 Channel answers (N4).** 1. As `p-none`, then as `p-full`, mention Agnes with S02's question in a Slack channel not bound to an agent. 2. Repeat in the channel bound to `p-full`'s agent. 3. Open a new thread in the bound channel. Expect: in steps 1 and 2 each answer is posted publicly in the thread at once, with no hold or private prompt; `p-none`'s answers contain nothing from `B/`, `p-full`'s answer from `B/` (each runs as the person who mentioned the bot, as for tables); step 3's thread notice names the SharePoint collection next to any policied tables.
 
 **S21 One restricted file in a readable folder.** As `p-a-only`, search the canary of `A/unique.xlsx` and open its file id. Expect: zero hits; 404.
 

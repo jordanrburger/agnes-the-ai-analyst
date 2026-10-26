@@ -206,9 +206,34 @@ def test_memory_mode_acquires_immediately_and_starts():
     asyncio.run(_run())
 
 
-def test_two_consumers_one_lease_exactly_one_active():
+class _CountingBackend:
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self.acquire_attempts: dict[str, int] = {}
+        self.renewals: dict[str, int] = {}
+
+    def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
+        self.acquire_attempts[holder_id] = self.acquire_attempts.get(holder_id, 0) + 1
+        return self._inner.lease_acquire(name, holder_id, ttl_s=ttl_s)
+
+    def lease_renew(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
+        renewed = self._inner.lease_renew(name, holder_id, ttl_s=ttl_s)
+        if renewed:
+            self.renewals[holder_id] = self.renewals.get(holder_id, 0) + 1
+        return renewed
+
+    def lease_release(self, name: str, holder_id: str) -> None:
+        self._inner.lease_release(name, holder_id)
+
+
+def test_two_consumers_one_lease_exactly_one_active(monkeypatch):
     """Two fake consumers racing for the same lease name: at every observed
     instant at most one is active, and the loser never calls start()."""
+    import app.coordination.leases as leases_mod
+    from app.coordination.memory import MemoryCoordinationBackend
+
+    backend = _CountingBackend(MemoryCoordinationBackend())
+    monkeypatch.setattr(leases_mod, "coordination", lambda: backend)
 
     async def _run() -> None:
         a = _FakeConsumer("a")
@@ -223,7 +248,13 @@ def test_two_consumers_one_lease_exactly_one_active():
         try:
             # Let both loops run a few polling cycles.
             await _wait_until(lambda: a.active or b.active)
-            await asyncio.sleep(0.3)
+            await _wait_until(
+                lambda: (
+                    sum(backend.renewals.values()) >= 1
+                    and max(backend.acquire_attempts.values()) >= 2
+                    and len(backend.acquire_attempts) == 2
+                )
+            )
             assert not (a.active and b.active), "both consumers active at once"
             assert a.active or b.active, "neither consumer ever acquired the lease"
             # Exactly one of the two ever started. Which one wins is no
@@ -258,10 +289,7 @@ def test_holder_death_takeover_within_ttl():
             run_with_lease("mortal-lease", "holder-b", ttl_s=ttl_s, start=survivor.start, stop=survivor.stop)
         )
         try:
-            deadline = time.monotonic() + dead_holder_ttl + ttl_s  # generous margin
-            while time.monotonic() < deadline and not survivor.active:
-                await asyncio.sleep(0.02)
-            assert survivor.active is True, "takeover did not happen within TTL + margin"
+            await _wait_until(lambda: survivor.active, timeout=dead_holder_ttl + ttl_s)
             assert survivor.events == ["start"]
         finally:
             await _cancel_and_await(task)
@@ -314,9 +342,7 @@ def test_renew_lost_stops_consumer_and_reacquires():
             # Simulate another holder stealing the lease out from under holder-d.
             backend._leases["flaky-lease"] = ("someone-else", time.monotonic() + 10)
 
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline and "stop" not in consumer.events:
-                await asyncio.sleep(0.05)
+            await _wait_until(lambda: "stop" in consumer.events)
             assert consumer.events[:2] == ["start", "stop"]
             await _cancel_and_await(task)
         finally:
@@ -377,10 +403,7 @@ def test_unavailability_persisting_beyond_ttl_stops_consumer():
             await _wait_until(lambda: consumer.events == ["start"])
 
             backend.fail_renew = True
-            deadline = time.monotonic() + ttl_s + 2
-            while time.monotonic() < deadline and "stop" not in consumer.events:
-                await asyncio.sleep(0.05)
-            assert "stop" in consumer.events, "consumer never stopped despite sustained outage"
+            await _wait_until(lambda: "stop" in consumer.events, timeout=ttl_s + 2)
             await _cancel_and_await(task)
         finally:
             leases_mod.coordination = orig_coordination
@@ -416,12 +439,9 @@ def test_hung_renew_call_still_stops_before_ttl_elapses():
 
             backend.slow = True
 
-            deadline = time.monotonic() + ttl_s + 1  # generous, but well under block_s
-            while time.monotonic() < deadline and "stop" not in consumer.events:
-                await asyncio.sleep(0.02)
+            await _wait_until(lambda: "stop" in consumer.events, timeout=ttl_s + 1)
             stopped_at = time.monotonic()
 
-            assert "stop" in consumer.events, "consumer never stopped despite a hung renew call"
             # Must stop before the lease's own ttl_s has elapsed since
             # start() — never anywhere near the full block_s the hung
             # socket call would otherwise have taken.
@@ -473,10 +493,7 @@ def test_late_successful_renew_after_stop_is_released_not_left_dangling():
 
             backend.slow = True
 
-            deadline = time.monotonic() + ttl_s + 1
-            while time.monotonic() < deadline and "stop" not in consumer.events:
-                await asyncio.sleep(0.02)
-            assert "stop" in consumer.events, "consumer never stopped"
+            await _wait_until(lambda: "stop" in consumer.events, timeout=ttl_s + 1)
 
             # Cancel this replica's own loop now so it stops competing to
             # reacquire — isolates the assertion to "did the reconciliation
@@ -489,14 +506,9 @@ def test_late_successful_renew_after_stop_is_released_not_left_dangling():
             # acquire well before the lease's own natural expiry (~6s from
             # here if reconciliation did nothing) so a pass can only mean
             # reconciliation actually released it promptly.
-            deadline = time.monotonic() + block_s + 2.0
-            released = False
-            while time.monotonic() < deadline:
-                if backend.lease_acquire("late-lease", "someone-else", ttl_s=ttl_s):
-                    released = True
-                    break
-                await asyncio.sleep(0.05)
-            assert released, "late-succeeding renew left the lease stranded until its own extended ttl_s"
+            await _wait_until(
+                lambda: backend.lease_acquire("late-lease", "someone-else", ttl_s=ttl_s), timeout=block_s + 2.0
+            )
         finally:
             leases_mod.coordination = orig_coordination
 
@@ -525,21 +537,14 @@ def test_start_raises_releases_lease_and_reacquires_after_backoff():
 
             # Released promptly after the failure — well under the ttl_s
             # backoff — so a fresh holder can acquire almost immediately.
-            deadline = time.monotonic() + 0.5
-            acquired_elsewhere = False
-            while time.monotonic() < deadline:
-                if coordination().lease_acquire("start-fail-lease", "someone-else", ttl_s=ttl_s):
-                    acquired_elsewhere = True
-                    break
-                await asyncio.sleep(0.01)
-            assert acquired_elsewhere, "lease was not released promptly after start() failure"
+            await _wait_until(
+                lambda: coordination().lease_acquire("start-fail-lease", "someone-else", ttl_s=ttl_s), timeout=0.5
+            )
             coordination().lease_release("start-fail-lease", "someone-else")
 
             # After backing off for ttl_s, the original holder retries
             # acquisition and start() succeeds this time.
-            deadline = time.monotonic() + ttl_s + 2
-            while time.monotonic() < deadline and "start-ok" not in consumer.events:
-                await asyncio.sleep(0.02)
+            await _wait_until(lambda: "start-ok" in consumer.events, timeout=ttl_s + 2)
             assert consumer.events == ["start-fail", "start-ok"]
             assert consumer.active is True
         finally:
@@ -562,19 +567,13 @@ def test_second_consumer_acquires_in_the_gap_after_start_failure():
             run_with_lease("gap-lease", "holder-a", ttl_s=ttl_s, start=failing.start, stop=failing.stop)
         )
         try:
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline and "start-fail" not in failing.events:
-                await asyncio.sleep(0.01)
-            assert "start-fail" in failing.events
+            await _wait_until(lambda: "start-fail" in failing.events, timeout=0.5)
 
             task_b = asyncio.create_task(
                 run_with_lease("gap-lease", "holder-b", ttl_s=ttl_s, start=healthy.start, stop=healthy.stop)
             )
             try:
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline and not healthy.active:
-                    await asyncio.sleep(0.01)
-                assert healthy.active is True, "second consumer never acquired the lease in the gap"
+                await _wait_until(lambda: healthy.active)
             finally:
                 await _cancel_and_await(task_b)
         finally:

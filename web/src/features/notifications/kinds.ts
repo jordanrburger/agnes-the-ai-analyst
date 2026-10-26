@@ -10,10 +10,22 @@ export interface KindStyle {
 }
 
 export const TONES: Record<KindTone, { background: string; color: string }> = {
-  library: { background: 'var(--ds-kind-library-soft)', color: 'var(--ds-kind-library)' },
-  plugin: { background: 'var(--ds-kind-plugin-soft)', color: 'var(--ds-kind-plugin)' },
-  memory: { background: 'var(--ds-kind-memory-soft)', color: 'var(--ds-kind-memory)' },
-  agent: { background: 'var(--ds-kind-agent-soft)', color: 'var(--ds-kind-agent)' },
+  library: {
+    background: 'var(--ds-kind-library-soft)',
+    color: 'var(--ds-kind-library-mark, var(--ds-kind-library))',
+  },
+  plugin: {
+    background: 'var(--ds-kind-plugin-soft)',
+    color: 'var(--ds-kind-plugin-mark, var(--ds-kind-plugin))',
+  },
+  memory: {
+    background: 'var(--ds-kind-memory-soft)',
+    color: 'var(--ds-kind-memory-mark, var(--ds-kind-memory))',
+  },
+  agent: {
+    background: 'var(--ds-kind-agent-soft)',
+    color: 'var(--ds-kind-agent-mark, var(--ds-kind-agent))',
+  },
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
@@ -21,7 +33,6 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
-  agent_schedule_attention: { label: 'Scheduled agent', glyph: 'agent', tone: 'agent' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
@@ -32,11 +43,17 @@ const KINDS: Record<string, KindStyle> = {
   corporate_memory_pending: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
-  issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
+  issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_transferred: { label: 'Agent ownership', glyph: 'agent', tone: 'agent' },
+  template_share_decision: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_share_declined: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -46,7 +63,25 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   memory_items: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
   studio_suggestions: { label: 'Studio suggestion', glyph: 'bulb', tone: 'neutral' },
   issue_reports: { label: 'Issue report', glyph: 'flag', tone: 'neutral' },
+  semantic_findings: { label: 'Semantic finding', glyph: 'metric', tone: 'neutral' },
+  semantic_reports: { label: 'Wrong-answer report', glyph: 'flag', tone: 'neutral' },
+  certification_requests: { label: 'Certification request', glyph: 'metric', tone: 'neutral' },
+  source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
+  open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
+  memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  membership_change_tracking: {
+    label: 'Membership Change Tracking',
+    glyph: 'library',
+    tone: 'library',
+  },
 }
+
+const ROLLED_UP_QUEUES = new Set([
+  'source_gaps',
+  'open_questions',
+  'memory_review',
+  'membership_change_tracking',
+])
 
 export const QUEUE_GROUP_LABELS: Record<string, string> = {
   store_submissions: 'Store submissions',
@@ -55,6 +90,13 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   memory_items: 'Corporate Memory',
   studio_suggestions: 'Studio suggestions',
   issue_reports: 'Issue reports',
+  semantic_findings: 'Semantic findings',
+  semantic_reports: 'Wrong-answer reports',
+  certification_requests: 'Certification requests',
+  source_gaps: 'Source gaps',
+  open_questions: 'Open questions',
+  memory_review: 'Memory review',
+  membership_change_tracking: 'Membership Change Tracking',
 }
 
 const QUEUE_NOUNS: Record<string, [string, string]> = {
@@ -64,6 +106,9 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
   memory_items: ['Corporate Memory item', 'Corporate Memory items'],
   studio_suggestions: ['Studio suggestion', 'Studio suggestions'],
   issue_reports: ['issue report', 'issue reports'],
+  semantic_findings: ['semantic finding', 'semantic findings'],
+  semantic_reports: ['wrong-answer report', 'wrong-answer reports'],
+  certification_requests: ['certification request', 'certification requests'],
 }
 
 export function olderLabel(queue: string, count: number | null): string {
@@ -83,6 +128,15 @@ const QUEUE_URLS: [string, string][] = [
   ['/admin/studio', 'studio_suggestions'],
   ['/admin/issues', 'issue_reports'],
 ]
+
+export function isRolledUp(item: { kind: string; target_type?: string | null }): boolean {
+  return item.kind === 'admin_queue' && ROLLED_UP_QUEUES.has(item.target_type ?? '')
+}
+
+export function rolledUpCount(item: { title: string }): number | null {
+  const match = /\d+/.exec(item.title)
+  return match ? Number(match[0]) : null
+}
 
 export function isBacklog(item: { kind: string; target_type?: string | null }): boolean {
   return item.kind === 'admin_queue' && item.target_type === 'admin_queue'
@@ -130,6 +184,11 @@ export function kindStyle(kind: string, targetType?: string | null): KindStyle {
 
 const QUEUE_AREAS: [string, string][] = [
   ['/admin/store/lint', 'Store lint'],
+  ['/admin/improvement/source-gaps', 'Source gaps'],
+  ['/admin/improvement/questions', 'Open knowledge questions'],
+  ['/admin/improvement', 'Improvement'],
+  ['/admin/semantic-layer', 'Semantic layer'],
+  ['/metric-catalog/requests', 'Certification requests'],
   ['/admin/store', 'Store'],
   ['/admin/corporate-memory', 'Corporate Memory'],
   ['/admin/studio', 'Studio'],
@@ -137,6 +196,7 @@ const QUEUE_AREAS: [string, string][] = [
   ['/admin/agents/requests', 'Agent sharing'],
   ['/admin/agents', 'Agents'],
   ['/admin/access', 'Access'],
+  ['/admin/data-sources', 'Data'],
 ]
 
 export function queueArea(url: string | null | undefined): string {

@@ -240,18 +240,28 @@ def test_decline_inactive_requester_no_send(wired):
     assert not any(sent.values())
 
 
-def test_send_failure_never_raises(wired, monkeypatch):
+def test_send_failure_never_raises(wired, monkeypatch, caplog):
+    failed: list[str] = []
+
     def boom(*a, **k):
+        failed.append(a[0] if a else "")
         raise RuntimeError("down")
 
     monkeypatch.setattr("app.auth._common.send_smtp_email", boom)
     monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", boom)
     monkeypatch.setattr("app.artifacts.watch_delivery.send_slack", boom)
     monkeypatch.setattr("app.notifications.publish_notification", boom)
-    n.notify_owner("rq1")
-    n.notify_declined(dict(REQUEST))
+    caplog.set_level("WARNING", logger=n.logger.name)
+    assert n.notify_owner("rq1") is None
+    assert n.notify_declined(dict(REQUEST)) is None
     monkeypatch.setattr("src.repositories.users_repo", boom)
-    n.notify_owner("rq1")
+    assert n.notify_owner("rq1") is None
+    assert failed[:2] == ["owner1", "req1"]
+    assert [r.getMessage() for r in caplog.records if r.name == n.logger.name] == [
+        "access-request: owner notification failed for rq1",
+        "access-request: decline inbox notice failed for rq1",
+        "access-request: owner notification failed for rq1",
+    ]
 
 
 def test_neutralise_chat_helpers():

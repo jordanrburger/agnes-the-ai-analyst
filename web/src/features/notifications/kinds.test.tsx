@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { KindTile } from './KindTile'
-import { TONES, kindStyle } from './kinds'
+import { InboxMark } from './InboxMark'
+import { kindStyle } from './kinds'
 
 describe('kindStyle', () => {
   it.each([
@@ -17,9 +17,9 @@ describe('kindStyle', () => {
     ['admin_queue', 'store_verification', 'plugins', 'plugin'],
     ['corporate_memory_pending', null, 'memory', 'memory'],
     ['admin_queue', 'memory_items', 'memory', 'memory'],
-    ['agent_schedule_attention', null, 'agent', 'agent'],
     ['agent_share_decision', null, 'agent', 'agent'],
     ['agent_share_changed', null, 'agent', 'agent'],
+    ['agent_transferred', null, 'agent', 'agent'],
     ['admin_queue', 'agent_share_requests', 'agent', 'agent'],
     ['issue_support_reply', null, 'flag', 'neutral'],
     ['admin_queue', 'issue_reports', 'flag', 'neutral'],
@@ -29,34 +29,26 @@ describe('kindStyle', () => {
   ])('draws %s (%s) as %s in the %s tone', (kind, target, glyph, tone) => {
     expect(kindStyle(kind, target)).toMatchObject({ glyph, tone })
   })
-
-  it('colours tiles with the --ds-kind-* tokens only, never severity or --ds-resource-*', () => {
-    const used = JSON.stringify(TONES)
-    expect(used).not.toContain('--ds-resource-')
-    expect(used).not.toContain('--ds-accent-')
-    expect(Object.keys(TONES).sort()).toEqual(['agent', 'library', 'memory', 'neutral', 'plugin'])
-  })
 })
 
-describe('KindTile', () => {
-  it('draws the platform glyph sized to the tile, in the kind colour', () => {
-    const { container } = render(
-      <KindTile kind="store_submission" size={28} glyph={16} radius={8} />,
-    )
+describe('InboxMark', () => {
+  it('draws the kind on the shared kind tile with its kind icon', () => {
+    const { container } = render(<InboxMark kind="store_submission" />)
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
-    expect(tile.style.background).toBe('var(--ds-kind-plugin-soft)')
-    expect(tile.style.color).toBe('var(--ds-kind-plugin)')
-    const svg = tile.querySelector('svg')!
-    expect(svg.getAttribute('width')).toBe('16')
-    expect(svg.querySelectorAll('path')).toHaveLength(1)
+    expect(tile.getAttribute('data-kind-tile')).toBe('plugins')
+    expect(tile.querySelector('svg')!.getAttribute('data-agnes-icon')).toBe('plugin')
+  })
+
+  it('draws neutral kinds and the wallet on the neutral tile', () => {
+    const { container } = render(<InboxMark kind="wallet.topup" />)
+    const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
+    expect(tile.getAttribute('data-kind-tile')).toBe('group')
   })
 
   it('keeps the badge and the dimmed state', () => {
-    const { container } = render(
-      <KindTile kind="artifact_share" size={28} glyph={16} radius={8} badge="+3" dimmed />,
-    )
+    const { container } = render(<InboxMark kind="artifact_share" badge="+3" dimmed />)
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
-    expect(tile.style.opacity).toBe('0.7')
+    expect(tile).toHaveAttribute('data-dimmed')
     expect(tile.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
   })
 })

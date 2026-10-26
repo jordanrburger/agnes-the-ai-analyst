@@ -1,0 +1,20 @@
+{
+  "path": "/me/personal-agent",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Your artifact agent",
+    "chrome": "app",
+    "guard": "personal_artifact_agent",
+    "admin": false,
+    "private": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind the personal_artifact_agent switch: on this DuckDB-backed gate server its guard redirects home. Covered by web/src/routes/me/personal-agent.test.tsx."
+  }
+}

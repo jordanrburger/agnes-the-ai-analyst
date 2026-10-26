@@ -415,6 +415,48 @@ def profile_server(name: str) -> str | None:
     return str(server).rstrip("/") if server else None
 
 
+def profile_name_from_server(server: str) -> str | None:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(server.strip())
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    host = (parts.hostname or "").lower()
+    raw = "-".join(part for part in (host, str(port or ""), parts.path.lower()) if part)
+    name = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:32].strip("-")
+    return name if PROFILE_NAME_RE.fullmatch(name) else None
+
+
+def _numbered(base: str, n: int) -> str:
+    suffix = f"-{n}"
+    return base[: 32 - len(suffix)].rstrip("-") + suffix
+
+
+@dataclass(frozen=True)
+class ProfileSuggestion:
+    name: str
+    exists: bool
+
+
+def suggest_profile_for(server: str) -> ProfileSuggestion | None:
+    from cli.config import _same_server
+
+    names = list_profiles()
+    for name in names:
+        current = profile_server(name)
+        if current and _same_server(current, server):
+            return ProfileSuggestion(name, exists=True)
+    base = profile_name_from_server(server)
+    if base is None:
+        return None
+    candidate, n = base, 2
+    while candidate in names:
+        candidate, n = _numbered(base, n), n + 1
+    return ProfileSuggestion(candidate, exists=False)
+
+
 def _host(server: str | None) -> str:
     from urllib.parse import urlsplit
 

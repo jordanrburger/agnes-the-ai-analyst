@@ -27,13 +27,16 @@ fresh new-format row supersedes it. The parser never raises on old rows.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 _UPLOADED_FILENAME = "agnes-sessions-uploaded.txt"
 _PRIVATE_SKIPPED_FILENAME = "agnes-sessions-private-skipped.txt"
 _FAILED_FILENAME = "agnes-sessions-failed.txt"
 _RETRACTED_FILENAME = "agnes-sessions-retracted.txt"
+_PRIVATE_SENT_FILENAME = "agnes-sessions-private-sent.txt"
+_PRIVATE_FAILED_FILENAME = "agnes-sessions-private-failed.txt"
 
 
 def _claude_dir(workspace: Path) -> Path:
@@ -62,6 +65,14 @@ def failed_log_path(workspace: Path) -> Path:
 
 def retracted_log_path(workspace: Path) -> Path:
     return _claude_dir(workspace) / _RETRACTED_FILENAME
+
+
+def private_sent_log_path(workspace: Path) -> Path:
+    return _claude_dir(workspace) / _PRIVATE_SENT_FILENAME
+
+
+def private_failed_log_path(workspace: Path) -> Path:
+    return _claude_dir(workspace) / _PRIVATE_FAILED_FILENAME
 
 
 def _iso(when: datetime | None) -> str:
@@ -134,16 +145,22 @@ def read_failed_sessions(workspace: Path) -> set[str]:
     retry" contract. Keyed by session_id alone (not size): the permanent
     failure types — 413 too-large, 400 filename, 403 RBAC — all re-fail
     regardless of how the transcript grows, so a size-sensitive key would only
-    waste bandwidth re-uploading a file the server will reject again. Recovery
-    is clearing ``agnes-sessions-failed.txt`` (matching the old behaviour where
-    a dropped entry was gone for good). Rows are
+    waste bandwidth re-uploading a file the server will reject again. A ``413``
+    row without the fifth ``after-compaction`` field predates compaction and is
+    not counted. Recovery is clearing ``agnes-sessions-failed.txt`` (matching
+    the old behaviour where a dropped entry was gone for good). Rows are
     ``<iso>\\t<session_id>\\t<status>\\t<path>``; the session_id is the second
     field. Missing file / malformed rows → not counted.
     """
-    return _read_session_ids(failed_log_path(workspace), index=1)
+    return _read_session_ids(failed_log_path(workspace), index=1, include=_is_current_failure)
 
 
-def _read_session_ids(path: Path, index: int) -> set[str]:
+def _is_current_failure(parts: list[str]) -> bool:
+    is_legacy_too_large = len(parts) >= 3 and parts[2].strip() == "413" and len(parts) < 5
+    return not is_legacy_too_large
+
+
+def _read_session_ids(path: Path, index: int, include: Callable[[list[str]], bool] | None = None) -> set[str]:
     out: set[str] = set()
     try:
         text = path.read_text(encoding="utf-8")
@@ -152,6 +169,8 @@ def _read_session_ids(path: Path, index: int) -> set[str]:
     for raw in text.splitlines():
         parts = raw.split("\t")
         if len(parts) <= index:
+            continue
+        if include is not None and not include(parts):
             continue
         sid = parts[index].strip()
         if sid:
@@ -201,6 +220,8 @@ def mark_failed_permanent(
     transcript_path: os.PathLike | str,
     status_code: int | str,
     when: datetime | None = None,
+    *,
+    after_compaction: bool = False,
 ) -> None:
     """Append ``<iso_ts>\\t<session_id>\\t<status>\\t<path>`` to the failed audit log.
 
@@ -209,7 +230,10 @@ def mark_failed_permanent(
     validation). The path is logged for a forensic trail rather than silently
     dropped; the session is simply not recorded as uploaded.
     """
-    line = f"{_iso(when)}\t{session_id}\t{status_code}\t{transcript_path}\n"
+    line = f"{_iso(when)}\t{session_id}\t{status_code}\t{transcript_path}"
+    if after_compaction:
+        line += "\tafter-compaction"
+    line += "\n"
     with open(failed_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
 
@@ -218,6 +242,38 @@ def mark_retracted(workspace: Path, session_id: str, uploads_seen: int, when: da
     line = f"{_iso(when)}\t{session_id}\t{int(uploads_seen)}\n"
     with open(retracted_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
+
+
+def mark_private_sent(workspace: Path, session_id: str, when: datetime | None = None) -> None:
+    with open(private_sent_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(f"{_iso(when)}\t{session_id}\n")
+
+
+def read_private_sent(workspace: Path) -> set[str]:
+    return _read_session_ids(private_sent_log_path(workspace), index=1)
+
+
+def mark_private_failed(workspace: Path, session_id: str, when: datetime | None = None) -> None:
+    with open(private_failed_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(f"{_iso(when)}\t{session_id}\n")
+
+
+def read_private_failures(workspace: Path) -> dict[str, list[datetime]]:
+    try:
+        text = private_failed_log_path(workspace).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    failures: dict[str, list[datetime]] = {}
+    for raw in text.splitlines():
+        parts = raw.split("\t")
+        if len(parts) < 2 or not parts[1].strip():
+            continue
+        try:
+            when = datetime.fromisoformat(parts[0].strip())
+        except ValueError:
+            continue
+        failures.setdefault(parts[1].strip(), []).append(when if when.tzinfo else when.replace(tzinfo=UTC))
+    return failures
 
 
 def read_retracted(workspace: Path) -> set[str]:

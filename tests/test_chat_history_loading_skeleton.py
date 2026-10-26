@@ -41,6 +41,13 @@ def _load_and_render_history_body() -> str:
     return js[start:end]
 
 
+def _real_transcript_reset() -> str:
+    js = _read()
+    start = js.index("function _markRevalidating(")
+    end = js.index("function _dropProvisionalPaint(")
+    return js[start:end]
+
+
 def _real_upload_line_splitter() -> str:
     js = _read()
     start = js.index("  const _UPLOAD_LINE =")
@@ -54,13 +61,27 @@ def _node(script: str) -> dict:
         pytest.skip("node not available")
     harness = (
         "const events = [];\n"
-        "const _chatMessages = { innerHTML: '' };\n"
+        "const _chatMessages = { innerHTML: '', classList: { toggle() {} }, removeAttribute() {}, setAttribute() {} };\n"
         # The redraw announces itself so the file chips can come back on it.
-        "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
+        "const dispatched = [];\nconst document = { documentElement: { dataset: {} }, dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
+        "const _afterNextPaint = () => {};\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
+        "const window = {};\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"
         "const _resetUserNoteIndex = () => {};\n"
+        "let _provisional = null;\n"
+        "let _progressive = null;\n"
+        "const _takeInlineHistory = () => null;\n"
+        "const _snapshotsEligible = () => false;\n"
+        "const _snapshots = { put: () => null };\n"
+        "const _snapshotFailed = () => {};\n"
+        "const _cancelProgressiveRender = () => {};\n"
+        "const _scheduleProgressive = () => {};\n"
+        "const _acceptHistoryEnvelope = (id, data) => data;\n"
+        "const _sharedGet = (...args) => api(...args);\n"
+        "const _newestPagePath = (id) => id;\n"
+        "const _renderHistoryTail = (el, h) => { h.forEach((m) => renderMessage(m)); return 0; };\n"
         "let _openGeneration = 1;\n"
         "let _renderedHistory = { chatId: null, fingerprint: null };\n"
         "const inFlightToolCalls = new Map();\n"
@@ -74,12 +95,15 @@ def _node(script: str) -> dict:
         "const api = (...args) => apiImpl(...args);\n"
         "const _historyFingerprint = (h) => JSON.stringify(h);\n"
         "const handleExpiredSession = () => false;\n"
+        "const HISTORY_LOAD_STATUS = \"Couldn't refresh this conversation. Nothing is lost.\";\n"
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
         "let _sessionEmptyConfirmed = false;\n"
         "const _adoptSessionMemoryChoice = () => {};\n"
         "const _flushUserNoteDismissals = () => {};\n"
+        "const _clearTranscriptItems = () => {};\n"
         "let _agentsLoaded = Promise.resolve();\n"
+        "async function _agentForGreeting(id) { await _agentsLoaded; return _agentById(id); }\n"
         "let _agentByIdImpl = () => null;\n"
         "const _agentById = (...args) => _agentByIdImpl(...args);\n"
         "let _currentAgentId = null;\n"
@@ -88,10 +112,13 @@ def _node(script: str) -> dict:
         "const _paintHistoryLoading = () => events.push('paint');\n"
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
+        "const _unsentChats = new Set();\n"
+        "const _claimComposerDraft = () => {};\n"
         # The empty branch offers an artifact discussion's suggested questions
         # (issue #2983) from the sidebar row; no row here, and the chips are
         # tests/test_suggested_questions_chips.py's concern.
         "let _sessionsCache = [];\n"
+        "function _isTopicMeta(meta) { return !!meta && meta.agent_thread === 'topic'; }\n"
         "const _syncArtifactStarterChips = () => 0;\n"
         "let lastAssistantArticle = null;\n"
         "let lastUserText = '';\n"
@@ -108,7 +135,7 @@ def _node(script: str) -> dict:
         # The artifacts strip (#2983) is fed from the same payload; its
         # rendering has its own harness in tests/test_chat_sources_ui.py.
         "const _artifactsFromHistory = () => [];\n"
-        "const _syncArtifactsStrip = () => {};\n" + _load_and_render_history_body()
+        "const _syncArtifactsStrip = () => {};\n" + _real_transcript_reset() + _load_and_render_history_body()
     )
     out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -225,6 +252,7 @@ def test_a_failed_switch_clears_the_skeleton_and_shows_capabilities():
     res = _node(
         """
         apiImpl = async () => { throw new Error('503 Service Unavailable'); };
+        _unsentChats.add('c1');
         loadAndRenderHistory('c1', { switching: true }).then((result) => {
           process.stdout.write(JSON.stringify({ events, result, statuses }));
         });
@@ -232,7 +260,7 @@ def test_a_failed_switch_clears_the_skeleton_and_shows_capabilities():
     )
     assert res["events"] == ["hideCapabilities", "paint", "clear", "showCapabilities"]
     assert res["result"]["ok"] is False
-    assert res["statuses"] == [{"text": "Could not load history: 503 Service Unavailable", "kind": "warn"}]
+    assert res["statuses"] == [{"text": "Couldn't refresh this conversation. Nothing is lost.", "kind": "warn"}]
 
 
 def test_a_failed_non_switching_call_stays_silent_as_before():

@@ -6,15 +6,32 @@ import {
   Popover,
   Select,
   Separator,
-  ToggleGroup,
   Tooltip,
   TooltipProvider,
   type SelectItem,
 } from '@keboola/design'
-import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
+import { usePointerOpen } from './triggerFocus'
+import { LayoutGrid, Rows3, SlidersHorizontal, Table2 } from '@keboola/design/icons'
 import { useNarrow } from './useNarrow'
+import { Segmented } from './Segmented'
 
-export type DisplayLayout = 'list' | 'grid'
+export type DisplayLayout = 'list' | 'grid' | 'table'
+
+const LAYOUTS: Record<DisplayLayout, { label: string; icon: ReactNode }> = {
+  list: { label: 'List', icon: <Rows3 aria-hidden size={14} /> },
+  grid: { label: 'Grid', icon: <LayoutGrid aria-hidden size={14} /> },
+  table: { label: 'Table', icon: <Table2 aria-hidden size={14} /> },
+}
+
+const DEFAULT_LAYOUTS: readonly DisplayLayout[] = ['list', 'grid']
+
+const isLayout = (value: string): value is DisplayLayout => value in LAYOUTS
+
+export interface DisplayLayoutChoice {
+  value: DisplayLayout
+  onChange(next: DisplayLayout): void
+  options?: readonly DisplayLayout[]
+}
 
 export interface DisplayChoice {
   value: string
@@ -28,7 +45,7 @@ export interface DisplayField {
 }
 
 export interface DisplayMenuProps {
-  layout?: { value: DisplayLayout; onChange: (next: DisplayLayout) => void }
+  layout?: DisplayLayoutChoice
   ordering?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
   grouping?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
   fields?: {
@@ -41,6 +58,7 @@ export interface DisplayMenuProps {
   onReset?: () => void
   /** Icon-only trigger; on by default at phone width. */
   compact?: boolean
+  disabled?: boolean
 }
 
 function toItems(choices: readonly DisplayChoice[]): SelectItem[] {
@@ -66,16 +84,20 @@ function DisplayMenuBody({
   changed = false,
   onReset,
   compact: compactProp,
+  disabled = false,
 }: DisplayMenuProps) {
   const narrow = useNarrow()
   const compact = compactProp ?? narrow
+  const focus = usePointerOpen()
   const trigger = (
     <Popover.Trigger asChild>
       <Button
         type="button"
         variant="invisible"
         size={compact ? 'icon-sm' : 'small'}
+        disabled={disabled}
         aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
+        {...focus.triggerProps}
       >
         <SlidersHorizontal aria-hidden size={16} />
         {compact ? null : 'Display'}
@@ -104,36 +126,38 @@ function DisplayMenuBody({
       ) : (
         trigger
       )}
-      <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
+      <Popover.Content
+        align="end"
+        collisionPadding={16}
+        className="tw:w-80 tw:p-4"
+        onCloseAutoFocus={focus.onCloseAutoFocus}
+      >
         <div className="tw:flex tw:flex-col tw:gap-4">
           {layout && (
             <Row id="display-layout" label="Layout">
-              <ToggleGroup
+              <Segmented
                 type="single"
                 size="small"
                 aria-labelledby="display-layout"
                 value={layout.value}
                 onValueChange={(next) => {
-                  if (next === 'grid' || next === 'list') layout.onChange(next)
+                  if (isLayout(next)) layout.onChange(next)
                 }}
               >
-                <ToggleGroup.Item value="list" aria-label="List">
-                  <Rows3 aria-hidden size={14} />
-                  List
-                </ToggleGroup.Item>
-                <ToggleGroup.Item value="grid" aria-label="Grid">
-                  <LayoutGrid aria-hidden size={14} />
-                  Grid
-                </ToggleGroup.Item>
-              </ToggleGroup>
+                {(layout.options ?? DEFAULT_LAYOUTS).map((option) => (
+                  <Segmented.Item key={option} value={option} aria-label={LAYOUTS[option].label}>
+                    {LAYOUTS[option].icon}
+                    {LAYOUTS[option].label}
+                  </Segmented.Item>
+                ))}
+              </Segmented>
             </Row>
           )}
           {ordering && (
             <Row id="display-ordering" label="Ordering">
-              <span className="tw:w-40">
+              <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-ordering"
-                  sizing="small"
                   items={toItems(ordering.items)}
                   value={ordering.value}
                   onValueChange={(next) => {
@@ -146,10 +170,9 @@ function DisplayMenuBody({
           )}
           {grouping && (
             <Row id="display-grouping" label="Grouping">
-              <span className="tw:w-40">
+              <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-grouping"
-                  sizing="small"
                   items={toItems(grouping.items)}
                   value={grouping.value}
                   onValueChange={(next) => {

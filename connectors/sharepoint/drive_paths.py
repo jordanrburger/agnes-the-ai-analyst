@@ -43,7 +43,32 @@ class ItemPathUnavailable(ValueError):
 def item_rel_path_from_body(body: dict[str, Any]) -> str:
     parent = body.get("parentReference") or {}
     if body.get("root") is not None or not parent.get("path"):
-        raise ItemPathUnavailable(
-            f"Graph returned no drive-relative parent path for item {body.get('id')!r}"
-        )
+        raise ItemPathUnavailable(f"Graph returned no drive-relative parent path for item {body.get('id')!r}")
     return drive_relative_path(parent, str(body.get("name") or ""))
+
+
+def scope_drives_and_sites(config: dict[str, Any]) -> tuple[list[str], list[str]]:
+    drives: list[str] = []
+    sites: list[str] = []
+    for scope in config.get("scopes") or []:
+        if not isinstance(scope, dict):
+            continue
+        scope_id = str(scope.get("source_scope_id") or "")
+        kind = scope_kind(scope_id) if scope_id else ""
+        if kind == "site":
+            sites.append(scope_id)
+        elif kind == "drive":
+            drives.append(scope_id)
+        elif scope.get("drive_id"):
+            drives.append(str(scope["drive_id"]))
+    return list(dict.fromkeys(drives)), list(dict.fromkeys(sites))
+
+
+def connection_collection_ids(config: dict[str, Any]) -> list[str]:
+    ids = [
+        str(row.get("collection_id"))
+        for key in ("scopes", "acl_zones")
+        for row in (config.get(key) or [])
+        if isinstance(row, dict) and row.get("collection_id")
+    ]
+    return list(dict.fromkeys(ids))

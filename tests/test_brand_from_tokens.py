@@ -36,8 +36,8 @@ def test_hex_to_rgb_triplet(mod):
 
 def test_paper_block_yields_only_plain_hex_ds_tokens(mod):
     tokens = mod.paper_hex_tokens(mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
-    assert tokens["--ds-primary"] == "#0369a1"
-    assert tokens["--ds-bg"] == "#f3f6fa"
+    assert tokens["--ds-primary"] == "#2b4292"
+    assert tokens["--ds-bg"] == "#fafbfc"
     assert all(k.startswith("--ds-") for k in tokens)
     assert all(len(v) == 7 and v.startswith("#") for v in tokens.values())
 
@@ -54,9 +54,9 @@ def test_generated_brand_validates_against_schema(mod):
     assert [e.message for e in validator.iter_errors(brand)] == []
     assert brand["id"] == "agnes-paper"
     assert brand["shell"] == "sidebar"
-    assert brand["theme"]["colors"]["primary"] == "3 105 161"
+    assert brand["theme"]["colors"]["primary"] == "43 66 146"
     assert brand["theme"]["colors"]["primaryForeground"] == "255 255 255"
-    assert brand["extensions"]["agnes"]["tokens"]["--ds-primary"] == "#0369a1"
+    assert brand["extensions"]["agnes"]["tokens"]["--ds-primary"] == "#2b4292"
 
 
 def test_committed_default_brand_is_fresh(mod):
@@ -115,11 +115,10 @@ def test_legacy_theme_brand_validates_and_is_fresh(mod, theme):
     )
 
 
-@pytest.mark.parametrize("theme", ["navy", "blue"])
-def test_legacy_theme_dark_palette_is_complete(mod, theme):
-    """Neither light override applies in dark mode, so a registry colour the
-    dark palette left out would fall back to a light colour that is wrong."""
-    brand = mod.build_legacy_brand(theme, mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("theme", ["paper", "navy", "blue"])
+def test_dark_palette_is_complete(mod, theme):
+    css = mod.TOKENS_CSS_PATH.read_text(encoding="utf-8")
+    brand = mod.build_default_brand(css) if theme == "paper" else mod.build_legacy_brand(theme, css)
     assert set(brand["theme"]["colorsDark"]) == set(brand["theme"]["colors"])
 
 

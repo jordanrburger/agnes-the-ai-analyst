@@ -28,6 +28,7 @@ _UPDATABLE = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -67,6 +68,7 @@ class AgentsPgRepository:
         memory_mode: str = "all",
         memory_write_mode: str = "propose",
         is_default: bool = False,
+        graph_mode: str = "all",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -86,13 +88,13 @@ class AgentsPgRepository:
                     INSERT INTO agents
                       (id, owner_user_id, name, slug, description, system_prompt, model,
                        token_budget_monthly, plugins_mode, connections_mode, tables_mode,
-                       memory_mode, memory_write_mode, is_default,
+                       memory_mode, memory_write_mode, is_default, graph_mode,
                        role, tone, greeting, knowledge, plugins, surfaces, status,
                        created_at, updated_at)
                     VALUES
                       (:id, :owner_user_id, :name, :slug, :description, :system_prompt, :model,
                        :token_budget_monthly, :plugins_mode, :connections_mode, :tables_mode,
-                       :memory_mode, :memory_write_mode, :is_default,
+                       :memory_mode, :memory_write_mode, :is_default, :graph_mode,
                        COALESCE(:role, ''), COALESCE(:tone, 'concise'), COALESCE(:greeting, ''),
                        COALESCE(:knowledge, '[]'), COALESCE(:plugins, '[]'), COALESCE(:surfaces, '{}'),
                        COALESCE(:status, 'draft'), :created_at, :updated_at)
@@ -113,6 +115,7 @@ class AgentsPgRepository:
                     "memory_mode": memory_mode,
                     "memory_write_mode": memory_write_mode,
                     "is_default": is_default,
+                    "graph_mode": graph_mode,
                     "role": role,
                     "tone": tone,
                     "greeting": greeting,
@@ -130,6 +133,14 @@ class AgentsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         return dict(row) if row else None
+
+    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM agents WHERE id = ANY(:ids)"), {"ids": ids}).mappings().all()
+        return {r["id"]: dict(r) for r in rows}
 
     def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
@@ -257,11 +268,51 @@ class AgentsPgRepository:
                 params,
             )
 
+    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        with self._engine.begin() as conn:
+            moved = conn.execute(
+                sa.text(
+                    "UPDATE agents SET owner_user_id = :to_user, slug = :slug, updated_at = :now "
+                    "WHERE id = :agent_id AND owner_user_id = :from_user AND deleted_at IS NULL RETURNING id"
+                ),
+                {
+                    "to_user": to_user_id,
+                    "slug": slug,
+                    "now": datetime.now(timezone.utc),
+                    "agent_id": agent_id,
+                    "from_user": from_user_id,
+                },
+            ).first()
+            if moved is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_scope SET granted_by = :to_user "
+                    "WHERE agent_id = :agent_id AND (granted_by = :from_user OR granted_by IS NULL)"
+                ),
+                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET owner_user_id = :to_user "
+                    "WHERE agent_id = :agent_id AND owner_user_id = :from_user"
+                ),
+                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+            )
+        return True
+
     def soft_delete(self, agent_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id"),
                 {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
+            )
+
+    def clear_memory_auto_notice(self, agent_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agents SET memory_auto_notice_at = NULL WHERE id = :id"),
+                {"id": agent_id},
             )
 
     def _free_default_slug(self, owner_user_id: str) -> str:
@@ -296,65 +347,76 @@ class AgentsPgRepository:
         on first touch instead of by a migration step.
         """
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM agents "
-                        "WHERE owner_user_id = :owner_user_id AND is_default AND deleted_at IS NULL"
-                    ),
-                    {"owner_user_id": owner_user_id},
-                )
-                .mappings()
-                .first()
+            live = self._live_default_on(conn, owner_user_id)
+        if live and live.get("status") == "ready":
+            return live
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"agents.default:{owner_user_id}"},
             )
-        if row:
-            existing = dict(row)
+            return self._seed_default_on(conn, owner_user_id)
+
+    def _live_default_on(self, conn: Any, owner_user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM agents WHERE owner_user_id = :owner AND is_default AND deleted_at IS NULL"),
+                {"owner": owner_user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def _seed_default_on(self, conn: Any, owner_user_id: str) -> dict[str, Any]:
+        existing = self._live_default_on(conn, owner_user_id)
+        if existing:
             if (existing.get("status") or "") != "ready":
-                with self._engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE agents SET status = 'ready' WHERE id = :id"),
-                        {"id": existing["id"]},
-                    )
+                conn.execute(sa.text("UPDATE agents SET status = 'ready' WHERE id = :id"), {"id": existing["id"]})
                 existing["status"] = "ready"
             return existing
-
-        with self._engine.begin() as conn:
-            stale = conn.execute(
-                sa.text(
-                    "SELECT id FROM agents WHERE owner_user_id = :owner_user_id "
-                    "AND is_default AND deleted_at IS NOT NULL "
-                    "ORDER BY deleted_at DESC LIMIT 1"
-                ),
-                {"owner_user_id": owner_user_id},
-            ).first()
-            if stale:
-                conn.execute(
-                    sa.text(
-                        "UPDATE agents SET deleted_at = NULL, is_default = TRUE, "
-                        "status = 'ready', updated_at = :updated_at WHERE id = :id"
-                    ),
-                    {"updated_at": datetime.now(timezone.utc), "id": stale[0]},
-                )
+        stale = conn.execute(
+            sa.text(
+                "SELECT id FROM agents WHERE owner_user_id = :owner "
+                "AND is_default AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 1"
+            ),
+            {"owner": owner_user_id},
+        ).first()
+        now = datetime.now(timezone.utc)
         if stale:
-            return self.get_by_id(stale[0])  # type: ignore[return-value]
-
-        agent_id = str(uuid4())
-        self.create(
-            id=agent_id,
-            owner_user_id=owner_user_id,
-            name="Default",
-            slug=self._free_default_slug(owner_user_id),
-            plugins_mode="all",
-            connections_mode="all",
-            tables_mode="all",
-            memory_mode="all",
-            memory_write_mode="propose",
-            is_default=True,
-            status="ready",
-        )
-        result = self.get_by_id(agent_id)
-        assert result is not None
-        return result
+            agent_id = stale[0]
+            conn.execute(
+                sa.text(
+                    "UPDATE agents SET deleted_at = NULL, is_default = TRUE, "
+                    "status = 'ready', updated_at = :now WHERE id = :id"
+                ),
+                {"now": now, "id": agent_id},
+            )
+        else:
+            agent_id = str(uuid4())
+            taken = {
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT slug FROM agents WHERE owner_user_id = :owner AND slug LIKE 'default%'"),
+                    {"owner": owner_user_id},
+                ).all()
+            }
+            slug = next(
+                (c for c in ["default", *(f"default-{n}" for n in range(2, 1000))] if c not in taken),
+                f"default-{uuid4().hex[:8]}",
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agents (id, owner_user_id, name, slug, plugins_mode, connections_mode, "
+                    "tables_mode, memory_mode, memory_write_mode, is_default, role, tone, greeting, knowledge, "
+                    "plugins, surfaces, status, created_at, updated_at) VALUES (:id, :owner, 'Default', :slug, "
+                    "'all', 'all', 'all', 'all', 'auto', TRUE, '', 'concise', '', '[]', '[]', '{}', 'ready', "
+                    ":now, :now)"
+                ),
+                {"id": agent_id, "owner": owner_user_id, "slug": slug, "now": now},
+            )
+        row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        return dict(row)
 
     def set_scope(
         self,
@@ -513,7 +575,9 @@ class AgentsPgRepository:
             return 0
         with self._engine.begin() as conn:
             rows = conn.execute(
-                sa.text("SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, :uid) > 0"),
+                sa.text(
+                    "SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, :uid) > 0"
+                ),
                 {"uid": user_id},
             ).all()
             scrubbed = [(row[0], scope_without_caller(row[1], user_id)) for row in rows]

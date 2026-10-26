@@ -25,6 +25,7 @@ from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
@@ -57,6 +58,10 @@ class CertifiedQueryUpdateBody(BaseModel):
 
 class CertifiedQueryOwnerBody(BaseModel):
     owner: str = Field(min_length=1, max_length=320)
+
+
+class CertifiedQueryRefreshPolicyBody(BaseModel):
+    refresh_on_open: bool
 
 
 class CertifiedQueryCertifyBody(BaseModel):
@@ -106,6 +111,11 @@ class CertifiedQuerySummary(BaseModel):
     )
     owner: OwnerRef | None = None
     definition_hash: str
+    refresh_on_open: bool = Field(
+        default=False,
+        description="Whether a report refreshes this query's numbers when a reader opens it, while the "
+        "certification is current and its daily check is healthy.",
+    )
     created_by: str
     created_by_email: str | None = None
     created_at: datetime
@@ -147,6 +157,12 @@ class CertifiedQueryList(BaseModel):
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _execution_failed(message: str, category: str | None) -> CategorizedHTTPException:
+    return CategorizedHTTPException(
+        422, {"code": "reference_execution_failed", "message": message}, failure_category=category
+    )
 
 
 def _invalid(exc: CertifiedQueryError) -> HTTPException:
@@ -284,6 +300,7 @@ def _summary(
         "metric_id": query.get("metric_id"),
         "owner": {"user_id": owner_id, "email": emails.get(owner_id)} if owner_id else None,
         "definition_hash": query["definition_hash"],
+        "refresh_on_open": bool(query.get("refresh_on_open")),
         "created_by": query["created_by"],
         "created_by_email": emails.get(query["created_by"]),
         "created_at": query["created_at"],
@@ -392,9 +409,9 @@ def _run_as_owner(owner: dict[str, Any], sql: str) -> results.Tabular:
             sql, user=owner, max_rows=results.MAX_ROWS, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
         )
     except HTTPException as exc:
-        raise _coded(422, "reference_execution_failed", _detail_text(exc.detail)) from None
+        raise _execution_failed(_detail_text(exc.detail), getattr(exc, "failure_category", None)) from None
     except Exception as exc:  # noqa: BLE001
-        raise _coded(422, "reference_execution_failed", _detail_text(str(exc))) from None
+        raise _execution_failed(_detail_text(str(exc)), execution_failure_category(exc)) from None
     if outcome.truncated:
         raise _coded(
             422, "result_too_large", f"the query returned more than {results.MAX_ROWS} rows; narrow the reference run"
@@ -569,6 +586,34 @@ def update_certified_query(
         fields=sorted(fields),
         previous_definition_hash=query["definition_hash"],
         definition_hash=row["definition_hash"],
+    )
+    return _detail(row, user, reach)
+
+
+@router.put("/api/certified-queries/{query_id}/refresh-policy", response_model=CertifiedQueryDetail)
+def set_certified_query_refresh_policy(
+    query_id: str,
+    body: CertifiedQueryRefreshPolicyBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Set whether reports refresh this query's numbers when a reader opens them (owner or admin).
+
+    The setting sits outside the definition hash: changing it never touches the
+    certification. A report entry is refreshed on open only while the certification
+    is current and its daily check is healthy.
+    """
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    row = certified_queries_repo().set_refresh_on_open(query["id"], body.refresh_on_open)
+    if row is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(
+        user,
+        "certified_query.refresh_policy_update",
+        row["id"],
+        refresh_on_open=bool(row["refresh_on_open"]),
+        previous_refresh_on_open=bool(query.get("refresh_on_open")),
     )
     return _detail(row, user, reach)
 

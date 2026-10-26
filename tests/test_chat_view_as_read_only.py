@@ -124,6 +124,7 @@ const fetch = async () => ({{
   headers: {{ get: () => null }},
   json: async () => ({json.dumps(body)}),
 }});
+const _snapshots = {{ noteResponseIdent() {{}}, clear() {{}}, drop() {{}} }};
 {fn}
 (async () => {{
   try {{ await api("/api/chat/sessions", {{ method: "POST" }}); }}
@@ -162,6 +163,7 @@ def _handle(err: dict) -> dict:
     src = CHAT_JS.read_text(encoding="utf-8")
     fn = _slice(src, "function handleExpiredSession(err) {")
     script = f"""
+const _snapshots = {{ noteResponseIdent() {{}}, clear() {{}}, drop() {{}} }};
 const statuses = [];
 const setStatus = (text, kind) => statuses.push({{ text, kind }});
 const location = {{ pathname: "/chat", search: "", hash: "", href: "" }};

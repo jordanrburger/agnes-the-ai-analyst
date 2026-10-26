@@ -12,8 +12,8 @@ _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpu
 
 _CANONICAL = "client:corundum-foods"
 _VARIANT = "client:corundum-foods-inc"
-_VANTABLE = "engagement:vantable-systems-ai-value-backlog"
-_OSPREY = "engagement:osprey-fulfillment-group-ai-value-backlog"
+_VANTABLE = "engagement:vantable-systems-ops-value-review"
+_OSPREY = "engagement:osprey-fulfillment-group-ops-value-review"
 
 _HIGHER_IS_BETTER = (
     "node_precision",
@@ -154,11 +154,11 @@ def _same_name_pair(truth, *, merge):
         return {
             "id": truth_id,
             "type": "engagement",
-            "attrs": {"name": "AI Value Backlog"},
+            "attrs": {"name": "Ops Value Review"},
             "evidence": evidence,
         }
 
-    rows = [row(_VANTABLE, "6227"), row(_OSPREY, "4735")]
+    rows = [row(_VANTABLE, "7641"), row(_OSPREY, "4677")]
     if merge:
         rows[1]["id"] = rows[0]["id"]
     return _result(rows, [])

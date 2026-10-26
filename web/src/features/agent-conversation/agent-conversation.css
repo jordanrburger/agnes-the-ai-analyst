@@ -1,0 +1,100 @@
+.agent-conv-header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3, 12px);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: var(--agent-conv-header-h, 72px);
+}
+.agent-conv-header__who {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.agent-conv-header__name {
+  margin: 0;
+  font-size: var(--fs-16, 1rem);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-conv-header__line {
+  margin: 0;
+  font-size: var(--fs-13, 0.8125rem);
+  color: var(--ds-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-conv-header[data-tone='failed'] .agent-conv-header__line {
+  color: var(--ds-accent-danger-ink);
+}
+.agent-conv-header[data-tone='needs-you'] .agent-conv-header__line {
+  color: var(--ds-accent-warn-ink);
+}
+.agent-conv-header__sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.agent-conv-header__sub .agent-conv-header__line::before {
+  content: '·';
+  margin-right: 6px;
+}
+.agent-conv-switch {
+  min-width: 0;
+  max-width: 65%;
+  flex: 0 1 auto;
+  margin-left: -8px;
+}
+.agent-conv-header__sub .agent-conv-header__line {
+  flex: 1 1 0;
+  min-width: 2.5em;
+}
+.agent-conv-switch__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-conv-header__topic {
+  color: var(--ds-text-secondary);
+}
+.agent-conv-menu__done {
+  color: var(--ds-text-muted);
+}
+.agent-conv-menu__unread {
+  font-weight: var(--fw-600, 600);
+}
+.agent-conv-header__earlier {
+  font-size: var(--fs-13, 0.8125rem);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+.agent-conv-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.agent-conv-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .agent-conv-header__earlier {
+    display: none;
+  }
+  .agent-conv-header__sub .agent-conv-header__line {
+    display: none;
+  }
+  .agent-conv-switch {
+    max-width: 100%;
+  }
+}

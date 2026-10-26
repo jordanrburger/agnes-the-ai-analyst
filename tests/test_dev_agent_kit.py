@@ -48,6 +48,7 @@ REQUIRED_AGENTS = [
     "agnes-reviewer-architecture",
     "agnes-reviewer-rbac",
     "agnes-reviewer-parity",
+    "agnes-reviewer-ui",
     "agnes-review-consolidator",
     "agnes-builder",
     "agnes-decomposer",
@@ -90,6 +91,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
         "agnes-review-consolidator",
     }
     missing = sorted(roster - agent_names())
@@ -104,6 +106,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
     ],
 )
 def test_reviewers_reference_sync_map(agent):
@@ -113,7 +116,7 @@ def test_reviewers_reference_sync_map(agent):
 
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 CONVENTIONS = SKILLS_DIR / "agnes-conventions"
-PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page"]
+PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page", "ui"]
 
 
 def test_builder_references_conventions_and_sync_map():
@@ -176,12 +179,6 @@ def test_decomposer_uses_sync_map_coupling():
     )
 
 
-def test_integrator_serializes_migrations():
-    text = (AGENTS_DIR / "agnes-integrator.md").read_text(encoding="utf-8")
-    assert "migration" in text.lower(), "integrator must handle the migration task"
-    assert "worktree" in text.lower(), "integrator must collect worktree diffs"
-
-
 def test_agnes_build_command_references_only_existing_agents():
     path = COMMANDS_DIR / "agnes-build.md"
     assert path.exists(), "agnes-build.md command must exist"
@@ -191,6 +188,7 @@ def test_agnes_build_command_references_only_existing_agents():
     text = path.read_text(encoding="utf-8")
     referenced = set(re.findall(r"agnes-[\w-]+", text))
     # command + skill names that are not agents:
-    referenced -= {"agnes-build", "agnes-review", "agnes-conventions"}
+    referenced -= {"agnes-build", "agnes-review"}
+    referenced -= {p.name for p in SKILLS_DIR.iterdir() if p.is_dir()}
     unknown = sorted(referenced - agent_names())
     assert not unknown, f"agnes-build references unknown agents: {unknown}"

@@ -44,10 +44,17 @@ def _stored():
 
 
 def test_resubmitting_the_stored_values_is_accepted(seeded_app):
-    _enable_in_overlay()
+    _enable_in_overlay(admin_group="00gADM")
     before = _stored()
     resp = _post(
-        seeded_app, {"domain": " ACME.okta.com ", "client_id": "0oa1 ", "group_prefix": "agnes-", "enabled": True}
+        seeded_app,
+        {
+            "domain": " ACME.okta.com ",
+            "client_id": "0oa1 ",
+            "group_prefix": "agnes-",
+            "enabled": True,
+            "admin_group": " 00gADM ",
+        },
     )
     assert resp.status_code == 200, resp.text
     assert _stored() == before
@@ -65,6 +72,7 @@ def test_resubmitting_the_unset_defaults_is_accepted(seeded_app):
         {"domain": "other.okta.com"},
         {"client_id": "0oa2"},
         {"group_prefix": "team-"},
+        {"admin_group": "00gOTHER"},
         {"enabled": False},
         {"client_id": "0oa2", "enabled": True},
     ],

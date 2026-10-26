@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import subprocess
 import urllib.error
 import urllib.request
@@ -312,10 +311,3 @@ def assert_container_path_exists(path: str) -> None:
 # isolation), they can append a randomized suffix themselves.
 E2E_USER_EMAIL = "e2e@agnes.local"
 E2E_USER_PASSWORD = "e2e-password-at-least-12-chars-aaaaaa"
-
-
-def random_session_marker() -> str:
-    """Return a 6-hex token suitable for embedding in chat prompts to
-    correlate WS frames with the originating test (helpful when one
-    chat session is reused across multiple test functions)."""
-    return secrets.token_hex(3)

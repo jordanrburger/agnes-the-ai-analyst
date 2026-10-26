@@ -25,6 +25,7 @@ from app.chat.runner import (
     question_timeout_message,
     turn_stopped_no_answer_message,
 )
+from tests.chat_fakes import _wait_until
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 
@@ -141,8 +142,7 @@ def test_a_human_gesture_clears_the_count_and_stops_nothing():
         for outcome, expected in (({"Which color?": "Red"}, "answered"), (None, "dismissed")):
             emitted.clear()
             task = asyncio.create_task(gate.ask(_tool_input()))
-            while not emitted:
-                await asyncio.sleep(0.01)
+            assert await _wait_until(lambda: bool(emitted))
             gate.resolve(emitted[0]["request_id"], outcome)
             assert (await task)[0] == expected
             assert signal.consecutive_timeouts == 0
@@ -170,8 +170,7 @@ def test_unattended_never_stops_the_turn():
         for _ in range(MAX_CONSECUTIVE_HUMAN_TIMEOUTS + 1):
             emitted.clear()
             task = asyncio.create_task(gate.ask(_tool_input()))
-            while not emitted:
-                await asyncio.sleep(0.01)
+            assert await _wait_until(lambda: bool(emitted))
             gate.resolve(emitted[0]["request_id"], UNATTENDED)
             assert await task == (UNATTENDED, None)
         assert signal.consecutive_timeouts == 0
@@ -202,8 +201,7 @@ def test_answer_hardening():
 
         # Non-dict → dismissed.
         task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(emitted))
         gate.resolve(emitted[0]["request_id"], "not-a-dict")
         assert await task == ("dismissed", None)
 
@@ -211,8 +209,7 @@ def test_answer_hardening():
         # truncated; entry count capped at 8.
         emitted.clear()
         task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(emitted))
         raw: dict = {f"q{i}": "a" for i in range(20)}
         raw["Which color?"] = "x" * 10_000
         raw["bad-key"] = 42
@@ -230,8 +227,7 @@ def test_answer_hardening():
         # All entries junk → dismissed, not answered-with-empty.
         emitted.clear()
         task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(emitted))
         gate.resolve(emitted[0]["request_id"], {"k": 1, 2: "v", "s": "  "})
         assert await task == ("dismissed", None)
 
@@ -243,8 +239,7 @@ def test_cancel_all_dismisses_and_clears_pending():
         emitted: list[dict] = []
         gate = QuestionGate(emitted.append, timeout_seconds=5)
         task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(emitted))
         assert gate.awaiting_answer() is True
         gate.cancel_all()
         assert await task == ("dismissed", None)
@@ -265,11 +260,7 @@ def test_task_cancellation_retires_the_card():
         emitted: list[dict] = []
         gate = QuestionGate(emitted.append, timeout_seconds=30)
         task = asyncio.create_task(gate.ask(_tool_input()))
-        for _ in range(50):
-            await asyncio.sleep(0.01)
-            if gate._pending:
-                break
-        assert gate._pending, "the gate never registered a pending question"
+        assert await _wait_until(lambda: bool(gate._pending)), "the gate never registered a pending question"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -310,7 +301,7 @@ def test_request_ids_are_unique_across_gate_instances():
 
     def make_gate() -> QuestionGate:
         return QuestionGate(
-            lambda frame: (seen.append(frame["request_id"]) if frame.get("type") == "question_request" else None),
+            lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "question_request" else None,
             timeout_seconds=0.05,
         )
 

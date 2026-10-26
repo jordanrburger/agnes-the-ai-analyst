@@ -1,6 +1,7 @@
 import {
   Button,
   ButtonInline,
+  Combobox,
   FileUpload,
   FormGroup,
   Label,
@@ -10,15 +11,33 @@ import {
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
-import { useBlocker } from '@tanstack/react-router'
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import type { LANGUAGE_MODE } from '@keboola/design/editors'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { humanError } from '../api/errorMessages'
 import { ApiError } from '../api/errors'
+import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { formatSize } from './fileSize'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
+import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { PageSkeleton } from './PageSkeleton'
+import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { UrlTabs, type UrlTab } from './UrlTabs'
 import './patterns.css'
+
+const CodeField = lazy(() => import('./CodeField'))
 
 export type ComputedNode = ReactNode | ((values: FormValues) => ReactNode)
 
@@ -26,6 +45,7 @@ interface FieldBase {
   name: string
   label: string
   help?: ComputedNode
+  tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
 }
 
@@ -42,7 +62,13 @@ export interface TextLimits {
 export type FileAccept = Record<string, string[]>
 
 export type FormField =
-  | (FieldBase & TextLimits & { kind: 'text'; required?: boolean; placeholder?: string })
+  | (FieldBase &
+      TextLimits & {
+        kind: 'text'
+        required?: boolean
+        placeholder?: string
+        type?: 'email' | 'date'
+      })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
       TextLimits & {
@@ -68,7 +94,16 @@ export type FormField =
       maxSize?: number
       current?: ReactNode
     })
-  | (FieldBase & { kind: 'readonly'; value: ComputedNode })
+  | (FieldBase & {
+      kind: 'code'
+      required?: boolean
+      placeholder?: string
+      mode?: LANGUAGE_MODE
+      compareTo?: string
+      compareLabel?: string
+      tools?: CodeTool[]
+    })
+  | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
 
 export interface FieldAction {
   label: string
@@ -78,6 +113,7 @@ export interface FieldAction {
 export interface SelectOption {
   value: string
   label: string
+  hint?: ReactNode
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -103,10 +139,30 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
+  disableSubmitUntilDirty?: boolean
+  submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
+}
+
+export interface FormBodySection {
+  id: string
+  title: string
+  description?: ReactNode
+  badges?: ReactNode
+  intro?: ReactNode
+  body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
+}
+
+export type FormPageSection = FormSection | FormBodySection
+
+export interface SubmitConfirm {
+  title: string
+  body?: ReactNode
+  label: string
 }
 
 export interface DangerAction {
@@ -122,34 +178,49 @@ export interface DangerAction {
   onConfirm: () => Promise<unknown>
 }
 
+export interface FormPageTabs<T> {
+  label: string
+  form: { id: string; title: ReactNode }
+  others: (data: T) => UrlTab[]
+}
+
 export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
-  sections: (data: T) => FormSection[]
+  sections: (data: T) => FormPageSection[]
   danger?: (data: T) => DangerAction[]
+  tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
+  width?: 'narrow'
   children?: ReactNode
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 function ReadonlyRow({
   label,
   value,
   help,
+  name,
+  autoComplete,
 }: {
   label: string
   value: ReactNode
   help?: ReactNode
+  name?: string
+  autoComplete?: 'username'
 }) {
   return (
     <div className="form-page__readonly" role="group" aria-label={label}>
       <span className="form-page__readonly-label">{label}</span>
       <div className="form-page__readonly-value">{value}</div>
+      {autoComplete && typeof value === 'string' && (
+        <input type="text" hidden readOnly name={name} value={value} autoComplete={autoComplete} />
+      )}
       {help && <p className="form-page__readonly-help">{help}</p>}
     </div>
   )
@@ -248,18 +319,6 @@ function LengthCounter({ value, max }: { value: FormValue; max: number }) {
       {count} / {max}
     </span>
   )
-}
-
-const MEBIBYTE = 1024 * 1024
-
-function formatSize(bytes: number): string {
-  if (bytes >= MEBIBYTE) {
-    return `${Math.floor((bytes / MEBIBYTE) * 10) / 10} MB`
-  }
-  if (bytes >= 1024) {
-    return `${Math.floor(bytes / 1024)} KB`
-  }
-  return `${bytes} bytes`
 }
 
 function formatTypes(accept: FileAccept): string {
@@ -362,6 +421,45 @@ function FileInput({
   )
 }
 
+function SearchableSelect({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'select' }>
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (value: string) => void
+}) {
+  const inputId = useId()
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label htmlFor={inputId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      <Combobox<SelectOption>
+        id={inputId}
+        items={spec.options}
+        value={spec.options.find((option) => option.value === value) ?? null}
+        allowClear={false}
+        filter={(option, query) => matchesAllTerms(option.label, query)}
+        itemToStringLabel={(option) => option.label}
+        isItemEqualToValue={(a, b) => a.value === b.value}
+        onValueChange={(next) => {
+          if (next) onChange(next.value)
+        }}
+      />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
 function FieldActionButton({
   action,
   onValue,
@@ -397,7 +495,15 @@ function FieldControl({
 }) {
   const help = resolve(spec.help, values)
   if (spec.kind === 'readonly') {
-    return <ReadonlyRow label={spec.label} value={resolve(spec.value, values)} help={help} />
+    return (
+      <ReadonlyRow
+        label={spec.label}
+        value={resolve(spec.value, values)}
+        help={help}
+        name={spec.name}
+        autoComplete={spec.autoComplete}
+      />
+    )
   }
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
@@ -423,6 +529,7 @@ function FieldControl({
                 help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                type={spec.type}
                 action={
                   spec.maxLength !== undefined && (
                     <LengthCounter value={field.state.value} max={spec.maxLength} />
@@ -466,6 +573,22 @@ function FieldControl({
                 }
               />
             )
+          case 'code':
+            return (
+              <Suspense fallback={<SkeletonBlock label={`Loading ${spec.label}`} lines={6} />}>
+                <CodeField
+                  label={spec.label}
+                  value={String(field.state.value ?? '')}
+                  help={help}
+                  required={spec.required}
+                  placeholder={spec.placeholder}
+                  mode={spec.mode}
+                  compareTo={spec.compareTo}
+                  compareLabel={spec.compareLabel}
+                  tools={spec.tools}
+                />
+              </Suspense>
+            )
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
           case 'file':
@@ -479,9 +602,20 @@ function FieldControl({
               />
             )
           case 'select':
+            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+              return (
+                <SearchableSelect
+                  spec={spec}
+                  help={help}
+                  value={field.state.value}
+                  errors={field.state.meta.errors}
+                  onChange={(next) => field.handleChange(next)}
+                />
+              )
             return (
               <field.SelectField
                 label={spec.label}
+                tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
                 items={spec.options}
@@ -555,6 +689,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -615,6 +767,48 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
   )
 }
 
+function ConfirmedSubmit({
+  confirm,
+  label,
+  open,
+  setOpen,
+  submit,
+}: {
+  confirm: SubmitConfirm
+  label: string
+  open: boolean
+  setOpen: (open: boolean) => void
+  submit: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      await submit()
+    } finally {
+      setBusy(false)
+      setOpen(false)
+    }
+  }
+  return (
+    <>
+      <Button type="button" disabled={busy} onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+      <ConfirmAction
+        open={open}
+        title={confirm.title}
+        body={confirm.body}
+        confirmLabel={confirm.label}
+        busy={busy}
+        tone="primary"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => void run()}
+      />
+    </>
+  )
+}
+
 function SectionForm({
   section,
   onDirtyChange,
@@ -624,14 +818,32 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
+  const greyUntilDirty =
+    section.disableSubmitUntilDirty === true &&
+    section.fields.some((field) => field.kind !== 'readonly')
+  const [confirming, setConfirming] = useState(false)
+  const confirm = section.submitConfirm
+  const confirmFor = (values: FormValues) =>
+    typeof confirm === 'function' ? confirm(values) : (confirm ?? null)
+  const askFirst = (event: FormEvent) => {
+    if (section.submitDisabled || !confirmFor(form.state.values as FormValues)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setConfirming(true)
+  }
   return (
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
-        <form.FormBody id={formId} aria-label={section.title}>
+        <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
           {section.fields.map((spec) =>
             isComputed(spec) ? (
               <form.Subscribe key={spec.name} selector={(state) => state.values}>
@@ -652,8 +864,47 @@ function SectionForm({
               <Button type="button" disabled>
                 {section.submitLabel ?? 'Save'}
               </Button>
+            ) : confirm ? (
+              <form.Subscribe selector={(state) => state.values}>
+                {(values) => {
+                  const resolved = confirmFor(values)
+                  return resolved ? (
+                    <ConfirmedSubmit
+                      confirm={resolved}
+                      label={section.submitLabel ?? 'Save'}
+                      open={confirming}
+                      setOpen={setConfirming}
+                      submit={() => form.handleSubmit()}
+                    />
+                  ) : (
+                    <form.Subscribe selector={(state) => state.isSubmitting}>
+                      {(submitting) => (
+                        <Button type="submit" form={formId} disabled={submitting}>
+                          {section.submitLabel ?? 'Save'}
+                        </Button>
+                      )}
+                    </form.Subscribe>
+                  )
+                }}
+              </form.Subscribe>
             ) : (
-              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+              <form.Subscribe
+                selector={(state) => ({
+                  pristine: state.isDefaultValue,
+                  submitting: state.isSubmitting,
+                })}
+              >
+                {({ pristine, submitting }) => (
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                    disabled={(greyUntilDirty && pristine) || submitting}
+                  >
+                    {section.submitLabel ?? 'Save'}
+                  </Button>
+                )}
+              </form.Subscribe>
             )}
           </div>
         </form.FormBody>
@@ -662,11 +913,43 @@ function SectionForm({
   )
 }
 
+function SectionBody({
+  section,
+  onDirtyChange,
+}: {
+  section: FormBodySection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  const { id } = section
+  const report = useCallback((dirty: boolean) => onDirtyChange(id, dirty), [id, onDirtyChange])
+  useEffect(() => () => onDirtyChange(id, false), [id, onDirtyChange])
+  return (
+    <>
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
+      {section.body(report)}
+    </>
+  )
+}
+
+function SectionContent({
+  section,
+  onDirtyChange,
+}: {
+  section: FormPageSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return 'body' in section ? (
+    <SectionBody section={section} onDirtyChange={onDirtyChange} />
+  ) : (
+    <SectionForm section={section} onDirtyChange={onDirtyChange} />
+  )
+}
+
 function Section({
   section,
   onDirtyChange,
 }: {
-  section: FormSection
+  section: FormPageSection
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
   return (
@@ -676,7 +959,7 @@ function Section({
       badges={section.badges}
       meta={section.description}
     >
-      <SectionForm section={section} onDirtyChange={onDirtyChange} />
+      <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
@@ -739,26 +1022,6 @@ function DangerZone({
   )
 }
 
-function LeaveGuard({ dirty }: { dirty: boolean }) {
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  })
-  const blocked = blocker.status === 'blocked'
-  return (
-    <ConfirmAction
-      open={blocked}
-      title="Leave with unsaved changes?"
-      body="Changes you have not saved will be lost."
-      confirmLabel="Leave"
-      busy={false}
-      onCancel={() => blocked && blocker.reset()}
-      onConfirm={() => blocked && blocker.proceed()}
-    />
-  )
-}
-
 function useDirtySections() {
   const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
   const onDirtyChange = useCallback((id: string, dirty: boolean) => {
@@ -774,8 +1037,9 @@ function useDirtySections() {
 }
 
 export interface FormSections {
-  body: (section: FormSection, recordKey: string) => ReactNode
+  body: (section: FormPageSection, recordKey: string) => ReactNode
   guard: ReactNode
+  dirty: boolean
   onDirtyChange: (id: string, dirty: boolean) => void
 }
 
@@ -783,13 +1047,14 @@ export function useFormSections(): FormSections {
   const { dirty, onDirtyChange } = useDirtySections()
   return {
     body: (section, recordKey) => (
-      <SectionForm
+      <SectionContent
         key={`${recordKey}:${section.id}`}
         section={section}
         onDirtyChange={onDirtyChange}
       />
     ),
     guard: <LeaveGuard dirty={dirty} />,
+    dirty,
     onDirtyChange,
   }
 }
@@ -800,8 +1065,10 @@ export function FormPage<T>({
   notes,
   sections,
   danger,
+  tabs,
   loading,
   failed,
+  width,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -819,21 +1086,35 @@ export function FormPage<T>({
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
+  const form = (
+    <>
+      {sections(data).map((section) => (
+        <Section
+          key={`${section.id}:${generations[section.id] ?? 0}`}
+          section={section}
+          onDirtyChange={onDirtyChange}
+        />
+      ))}
+      {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+    </>
+  )
   return (
     <>
-      <div className="form-page">
+      <div className={width ? `form-page form-page--${width}` : 'form-page'}>
         <PageHeader {...header(data)} />
         {notes?.(data)}
-        {sections(data).map((section) => (
-          <Section
-            key={`${section.id}:${generations[section.id] ?? 0}`}
-            section={section}
-            onDirtyChange={onDirtyChange}
+        {tabs ? (
+          <UrlTabs
+            label={tabs.label}
+            source={{ param: 'tab' }}
+            keepMounted
+            tabs={[{ ...tabs.form, content: form }, ...tabs.others(data)]}
           />
-        ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+        ) : (
+          form
+        )}
       </div>
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
       {children}
     </>
   )

@@ -19,10 +19,8 @@ CHECK_MISSING = "check_missing"
 CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
-IDENTITY_MISMATCH = "identity_mismatch"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
-VIEWER_MODE = "viewer_mode"
 FEATURE_DISABLED = "feature_disabled"
 
 WITHHOLDING_LAPSES = frozenset({CERTIFICATION_REVOKED, DEFINITION_CHANGED})
@@ -138,6 +136,42 @@ def _lapse(
     return reason
 
 
+def refreshable_on_open(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
+    from src.repositories import certified_queries_repo
+
+    definition = certified_queries_repo().get(str((query.pin or {}).get("certified_query_id") or ""))
+    if definition is None or not definition.get("refresh_on_open"):
+        return False
+    definition, cert, check, superseded = _load(query)
+    if cert is None or _lapse(query, definition, cert, superseded) is not None:
+        return False
+    if evaluate_health(definition, cert, check, now).state != HEALTHY:
+        return False
+    return _source_is_newer_than_result(query, now, row, registry_rows)
+
+
+def _source_is_newer_than_result(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
+    current = provenance.read_versions(query.pinned_tables, registry_rows)
+    data_as_of, unverified = provenance.summarize(list(current.values()))
+    if data_as_of is None or unverified is not None:
+        return False
+    if _aware(datetime.fromisoformat(data_as_of)) + OVERDUE_AFTER <= _aware(now):
+        return False
+    evidence = (row or {}).get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("kind") != KIND:
+        return True
+    stored = {str(d.get("table_id")): d.get("as_of") for d in evidence.get("dependencies") or []}
+    return any(
+        stored.get(table_id) is None
+        or _aware(datetime.fromisoformat(entry["as_of"])) > _aware(datetime.fromisoformat(stored[table_id]))
+        for table_id, entry in current.items()
+    )
+
+
 def resolve_for_run(query: Query) -> Resolution:
     from src.repositories import users_repo
 
@@ -236,7 +270,6 @@ def evaluate(
     row: dict[str, Any] | None,
     has_object: bool,
     now: datetime,
-    identity_user_id: str | None,
 ) -> dict[str, Any]:
     row = row or {}
     evidence = row.get("evidence")
@@ -262,9 +295,6 @@ def evaluate(
         return projection(
             query, "lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), now, evidence, result_id, view
         )
-    owner = cert["reference_owner_user_id"]
-    if identity_user_id != owner or evidence.get("identity_user_id") != owner:
-        return projection(query, "unverified", IDENTITY_MISMATCH, now, evidence, result_id, view)
     if not has_object or not result_id:
         return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
     if evidence.get("unverified"):
@@ -276,7 +306,10 @@ def evaluate(
         return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
     if datetime.fromisoformat(expires) <= _aware(now):
         return projection(query, "lapsed", DATA_TOO_OLD, now, evidence, result_id, view)
-    return projection(query, "verified", None, now, evidence, result_id, view)
+    standing = provenance.scope_status(evidence)
+    if standing is None:
+        return projection(query, "unverified", provenance.SCOPE_UNKNOWN, now, evidence, result_id, view)
+    return projection(query, standing, None, now, evidence, result_id, view)
 
 
 def detail(evidence: dict[str, Any] | None) -> dict[str, Any] | None:

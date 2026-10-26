@@ -1,14 +1,69 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
   BroadShareConfirmation,
+  DataAppCollaborators,
+  DataAppDeployment,
+  DataAppDeploymentDetail,
+  DataAppDeploymentsList,
   DataAppDeployResult,
   DataAppDetail,
+  DataAppFilePutResult,
+  DataAppFilesList,
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
+  DataAppReadiness,
+  DataAppSecretsList,
+  DataAppSecretSetResult,
+  DataAppSecretUnsetResult,
   DataAppStopResult,
+  DataAppTable,
+  DataAppQueryCost,
+  DataAppUsage,
+  QueryCostPeriod,
 } from './types'
+
+interface LooseGet {
+  GET: (
+    path: string,
+    init: unknown,
+  ) => Promise<{ data?: unknown; error?: unknown; response: Response }>
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json()
+  } catch {
+    return null
+  }
+}
+
+async function putRawFile(slug: string, path: string, file: File): Promise<DataAppFilePutResult> {
+  const url = `/api/data-apps/${encodeURIComponent(slug)}/files/${encodeURIComponent(path)}`
+  const response = await fetch(url, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  })
+  const body = await readBody(response)
+  if (!response.ok)
+    throw new ApiError(
+      errorDetail(body, response),
+      response.status,
+      fieldErrors(body),
+      rawDetail(body),
+    )
+  return body as DataAppFilePutResult
+}
+
+export function filesUnavailableReason(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 503) return null
+  const detail = error.detail as { error?: string; reason?: string } | undefined
+  if (detail?.error !== 'data_app_files_unavailable') return null
+  return detail.reason ?? 'unavailable'
+}
 
 export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
@@ -29,8 +84,34 @@ export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation
   return null
 }
 
+export function asCollaboratorConfirmation(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null
+  try {
+    const detail = JSON.parse(error.message) as { error?: string; message?: string }
+    if (detail.error === 'collaborator_needs_confirmation') {
+      return detail.message ?? 'Adding a collaborator needs your confirmation.'
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function dataAppDetailApi(api: ApiClient) {
   return {
+    collaborators: (slug: string): Promise<DataAppCollaborators> =>
+      unwrap(api.GET('/api/data-apps/{slug}/collaborators', { params: { path: { slug } } })),
+    setCollaborators: (
+      slug: string,
+      principals: { type: 'user' | 'group'; id: string }[],
+      confirmOwnerDataAccess: boolean,
+    ): Promise<DataAppCollaborators> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/collaborators', {
+          params: { path: { slug } },
+          body: { principals, confirm_owner_data_access: confirmOwnerDataAccess },
+        }),
+      ),
     get: (slug: string): Promise<DataAppDetail> =>
       unwrap(api.GET('/api/data-apps/{slug}', { params: { path: { slug } } })),
     patch: (slug: string, payload: DataAppPatchPayload): Promise<DataAppPatchResult> =>
@@ -55,5 +136,116 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug }, query: { tail } },
         }),
       ),
+    usage: (slug: string, days: number): Promise<DataAppUsage> =>
+      unwrap(
+        (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/usage`, {
+          params: { query: { days } },
+        }) as Promise<{ data?: DataAppUsage; error?: unknown; response: Response }>,
+      ),
+    queryCost: (slug: string, period: QueryCostPeriod): Promise<DataAppQueryCost> =>
+      unwrap(
+        (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/query-cost`, {
+          params: { query: { period } },
+        }) as Promise<{ data?: DataAppQueryCost; error?: unknown; response: Response }>,
+      ),
+    setUsageTracking: (slug: string, enabled: boolean): Promise<DataAppPatchResult> =>
+      unwrap(
+        api.PATCH('/api/data-apps/{slug}', {
+          params: { path: { slug } },
+          body: { confirm_broad_share: false, usage_tracking: enabled } as DataAppPatchPayload,
+        }),
+      ),
+    remove: (slug: string, deleteTables = false): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}', {
+          params: { path: { slug }, query: { delete_tables: deleteTables } },
+        }),
+      ),
+    removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {
+          params: { path: { slug: parentSlug, draft_slug: draftSlug } },
+        }),
+      ),
+    readiness: (slug: string): Promise<DataAppReadiness> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/readiness', {
+          params: { path: { slug } },
+        }) as unknown as Promise<{ data?: DataAppReadiness; error?: unknown; response: Response }>,
+      ),
+    secrets: (slug: string): Promise<DataAppSecretsList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/secrets', { params: { path: { slug } } })),
+    setSecret: (slug: string, name: string, value: string): Promise<DataAppSecretSetResult> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/secrets/{name}', {
+          params: { path: { slug, name } },
+          body: { value },
+        }),
+      ),
+    unsetSecret: (slug: string, name: string): Promise<DataAppSecretUnsetResult> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}/secrets/{name}', {
+          params: { path: { slug, name } },
+        }),
+      ),
+    deployments: (slug: string): Promise<DataAppDeploymentsList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/deployments', { params: { path: { slug } } })),
+    deploymentDetail: (slug: string, deploymentId: string): Promise<DataAppDeploymentDetail> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/deployments/{deployment_id}', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    rollback: (slug: string, deploymentId: string): Promise<DataAppDeployResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/rollback', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    approveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/approve', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    unapproveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/unapprove', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    setDeploymentNote: (
+      slug: string,
+      deploymentId: string,
+      note: string,
+    ): Promise<DataAppDeployment> =>
+      unwrap(
+        api.PATCH('/api/data-apps/{slug}/deployments/{deployment_id}', {
+          params: { path: { slug, deployment_id: deploymentId } },
+          body: { note },
+        }),
+      ),
+    tables: (slug: string): Promise<{ tables: DataAppTable[] }> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/tables', {
+          params: { path: { slug } },
+        }) as unknown as Promise<{
+          data?: { tables: DataAppTable[] }
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    files: (slug: string): Promise<DataAppFilesList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/files', { params: { path: { slug } } })),
+    putFile: (slug: string, path: string, file: File): Promise<DataAppFilePutResult> =>
+      putRawFile(slug, path, file),
+    deleteFile: (slug: string, path: string): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}/files/{path}', {
+          params: { path: { slug, path } },
+        }),
+      ),
   }
 }
+
+export type { DataAppDeployment }

@@ -1,29 +1,42 @@
-import { Button, ButtonInline, Toaster, TooltipProvider, toast } from '@keboola/design'
+import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
+import { toast } from '../../patterns/toast'
 import {
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ArrowUpRight, Bell } from '@keboola/design/icons'
+import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  AskAgnesButton,
   FacetChips,
+  DisplayMenu,
   FacetFilter,
   IndexBody,
+  NothingFound,
   PageHeader,
   PrimaryActionButton,
   SidePanel,
   StateView,
   useFacetMenu,
+  LoadMoreOnScroll,
+  ViewBar,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
-import { plural } from './format'
+import {
+  unpublishedArtifactIds,
+  useMyWorkingCopies,
+  WorkingCopiesSection,
+} from '../artifact-editor/WorkingCopiesSection'
+import { listWords, plural } from './format'
+import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
-import type { ArtifactPatch, ArtifactRowData, FacetQuery } from './types'
+import type { ArtifactRowData, FacetQuery } from './types'
 import {
   KEYS,
   NEW_REPORT_PATH,
@@ -32,19 +45,16 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
-import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
+  readerUrl,
+  toggleCheck,
   columns,
   ownerName,
-  type DetailsFocus,
-  type FocusRequest,
   type RowContext,
 } from './columns'
 import {
   DesignSystemDetails,
-  DesignSystemsList,
-  designSystemKey,
   NewDesignSystemPanel,
   matchesDesignSystem,
   type DesignSystemRow,
@@ -65,22 +75,37 @@ import { ArtifactPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
-  ContentSystemsList,
-  contentSystemKey,
+  contentSystemSel,
   matchesContentSystem,
   SystemsExplainerButton,
   type ContentSystemRow,
 } from './ContentSystems'
-import { LoadMoreOnScroll } from './LoadMoreOnScroll'
-import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
+import { AppPreview } from './AppPreview'
+import { dataAppsApi } from '../data-apps-index/api'
+import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
+import {
+  APP,
+  KIND_HINTS,
+  PAGE,
+  appDetailsHref,
+  appInPlace,
+  appMatches,
+  appToRow,
+  mergeRows,
+} from './appRows'
+import { findSystem, SystemsList, systemSel } from './Systems'
+import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
+import { ShareDialog } from '../share-dialog/ShareDialog'
+import { CollaboratorsEditor } from '../data-app-detail/collaborators'
+import { SHARING_QUERY_KEYS } from '../data-app-detail/keys'
 import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
-  ViewBar,
   ArtifactViewTabs,
+  ClassicViewBar,
   hasViewChanges,
   sameDisplay,
   sameSearch,
@@ -88,18 +113,32 @@ import {
   useSavedViews,
   type SavedView,
 } from './Views'
-import { rowFacets } from './rowFacets'
+import { APP_ONLY_FACETS, PAGE_ONLY_FACETS, rowFacets } from './rowFacets'
+import {
+  AskSearchField,
+  AskSearchHint,
+  useAskSearch,
+  type IndexAsk,
+} from '../../patterns/AskSearch'
+import { useLookNext } from '../../patterns/look'
+import { looksLikeAsk, parseAsk, understood } from '../../patterns/askQuery'
+import { rememberScroll, useReturnScroll } from './returnScroll'
 import { TagPicker } from './TagsField'
 import {
   PLACE_DESCRIPTIONS,
+  SYSTEMS_SHORT_DESCRIPTION,
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
+  joinValues,
+  splitValues,
   tagsOf,
   isFiltered,
   isSentToMe,
   listQuery,
   ownerIdsToNames,
+  YOU,
+  REPORT,
   placeOf,
   placeSearch,
   searchHref,
@@ -115,7 +154,6 @@ const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
-const SHARING_QUERIES = new Set(['shares', 'share-groups', 'people'])
 const AUTO_PAGES = 4
 const RENDER_STEP = 50
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
@@ -124,7 +162,17 @@ const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
 
 type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash' | 'restore'
 
+const APP_BULK_WORDS: Record<BulkAction, string> = {
+  final: 'marked as final',
+  draft: 'reopened as drafts',
+  watch: 'watched',
+  tag: 'labelled',
+  trash: 'moved to trash',
+  restore: 'restored',
+}
+
 export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean {
+  if (row.app) return false
   const trashed = row.status === 'trashed'
   const canEdit = row.capabilities?.edit === true
   if (action === 'watch') return !row.i_watch && !trashed
@@ -132,6 +180,12 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   if (action === 'restore') return canEdit && trashed
   if (action === 'final' || action === 'draft') return canEdit && !trashed && row.status !== action
   return canEdit && !trashed
+}
+
+function withoutAppFacets(selection: FacetSelection): FacetSelection {
+  const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
+  return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
 function readableError(error: unknown): string {
@@ -194,33 +248,52 @@ export interface ArtifactsFiltersPageProps {
   instanceName: string
   instanceSettings?: ArtifactSettings
   newArtifactRequest?: number
+  canChat?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
 export interface ArtifactSettings {
+  web_editor?: boolean
+  static_previews?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
+  origin?: string | null
+  apps?: boolean
+  metric_governance?: boolean
 }
+
+const SEEN_OWNERS = new Map<string, Set<string>>()
 
 export function ArtifactsFiltersPage({
   client,
-  search,
+  search: routedSearch,
   currentUserId: me,
   isAdmin,
   instanceName,
   instanceSettings,
   newArtifactRequest = 0,
+  canChat = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
+  const reportsOn = instanceSettings?.metric_governance === true
+  const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
+  const search = useMemo<FiltersSearch>(() => {
+    if (!staleReport) return routedSearch
+    const kept = splitValues(routedSearch.kind).filter((kind) => kind !== REPORT)
+    return { ...routedSearch, kind: joinValues(kept) }
+  }, [staleReport, routedSearch])
+  useEffect(() => {
+    if (staleReport) onSearch(search, { replace: true })
+  }, [staleReport, search, onSearch])
   const api = useMemo(() => artifactsFiltersApi(client), [client])
   const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
+  const lookNext = useLookNext()
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
-  const docked = (width === null || width >= DOCK_MIN) && Boolean(search.sel)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -265,12 +338,24 @@ export function ArtifactsFiltersPage({
   const placeTitle = activeView?.name ?? PLACE_TITLES[place]
   const placeLede = activeView
     ? (activeView.description ?? `A view you saved, starting from ${PLACE_TITLES[place]}.`)
-    : PLACE_DESCRIPTIONS[place]
+    : place === 'systems' && lookNext
+      ? SYSTEMS_SHORT_DESCRIPTION
+      : PLACE_DESCRIPTIONS[place]
   const sharedPlace = place === 'shared'
   const patch = (next: Partial<FiltersSearch>, options?: { replace?: boolean }) =>
     onSearch({ ...search, ...(unknownView ? { v: undefined } : {}), ...next }, options)
 
-  const commitSearch = (next: string) =>
+  const [askDraft, setAskDraft] = useState<string | null>(null)
+  const askReady = useRef<(text: string) => boolean>(() => false)
+  const commitSearch = (next: string) => {
+    if (askReady.current(next)) {
+      setAskDraft(next)
+      return
+    }
+    setAskDraft(null)
+    commitQuery(next)
+  }
+  const commitQuery = (next: string) =>
     patch(
       next
         ? { q: next }
@@ -315,9 +400,14 @@ export function ArtifactsFiltersPage({
   const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
   const query = listQuery(search)
-  const isDesignSystems = place === 'design-systems'
-  const isContentSystems = place === 'content-systems'
-  const isLibrary = isDesignSystems || isContentSystems
+  const isLibrary = place === 'systems'
+  const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
+  const legacySel = !isLibrary ? search.sel : undefined
+  const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
+  useEffect(() => {
+    if (legacySel)
+      window.location.replace(`/artifacts/${encodeURIComponent(legacySel)}?return=${legacyBack}`)
+  }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
     queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
@@ -330,6 +420,55 @@ export function ArtifactsFiltersPage({
     refetchOnWindowFocus: false,
     enabled: !isLibrary,
   })
+  const appsMerged = instanceSettings?.apps === true
+  const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
+  const appsClient = useMemo(() => dataAppsApi(client), [client])
+  const apps = useQuery({
+    queryKey: ['data-apps'],
+    queryFn: appsClient.list,
+    staleTime: 30_000,
+    enabled: appsMerged,
+  })
+  const appRows = useMemo(
+    () =>
+      appsPlace
+        ? (apps.data?.apps ?? [])
+            .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
+            .map(appToRow)
+        : [],
+    [apps.data, appsPlace, place, me, search.q],
+  )
+  const placeTabs: Place[] = [
+    'all',
+    'mine',
+    'shared',
+    'watching',
+    ...(isAdmin ? ['instance' as const] : []),
+  ]
+  const placeTotals = useQueries({
+    queries: placeTabs.map((target) => {
+      const scoped = listQuery(placeSearch(target))
+      const base: FacetQuery =
+        scoped.include_trashed === false
+          ? { view: scoped.view, include_trashed: false }
+          : { view: scoped.view }
+      const query: FacetQuery = scoped.watching ? { ...base, watching: true } : base
+      return {
+        queryKey: KEYS.facets(query),
+        queryFn: () => api.facets(query),
+        staleTime: 60_000,
+        enabled: appsMerged,
+      }
+    }),
+  })
+  const placeCounts: Partial<Record<Place, number>> = {}
+  placeTabs.forEach((target, i) => {
+    const total = placeTotals[i]?.data?.total
+    if (total === undefined || !apps.isFetched) return
+    const appCount = (apps.data?.apps ?? []).filter((app) => appInPlace(target, app, me)).length
+    placeCounts[target] = total + appCount
+  })
+  const [creatingApp, setCreatingApp] = useState<NewAppKind | null>(null)
   const designSystems = useQuery({
     queryKey: KEYS.designSystems,
     queryFn: api.designSystems,
@@ -338,35 +477,34 @@ export function ArtifactsFiltersPage({
   const contentSystems = useQuery({
     queryKey: KEYS.contentSystems,
     queryFn: api.contentSystems,
-    enabled: isContentSystems,
+    enabled: isLibrary,
     staleTime: 5 * 60_000,
   })
   const allContentSystems: ContentSystemRow[] =
     (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
       ?.content_systems ?? []
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
-  const selectedContentSystem = isContentSystems
-    ? allContentSystems.find((row) => contentSystemKey(row) === search.sel)
-    : undefined
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
-  const selectedDesignSystem = isDesignSystems
-    ? allDesignSystems.find((row) => designSystemKey(row) === search.sel)
+  const selectedSystem = isLibrary
+    ? findSystem(search.sel, allDesignSystems, allContentSystems)
     : undefined
-  const selectedLibraryRow = selectedContentSystem ?? selectedDesignSystem
+  const selectedContentSystem = selectedSystem?.kind === 'content' ? selectedSystem.row : undefined
+  const selectedDesignSystem = selectedSystem?.kind === 'design' ? selectedSystem.row : undefined
+  const selectedLibraryRow = selectedSystem
   const linkedSelection = useRef(search.sel)
-  const libraryLoaded = isDesignSystems ? designSystems.isSuccess : contentSystems.isSuccess
-  const hasLibrarySelection = Boolean(selectedLibraryRow)
+  const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
+  const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
   useEffect(() => {
     if (!isLibrary || !libraryLoaded) return
-    if (!hasLibrarySelection || !search.sel) {
+    if (!selectedSel || !search.sel) {
       linkedSelection.current = undefined
       return
     }
     const key = search.sel
     const timer = window.setTimeout(() => {
       const card = document
-        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(key)}"]`)
+        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(selectedSel)}"]`)
         ?.closest<HTMLElement>('.index-card')
       if (!card) return
       const arrived = linkedSelection.current === key
@@ -377,11 +515,11 @@ export function ArtifactsFiltersPage({
         card.scrollIntoView({ block: 'nearest' })
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [isLibrary, libraryLoaded, hasLibrarySelection, search.sel])
+  }, [isLibrary, libraryLoaded, selectedSel, search.sel])
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
     queryFn: api.designSystemExamples,
-    enabled: isAdmin && isDesignSystems,
+    enabled: isAdmin && isLibrary,
     staleTime: Infinity,
     retry: false,
   })
@@ -397,28 +535,92 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
-  const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me))
+  const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me, lookNext))
   const renameOwner = useRef(patch)
   renameOwner.current = patch
   useEffect(() => {
     if (ownerNamed) renameOwner.current({ owner: ownerNamed }, { replace: true })
   }, [ownerNamed])
-  const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
+  const pageRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
+  const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
-  const facets = rowFacets(me, place, {
-    match: search.tagmatch ?? 'all',
-    onMatchChange: (match) =>
-      patch({ tagmatch: match === 'any' ? 'any' : undefined }, { replace: true }),
-    topicMatch: search.topicmatch ?? 'any',
-    onTopicMatchChange: (match) =>
-      patch({ topicmatch: match === 'all' ? 'all' : undefined }, { replace: true }),
-  })
-  const selection = selectionOf(search)
+  const appsOff = !appsMerged || apps.data?.enabled === false
+  const itemNoun = appsMerged ? 'page' : 'artifact'
+  const kinds = lookNext || appsMerged
+  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
+  const facets = rowFacets(
+    me,
+    place,
+    {
+      match: search.tagmatch ?? 'all',
+      onMatchChange: (match) =>
+        patch({ tagmatch: match === 'any' ? 'any' : undefined }, { replace: true }),
+      topicMatch: search.topicmatch ?? 'any',
+      onTopicMatchChange: (match) =>
+        patch({ topicmatch: match === 'all' ? 'all' : undefined }, { replace: true }),
+    },
+    undefined,
+    lookNext,
+  )
+    .filter(
+      (f) =>
+        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
+    )
+    .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
+  const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
+  for (const row of baseRows) {
+    const name = ownerName(row, me, lookNext)
+    if (name === YOU) continue
+    const seen = SEEN_OWNERS.get(me ?? '') ?? new Set<string>()
+    seen.add(name)
+    SEEN_OWNERS.set(me ?? '', seen)
+  }
+  const owners = [...(SEEN_OWNERS.get(me ?? '') ?? [])]
+  const ask: IndexAsk = {
+    vocabulary: {
+      kinds: {
+        page: PAGE,
+        report: reportsOn ? REPORT : PAGE,
+        deck: PAGE,
+        document: PAGE,
+        doc: PAGE,
+        ...(appsOff ? {} : { app: APP, dashboard: APP, tool: APP }),
+      },
+      people: owners.map((name) => ({
+        id: name,
+        name: name.includes('@')
+          ? (name.split('@')[0] ?? name)
+              .split(/[._-]+/)
+              .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+              .join(' ')
+          : name,
+      })),
+      scopes: { mine: 'mine', shared: 'shared', watching: 'watching' },
+      sinceBuckets: [1, 7, 30],
+      labels: { kind: 'Kind', person: 'Owner', since: 'Edited', text: 'Search' },
+    },
+    apply: (intent) => {
+      const base = intent.scope ? placeSearch(intent.scope as Place) : placeSearch(place)
+      const next: Record<string, string[]> = {}
+      if (intent.kinds.length) next.kind = intent.kinds
+      if (intent.people.length) next.owner = intent.people
+      if (intent.sinceDays !== null)
+        next.edited = [
+          intent.sinceDays <= 1 ? 'Today' : intent.sinceDays <= 7 ? 'Last 7 days' : 'Last 30 days',
+        ]
+      onSearch(withSelection({ ...base, q: intent.text || undefined }, next))
+    },
+  }
+  askReady.current = (text) =>
+    lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
+  const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const loading = list.isPending
+  const appsFailed = appsPlace && apps.isError && apps.data === undefined
+  const loading = list.isPending || (appsPlace && apps.isPending)
   const settled = !loading && !list.isPlaceholderData
-  const failed = list.isError && !list.isFetchNextPageError
+  const failed = (list.isError && !list.isFetchNextPageError) || appsFailed
   const listError = list.error
   const invalidFilters =
     listError instanceof ApiError && (listError.status === 400 || listError.status === 422)
@@ -427,10 +629,16 @@ export function ArtifactsFiltersPage({
   const examplesPlace = place === 'all' || place === 'mine'
   const showExamples = examplesPlace && !filtered && !activeView && settled && !failed
   const guide = useArtifactsGuide(api, !isLibrary)
+  useReturnScroll(settled && !apps.isPending, !isLibrary)
 
   const serverNarrowed =
-    listQuery(search).tag !== undefined || listQuery(search).keyword !== undefined
-  const placeTotal = sharedPlace || serverNarrowed || list.isPlaceholderData ? undefined : listTotal
+    listQuery(search).tag !== undefined ||
+    listQuery(search).keyword !== undefined ||
+    listQuery(search).report !== undefined
+  const placeTotal =
+    sharedPlace || serverNarrowed || list.isPlaceholderData || listTotal === undefined
+      ? undefined
+      : listTotal + appRows.length
   const ofTotal = placeTotal ?? (truncated ? undefined : sharedPlace ? baseRows.length : total)
   const headingCount =
     filtered && truncated
@@ -440,6 +648,19 @@ export function ArtifactsFiltersPage({
         : truncated && ofTotal === undefined
           ? `${total}+`
           : (ofTotal ?? total)
+
+  const pageOnlyActive = facets.filter(
+    (f) => PAGE_ONLY_FACETS.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
+  )
+  const appsHiddenBy =
+    pageOnlyActive.length > 0 &&
+    applyFacets(
+      appRows,
+      facets.filter((f) => !PAGE_ONLY_FACETS.has(f.key)),
+      selection,
+    ).length > 0
+      ? pageOnlyActive.map((f) => f.label)
+      : []
 
   const setSelection = (next: FacetSelection) => {
     const before = search
@@ -456,21 +677,19 @@ export function ArtifactsFiltersPage({
     })
   }
 
-  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = [
-    ...facets
-      .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-      .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
-      .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
-      .map((f) => {
-        const rest = { ...selection }
-        delete rest[f.key]
-        return {
-          label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
-          next: withSelection(search, rest),
-          total: applyFacets(baseRows, facets, rest).length,
-        }
-      }),
-  ]
+  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = facets
+    .filter((f) => (selection[f.key]?.length ?? 0) > 0)
+    .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
+    .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
+    .map((f) => {
+      const rest = { ...selection }
+      delete rest[f.key]
+      return {
+        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        next: withSelection(search, rest),
+        total: applyFacets(baseRows, facets, rest).length,
+      }
+    })
   const bestRelax = relaxCandidates.filter((c) => c.total > 0).sort((a, b) => b.total - a.total)[0]
 
   const createDesignSystem = useMutation({
@@ -479,7 +698,7 @@ export function ArtifactsFiltersPage({
       setNewDesignSystemOpen(false)
       setNewDesignSystemError(null)
       toast.success(`Created ${created.name ?? created.slug}`)
-      onSearch({ view: 'design-systems', sel: created.slug ?? undefined })
+      onSearch({ view: 'systems', sel: created.slug ? `design:${created.slug}` : undefined })
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
     onError: (error) =>
@@ -524,6 +743,7 @@ export function ArtifactsFiltersPage({
     onError: (error) => toast.error(readableError(error)),
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
   >(undefined)
@@ -553,14 +773,10 @@ export function ArtifactsFiltersPage({
   }
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
+  const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
-  const refreshAfterSharing = () =>
-    queryClient.invalidateQueries({
-      queryKey: KEYS.all,
-      predicate: (query) => !SHARING_QUERIES.has(String(query.queryKey[1])),
-    })
   const fail = (error: unknown) => {
     if (isNoDefaultChannel(error)) setNeedsChannel(true)
     else toast.error(readableError(error))
@@ -608,12 +824,6 @@ export function ArtifactsFiltersPage({
       return refresh()
     },
   })
-  const settings = useMutation({
-    mutationFn: ({ row, body }: { row: ArtifactRowData; body: ArtifactPatch }) =>
-      api.patch(row.id, body),
-    onSuccess: () => refresh(),
-    onError: fail,
-  })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
       api.patch(row.id, { status }),
@@ -636,9 +846,8 @@ export function ArtifactsFiltersPage({
   })
   const restore = useMutation({
     mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: (_d, row) => {
+    onSuccess: () => {
       toast.success('Restored as a draft')
-      if (place === 'trash' && search.sel === row.id) patch({ sel: undefined })
       return refresh()
     },
     onError: fail,
@@ -664,35 +873,9 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
   const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
-  const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
-  const focusSeq = useRef(0)
-  const selectedFromList =
-    search.sel && !isLibrary ? loaded.find((r) => r.id === search.sel) : undefined
-  const one = useQuery({
-    queryKey: KEYS.one(search.sel ?? ''),
-    queryFn: () => api.one(search.sel ?? ''),
-    enabled: Boolean(search.sel) && !isLibrary && !selectedFromList && !list.isPending,
-  })
-  const selectedRow = selectedFromList ?? one.data ?? null
-  const versions = useQuery({
-    queryKey: KEYS.versions(search.sel ?? ''),
-    queryFn: () => api.versions(search.sel ?? ''),
-    enabled: Boolean(selectedRow),
-    staleTime: 30_000,
-  })
-  const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    if (focus) {
-      focusSeq.current += 1
-      setFocusRequest({ focus, seq: focusSeq.current, id: row.id })
-    }
-    patch({ sel: row.id })
-  }
-  const focusDrawerOnOpen = useRef(false)
-  focusDrawerOnOpen.current = docked && focusRequest?.focus !== 'tags'
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
-      if (focusDrawerOnOpen.current) drawerRef.current?.focus({ preventScroll: true })
       return
     }
     const id = lastOpened.current
@@ -705,45 +888,12 @@ export function ArtifactsFiltersPage({
       searchRef.current
     target?.focus({ preventScroll: true })
   }, [search.sel])
-  const detailsHref = (row: ArtifactRowData) => searchHref({ ...search, sel: row.id })
-  const settingsHref = (row: ArtifactRowData) =>
-    `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
-      searchHref({ ...search, sel: row.id }),
-    )}`
-  const rename = useMutation({
-    mutationFn: ({ row, title }: { row: ArtifactRowData; title: string }) =>
-      api.rename(row.id, title),
-    onSuccess: () => {
-      toast.success('Renamed')
-      return refresh()
-    },
-    onError: fail,
-  })
-  const editTags = useMutation({
-    scope: { id: 'artifact-tags' },
-    mutationFn: ({
-      row,
-      add,
-      remove,
-    }: {
-      row: ArtifactRowData
-      add?: string[]
-      remove?: string[]
-    }) => api.setTags(row.id, { add, remove }),
-    onSuccess: (_d, { row, remove }) => {
-      const removed = remove?.[0]
-      if (removed)
-        toast.success(`Removed tag “${removed}”`, {
-          id: `tags-${row.id}`,
-          action: {
-            label: 'Undo',
-            onClick: () => editTags.mutate({ row, add: [removed] }),
-          },
-        })
-      return refresh()
-    },
-    onError: fail,
-  })
+  const detailsHref = (row: ArtifactRowData, hash?: string) =>
+    row.app
+      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}`
+      : `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
+          searchHref({ ...search, sel: undefined }),
+        )}${hash ? `#${hash}` : ''}`
   const bulk = useMutation({
     mutationFn: async ({
       action,
@@ -775,7 +925,9 @@ export function ArtifactsFiltersPage({
         failed: eligible.length - done.length - noChannel.length,
       }
     },
-    onSuccess: ({ done, noChannel, skipped, failed }, { action, tag }) => {
+    onSuccess: ({ done, noChannel, skipped, failed }, { action, tag, targets }) => {
+      const appsSkipped = targets.filter((row) => row.app).length
+      const pagesSkipped = skipped - appsSkipped
       const [first, ...rest] = noChannel
       if (first) {
         setPendingWatches(rest)
@@ -787,19 +939,22 @@ export function ArtifactsFiltersPage({
         final: 'Marked as final',
         draft: 'Reopened as draft',
         watch: 'Watching',
-        tag: `Tagged “${tag ?? ''}”`,
+        tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
       }[action]
       const notes = [
-        skipped > 0
-          ? `${plural(skipped, 'artifact')} left as ${skipped === 1 ? 'it was' : 'they were'}: already done, or you cannot change ${skipped === 1 ? 'it' : 'them'}`
+        pagesSkipped > 0
+          ? `${plural(pagesSkipped, itemNoun)} left as ${pagesSkipped === 1 ? 'it was' : 'they were'}: already done, or you cannot change ${pagesSkipped === 1 ? 'it' : 'them'}`
+          : '',
+        appsSkipped > 0
+          ? `${plural(appsSkipped, 'app')} left as ${appsSkipped === 1 ? 'it was' : 'they were'}: apps can't be ${APP_BULK_WORDS[action]} yet`
           : '',
         failed > 0 ? `${plural(failed, 'artifact')} failed` : '',
       ].filter(Boolean)
       if (action === 'trash' && done.length > 0)
         notes.push('Restoring them later makes them drafts again')
-      toast.success(`${what}: ${plural(done.length, 'artifact')}`, {
+      toast.success(`${what}: ${plural(done.length, itemNoun)}`, {
         description: notes.join('. ') || undefined,
         action:
           action === 'trash' && done.length > 0
@@ -828,8 +983,6 @@ export function ArtifactsFiltersPage({
             : undefined,
       })
       const doneIds = new Set(done.map((row) => row.id))
-      const leaves = action === 'restore' || (action === 'trash' && place !== 'trash')
-      if (leaves && search.sel && doneIds.has(search.sel)) patch({ sel: undefined })
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
       return refresh()
@@ -845,6 +998,7 @@ export function ArtifactsFiltersPage({
       return next.length === prev.size ? prev : new Set(next)
     })
   }, [visibleKey])
+  const appsChecked = checkedRows.filter((row) => row.app).length
   const canBulk = (action: BulkAction) => checkedRows.some((row) => bulkEligible(action, row))
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const runBulk = (action: BulkAction, tag?: string) => {
@@ -852,11 +1006,29 @@ export function ArtifactsFiltersPage({
       bulk.mutate({ action, targets: checkedRows, tag })
   }
 
+  const myCopies = useMyWorkingCopies(
+    client,
+    !isLibrary && instanceSettings?.web_editor === true,
+    true,
+  )
+  const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
-    show: (property) => shows(display, property),
-    selectedId: search.sel,
+    activeTopics: splitValues(search.topic),
+    onTopic:
+      instanceSettings?.web_editor !== true
+        ? undefined
+        : (topic) => {
+            const current = splitValues(search.topic)
+            const next = current.includes(topic)
+              ? current.filter((t) => t !== topic)
+              : [...current, topic]
+            patch({ topic: joinValues(next) })
+          },
+    unpublished,
+    show: (property) =>
+      shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -865,9 +1037,7 @@ export function ArtifactsFiltersPage({
         else next.delete(row.id)
         return next
       }),
-    onShowDetails: showDetails,
     detailsHref,
-    settingsHref,
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -882,97 +1052,80 @@ export function ArtifactsFiltersPage({
     onRestore: (row) => {
       if (!restore.isPending) restore.mutate(row)
     },
+    onShareApp: setSharingApp,
+    look: lookNext,
+    kinds,
   }
 
-  const emptyState = (): { message: ReactNode; action?: ReactNode } => {
+  const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
+  const seeAll = (
+    <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
+      See all I can see
+    </Button>
+  )
+  const emptyState = (): {
+    title?: string
+    message: ReactNode
+    action?: ReactNode
+    icon?: ReactNode
+  } => {
     if (activeView && !search.q && sameSearch(search, activeView.search))
       return {
-        message: `Nothing in “${activeView.name}” right now. Its filters match no artifacts you can open.`,
+        title: `Nothing in “${activeView.name}” right now`,
+        message: 'Its filters match no artifacts you can open.',
       }
-    if (filtered) {
-      const searchOnly = Boolean(search.q) && appliedCount(selection) === 0
-      const what = search.q ? `Nothing matches “${search.q}”` : 'No artifacts match these filters'
-      const where = truncated
-        ? `among the first ${loaded.length} in ${placeTitle}`
-        : `in ${placeTitle}`
-      return {
-        message: bestRelax
-          ? `${what} ${where}. Removing ${bestRelax.label} would show ${plural(bestRelax.total, 'artifact')}.`
-          : `${what} ${where}.${truncated ? (autoLoad ? ' Looking through the rest…' : ' Load more to look further.') : ''}`,
-        action: (
-          <span className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
-            {bestRelax && (
-              <Button
-                type="button"
-                variant="primary"
-                size="small"
-                onClick={() => onSearch(bestRelax.next)}
-              >
-                Remove {bestRelax.label}
-              </Button>
-            )}
-            {search.q && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                onClick={() => onSearch({ ...search, q: undefined, sort: undefined })}
-              >
-                Clear search
-              </Button>
-            )}
-            {!searchOnly && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                onClick={() => onSearch(clearFilters(search))}
-              >
-                Clear all filters
-              </Button>
-            )}
-          </span>
-        ),
-      }
-    }
     if (place === 'trash')
       return {
-        message: 'Trash is empty. Artifacts you move to trash wait here until you restore them.',
+        title: 'Trash is empty',
+        icon: <Trash2Icon aria-hidden />,
+        message: 'Artifacts you move to trash wait here until you restore them.',
       }
     if (place === 'watching')
       return {
-        message:
-          'You are not watching anything yet. Select the eye on an artifact to hear about its new versions and comments.',
+        title: 'You’re not watching anything yet',
+        icon: <EyeIcon aria-hidden />,
+        message: 'Select the eye on an artifact to hear about its new versions and comments.',
+        action: seeAll,
       }
     if (place === 'shared')
-      return {
-        message: truncated
-          ? `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`
-          : 'Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.',
-        action: (
-          <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
-            See all I can see
-          </Button>
-        ),
-      }
+      return truncated
+        ? {
+            message: `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`,
+          }
+        : {
+            title: 'Nothing sent to you yet',
+            message:
+              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All I can see.',
+            action: seeAll,
+          }
     if (place === 'mine')
       return {
-        message: 'You have not made any artifacts yet.',
+        title: 'You haven’t made any artifacts yet',
+        message: 'Reports, decks and pages you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
             <NewArtifactButton />
+            {askToMake}
           </>
         ),
       }
-    if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
+    if (place === 'instance')
+      return {
+        title: 'No artifacts on this instance yet',
+        message: 'Once people publish reports, decks or apps, every one of them shows up here.',
+      }
     return {
+      title: 'No artifacts yet',
       message:
-        'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
+        apps.data?.enabled === true
+          ? 'Pages are what people read, comment on and present; apps are tools people use. Both show up here.'
+          : 'An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
       action: (
         <>
           <NewReportButton />
           <NewArtifactButton />
+          {askToMake}
         </>
       ),
     }
@@ -989,7 +1142,14 @@ export function ArtifactsFiltersPage({
     ) : (
       <>
         The artifact list could not be loaded.{' '}
-        <ButtonInline onClick={refresh}>Try again</ButtonInline>
+        <ButtonInline
+          onClick={() => {
+            if (appsFailed) void apps.refetch()
+            void refresh()
+          }}
+        >
+          Try again
+        </ButtonInline>
       </>
     ),
   }
@@ -1040,22 +1200,57 @@ export function ArtifactsFiltersPage({
       return (
         <ArtifactExamples
           narrow={narrow}
+          apps={apps.data?.enabled === true}
           guide={guide}
           note={place === 'all' ? undefined : EXAMPLES_NOTES[place]}
-          host={instanceSettings?.host}
+          origin={instanceSettings?.origin}
         />
       )
     if (ready === 'ready' && total === 0) {
-      const { message, action } = emptyState()
+      const viewEmpty = activeView && !search.q && sameSearch(search, activeView.search)
+      if (filtered && !viewEmpty)
+        return (
+          <div className="index-state">
+            <NothingFound
+              term={search.q}
+              filtered={appliedCount(selection) > 0}
+              where={
+                truncated ? `among the first ${loaded.length} in ${placeTitle}` : `in ${placeTitle}`
+              }
+              tail={
+                truncated
+                  ? autoLoad
+                    ? 'Looking through the rest…'
+                    : 'Load more to look further.'
+                  : undefined
+              }
+              relax={
+                bestRelax
+                  ? {
+                      label: bestRelax.label,
+                      total: bestRelax.total,
+                      onRelax: () => onSearch(bestRelax.next),
+                    }
+                  : undefined
+              }
+              onClear={() => onSearch(clearFilters(search))}
+            />
+            {loadMore}
+          </div>
+        )
+      const { title, message, action, icon } = emptyState()
       return (
-        <>
+        <div className="index-state">
           <StateView
-            state={filtered ? 'nothing_found' : 'empty'}
+            state="empty"
+            size="page"
+            title={title}
             message={message}
             action={action}
+            icon={icon}
           />
           {loadMore}
-        </>
+        </div>
       )
     }
     const visibleIds = drawn.map((row) => row.id)
@@ -1077,28 +1272,47 @@ export function ArtifactsFiltersPage({
         state={ready}
         messages={messages}
         view={narrow || layout === 'grid' ? 'cards' : 'table'}
+        cardsClassName={lookNext && layout === 'grid' ? 'artifact-cards' : undefined}
+        tableExtraClassName={lookNext ? 'data-table--fixed' : undefined}
         card={(row) => (
           <ArtifactCard
             row={row}
             ctx={ctx}
-            preview={layout === 'grid' ? <ArtifactPreview row={row} api={api} /> : undefined}
+            preview={
+              layout !== 'grid' ? undefined : row.app ? (
+                <AppPreview row={row} />
+              ) : (
+                <ArtifactPreview
+                  row={row}
+                  api={api}
+                  staticOnly={instanceSettings?.static_previews === true}
+                />
+              )
+            }
           />
         )}
-        onRowActivate={(row) => showDetails(row)}
-        selectedKey={search.sel}
+        onRowActivate={(row) => {
+          if (checked.size > 0) return toggleCheck(row, ctx)
+          const url = readerUrl(row)
+          if (url) window.open(url, '_blank', 'noopener,noreferrer')
+          else {
+            rememberScroll()
+            window.location.assign(detailsHref(row))
+          }
+        }}
         footer={footer}
-        groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}
+        groups={groupRows(
+          drawn,
+          display.group,
+          me,
+          [...selectedTags, ...tags.map((t) => t.tag)],
+          undefined,
+          lookNext,
+        )}
       />
     )
   }
 
-  const placeTabs: Place[] = [
-    'all',
-    'mine',
-    'shared',
-    'watching',
-    ...(isAdmin ? ['instance' as const] : []),
-  ]
   const openView = (view: SavedView) => {
     setEditor(null)
     leaveView()
@@ -1156,7 +1370,8 @@ export function ArtifactsFiltersPage({
   const viewTabs = (
     <ArtifactViewTabs
       places={placeTabs}
-      utilities={['design-systems', 'content-systems', 'trash']}
+      counts={placeCounts}
+      utilities={['systems', 'trash']}
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -1173,8 +1388,9 @@ export function ArtifactsFiltersPage({
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
+      newDisabled={lookNext && (isLibrary || place === 'trash')}
       changedIds={changedIds}
-      compact={docked}
+      compact={docked || lookNext}
       narrow={narrow}
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
@@ -1198,162 +1414,181 @@ export function ArtifactsFiltersPage({
       onLayout={setLayout}
       search={search}
       compact={compact}
+      kinds={appsMerged}
+      cards={lookNext}
+      cardTags={instanceSettings?.web_editor === true}
       onChange={setDisplay}
       onPatch={patch}
     />
   )
-  const viewActions =
-    !isLibrary && place !== 'trash' && viewChanged && !editor ? (
-      <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
-        {activeView ? (
-          <>
-            <Button type="button" variant="invisible" size="small" onClick={resetActiveView}>
-              Reset
+  const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
+  const viewActions = {
+    open: !isLibrary && place !== 'trash' && viewChanged && !editor,
+    onSaveAs: () => setEditor({ mode: 'create' }),
+    onSave: activeView ? saveActiveView : undefined,
+    onReset: activeView ? resetActiveView : undefined,
+  }
+
+  const systemOpen = isLibrary && Boolean(search.sel)
+  const contentSystemOpen = systemOpen && selectedSystem?.kind === 'content'
+  const designSystemOpen = systemOpen && selectedSystem?.kind === 'design'
+  const drawerOpen = systemOpen
+  const drawerLabel = designSystemOpen
+    ? 'Design system'
+    : contentSystemOpen
+      ? selectedContentSystem?.content_kind === 'style'
+        ? 'Writing style'
+        : 'Document type'
+      : 'System'
+  const renderDrawer = (inSheet: boolean) =>
+    selectedDesignSystem ? (
+      <DesignSystemDetails
+        key={selectedDesignSystem.id}
+        row={selectedDesignSystem}
+        inSheet={inSheet}
+        onClose={() => patch({ sel: undefined })}
+        onUse={(row) => openNewArtifactWith({ designSystem: `${row.id}@${row.head_version}` })}
+      />
+    ) : selectedContentSystem ? (
+      <ContentSystemDetails
+        key={selectedContentSystem.ref}
+        row={selectedContentSystem}
+        known={allContentSystems}
+        api={api}
+        inSheet={inSheet}
+        onClose={() => patch({ sel: undefined })}
+        onSelect={(row) => patch({ sel: contentSystemSel(row) })}
+        onUse={useContentSystem}
+      />
+    ) : systemOpen ? (
+      designSystems.isPending || contentSystems.isPending ? (
+        <StateView state="loading" message="Loading details…" />
+      ) : (
+        <StateView
+          state="not_found"
+          message="This system is not in the list you can see."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => patch({ sel: undefined })}
+            >
+              Close
             </Button>
+          }
+        />
+      )
+    ) : null
+
+  const nextBulkBar =
+    checkedRows.length > 0 && !isLibrary ? (
+      <div className="bulk-bar">
+        <div
+          ref={bulkRef}
+          role="region"
+          aria-label="Selected artifacts"
+          className="bulk-bar__card tw:flex-wrap"
+          style={{ maxWidth: 'calc(100% - 32px)' }}
+        >
+          <span className="bulk-bar__count tw:text-sm" aria-live="polite">
+            {checkedRows.length} selected
+          </span>
+          <span className="bulk-bar__actions tw:items-center">
+            {place !== 'trash' && (
+              <>
+                {anyEditable && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !canBulk('final')}
+                    onClick={() => runBulk('final')}
+                  >
+                    Mark as final
+                  </Button>
+                )}
+                {anyEditable && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !canBulk('draft')}
+                    onClick={() => runBulk('draft')}
+                  >
+                    Reopen as draft
+                  </Button>
+                )}
+                <TagPicker
+                  tagCounts={tags}
+                  selected={[]}
+                  closeOnPick
+                  onToggle={(tag) => runBulk('tag', tag)}
+                  trigger={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="small"
+                      disabled={bulk.isPending || !canBulk('tag')}
+                    >
+                      Add my label…
+                    </Button>
+                  }
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  disabled={bulk.isPending || !canBulk('watch')}
+                  onClick={() => runBulk('watch')}
+                >
+                  Watch
+                </Button>
+                {anyEditable && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !canBulk('trash')}
+                    onClick={() => runBulk('trash')}
+                  >
+                    Move to trash
+                  </Button>
+                )}
+              </>
+            )}
+            {place === 'trash' && anyEditable && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={bulk.isPending || !canBulk('restore')}
+                onClick={() => runBulk('restore')}
+              >
+                Restore
+              </Button>
+            )}
             <Button
               type="button"
               variant="invisible"
               size="small"
-              onClick={() => setEditor({ mode: 'create' })}
+              onClick={() => setChecked(new Set())}
             >
-              Save as new view
+              Clear selection
             </Button>
-            <Button type="button" variant="secondary" size="small" onClick={saveActiveView}>
-              Save view
-            </Button>
-          </>
-        ) : (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => setEditor({ mode: 'create' })}
-          >
-            Save as view
-          </Button>
-        )}
-      </span>
+          </span>
+          {appsChecked > 0 && (
+            <span className="tw:text-sm" style={{ color: T.textSecondary }}>
+              {appsChecked === checkedRows.length
+                ? "Apps can't be changed together yet. Open one to change it."
+                : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+            </span>
+          )}
+        </div>
+      </div>
     ) : null
 
-  const contentSystemOpen = isContentSystems && Boolean(search.sel)
-  const designSystemOpen = isDesignSystems && Boolean(search.sel)
-  const drawerOpen = Boolean(search.sel)
-  const drawerLabel = designSystemOpen
-    ? 'Design system'
-    : !contentSystemOpen
-      ? 'Artifact details'
-      : selectedContentSystem?.content_kind === 'style'
-        ? 'Writing style'
-        : 'Document type'
-  const renderDrawer = (inSheet: boolean) =>
-    designSystemOpen ? (
-      selectedDesignSystem ? (
-        <DesignSystemDetails
-          key={selectedDesignSystem.id}
-          row={selectedDesignSystem}
-          inSheet={inSheet}
-          onClose={() => patch({ sel: undefined })}
-          onUse={(row) => openNewArtifactWith({ designSystem: `${row.id}@${row.head_version}` })}
-        />
-      ) : designSystems.isPending ? (
-        <StateView state="loading" message="Loading details…" />
-      ) : (
-        <StateView
-          state="not_found"
-          message="This design system is not in the list you can see."
-          action={
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => patch({ sel: undefined })}
-            >
-              Close
-            </Button>
-          }
-        />
-      )
-    ) : contentSystemOpen ? (
-      selectedContentSystem ? (
-        <ContentSystemDetails
-          key={selectedContentSystem.ref}
-          row={selectedContentSystem}
-          known={allContentSystems}
-          api={api}
-          inSheet={inSheet}
-          onClose={() => patch({ sel: undefined })}
-          onSelect={(row) => patch({ sel: contentSystemKey(row) })}
-          onUse={useContentSystem}
-        />
-      ) : contentSystems.isPending ? (
-        <StateView state="loading" message="Loading details…" />
-      ) : (
-        <StateView
-          state="not_found"
-          message="This content system is not in the list you can see."
-          action={
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => patch({ sel: undefined })}
-            >
-              Close
-            </Button>
-          }
-        />
-      )
-    ) : drawerOpen && selectedRow ? (
-      <ArtifactDrawer
-        inSheet={inSheet}
-        row={selectedRow}
-        me={me}
-        focusRequest={focusRequest}
-        onFocusHandled={() => setFocusRequest(undefined)}
-        api={api}
-        versions={versions.data?.data}
-        tagCounts={tags}
-        settingsHref={settingsHref(selectedRow)}
-        busy={watch.isPending}
-        patching={settings.isPending}
-        onPatch={(body) => settings.mutate({ row: selectedRow, body })}
-        onClose={() => patch({ sel: undefined })}
-        onWatch={() => watch.mutate(selectedRow)}
-        onCopyLink={() => copyLink(selectedRow)}
-        onRename={(title) => rename.mutate({ row: selectedRow, title })}
-        statusPending={
-          setStatus.isPending && setStatus.variables?.row.id === selectedRow.id
-            ? setStatus.variables.status
-            : undefined
-        }
-        onSetStatus={(status) => {
-          if (!setStatus.isPending) setStatus.mutate({ row: selectedRow, status })
-        }}
-        onSetTags={({ add, remove }) => editTags.mutateAsync({ row: selectedRow, add, remove })}
-        onSharingChanged={refreshAfterSharing}
-        onTrash={() => trash.mutate(selectedRow)}
-        onRestore={() => restore.mutate(selectedRow)}
-      />
-    ) : drawerOpen && (one.isPending || list.isPending) ? (
-      <StateView state="loading" message="Loading details…" />
-    ) : drawerOpen ? (
-      <StateView
-        state="not_found"
-        message="This artifact is not in the list you can see."
-        action={
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => patch({ sel: undefined })}
-          >
-            Close
-          </Button>
-        }
-      />
-    ) : null
-
-  const bulkBar =
+  const classicBulkBar =
     checkedRows.length > 0 && !isLibrary ? (
       <div
         role="region"
@@ -1395,8 +1630,13 @@ export function ArtifactsFiltersPage({
                 closeOnPick
                 onToggle={(tag) => runBulk('tag', tag)}
                 trigger={
-                  <Button type="button" variant="secondary" size="small" disabled={bulk.isPending}>
-                    Add tag…
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !canBulk('tag')}
+                  >
+                    Add my label…
                   </Button>
                 }
               />
@@ -1442,53 +1682,96 @@ export function ArtifactsFiltersPage({
             Clear selection
           </Button>
         </span>
+        {appsChecked > 0 && (
+          <span className="tw:text-sm" style={{ color: T.textSecondary }}>
+            {appsChecked === checkedRows.length
+              ? "Apps can't be changed together yet. Open one to change it."
+              : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+          </span>
+        )}
       </div>
     ) : null
 
-  const headerSecondary = isDesignSystems ? (
-    offerStarters && (
-      <Button
-        type="button"
-        variant="secondary"
-        disabled={importExamples.isPending}
-        title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
-        onClick={() => importExamples.mutate()}
-      >
-        {missingExamples > 0
-          ? `Add ${plural(missingExamples, 'starter design system')}`
-          : 'Add the starter design systems'}
-      </Button>
-    )
-  ) : isContentSystems ? (
-    isAdmin && (
-      <Button
-        type="button"
-        variant="secondary"
-        disabled={importWorkedExamples.isPending}
-        title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
-        onClick={() => importWorkedExamples.mutate()}
-      >
-        {importWorkedExamples.isPending ? 'Adding…' : 'Add worked examples'}
-      </Button>
-    )
-  ) : (
+  const bulkBar = lookNext ? nextBulkBar : classicBulkBar
+
+  const watchesButton = (
     <Button asChild variant="secondary">
       <a href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
-        {narrow ? 'Watches' : 'My watches'}
+        {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
       </a>
     </Button>
   )
+  const examplesBusy = importExamples.isPending || importWorkedExamples.isPending
+  const headerSecondary =
+    lookNext || !isLibrary
+      ? watchesButton
+      : isAdmin && (
+          <DropdownMenu>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" variant="secondary" disabled={examplesBusy}>
+                {examplesBusy ? 'Adding…' : narrow ? 'Examples' : 'Add examples'}
+                <ChevronDown aria-hidden size={16} />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end">
+              <DropdownMenu.Item
+                disabled={!offerStarters}
+                title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+                onSelect={() => importExamples.mutate()}
+              >
+                {offerStarters && missingExamples > 0
+                  ? `Add ${plural(missingExamples, 'starter design system')}`
+                  : offerStarters
+                    ? 'Add the starter design systems'
+                    : 'Starter design systems are added'}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
+                onSelect={() => importWorkedExamples.mutate()}
+              >
+                Add worked examples
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu>
+        )
 
-  const headerPrimary = isDesignSystems ? (
-    <Button type="button" variant="primary" onClick={openNewDesignSystem}>
-      New design system
-    </Button>
-  ) : isContentSystems ? (
-    <Button type="button" variant="primary" onClick={() => setAddContentSystemOpen(true)}>
-      Add content system
-    </Button>
+  const exampleItems =
+    lookNext && isAdmin && !examplesBusy
+      ? [
+          ...(offerStarters
+            ? [
+                {
+                  label:
+                    missingExamples > 0
+                      ? `Add ${plural(missingExamples, 'starter design system')}`
+                      : 'Add the starter design systems',
+                  hint: 'Ready-made systems such as executive report and technical documentation.',
+                  group: 'Examples',
+                  onClick: () => importExamples.mutate(),
+                },
+              ]
+            : []),
+          {
+            label: 'Add worked examples',
+            hint: 'One example artifact per document type and a writing-style showcase.',
+            group: 'Examples',
+            onClick: () => importWorkedExamples.mutate(),
+          },
+        ]
+      : []
+  const headerPrimary = isLibrary ? (
+    <PrimaryActionButton
+      action={{
+        label: lookNext && examplesBusy ? 'Adding…' : 'New',
+        menu: [
+          { label: 'New design system', onClick: openNewDesignSystem },
+          { label: 'Add content system', onClick: () => setAddContentSystemOpen(true) },
+          ...exampleItems,
+        ],
+      }}
+    />
   ) : (
     !nothingAtAll &&
     !editor && (
@@ -1496,8 +1779,37 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
-            { label: 'New artifact', onClick: openNewArtifactDialog },
-            { label: 'New report', href: NEW_REPORT_PATH },
+            ...(!lookNext && !appsMerged
+              ? [
+                  { label: 'New artifact', onClick: openNewArtifactDialog },
+                  { label: 'New report', href: NEW_REPORT_PATH },
+                ]
+              : [
+                  {
+                    label: 'New report',
+                    href: NEW_REPORT_PATH,
+                    hint: 'Opens a chat that drafts a report page with you.',
+                  },
+                  {
+                    label: appsMerged ? 'New page' : 'New artifact',
+                    onClick: openNewArtifactDialog,
+                    hint: KIND_HINTS[PAGE],
+                  },
+                ]),
+            ...(appsMerged && apps.data?.enabled
+              ? [
+                  {
+                    label: 'New app',
+                    onClick: () => setCreatingApp('hosted' as const),
+                    hint: KIND_HINTS[APP],
+                  },
+                  {
+                    label: 'Link an app',
+                    onClick: () => setCreatingApp('linked' as const),
+                    hint: 'Adds an app hosted somewhere else, so people find it here.',
+                  },
+                ]
+              : []),
           ],
         }}
       />
@@ -1515,32 +1827,26 @@ export function ArtifactsFiltersPage({
           className="tw:grid tw:items-start"
           style={{
             gridTemplateColumns: `minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`,
+            maxWidth: docked
+              ? `calc(var(--width-page) + ${DRAWER_WIDTH + 32}px)`
+              : 'var(--width-page)',
+            marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
             marginBottom: 'calc(-1 * var(--space-10))',
           }}
         >
-          <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
+          <div className="tw:min-w-0">
             <PageHeader
-              title={placeTitle}
+              title="Artifacts"
               count={
-                (
-                  isDesignSystems
-                    ? designSystems.isSuccess
-                    : isContentSystems
-                      ? contentSystems.isSuccess
-                      : settled && !failed
-                )
-                  ? isDesignSystems
-                    ? search.q
-                      ? `${designSystemRows.length} of ${allDesignSystems.length}`
-                      : allDesignSystems.length
-                    : isContentSystems
-                      ? search.q
-                        ? `${contentSystemRows.length} of ${allContentSystems.length}`
-                        : allContentSystems.length
-                      : headingCount
-                  : undefined
+                isLibrary
+                  ? !lookNext || designSystems.isPending || contentSystems.isPending
+                    ? undefined
+                    : designSystemRows.length + contentSystemRows.length
+                  : settled && !failed
+                    ? headingCount
+                    : undefined
               }
               help={
                 isLibrary ? (
@@ -1548,8 +1854,9 @@ export function ArtifactsFiltersPage({
                 ) : (
                   <ArtifactExamplesButton
                     narrow={narrow}
+                    apps={apps.data?.enabled === true}
                     guide={guide}
-                    host={instanceSettings?.host}
+                    origin={instanceSettings?.origin}
                   />
                 )
               }
@@ -1565,85 +1872,131 @@ export function ArtifactsFiltersPage({
               secondaryAction={headerSecondary}
               primaryAction={headerPrimary}
             />
-            {viewTabs}
-            {isDesignSystems && (
+            {lookNext ? (
               <>
-                <div className="fbar fbar--ranked" role="group" aria-label="Find design systems">
-                  <div className="fbar__search" role="search">
-                    <SearchBox
-                      q={search.q}
-                      label="Search design systems"
-                      placeholder="Search design systems"
-                      inputRef={searchRef}
-                      onCommit={commitSearch}
-                    />
-                  </div>
-                </div>
-                <DesignSystemsList
-                  rows={designSystemRows}
-                  state={
-                    designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
-                  }
-                  searching={Boolean(search.q)}
-                  canAddStarters={offerStarters}
-                  selectedKey={search.sel}
-                  onSelect={(row) => patch({ sel: designSystemKey(row) })}
-                  onNew={openNewDesignSystem}
-                  onClearSearch={() => onSearch(placeSearch('design-systems'))}
-                />
-              </>
-            )}
-            {isContentSystems && (
-              <>
-                <div className="fbar fbar--ranked" role="group" aria-label="Find content systems">
-                  <div className="fbar__search" role="search">
-                    <SearchBox
-                      q={search.q}
-                      label="Search content systems"
-                      placeholder="Search content systems"
-                      inputRef={searchRef}
-                      onCommit={commitSearch}
-                    />
-                  </div>
-                </div>
-                <ContentSystemsList
-                  rows={contentSystemRows}
-                  state={
-                    contentSystems.isError
-                      ? 'failed'
-                      : contentSystems.isPending
-                        ? 'loading'
-                        : 'ready'
-                  }
-                  searching={Boolean(search.q)}
-                  selectedKey={search.sel}
-                  onSelect={(row) => patch({ sel: contentSystemKey(row) })}
-                  onAdd={() => setAddContentSystemOpen(true)}
-                  onClearSearch={() => onSearch(placeSearch('content-systems'))}
-                />
-              </>
-            )}
-            {!isLibrary && !nothingAtAll && (
-              <>
+                {!editor ? null : viewTabs}
                 {!editor && (
                   <div
                     className="fbar fbar--ranked"
                     role="group"
-                    aria-label="Find artifacts"
+                    aria-label={isLibrary ? 'Find systems' : 'Find artifacts'}
                     style={docked ? { flexWrap: 'wrap' } : undefined}
                   >
+                    {lookNext && viewTabs}
+                    {isLibrary ? (
+                      <>
+                        <AskSearchField ready={false} onKeyDownCapture={() => undefined}>
+                          <div className="fbar__search" role="search">
+                            <SearchBox
+                              q={search.q}
+                              label="Search systems"
+                              placeholder="Search"
+                              inputRef={searchRef}
+                              onCommit={commitSearch}
+                            />
+                          </div>
+                        </AskSearchField>
+                        <FacetFilter
+                          label="Filter artifacts"
+                          facets={[]}
+                          rows={[]}
+                          selection={{}}
+                          onChange={() => undefined}
+                          trigger={narrow ? 'icon' : 'filter'}
+                          disabled
+                        />
+                        <DisplayMenu compact={docked || narrow} disabled />
+                      </>
+                    ) : nothingAtAll ? null : (
+                      <>
+                        <AskSearchField
+                          ready={askState.ready}
+                          onKeyDownCapture={askState.onKeyDownCapture}
+                        >
+                          <div className="fbar__search" role="search">
+                            <SearchBox
+                              q={search.q}
+                              label="Search artifacts"
+                              placeholder={narrow ? 'Search' : 'Ask or search'}
+                              inputRef={searchRef}
+                              onCommit={commitSearch}
+                            />
+                          </div>
+                        </AskSearchField>
+                        {filterButton()}
+                        {displayMenu(docked || narrow)}
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {viewTabs}
+                {isLibrary ? (
+                  <div className="fbar fbar--ranked" role="group" aria-label="Find systems">
                     <div className="fbar__search" role="search">
                       <SearchBox
                         q={search.q}
-                        label="Search artifacts"
-                        placeholder={narrow ? 'Search' : 'Search titles and text'}
+                        label="Search systems"
+                        placeholder="Search systems"
                         inputRef={searchRef}
                         onCommit={commitSearch}
                       />
                     </div>
-                    {filterButton()}
-                    {displayMenu(docked || narrow)}
                   </div>
+                ) : (
+                  !nothingAtAll &&
+                  !editor && (
+                    <div
+                      className="fbar fbar--ranked"
+                      role="group"
+                      aria-label="Find artifacts"
+                      style={docked ? { flexWrap: 'wrap' } : undefined}
+                    >
+                      <div className="fbar__search" role="search">
+                        <SearchBox
+                          q={search.q}
+                          label="Search artifacts"
+                          placeholder={narrow ? 'Search' : 'Search titles and text'}
+                          inputRef={searchRef}
+                          onCommit={commitSearch}
+                        />
+                      </div>
+                      {filterButton()}
+                      {displayMenu(docked || narrow)}
+                    </div>
+                  )
+                )}
+              </>
+            )}
+            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
+            {isLibrary && (
+              <SystemsList
+                design={designSystemRows}
+                content={contentSystemRows}
+                designState={
+                  designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
+                }
+                contentState={
+                  contentSystems.isError ? 'failed' : contentSystems.isPending ? 'loading' : 'ready'
+                }
+                searching={Boolean(search.q)}
+                canAddStarters={offerStarters}
+                selected={selectedSystem}
+                onSelect={(item) => patch({ sel: systemSel(item) })}
+                onNewDesignSystem={openNewDesignSystem}
+                onClearSearch={() => onSearch(placeSearch('systems'))}
+              />
+            )}
+            {!isLibrary && !nothingAtAll && (
+              <>
+                {lookNext && askState.ready && askState.intent && (
+                  <AskSearchHint
+                    intent={askState.intent}
+                    vocabulary={ask.vocabulary}
+                    onApply={askState.run}
+                  />
                 )}
                 {unknownView && (
                   <p className="tw:mb-2 tw:text-sm" style={{ color: T.textSecondary }}>
@@ -1651,7 +2004,7 @@ export function ArtifactsFiltersPage({
                     filters only. Save it as a view to keep it.
                   </p>
                 )}
-                <ViewBar
+                <ShownViewBar
                   editing={editor}
                   takenNames={savedViews.views.map((v) => v.name)}
                   hasChips={appliedCount(selection) > 0}
@@ -1722,8 +2075,21 @@ export function ArtifactsFiltersPage({
                 .
               </p>
             )}
+            {appsHiddenBy.length > 0 && (
+              <p className="tw:mb-3 tw:text-sm" style={{ color: T.textSecondary }}>
+                Apps aren’t shown: the {listWords(appsHiddenBy)}{' '}
+                {appsHiddenBy.length === 1 ? 'filter only applies' : 'filters only apply'} to pages.
+              </p>
+            )}
             {bulkBar}
             {!isLibrary && <div>{body()}</div>}
+            {nextBulkBar && lookNext && (
+              <div
+                className="bulk-bar__clearance"
+                aria-hidden="true"
+                style={{ height: bulkHeight }}
+              />
+            )}
             <NewDesignSystemPanel
               key={newDesignSystemOpen ? 'open' : 'closed'}
               open={newDesignSystemOpen}
@@ -1810,6 +2176,40 @@ export function ArtifactsFiltersPage({
             }}
           />
         )}
+        {sharingApp?.app && (
+          <ShareDialog
+            api={client}
+            request={{
+              resourceType: 'data_app',
+              resourceId: sharingApp.app.slug,
+              title: sharingApp.app.name,
+            }}
+            onClose={() => setSharingApp(null)}
+            onDeclinesSeen={() => undefined}
+            extra={
+              sharingApp.app.is_draft ? undefined : (
+                <CollaboratorsEditor api={client} slug={sharingApp.app.slug} />
+              )
+            }
+            onSaved={() => {
+              const slug = sharingApp.app?.slug ?? ''
+              setSharingApp(null)
+              for (const queryKey of SHARING_QUERY_KEYS(slug)) {
+                void queryClient.invalidateQueries({ queryKey })
+              }
+            }}
+          />
+        )}
+        <NewAppDialog
+          api={client}
+          kind={creatingApp}
+          onClose={() => setCreatingApp(null)}
+          onCreated={(slug) => {
+            setCreatingApp(null)
+            void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
+            window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
+          }}
+        />
         <NewArtifactDialog
           open={newArtifactOpen}
           onOpenChange={(next) => {
@@ -1820,13 +2220,15 @@ export function ArtifactsFiltersPage({
           client={client}
           publicLinks={instanceSettings?.public_links ?? true}
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
+          webEditor={instanceSettings?.web_editor === true}
           preset={newArtifactPreset}
         />
-        <Toaster />
       </div>
     </TooltipProvider>
   )
   return (
-    <NewArtifactContext.Provider value={openNewArtifactDialog}>{page}</NewArtifactContext.Provider>
+    <NewArtifactContext.Provider value={openNewArtifactDialog}>
+      <PageWordsContext.Provider value={appsMerged}>{page}</PageWordsContext.Provider>
+    </NewArtifactContext.Provider>
   )
 }

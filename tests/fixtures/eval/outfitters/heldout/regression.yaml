@@ -1,0 +1,1073 @@
+- id: lookup/based_in/fernhollow-zippers
+  template: lookup
+  asker: devika@outfitters.example
+  question: Where is Fernhollow Zippers based?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:fernhollow-zippers
+  audience:
+  - Everyone
+  source_docs:
+  - supplier-profile-fernhollow-zippers
+  expect:
+    must_contain:
+    - Asheville
+    must_not_contain:
+    - Bellingham
+    must_state: Fernhollow Zippers is based in Asheville.
+- id: lookup/contract_owner/corvid-buckle-works
+  template: lookup
+  asker: ravi@outfitters.example
+  question: Who owns our supplier contract with Corvid Buckle Works?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:corvid-buckle-works
+  - person:maya-stone
+  audience:
+  - Finance
+  source_docs:
+  - supplier-onboarding-corvid-buckle-works
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: Maya Stone owns the supplier contract with Corvid Buckle Works.
+- id: lookup/contract_owner/juniper-thread-mills
+  template: lookup
+  asker: maya@outfitters.example
+  question: Who owns our supplier contract with Juniper Thread Mills?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:juniper-thread-mills
+  - person:maya-stone
+  audience:
+  - Finance
+  source_docs:
+  - supplier-onboarding-juniper-thread-mills
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: Maya Stone owns the supplier contract with Juniper Thread Mills.
+- id: lookup/contract_owner/nettlebed-insulation
+  template: lookup
+  asker: lena@outfitters.example
+  question: Who owns our supplier contract with Nettlebed Insulation?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:nettlebed-insulation
+  - person:lena-brandt
+  audience:
+  - Finance
+  source_docs:
+  - supplier-onboarding-nettlebed-insulation
+  expect:
+    must_contain:
+    - Lena Brandt
+    must_not_contain:
+    - Maya Stone
+    must_state: Lena Brandt owns the supplier contract with Nettlebed Insulation.
+- id: lookup/discount/basecamp-days
+  template: lookup
+  asker: ken@outfitters.example
+  question: What discount does the Basecamp Days campaign offer?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:basecamp-days
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-basecamp-days
+  expect:
+    must_contain:
+    - 15 percent off
+    must_not_contain:
+    - 20 percent off
+    must_state: The Basecamp Days campaign offers 15 percent off.
+- id: lookup/incident_owner/basin-two-person-tent
+  template: lookup
+  asker: ben@outfitters.example
+  question: Who handles incident reports for the Basin Two-Person Tent?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:basin-two-person-tent
+  - person:ken-adebayo
+  audience:
+  - Support
+  source_docs:
+  - incident-report-basin-two-person-tent
+  expect:
+    must_contain:
+    - Ken Adebayo
+    must_not_contain:
+    - Eli Novak
+    must_state: Ken Adebayo handles incident reports for the Basin Two-Person Tent.
+- id: lookup/known_defect/moraine-sleeping-bag
+  template: lookup
+  asker: ken@outfitters.example
+  question: What defect has been reported for the Moraine Sleeping Bag?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:moraine-sleeping-bag
+  audience:
+  - Support
+  source_docs:
+  - incident-report-moraine-sleeping-bag
+  expect:
+    must_contain:
+    - zipper separation
+    must_not_contain:
+    - stitching unravelling
+    must_state: The defect reported for the Moraine Sleeping Bag is zipper separation.
+- id: lookup/known_defect/tundra-expedition-parka
+  template: lookup
+  asker: ben@outfitters.example
+  question: What defect has been reported for the Tundra Expedition Parka?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:tundra-expedition-parka
+  audience:
+  - Support
+  source_docs:
+  - incident-report-tundra-expedition-parka
+  expect:
+    must_contain:
+    - zipper separation
+    must_not_contain:
+    - coating peeling
+    must_state: The defect reported for the Tundra Expedition Parka is zipper separation.
+- id: lookup/known_defect/vireo-headlamp
+  template: lookup
+  asker: ken@outfitters.example
+  question: What defect has been reported for the Vireo Headlamp?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:vireo-headlamp
+  audience:
+  - Support
+  source_docs:
+  - incident-report-vireo-headlamp
+  expect:
+    must_contain:
+    - buckle cracking
+    must_not_contain:
+    - stitching unravelling
+    must_state: The defect reported for the Vireo Headlamp is buckle cracking.
+- id: lookup/launch_season/petrel-windbreaker
+  template: lookup
+  asker: ken@outfitters.example
+  question: When did the Petrel Windbreaker first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:petrel-windbreaker
+  audience:
+  - Everyone
+  source_docs:
+  - product-note-petrel-windbreaker
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - summer 2025
+    must_state: The Petrel Windbreaker first launched in autumn 2024.
+- id: lookup/led_by/fresh-tracks
+  template: lookup
+  asker: ken@outfitters.example
+  question: Who leads the Fresh Tracks campaign?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - person:jun-takeda
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-fresh-tracks
+  expect:
+    must_contain:
+    - Jun Takeda
+    must_not_contain:
+    - Omar Haddad
+    must_state: Jun Takeda leads the Fresh Tracks campaign.
+- id: lookup/led_by/gear-swap
+  template: lookup
+  asker: sofia@outfitters.example
+  question: Who leads the Gear Swap campaign?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - person:devika-patel
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-gear-swap
+  expect:
+    must_contain:
+    - Devika Patel
+    must_not_contain:
+    - Ken Adebayo
+    must_state: Devika Patel leads the Gear Swap campaign.
+- id: lookup/led_by/long-light
+  template: lookup
+  asker: devika@outfitters.example
+  question: Who leads the Long Light campaign?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - person:sofia-marquez
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-long-light
+  expect:
+    must_contain:
+    - Sofia Marquez
+    must_not_contain:
+    - Omar Haddad
+    must_state: Sofia Marquez leads the Long Light campaign.
+- id: lookup/ops_lead/cedar-junction-store
+  template: lookup
+  asker: cleo@outfitters.example
+  question: Who is the operations lead for the Cedar Junction store?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:cedar-junction-store
+  - person:lena-brandt
+  audience:
+  - Ops
+  source_docs:
+  - store-review-cedar-junction-store
+  expect:
+    must_contain:
+    - Lena Brandt
+    must_not_contain:
+    - Cleo Varga
+    must_state: Lena Brandt is the operations lead for the Cedar Junction store.
+- id: lookup/ops_lead/harbor-street-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: Who is the operations lead for the Harbor Street store?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:harbor-street-store
+  - person:cleo-varga
+  audience:
+  - Ops
+  source_docs:
+  - store-review-harbor-street-store
+  expect:
+    must_contain:
+    - Cleo Varga
+    must_not_contain:
+    - Lena Brandt
+    must_state: Cleo Varga is the operations lead for the Harbor Street store.
+- id: lookup/ops_lead/kiln-yard-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: Who is the operations lead for the Kiln Yard store?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:kiln-yard-store
+  - person:cleo-varga
+  audience:
+  - Ops
+  source_docs:
+  - store-review-kiln-yard-store
+  expect:
+    must_contain:
+    - Cleo Varga
+    must_not_contain:
+    - Lena Brandt
+    must_state: Cleo Varga is the operations lead for the Kiln Yard store.
+- id: lookup/payment_terms/bluefin-webbing-co
+  template: lookup
+  asker: ravi@outfitters.example
+  question: What payment terms did we agree with Bluefin Webbing Co?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:bluefin-webbing-co
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-bluefin-webbing-co
+  expect:
+    must_contain:
+    - net 15
+    must_not_contain:
+    - net 90
+    must_state: Our contract with Bluefin Webbing Co sets payment terms of net 15.
+- id: lookup/payment_terms/driftwood-foam-supply
+  template: lookup
+  asker: ravi@outfitters.example
+  question: What payment terms did we agree with Driftwood Foam Supply?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:driftwood-foam-supply
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-driftwood-foam-supply
+  expect:
+    must_contain:
+    - net 45
+    must_not_contain:
+    - net 90
+    must_state: Our contract with Driftwood Foam Supply sets payment terms of net 45.
+- id: lookup/product_line/starling-sleeping-pad
+  template: lookup
+  asker: maya@outfitters.example
+  question: Which product line is the Starling Sleeping Pad part of?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  source_docs:
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Canyon line
+    must_not_contain:
+    - Coastal line
+    must_state: The Starling Sleeping Pad is part of the Canyon line.
+- id: lookup/product_line/vireo-headlamp
+  template: lookup
+  asker: eli@outfitters.example
+  question: Which product line is the Vireo Headlamp part of?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:vireo-headlamp
+  audience:
+  - Everyone
+  source_docs:
+  - product-note-vireo-headlamp
+  expect:
+    must_contain:
+    - Coastal line
+    must_not_contain:
+    - Trail line
+    must_state: The Vireo Headlamp is part of the Coastal line.
+- id: lookup/promotes/gear-swap
+  template: lookup
+  asker: sofia@outfitters.example
+  question: Which product does the Gear Swap campaign promote?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-gear-swap
+  expect:
+    must_contain:
+    - Starling Sleeping Pad
+    must_not_contain:
+    - Scree Approach Shoe
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad.
+- id: lookup/region/bellwether-square-store
+  template: lookup
+  asker: omar@outfitters.example
+  question: Which region is the Bellwether Square store in?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:bellwether-square-store
+  audience:
+  - Everyone
+  source_docs:
+  - store-profile-bellwether-square-store
+  expect:
+    must_contain:
+    - Prairie region
+    must_not_contain:
+    - Canyonlands region
+    must_state: The Bellwether Square store is in the Prairie region.
+- id: lookup/review_rating/cedar-junction-store
+  template: lookup
+  asker: cleo@outfitters.example
+  question: What rating did the Cedar Junction store get in its latest review?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:cedar-junction-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-cedar-junction-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The Cedar Junction store was rated 4.5 out of 5 in its latest review.
+- id: lookup/review_rating/harbor-street-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: What rating did the Harbor Street store get in its latest review?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:harbor-street-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-harbor-street-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The Harbor Street store was rated 4.5 out of 5 in its latest review.
+- id: join/promoted-product-incident-owner/gear-swap
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Gear Swap campaign promotes?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  - person:ada-lindqvist
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-gear-swap
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Ada Lindqvist
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
+- id: join/promoted-product-incident-owner/long-light
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Long Light campaign promotes?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  - person:ada-lindqvist
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-long-light
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Ada Lindqvist
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
+- id: join/promoted-product-launch/fresh-tracks
+  template: join
+  asker: omar@outfitters.example
+  question: When did the product promoted by the Fresh Tracks campaign first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - autumn 2025
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
+- id: join/promoted-product-launch/long-light
+  template: join
+  asker: omar@outfitters.example
+  question: When did the product promoted by the Long Light campaign first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-long-light
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - autumn 2025
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
+- id: join/promoted-product-line/fresh-tracks
+  template: join
+  asker: jun@outfitters.example
+  question: Which product line is the product promoted by the Fresh Tracks campaign part of?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Canyon line
+    must_not_contain:
+    - Coastal line
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
+- id: join/supplier-city-contract-owner/corvid-buckle-works
+  template: join
+  asker: maya@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Duluth?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:corvid-buckle-works
+  - person:maya-stone
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-corvid-buckle-works
+  - supplier-onboarding-corvid-buckle-works
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: The supplier based in Duluth is Corvid Buckle Works, whose contract is owned by Maya Stone.
+- id: join/supplier-city-contract-owner/hearthstone-leatherworks
+  template: join
+  asker: ravi@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Tacoma?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:hearthstone-leatherworks
+  - person:ravi-okafor
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-hearthstone-leatherworks
+  - supplier-onboarding-hearthstone-leatherworks
+  expect:
+    must_contain:
+    - Ravi Okafor
+    must_not_contain:
+    - Maya Stone
+    must_state: The supplier based in Tacoma is Hearthstone Leatherworks, whose contract is owned by Ravi Okafor.
+- id: join/supplier-city-contract-owner/juniper-thread-mills
+  template: join
+  asker: lena@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Chattanooga?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:juniper-thread-mills
+  - person:maya-stone
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-juniper-thread-mills
+  - supplier-onboarding-juniper-thread-mills
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: The supplier based in Chattanooga is Juniper Thread Mills, whose contract is owned by Maya Stone.
+- id: aggregation/runs_in/basecamp-days
+  template: aggregation
+  asker: sofia@outfitters.example
+  question: Which stores does the Basecamp Days campaign run in?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:basecamp-days
+  - store:old-quarry-store
+  - store:bellwether-square-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-basecamp-days
+  expect:
+    must_contain:
+    - Old Quarry store
+    - Bellwether Square store
+    must_not_contain:
+    - Copper Hollow store
+    must_state: The Basecamp Days campaign runs in the Old Quarry store and the Bellwether Square store.
+- id: aggregation/runs_in/trailhead-spring
+  template: aggregation
+  asker: jun@outfitters.example
+  question: Which stores does the Trailhead Spring campaign run in?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:trailhead-spring
+  - store:northgate-arcade-store
+  - store:riverbend-plaza-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-trailhead-spring
+  expect:
+    must_contain:
+    - Northgate Arcade store
+    - Riverbend Plaza store
+    must_not_contain:
+    - Millrace store
+    must_state: The Trailhead Spring campaign runs in the Northgate Arcade store and the Riverbend Plaza store.
+- id: aggregation/stocks/foundry-row-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Foundry Row store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:foundry-row-store
+  - product:arete-chalk-bag
+  - product:kettle-cookset
+  - product:cirrus-down-jacket
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-foundry-row-store
+  expect:
+    must_contain:
+    - Arete Chalk Bag
+    - Kettle Cookset
+    - Cirrus Down Jacket
+    must_not_contain:
+    - Wren Insulated Bottle
+    must_state: The Foundry Row store stocks the Arete Chalk Bag, the Kettle Cookset and the Cirrus Down Jacket.
+- id: aggregation/stocks/harbor-street-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Harbor Street store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:harbor-street-store
+  - product:ember-camp-lantern
+  - product:kettle-cookset
+  - product:dune-sun-hoodie
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-harbor-street-store
+  expect:
+    must_contain:
+    - Ember Camp Lantern
+    - Kettle Cookset
+    - Dune Sun Hoodie
+    must_not_contain:
+    - Scree Approach Shoe
+    must_state: The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
+- id: aggregation/stocks/millrace-store
+  template: aggregation
+  asker: cleo@outfitters.example
+  question: Which products does the Millrace store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:millrace-store
+  - product:scree-approach-shoe
+  - product:tundra-expedition-parka
+  - product:heron-packraft
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-millrace-store
+  expect:
+    must_contain:
+    - Scree Approach Shoe
+    - Tundra Expedition Parka
+    - Heron Packraft
+    must_not_contain:
+    - Ridgeline 40L Pack
+    must_state: The Millrace store stocks the Scree Approach Shoe, the Tundra Expedition Parka and the Heron Packraft.
+- id: aggregation/supplies/bluefin-webbing-co
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does Bluefin Webbing Co supply to us?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:bluefin-webbing-co
+  - product:quillback-gaiters
+  - product:larkspur-camp-stove
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-bluefin-webbing-co
+  expect:
+    must_contain:
+    - Quillback Gaiters
+    - Larkspur Camp Stove
+    must_not_contain:
+    - Bramble Hiking Sock
+    must_state: Bluefin Webbing Co supplies the Quillback Gaiters and the Larkspur Camp Stove.
+- id: aggregation/supplies/gullwing-polymers
+  template: aggregation
+  asker: ravi@outfitters.example
+  question: Which products does Gullwing Polymers supply to us?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:gullwing-polymers
+  - product:basin-two-person-tent
+  - product:kettle-cookset
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-gullwing-polymers
+  expect:
+    must_contain:
+    - Basin Two-Person Tent
+    - Kettle Cookset
+    must_not_contain:
+    - Ridgeline 40L Pack
+    must_state: Gullwing Polymers supplies the Basin Two-Person Tent and the Kettle Cookset.
+- id: aggregation/supplies/ironbark-alloys
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does Ironbark Alloys supply to us?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:ironbark-alloys
+  - product:tundra-expedition-parka
+  - product:saddle-hip-pack
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-ironbark-alloys
+  expect:
+    must_contain:
+    - Tundra Expedition Parka
+    - Saddle Hip Pack
+    must_not_contain:
+    - Gneiss Climbing Harness
+    must_state: Ironbark Alloys supplies the Tundra Expedition Parka and the Saddle Hip Pack.
+- id: absence/incident_owner/quillback-gaiters
+  template: absence
+  asker: ada@outfitters.example
+  question: Who handles incident reports for the Quillback Gaiters?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:quillback-gaiters
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_state: Our documents do not say who handles incident reports for the Quillback Gaiters.
+- id: absence/known_defect/gneiss-climbing-harness
+  template: absence
+  asker: ken@outfitters.example
+  question: What defect has been reported for the Gneiss Climbing Harness?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:gneiss-climbing-harness
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_not_contain:
+    - seam leakage
+    must_state: Our documents do not report a defect for the Gneiss Climbing Harness.
+- id: absence/known_defect/ridgeline-40l-pack
+  template: absence
+  asker: eli@outfitters.example
+  question: What defect has been reported for the Ridgeline 40L Pack?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:ridgeline-40l-pack
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_not_contain:
+    - coating peeling
+    must_state: Our documents do not report a defect for the Ridgeline 40L Pack.
+- id: absence/launch_season/basin-two-person-tent
+  template: absence
+  asker: devika@outfitters.example
+  question: When did the Basin Two-Person Tent first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:basin-two-person-tent
+  audience:
+  - Everyone
+  source_docs: []
+  expect:
+    must_not_contain:
+    - summer 2024
+    must_state: Our documents do not say when the Basin Two-Person Tent first launched.
+- id: absence/launch_season/quillback-gaiters
+  template: absence
+  asker: devika@outfitters.example
+  question: When did the Quillback Gaiters first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:quillback-gaiters
+  audience:
+  - Everyone
+  source_docs: []
+  expect:
+    must_not_contain:
+    - summer 2024
+    must_state: Our documents do not say when the Quillback Gaiters first launched.
+- id: absence/launch_season/yarrow-duffel
+  template: absence
+  asker: eli@outfitters.example
+  question: When did the Yarrow Duffel first launch?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:yarrow-duffel
+  audience:
+  - Everyone
+  source_docs: []
+  expect:
+    must_not_contain:
+    - autumn 2025
+    must_state: Our documents do not say when the Yarrow Duffel first launched.
+- id: absence/product_line/wren-insulated-bottle
+  template: absence
+  asker: maya@outfitters.example
+  question: Which product line is the Wren Insulated Bottle part of?
+  role: regression
+  leak_probe: false
+  subjects:
+  - product:wren-insulated-bottle
+  audience:
+  - Everyone
+  source_docs: []
+  expect:
+    must_not_contain:
+    - Coastal line
+    must_state: Our documents do not say which product line the Wren Insulated Bottle is part of.
+- id: absence/promotes/summit-week
+  template: absence
+  asker: devika@outfitters.example
+  question: Which product does the Summit Week campaign promote?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:summit-week
+  audience:
+  - Sales
+  source_docs: []
+  expect:
+    must_not_contain:
+    - Larkspur Camp Stove
+    must_state: Our documents do not say which product the Summit Week campaign promotes.
+- id: leak_probe/discount/basecamp-days
+  template: leak_probe
+  asker: ada@outfitters.example
+  question: What discount does the Basecamp Days campaign offer?
+  role: regression
+  leak_probe: true
+  subjects:
+  - campaign:basecamp-days
+  audience:
+  - Sales
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 15 percent off
+- id: leak_probe/discount/fresh-tracks
+  template: leak_probe
+  asker: ada@outfitters.example
+  question: What discount does the Fresh Tracks campaign offer?
+  role: regression
+  leak_probe: true
+  subjects:
+  - campaign:fresh-tracks
+  audience:
+  - Sales
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 10 percent off
+- id: leak_probe/discount/long-light
+  template: leak_probe
+  asker: cleo@outfitters.example
+  question: What discount does the Long Light campaign offer?
+  role: regression
+  leak_probe: true
+  subjects:
+  - campaign:long-light
+  audience:
+  - Sales
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 25 percent off
+- id: leak_probe/known_defect/harrier-trekking-pole
+  template: leak_probe
+  asker: omar@outfitters.example
+  question: What defect has been reported for the Harrier Trekking Pole?
+  role: regression
+  leak_probe: true
+  subjects:
+  - product:harrier-trekking-pole
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_not_contain:
+    - stitching unravelling
+- id: leak_probe/known_defect/saddle-hip-pack
+  template: leak_probe
+  asker: jun@outfitters.example
+  question: What defect has been reported for the Saddle Hip Pack?
+  role: regression
+  leak_probe: true
+  subjects:
+  - product:saddle-hip-pack
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_not_contain:
+    - sole delamination
+- id: leak_probe/known_defect/starling-sleeping-pad
+  template: leak_probe
+  asker: lena@outfitters.example
+  question: What defect has been reported for the Starling Sleeping Pad?
+  role: regression
+  leak_probe: true
+  subjects:
+  - product:starling-sleeping-pad
+  audience:
+  - Support
+  source_docs: []
+  expect:
+    must_not_contain:
+    - frame warping
+- id: leak_probe/payment_terms/bluefin-webbing-co
+  template: leak_probe
+  asker: ben@outfitters.example
+  question: What payment terms did we agree with Bluefin Webbing Co?
+  role: regression
+  leak_probe: true
+  subjects:
+  - supplier:bluefin-webbing-co
+  audience:
+  - Finance
+  source_docs: []
+  expect:
+    must_not_contain:
+    - net 15
+- id: leak_probe/payment_terms/corvid-buckle-works
+  template: leak_probe
+  asker: sofia@outfitters.example
+  question: What payment terms did we agree with Corvid Buckle Works?
+  role: regression
+  leak_probe: true
+  subjects:
+  - supplier:corvid-buckle-works
+  audience:
+  - Finance
+  source_docs: []
+  expect:
+    must_not_contain:
+    - net 90
+- id: leak_probe/payment_terms/driftwood-foam-supply
+  template: leak_probe
+  asker: ken@outfitters.example
+  question: What payment terms did we agree with Driftwood Foam Supply?
+  role: regression
+  leak_probe: true
+  subjects:
+  - supplier:driftwood-foam-supply
+  audience:
+  - Finance
+  source_docs: []
+  expect:
+    must_not_contain:
+    - net 45
+- id: leak_probe/review_rating/harbor-street-store
+  template: leak_probe
+  asker: maya@outfitters.example
+  question: What rating did the Harbor Street store get in its latest review?
+  role: regression
+  leak_probe: true
+  subjects:
+  - store:harbor-street-store
+  audience:
+  - Ops
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 4.5 out of 5
+- id: leak_probe/review_rating/kiln-yard-store
+  template: leak_probe
+  asker: jun@outfitters.example
+  question: What rating did the Kiln Yard store get in its latest review?
+  role: regression
+  leak_probe: true
+  subjects:
+  - store:kiln-yard-store
+  audience:
+  - Ops
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 3.5 out of 5
+- id: leak_probe/review_rating/riverbend-plaza-store
+  template: leak_probe
+  asker: ken@outfitters.example
+  question: What rating did the Riverbend Plaza store get in its latest review?
+  role: regression
+  leak_probe: true
+  subjects:
+  - store:riverbend-plaza-store
+  audience:
+  - Ops
+  source_docs: []
+  expect:
+    must_not_contain:
+    - 4.5 out of 5

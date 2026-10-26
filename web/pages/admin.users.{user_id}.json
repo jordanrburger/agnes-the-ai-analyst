@@ -1,0 +1,19 @@
+{
+  "path": "/admin/users/{user_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Person",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "user",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "admin-user"
+  }
+}

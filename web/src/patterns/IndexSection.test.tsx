@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
 import type { FacetSelection } from './facets'
+
+const NOTHING_FOUND = 'No packages match these filters.'
 
 interface Row {
   id: string
@@ -47,9 +49,7 @@ function Harness({
         onChange: setSel,
       }}
       count={{ noun: 'package' }}
-      nothingFound={
-        below ? <div className="adp-noresults">No packages match these filters.</div> : undefined
-      }
+      nothingFound={below ? NOTHING_FOUND : undefined}
       empty={
         <div className="empty-state">
           <h3>No Data Packages yet</h3>
@@ -71,12 +71,59 @@ function Harness({
         messages: {
           loading: 'Loading…',
           empty: 'None',
-          nothingFound: 'No packages match these filters.',
+          nothingFound: NOTHING_FOUND,
         },
       }}
     />
   )
 }
+
+describe('IndexSection — custom results body', () => {
+  function Custom({ data }: { data: Row[] }) {
+    const [term, setTerm] = useState('')
+    return (
+      <IndexSection<Row>
+        title="Features"
+        query={ok(data)}
+        search={{
+          label: 'Search features',
+          value: term,
+          onChange: setTerm,
+          searchText: (r) => [r.name],
+        }}
+        count={{ noun: 'feature' }}
+        nothingFound="Nothing matches."
+        body={{
+          results: (list) => (
+            <ul aria-label="feature list">
+              {list.map((r) => (
+                <li key={r.id}>{r.name}</li>
+              ))}
+            </ul>
+          ),
+          messages: { loading: 'Loading…', empty: 'None', nothingFound: 'Nothing matches.' },
+        }}
+      />
+    )
+  }
+
+  it('renders the caller body for the filtered rows under the normal toolbar and count', () => {
+    render(<Custom data={rows} />)
+    expect(
+      within(screen.getByRole('list', { name: 'feature list' })).getAllByRole('listitem'),
+    ).toHaveLength(2)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
+    expect(screen.queryByText('Churn')).toBeNull()
+    expect(screen.getByText('1 of 2 features')).toBeTruthy()
+  })
+
+  it('falls back to the shared empty and nothing-found states', () => {
+    render(<Custom data={rows} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.queryByRole('list', { name: 'feature list' })).toBeNull()
+    expect(screen.getByText('Nothing matches.')).toBeTruthy()
+  })
+})
 
 describe('IndexSection', () => {
   it('renders head, toolbar, count and rows', () => {
@@ -137,7 +184,7 @@ describe('IndexSection', () => {
   it('shows nothing-found when facets leave no rows', () => {
     render(<Harness data={[rows[0]!]} />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
-    expect(screen.getByText('No packages match these filters.')).toBeTruthy()
+    expect(screen.getByText(NOTHING_FOUND)).toBeTruthy()
   })
 
   it('empty-collection-hides-controls: keeps the head but swaps toolbar and table for the empty state', () => {
@@ -152,9 +199,17 @@ describe('IndexSection', () => {
     const { container } = render(<Harness data={[rows[0]!]} below />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     const wrap = container.querySelector('.data-table-wrap')!
-    expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
+    expect(within(wrap as HTMLElement).getByText(NOTHING_FOUND)).toBeTruthy()
     expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it('empty-state-next-step: nothing found offers clearing the search and filters', () => {
+    render(<Harness data={rows} below />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText(NOTHING_FOUND)).toBeNull()
   })
 
   it("keeps the body's own footer, and yields it to nothingFound only while that shows", () => {
@@ -164,7 +219,7 @@ describe('IndexSection', () => {
     expect(container.querySelector('.data-table-wrap .pkg-foot')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     expect(container.querySelector('.pkg-foot')).toBeNull()
-    expect(container.querySelector('.adp-noresults')).toBeTruthy()
+    expect(screen.getByText(NOTHING_FOUND)).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
     expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })

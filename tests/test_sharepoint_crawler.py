@@ -34,9 +34,11 @@ import pytest
 
 from connectors.sharepoint import crawler
 from connectors.sharepoint import graph_client as gc
+from tests._wait import wait_until
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 DRIVE_DELTA = f"{GRAPH}/drives/b!drive1/root/delta"
+ITEM_WEB_URL = "https://example.sharepoint.com/sites/reports/Shared%20Documents/Reports/brief.docx"
 
 
 # --------------------------------------------------------------------------
@@ -144,6 +146,7 @@ class FakeIngestor:
     #: CURRENT path/filename against, mirroring the real `_Ingestor.rename`'s
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
+    _source_url_of: dict[str, str | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -151,12 +154,14 @@ class FakeIngestor:
         cls.instances.clear()
         cls._collection_of.clear()
         cls._location_of.clear()
+        cls._source_url_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
         self.ingested: List[Dict[str, Any]] = []
         self.deleted: List[str] = []
         self.renamed: List[Dict[str, Any]] = []
+        self.synced: list[dict[str, Any]] = []
         FakeIngestor.instances.append(self)
 
     def ingest(
@@ -169,6 +174,7 @@ class FakeIngestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
+        source_url: str | None = None,
     ):
         self.ingested.append(
             {
@@ -179,11 +185,13 @@ class FakeIngestor:
                 "markdown": markdown,
                 "source_sha256": source_sha256,
                 "image_count": image_count,
+                "source_url": source_url,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
+        FakeIngestor._source_url_of[stable_id] = source_url
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -211,13 +219,18 @@ class FakeIngestor:
     def has_file(self, collection_id: str, stable_id: str) -> bool:
         return FakeIngestor._collection_of.get(stable_id) == collection_id
 
-    def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
+    def rename(
+        self, *, collection_id: str, stable_id: str, path: str, filename: str, source_url: str | None = None
+    ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
         matches, True (and the stored location updated) otherwise."""
         current = FakeIngestor._location_of.get(stable_id)
         if current is None or current[0] != collection_id:
             return False
+        if FakeIngestor._source_url_of.get(stable_id) != source_url:
+            FakeIngestor._source_url_of[stable_id] = source_url
+            self.synced.append({"stable_id": stable_id, "source_url": source_url})
         if current[1] == path and current[2] == filename:
             return False
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
@@ -322,6 +335,7 @@ def _file_item(
     size: int = 1024,
     parent_path: str = "/drives/b!drive1/root:/Reports",
     modified: Optional[str] = None,
+    web_url: str | None = ITEM_WEB_URL,
 ) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": item_id,
@@ -333,6 +347,8 @@ def _file_item(
     }
     if modified is not None:
         item["lastModifiedDateTime"] = modified
+    if web_url is not None:
+        item["webUrl"] = web_url
     return item
 
 
@@ -574,6 +590,7 @@ class TestDeltaFlow:
         assert row["filename"] == "brief.md"
         assert row["markdown"] == "# converted"
         assert row["collection_id"] == "col1"
+        assert row["source_url"] == ITEM_WEB_URL
 
     def test_deleted_item_removes_the_anchored_file_and_its_ctag(self, crawl_env, monkeypatch):
         pages = iter(
@@ -743,26 +760,33 @@ class TestResume:
             }
         ]
 
-    def test_an_unrenamed_item_with_unchanged_ctag_writes_nothing(self, crawl_env, monkeypatch):
-        """The counterpart to the rename test above: an item whose cTag AND
-        path/name are both unchanged must stay a plain `unchanged` — no
-        rename write, no download."""
+    def test_an_unrenamed_item_with_unchanged_ctag_only_syncs_its_source_link(self, crawl_env, monkeypatch):
+        web_url = {"value": None}
 
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url).endswith("/content"):
                 return _content_response()
-            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(
+                200, json={"value": [_file_item(web_url=web_url["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}
+            )
 
         connection = _connection([_drive_scope()])
         _install_graph(monkeypatch, handler)
         first = _run(connection, monkeypatch)
         assert first["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["source_url"] is None
 
+        web_url["value"] = ITEM_WEB_URL
         second = _run(connection, monkeypatch)
 
         assert second.get("renamed") == 0
         assert second["unchanged"] == 1
         assert FakeIngestor.instances[-1].renamed == []
+        assert FakeIngestor.instances[-1].synced == [{"stable_id": "graph:item1", "source_url": ITEM_WEB_URL}]
+
+        third = _run(connection, monkeypatch)
+        assert third["unchanged"] == 1
+        assert FakeIngestor.instances[-1].synced == []
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
@@ -879,7 +903,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: _FakeCfRepo())
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = type(
+            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+        )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
             ingestor.ingest(
@@ -897,7 +923,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         import src.file_storage as file_storage_mod
         import src.ingest.runner as runner_mod
 
-        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", lambda *a, **kw: ("cf_1", True, 0))
+        upserts: list[dict[str, Any]] = []
+
+        def _record_upsert(*a, **kw):
+            upserts.append(kw)
+            return ("cf_1", True, 0)
+
+        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", _record_upsert)
         stored = type("Stored", (), {"sha256": "abc", "ext": ".md", "size_bytes": 3, "storage_path": "p"})()
         monkeypatch.setattr(file_storage_mod, "store_corpus_bytes", lambda *a, **kw: stored)
         monkeypatch.setattr(runner_mod, "ingest_file", lambda *a, **kw: "indexed")
@@ -907,8 +939,20 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         monkeypatch.setattr("src.repositories.corpus_files_repo", _boom)
 
+        synced: list[tuple[str, str | None]] = []
+
+        class _Sources:
+            def resolve(self, *a, **kw):
+                return None
+
+            def get(self, corpus_file_id):
+                return {"corpus_file_id": corpus_file_id, "source_url": None}
+
+            def set_source_url(self, corpus_file_id, source_url):
+                synced.append((corpus_file_id, source_url))
+
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = _Sources()
 
         file_id, was_new = ingestor.ingest(
             collection_id="col1",
@@ -917,9 +961,12 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
             filename="doc.md",
             markdown="body",
             source_sha256="deadbeef",
+            source_url=ITEM_WEB_URL,
         )
         assert file_id == "cf_1"
         assert was_new is True
+        assert "source_url" not in upserts[0]
+        assert synced == [("cf_1", ITEM_WEB_URL)]
 
 
 class TestIngestTransientRetry:
@@ -1653,7 +1700,7 @@ class TestDoomedAfterRepeatedFailure:
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0.3)
 
         def _hang(path, mime, **_kw):
-            time.sleep(2)  # far longer than the tiny budget above
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _hang)
@@ -2051,6 +2098,7 @@ class TestAnonymizeFailClosed:
             "REDACTED[Client Files]/REDACTED[Northwind Deal]/REDACTED[Northwind Logistics Merger Brief].docx"
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
+        assert row["source_url"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):
         """D.18's rename gate runs `_anonymize_identity` on an anonymize-
@@ -2638,7 +2686,7 @@ class TestItemProcessingTimeoutEndToEnd:
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# converted fine")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -2869,10 +2917,7 @@ class TestConvertProcessPoolRetirement:
             f.write_bytes(b"x")
             assert pool.convert(0, f, "text/plain").ok  # budget 1 -> recycles
             assert pool._procs[0] is not retiree
-            deadline = time.monotonic() + 10
-            while retiree.is_alive() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not retiree.is_alive(), "the retired conversion child must not outlive its slot"
+            wait_until(lambda: not retiree.is_alive(), timeout=10)
             assert retiree.exitcode is not None, "and it must be REAPED, not left a zombie"
         finally:
             pool.shutdown()
@@ -3030,7 +3075,7 @@ class TestConvertProcessPoolItemTimeout:
 
     def test_a_hung_worker_is_killed_after_the_timeout_and_counted_as_a_timeout(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # far longer than the pool's own timeout below
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3063,7 +3108,7 @@ class TestConvertProcessPoolItemTimeout:
             # from "first call on the pool" — the same reason the crash
             # tests above key off content too.
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3090,7 +3135,7 @@ class TestConvertProcessPoolItemTimeout:
         poll interval elapses."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3280,7 +3325,7 @@ class TestConvertChildMemoryLimit:
         below for the real, Linux-only enforcement."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # never reached — the watchdog kills this child first
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3309,7 +3354,7 @@ class TestConvertChildMemoryLimit:
     def test_the_slot_recovers_via_the_spare_after_a_memory_guard_kill(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HOG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3338,7 +3383,7 @@ class TestConvertChildMemoryLimit:
         exactly as before the RSS watchdog existed."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3452,7 +3497,7 @@ class TestConvertChildMemoryLimit:
 
         def _convert(path, mime, **_kw):
             _hog = bytearray(200 * 1024 * 1024)  # noqa: F841 — zero-fills, forcing real RSS growth
-            time.sleep(10)  # long enough for the parent's watchdog to notice and kill
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -6662,9 +6707,7 @@ class TestParallelOrdering:
                     # If a cTag were held until the page boundary this would
                     # time out with an empty map, which is the regression to
                     # catch.
-                    deadline = time.monotonic() + 10
-                    while len(_peek()) < 3 and time.monotonic() < deadline:
-                        time.sleep(0.01)
+                    wait_until(lambda: len(_peek()) >= 3, timeout=10)
                     observed["ctags"] = _peek()
                 return super().ingest(stable_id=stable_id, **kwargs)
 
@@ -10494,14 +10537,24 @@ class TestFinalizeRaceAndAggregation:
         assert finalize_calls == []
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch):
+    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch, caplog):
         class BoomRepo:
             def finish_shard(self, parent_run_id):
                 raise RuntimeError("boom")
 
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: BoomRepo())
+        finalize_calls: list[str] = []
+        monkeypatch.setattr(
+            crawler, "_finalize_site_run", lambda connection, parent_run_id: finalize_calls.append(parent_run_id)
+        )
 
-        crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")  # must not raise
+        with caplog.at_level(logging.WARNING, logger=crawler.logger.name):
+            crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")
+
+        assert finalize_calls == []
+        warnings = [r for r in caplog.records if r.name == crawler.logger.name and "er_parent1" in r.getMessage()]
+        assert len(warnings) == 1
+        assert warnings[0].exc_info[0] is RuntimeError
 
     def test_any_failed_child_makes_the_aggregate_status_failed_and_names_the_shard(self):
         children = [

@@ -1,7 +1,6 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { unwrap } from '../../api/errors'
 import type {
-  Annotation,
   Check,
   CheckDetail,
   CheckListParams,
@@ -11,19 +10,30 @@ import type {
   Item,
   ItemDetail,
   ItemListParams,
+  ItemPage,
   Impact,
   OpenQuestion,
   Pipeline,
+  TopicFinding,
+  TopicFindings,
   Proposal,
   ProposalListParams,
+  ProposalPage,
+  PromoteBody,
   ProposalSummary,
+  MergeBody,
+  MergeResult,
   RetargetBody,
+  StatementEdit,
+  StatementEditBody,
   ShareTarget,
   UsageResponse,
 } from './types'
 
 export function improvementApi(api: ApiClient) {
   return {
+    proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
+      unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
       (
         await unwrap(
@@ -41,15 +51,36 @@ export function improvementApi(api: ApiClient) {
           body,
         }),
       ),
+    editStatement: (id: string, body: StatementEditBody): Promise<StatementEdit> =>
+      unwrap(
+        api.PUT('/api/memory/proposals/{proposal_id}/statement', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
     requeueChecks: (id: string) =>
       unwrap(
         api.POST('/api/memory/proposals/{proposal_id}/evaluations', {
           params: { path: { proposal_id: id } },
         }),
       ),
+    merge: (id: string, body: MergeBody): Promise<MergeResult> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/merge', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
     retarget: (id: string, body: RetargetBody): Promise<Proposal> =>
       unwrap(
         api.POST('/api/memory/proposals/{proposal_id}/retargeting', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    promote: (id: string, body: PromoteBody): Promise<Proposal> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/promotion', {
           params: { path: { proposal_id: id } },
           body,
         }),
@@ -62,9 +93,8 @@ export function improvementApi(api: ApiClient) {
       ).checks,
     check: (id: string): Promise<CheckDetail> =>
       unwrap(api.GET('/api/memory/checks/{check_id}', { params: { path: { check_id: id } } })),
-    items: async (params: ItemListParams = {}): Promise<Item[]> =>
-      (await unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })))
-        .items,
+    itemPage: (params: ItemListParams = {}): Promise<ItemPage> =>
+      unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })),
     item: (id: string): Promise<ItemDetail> =>
       unwrap(api.GET('/api/memory/items/{item_id}', { params: { path: { item_id: id } } })),
     itemUsage: (id: string): Promise<UsageResponse> =>
@@ -80,18 +110,6 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
-    annotations: async (): Promise<Annotation[] | null> => {
-      try {
-        return (
-          await unwrap(
-            api.GET('/api/admin/semantic-annotations', { params: { query: { limit: 200 } } }),
-          )
-        ).annotations
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 409) return null
-        throw error
-      }
-    },
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
     audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
     openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>
@@ -127,6 +145,40 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
+    mergeQuestions: (ids: string[]): Promise<OpenQuestion> =>
+      unwrap(api.POST('/api/memory/open-questions/merge', { body: { question_ids: ids } })),
+    splitQuestion: (id: string): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    unsplitQuestion: async (id: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      )
+    },
+    findings: (status: TopicFinding['status'][]): Promise<TopicFindings> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status, limit: 1000 } },
+        }),
+      ),
+    dismissFinding: (id: string): Promise<TopicFinding> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss', {
+          params: { path: { finding_id: id } },
+        }),
+      ),
+    setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/domain', {
+          params: { path: { question_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
   }
 }
 

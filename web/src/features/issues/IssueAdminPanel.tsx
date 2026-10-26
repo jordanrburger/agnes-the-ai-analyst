@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Label, Textarea } from '@keboola/design'
-import { fmtTime } from './columns'
+import { Timestamp } from '../../patterns'
 import { EXTERNAL_ERROR, PANEL, RESOLVED_BANNER } from './styles'
 import type { IssueDetail } from './types'
 
@@ -81,10 +81,14 @@ function ResolveBox({
   if (detail.status === 'resolved') {
     return (
       <p id="iss-resolved-banner" style={RESOLVED_BANNER}>
-        {'Resolved by ' +
-          (detail.resolved_by || '—') +
-          (detail.resolved_at ? ' · ' + fmtTime(detail.resolved_at) : '') +
-          (detail.resolution_note ? ' — ' + detail.resolution_note : '')}
+        {'Resolved by ' + (detail.resolved_by || '—')}
+        {detail.resolved_at ? (
+          <>
+            {' · '}
+            <Timestamp value={detail.resolved_at} />
+          </>
+        ) : null}
+        {detail.resolution_note ? ' — ' + detail.resolution_note : ''}
       </p>
     )
   }

@@ -6,6 +6,8 @@ import pytest
 
 from app.services import admin_queue_notify as aqn
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -95,14 +97,21 @@ def test_the_decorator_stays_silent_when_the_handler_raises(monkeypatch):
     assert calls == []
 
 
-def test_a_queue_that_cannot_be_reached_never_fails_the_decision(monkeypatch):
+def test_a_queue_that_cannot_be_reached_never_fails_the_decision(monkeypatch, caplog):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    attempts: list[str] = []
 
     def boom():
+        attempts.append("jobs_repo")
         raise RuntimeError("queue down")
 
     monkeypatch.setattr("src.repositories.jobs_repo", boom)
-    aqn.request_refresh()
+    caplog.set_level("WARNING", logger=aqn.logger.name)
+    assert aqn.request_refresh() is None
+    assert attempts == ["jobs_repo"]
+    assert [r.getMessage() for r in caplog.records if r.name == aqn.logger.name] == [
+        "admin-queue-notifications: could not queue a refresh after a decision"
+    ]
 
 
 def test_the_duckdb_backend_queues_nothing(monkeypatch):

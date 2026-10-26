@@ -4,7 +4,7 @@
 An evaluation-corpus pull, not telemetry: one COMPLETE record per chat
 session (see ``src/conversation_export.py`` for the shape), built
 on-instance from ``chat_sessions``/``chat_messages``/``llm_calls``/
-``chat_message_feedback``/``agent_memories`` — data the instance already
+``chat_message_feedback``/``memory_items`` — data the instance already
 keeps, never truncated the way a span's content is.
 
 **Postgres-only** (A3 PG-first ratchet): the export reads ``llm_calls`` and
@@ -36,7 +36,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from src.audit_helpers import log_safe
 from src.conversation_export import (
     SETTLE_WINDOW,
@@ -69,11 +69,11 @@ def _export_repo_bundle_deps() -> dict[str, Any]:
     empty page.
     """
     from src.repositories import (
-        agent_memories_repo,
         chat_message_feedback_repo,
         chat_message_repo,
         chat_session_repo,
         llm_calls_repo,
+        memory_notes_repo,
         users_repo,
     )
 
@@ -84,7 +84,7 @@ def _export_repo_bundle_deps() -> dict[str, Any]:
         "messages": chat_message_repo(),
         "calls": calls,
         "feedback": feedback,
-        "memories": agent_memories_repo(),
+        "memories": memory_notes_repo(),
         "users": users_repo(),
     }
 
@@ -127,7 +127,7 @@ def export_conversations(
     format: str = Query("jsonl", description="jsonl (default, streamed) or json (one array)."),
     limit: int = Query(_DEFAULT_LIMIT, description=f"Records per page, at most {_MAX_LIMIT}."),
     cursor: str | None = Query(None, description="Opaque token from a prior page's next_cursor / X-Next-Cursor."),
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_transcript_access),
     repos: dict = Depends(_export_repo_bundle_deps),
 ):
     """The evaluation-corpus pull (spec 3.12). Admin-only, Postgres-only,

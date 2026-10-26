@@ -69,8 +69,6 @@ def vault(monkeypatch):
 
 @pytest.fixture
 def pg(seeded_app_both, vault):
-    if seeded_app_both["backend"] != "pg":
-        pytest.skip("mcp_source_member_access is Postgres-only")
     return seeded_app_both
 
 
@@ -119,6 +117,7 @@ class TestDuckDbFailsClean:
 
 
 class TestAccessRules:
+    @pytest.mark.pg_only
     def test_only_admins_reach_the_routes(self, pg):
         _seed_source()
         c, token = pg["client"], pg["analyst_token"]
@@ -126,6 +125,7 @@ class TestAccessRules:
         assert c.put(_url(), json={"group_ids": ["x"]}, headers=_h(token)).status_code == 403
         assert c.delete(_url(), headers=_h(token)).status_code == 403
 
+    @pytest.mark.pg_only
     def test_unknown_source_and_group_are_refused(self, pg):
         _seed_source()
         c, token = pg["client"], pg["admin_token"]
@@ -137,6 +137,7 @@ class TestAccessRules:
 
 
 class TestSetAndRead:
+    @pytest.mark.pg_only
     def test_a_source_starts_without_member_access(self, pg):
         _seed_source()
         r = pg["client"].get(_url(), headers=_h(pg["admin_token"]))
@@ -144,6 +145,7 @@ class TestSetAndRead:
         assert r.json()["enabled"] is False
         assert r.json()["group_ids"] == []
 
+    @pytest.mark.pg_only
     def test_put_replaces_the_default_everyone_grant_and_is_audited(self, pg):
         from src.repositories import audit_repo
 
@@ -167,6 +169,7 @@ class TestSetAndRead:
         rows, _ = audit_repo().query(action="mcp_source.member_access.set", limit=50)
         assert rows and rows[0]["resource"] == f"mcp_source:{SOURCE_ID}"
 
+    @pytest.mark.pg_only
     def test_clear_keeps_grants_already_written(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -178,6 +181,7 @@ class TestSetAndRead:
 
 
 class TestDiscovery:
+    @pytest.mark.pg_only
     def test_a_shared_source_is_listed_as_soon_as_it_is_enabled(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -186,6 +190,7 @@ class TestDiscovery:
         assert upstream["calls"] == [None]
         assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}
 
+    @pytest.mark.pg_only
     def test_a_members_first_connect_finds_and_grants_the_tools(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
@@ -206,6 +211,7 @@ class TestDiscovery:
         assert search["mutating"] is False
         assert search["exposed_name"] == "search_issues"
 
+    @pytest.mark.pg_only
     def test_discovery_adds_only_and_never_reenables(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -223,6 +229,7 @@ class TestDiscovery:
         assert repo.get(f"{SOURCE_ID}__search_issues")["mutating"] is False
         assert repo.get(f"{SOURCE_ID}__close_issue") is not None
 
+    @pytest.mark.pg_only
     def test_a_tool_named_like_an_agnes_tool_is_registered_under_the_source_prefix(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -235,6 +242,7 @@ class TestDiscovery:
         assert row["exposed_name"] == "tracker_get_issue"
         assert _grants() == {"get_issue": {sales: False}}
 
+    @pytest.mark.pg_only
     def test_a_prefixed_name_never_takes_a_name_the_server_also_offers(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -246,6 +254,7 @@ class TestDiscovery:
         assert repo.get(f"{SOURCE_ID}__tracker_get_issue")["exposed_name"] == "tracker_get_issue"
         assert repo.get(f"{SOURCE_ID}__get_issue") is None
 
+    @pytest.mark.pg_only
     def test_a_name_another_source_already_exposes_gets_the_prefix(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -263,6 +272,7 @@ class TestDiscovery:
         assert tool_registry_repo().get(f"{SOURCE_ID}__search_issues")["exposed_name"] == "tracker_search_issues"
         assert tool_registry_repo().get(f"{SOURCE_ID}__create_issue")["exposed_name"] == "create_issue"
 
+    @pytest.mark.pg_only
     def test_a_failing_upstream_never_fails_the_connect(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
@@ -273,6 +283,7 @@ class TestDiscovery:
         assert r.status_code == 204, r.text
         assert _grants() == {}
 
+    @pytest.mark.pg_only
     def test_a_source_without_member_access_is_never_listed_on_connect(self, pg, upstream):
         _seed_source()
         c = pg["client"]
@@ -282,6 +293,7 @@ class TestDiscovery:
 
 
 class TestGrants:
+    @pytest.mark.pg_only
     def test_allow_writes_opens_and_closes_the_write_tools(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -294,6 +306,7 @@ class TestGrants:
         assert r.json()["grants"] == {"added": 0, "updated": 1, "removed": 0}
         assert _grants()["create_issue"] == {sales: False}
 
+    @pytest.mark.pg_only
     def test_changing_the_groups_keeps_a_per_tool_write_opt_in(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -307,6 +320,7 @@ class TestGrants:
         assert r.json()["grants"]["updated"] == 0
         assert _grants()["create_issue"] == {sales: True, ops: False}
 
+    @pytest.mark.pg_only
     def test_a_write_grant_on_a_tool_that_turned_read_only_is_closed(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -331,6 +345,7 @@ class TestGrants:
         c.put(_url(), json={"group_ids": [sales, ops], "allow_writes": True}, headers=_h(token))
         assert _grants()["create_issue"] == {sales: False, ops: False}
 
+    @pytest.mark.pg_only
     def test_narrowing_the_groups_takes_their_tool_grants_away(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -344,6 +359,7 @@ class TestGrants:
         assert _grants()["search_issues"] == {ops: False}
         assert _source_grant_groups() == {ops}
 
+    @pytest.mark.pg_only
     def test_revoking_the_source_grant_on_the_access_page_takes_the_tools_away(self, pg, upstream):
         from src.repositories import resource_grants_repo
 
@@ -361,6 +377,7 @@ class TestGrants:
         assert _grants() == {"search_issues": {ops: False}, "create_issue": {ops: False}}
         assert _source_grant_groups() == {ops}
 
+    @pytest.mark.pg_only
     def test_a_group_that_never_held_the_source_keeps_its_hand_made_grant(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -375,6 +392,7 @@ class TestGrants:
 
 
 class TestLaterChanges:
+    @pytest.mark.pg_only
     def test_a_tool_the_admin_registers_later_is_granted(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -394,6 +412,7 @@ class TestLaterChanges:
         assert r.status_code == 201, r.text
         assert _grants()["list_projects"] == {sales: False}
 
+    @pytest.mark.pg_only
     def test_a_group_granted_on_the_access_page_gets_the_tools(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -408,6 +427,7 @@ class TestLaterChanges:
         assert r.status_code == 201, r.text
         assert _grants() == {"search_issues": {sales: False, ops: False}, "create_issue": {sales: True, ops: True}}
 
+    @pytest.mark.pg_only
     def test_the_last_group_cannot_be_revoked_on_the_access_page(self, pg, upstream):
         from src.repositories import resource_grants_repo
 
@@ -424,6 +444,31 @@ class TestLaterChanges:
         assert _source_grant_groups() == {sales}
         assert _grants()["search_issues"] == {sales: False}
 
+    @pytest.mark.pg_only
+    def test_a_batch_may_replace_the_last_group_but_not_remove_it(self, pg, upstream):
+        from src.repositories import resource_grants_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        row = next(
+            r for r in resource_grants_repo().list_all(resource_type="mcp_source") if r["resource_id"] == SOURCE_ID
+        )
+        revoke = {"op": "delete", "grant_id": row["id"]}
+
+        r = c.post("/api/admin/grants:batch", json={"items": [revoke]}, headers=_h(token))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["items"][0]["error"] == "member_access_last_group"
+        assert _source_grant_groups() == {sales}
+
+        add = {"op": "create", "group_id": ops, "resource_type": "mcp_source", "resource_id": SOURCE_ID}
+        r = c.post("/api/admin/grants:batch", json={"items": [add, revoke]}, headers=_h(token))
+        assert r.status_code == 200, r.text
+        assert _source_grant_groups() == {ops}
+
+    @pytest.mark.pg_only
     def test_a_per_tool_revoke_survives_the_next_connect(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
@@ -437,6 +482,7 @@ class TestLaterChanges:
         c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok2"}, headers=member)
         assert _grants() == {"search_issues": {sales: False}, "create_issue": {}, "close_issue": {sales: False}}
 
+    @pytest.mark.pg_only
     def test_a_per_tool_write_opt_in_survives_the_next_connect(self, pg, upstream):
         from src.repositories import tool_registry_repo
 
@@ -450,6 +496,7 @@ class TestLaterChanges:
         c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok2"}, headers=member)
         assert _grants()["create_issue"] == {sales: True}
 
+    @pytest.mark.pg_only
     def test_clearing_during_a_slow_listing_registers_nothing(self, pg, monkeypatch):
         from src.repositories import mcp_source_member_access_repo
 
@@ -473,6 +520,7 @@ class TestLaterChanges:
 
 
 class TestMemberVisibility:
+    @pytest.mark.pg_only
     def test_a_member_sees_and_may_connect_before_any_tool_exists(self, pg):
         from app.services.per_user_connections import connection_statuses
 
@@ -486,6 +534,7 @@ class TestMemberVisibility:
         r = c.get(f"/api/mcp/sources/{SOURCE_ID}/my-secret", headers=_h(pg["analyst_token"]))
         assert r.status_code == 200, r.text
 
+    @pytest.mark.pg_only
     def test_someone_outside_the_groups_sees_nothing(self, pg):
         from app.services.per_user_connections import connection_statuses
 
@@ -498,12 +547,14 @@ class TestMemberVisibility:
         r = c.get(f"/api/mcp/sources/{SOURCE_ID}/my-secret", headers=_h(pg["analyst_token"]))
         assert r.status_code == 403
 
+    @pytest.mark.pg_only
     def test_a_source_without_member_access_stays_hidden_until_a_tool_is_granted(self, pg):
         from app.services.per_user_connections import connection_statuses
 
         _seed_source(auth_method="bearer")
         assert SOURCE_ID not in {s["id"] for s in connection_statuses({"id": "analyst1"})}
 
+    @pytest.mark.pg_only
     def test_discovered_read_tools_reach_the_member(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
@@ -543,6 +594,7 @@ class TestOAuthSharedByDefault:
         user_group_members_repo().add_member("analyst1", everyone, source="system", added_by="system")
         return everyone
 
+    @pytest.mark.pg_only
     def test_a_member_sees_the_new_source_and_gets_its_read_tools(self, pg):
         pytest.importorskip("mcp", reason="mcp SDK not installed")
         c, self.admin, member = pg["client"], pg["admin_token"], _h(pg["analyst_token"])
@@ -572,6 +624,7 @@ class TestOAuthSharedByDefault:
         assert r.status_code == 200, r.text
         assert "search_issues" in {t["exposed_name"] for t in r.json()}
 
+    @pytest.mark.pg_only
     def test_groups_chosen_at_registration_replace_everyone(self, pg):
         pytest.importorskip("mcp", reason="mcp SDK not installed")
         from src.repositories import mcp_sources_repo
@@ -590,10 +643,11 @@ class TestOAuthSharedByDefault:
 
 
 class TestOAuthConnect:
+    @pytest.mark.pg_only
     def test_a_member_signs_in_before_any_tool_exists_and_the_callback_finds_them(self, pg, upstream, monkeypatch):
         from urllib.parse import parse_qs, urlparse
 
-        import connectors.mcp.oauth_client as oauth_client
+        from connectors.mcp import oauth_client
         from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
 
         monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
@@ -634,7 +688,7 @@ class TestOAuthConnect:
             follow_redirects=False,
         )
         assert r.status_code == 303, r.text
-        assert r.headers["location"] == f"/me/connections?connected={SOURCE_ID}"
+        assert r.headers["location"] == f"/settings/connections?connected={SOURCE_ID}"
         assert mcp_user_oauth_tokens_repo().get(SOURCE_ID, "analyst1") is not None
         assert upstream["calls"] == ["analyst1"]
         assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}

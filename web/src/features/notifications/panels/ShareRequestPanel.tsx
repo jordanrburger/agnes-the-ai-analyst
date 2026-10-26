@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { StateView } from '../../../patterns'
 import { InlineSidePanelContext } from '../../../patterns/PaneHost'
 import { adminAgentsApi } from '../../admin-agents/api'
@@ -16,6 +16,11 @@ import {
   useShareRequests,
 } from '../../agent-sharing/api'
 import { RequestReview } from '../../agent-sharing/RequestReview'
+import {
+  TemplateRequestCard,
+  templateDecidedText,
+  useTemplateShareRequests,
+} from '../../agent-sharing/TemplateShareRequests'
 import { audienceName } from '../../agent-sharing/requests'
 import { useMemo } from 'react'
 import type { NotificationItem } from '../api'
@@ -39,10 +44,12 @@ interface Decided {
 export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareRequestPanelProps) {
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const inventory = useAgentInventory(client)
   const { requests } = useShareRequests(inventory.data?.rows, {})
   const open = requests.find((r) => r.request.request_id === requestId) ?? null
+  const templateRequests = useTemplateShareRequests(api)
+  const templateRequest = templateRequests.data?.find((r) => r.id === requestId) ?? null
+  const [decidedTemplate, setDecidedTemplate] = useState<string | null>(null)
   const history = useAgentSharingHistory(client, open?.row.id ?? null)
   const preview = useSharePreview(client, open?.row.id ?? null, open?.request.group_id)
   const [allFor, setAllFor] = useState<string | null>(null)
@@ -82,14 +89,48 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
       </div>
     )
   }
-  if (inventory.isPending) return <StateView state="loading" message="Loading the request…" />
-  if (inventory.isError) {
+  if (decidedTemplate) {
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-3" style={WRAP_STYLE} data-testid="share-decided">
+        <h2
+          className="tw:m-0 tw:text-foreground"
+          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
+        >
+          {decidedTemplate}
+        </h2>
+        <p className="tw:text-sm tw:text-muted-foreground">The owner is notified.</p>
+      </div>
+    )
+  }
+  if (templateRequest) {
+    return (
+      <div style={WRAP_STYLE}>
+        <TemplateRequestCard
+          api={api}
+          request={templateRequest}
+          onDecided={(_, decision) =>
+            setDecidedTemplate(templateDecidedText(templateRequest, decision))
+          }
+        />
+      </div>
+    )
+  }
+  if (inventory.isPending || (templateRequests.isPending && !open))
+    return <StateView state="loading" message="Loading the request…" />
+  if (inventory.isError || (templateRequests.isError && !open)) {
     return (
       <StateView
         state="failed"
         message="The request couldn't be loaded."
         action={
-          <Button size="small" variant="secondary" onClick={() => void inventory.refetch()}>
+          <Button
+            size="small"
+            variant="secondary"
+            onClick={() => {
+              if (inventory.isError) void inventory.refetch()
+              if (templateRequests.isError) void templateRequests.refetch()
+            }}
+          >
             Try again
           </Button>
         }
@@ -114,6 +155,7 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
   return (
     <InlineSidePanelContext.Provider value>
       <RequestReview
+        client={client}
         item={open}
         others={requests.filter(
           (r) => r.row.id === open.row.id && r.request.request_id !== open.request.request_id,

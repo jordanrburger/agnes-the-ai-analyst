@@ -1,0 +1,88 @@
+---
+title: Talking to an agent in one conversation
+summary: With agent conversations on, you have one lasting conversation with each agent that keeps its full history, instead of a new chat every time.
+section: Building with Agnes
+order: 12
+requires: agent_conversations
+---
+
+## One conversation per agent
+
+An agent is not a topic. When your administrator has turned on agent
+conversations, you have one **main conversation** with each agent you can run:
+your own agents and the ones shared with you. It is created the first time you
+talk to the agent and from then on every time you come back you continue the
+same one, with everything said so far still there.
+
+The conversation is yours alone. The owner of an agent that is shared with you
+cannot read your conversation with it, and neither can the agent's own
+credentials. You cannot archive or delete it, and you cannot invite another
+person into it. If the agent stops being available to you, the conversation
+stops answering until it is again.
+
+## From the command line
+
+`agnes chat <agent>` resumes your main conversation with that agent and shows
+its most recent messages. It behaves the same in the interactive prompt,
+with `--once`, with piped input and with `--jsonl`, and it is never deleted
+when you leave. Use `--new` for a separate, throwaway session, which is deleted
+when you leave as before:
+
+```bash
+agnes chat revenue-analyst
+agnes chat revenue-analyst --new
+```
+
+Where agent conversations are not turned on, `agnes chat <agent>` opens a new
+session each time, as it always has.
+
+`agnes chat conversations` lists your main conversation with each agent, with
+its open topics under it, and marks with a `*` what has something you have not
+read. `agnes chat conversations <agent>` lists your conversation
+with that one agent, marked `*`, with the id `agnes chat conversation-runs
+--session` takes. Where agent conversations are not turned on, it lists every
+web chat you had with that agent instead, newest first. `agnes chat conversation read <agent> --seq N` marks the conversation read
+up to the agent's post number `N`; it never marks a topic. A program that shows
+your conversation takes `N` from `agent_post_seq` in what it displayed, for
+example in `agnes chat transcript <id> --json`, so nothing you have not seen is
+marked read. Add `--json` to either command for the raw data.
+
+Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
+
+## Long conversations
+
+A conversation can run for months. The sandbox the agent works in is renewed
+between turns once it has run for its time limit or used its token allowance;
+the next message simply continues on a fresh one, with the recent messages
+restored. Your daily and monthly allowances are not reset by this, and the
+agent's notes about you carry over. Very old details may not be remembered
+exactly, so say again what matters.
+
+## In the web
+
+Your agents with a main conversation appear in the **Agents** section of the navigation, separate from your chats. Each agent has one row with its avatar, and the section lists only agents: team channels have their own **Channels** section below it. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats. **View all** at the top of the section opens [Agents](/agents), which lists every agent you can use, including those you have not talked to yet; while you are on that page, it says how many there are.
+
+You can reach a conversation from:
+
+- the Agents section in the navigation;
+- the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
+- a link of the form `/chat?agent=<agent>`;
+- **Open artifact agent** on Settings › Notifications, or the command palette, when you have an artifact agent; both open its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
+
+Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
+## Your artifact agent writes to you here
+
+If you use the personal artifact agent, what it has to tell you arrives as a
+message in your main conversation with it, instead of as an entry in your
+inbox. A message about a mention or a share, and the daily digest, are posted
+there, with a link to what it is about. Nothing is posted twice: for each
+mention or share you get either your agent's message or the standard
+notification, never both. Messages the agent marks important still reach you
+on Slack or Telegram when you have linked them, and the link in that message
+opens this conversation.
+
+The next time you write to the agent, it is shown what it posted since your
+last message, so you can answer a post without repeating it. When the agent
+finishes a reply while you are not looking at the conversation, the
+conversation counts as unread.

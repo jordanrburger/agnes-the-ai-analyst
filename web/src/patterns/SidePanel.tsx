@@ -1,10 +1,149 @@
-import { Button, Sheet } from '@keboola/design'
-import { X } from '@keboola/design/icons'
-import { useContext, useRef, type ReactNode } from 'react'
+import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
+import { Maximize2, X } from '@keboola/design/icons'
+import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
 import { useElementWidth } from './useElementWidth'
+import { useNarrow } from './useNarrow'
+import { Segmented } from './Segmented'
+
+export interface SidePanelBar {
+  buttons?: ReactNode
+  icons?: ReactNode
+  menu?: OverflowMenuItem[]
+  fullPage?: { href: string; label: string }
+}
+
+export interface SidePanelTab {
+  value: string
+  label: ReactNode
+  flag?: string
+}
+
+export interface SidePanelTabs {
+  label?: string
+  value: string
+  onChange: (value: string) => void
+  items: SidePanelTab[]
+}
+
+function TabbedLead({
+  lead,
+  leadEnd,
+  title,
+  subtitle,
+  flush,
+  heading,
+}: {
+  lead: ReactNode
+  leadEnd?: ReactNode
+  title: string
+  subtitle?: ReactNode
+  flush: boolean
+  heading: boolean
+}) {
+  return (
+    <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+      {lead}
+      <div className="side-panel__lead-text">
+        {heading ? (
+          <h2 className="side-panel__lead-title" title={title}>
+            {title}
+          </h2>
+        ) : (
+          <div className="side-panel__lead-title" title={title} aria-hidden>
+            {title}
+          </div>
+        )}
+        {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+      </div>
+      {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+    </div>
+  )
+}
+
+function TabbedBody({
+  tabs,
+  bar,
+  close,
+  header,
+  body,
+  children,
+}: {
+  tabs: SidePanelTabs
+  bar?: SidePanelBar
+  close: ReactNode
+  header?: ReactNode
+  body: (content: ReactNode) => ReactNode
+  children: ReactNode
+}) {
+  return (
+    <TooltipProvider>
+      <div className="side-panel__tabbed">
+        <div className="side-panel__tabrow">
+          <Segmented
+            type="single"
+            size="small"
+            aria-label={tabs.label ?? 'Panel view'}
+            className="side-panel__tabs"
+            value={tabs.value}
+            onValueChange={(next) => {
+              if (next) tabs.onChange(next)
+            }}
+          >
+            {tabs.items.map((tab) => (
+              <Segmented.Item key={tab.value} value={tab.value}>
+                {tab.label}
+                {tab.flag ? (
+                  <span className="side-panel__flag" role="img" aria-label={tab.flag} />
+                ) : null}
+              </Segmented.Item>
+            ))}
+          </Segmented>
+          <div className="side-panel__tabbed-end">
+            {bar?.buttons}
+            {bar?.icons}
+            {bar?.menu && bar.menu.length > 0 && (
+              <OverflowMenu variant="invisible" label="More actions" items={bar.menu} />
+            )}
+            {close}
+          </div>
+        </div>
+        {header}
+        {body(children)}
+      </div>
+    </TooltipProvider>
+  )
+}
+
+function PanelBar({ bar, close }: { bar?: SidePanelBar; close: ReactNode }) {
+  return (
+    <TooltipProvider>
+      <div className="side-panel__bar">
+        {bar?.buttons}
+        {bar?.icons}
+        {bar?.menu && bar.menu.length > 0 && (
+          <OverflowMenu variant="invisible" label="More actions" items={bar.menu} />
+        )}
+        {bar?.fullPage && (
+          <>
+            <span aria-hidden className="side-panel__bar-divider" />
+            <Tooltip tooltip={bar.fullPage.label} triggerAsChild>
+              <Button asChild variant="invisible" size="small">
+                <a href={bar.fullPage.href} aria-label={bar.fullPage.label}>
+                  <Maximize2 aria-hidden size={16} />
+                </a>
+              </Button>
+            </Tooltip>
+          </>
+        )}
+        {close}
+      </div>
+    </TooltipProvider>
+  )
+}
 
 export interface SidePanelProps {
   open: boolean
@@ -23,6 +162,13 @@ export interface SidePanelProps {
   size?: 'default' | 'wide'
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
+  docked?: boolean
+  tabs?: SidePanelTabs
+  bar?: SidePanelBar
+  closeLabel?: string
+  fill?: boolean
+  bodyRef?: Ref<HTMLDivElement>
+  onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
 }
 
 const PANEL_STYLE = {
@@ -45,7 +191,7 @@ const SCRIM_STYLE = {
   background: 'color-mix(in srgb, var(--ds-text-primary) 28%, transparent)',
 } as const
 
-export function SidePanel({
+function SheetPanel({
   open,
   onOpenChange,
   title,
@@ -57,6 +203,12 @@ export function SidePanel({
   flush = false,
   size = 'default',
   lockEscape = false,
+  tabs,
+  bar,
+  closeLabel = 'Close',
+  fill = false,
+  bodyRef,
+  onBodyScroll,
 }: SidePanelProps) {
   const host = usePaneHost()
   const inline = useContext(InlineSidePanelContext)
@@ -70,6 +222,18 @@ export function SidePanel({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
   wasOpenRef.current = open
+  const overPage = open && !inline && !contained
+  useEffect(() => {
+    if (!overPage) return
+    const root = document.documentElement
+    const count = Number(root.dataset.sidePanelOpen ?? 0) + 1
+    root.dataset.sidePanelOpen = String(count)
+    return () => {
+      const left = Number(root.dataset.sidePanelOpen ?? 1) - 1
+      if (left > 0) root.dataset.sidePanelOpen = String(left)
+      else delete root.dataset.sidePanelOpen
+    }
+  }, [overPage])
 
   if (inline) {
     if (!open) return null
@@ -108,6 +272,7 @@ export function SidePanel({
           )
         : null}
       <Sheet.Content
+        data-side-panel
         side="right"
         container={contained ? (host.element ?? undefined) : spaPortalContainer()}
         hideOverlay={contained}
@@ -131,34 +296,239 @@ export function SidePanel({
           if (contained) event.preventDefault()
         }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          if (!tabs && !bar) return
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement | null)?.focus()
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()
         }}
       >
-        {lead ? (
-          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
-            {lead}
-            <div className="side-panel__lead-text">
-              <Sheet.Title className="side-panel__lead-title" title={title}>
-                {title}
-              </Sheet.Title>
-              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
-            </div>
-            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-            <Sheet.Close asChild>
-              <Button variant="invisible" size="icon-sm">
-                <X />
-                <span className="tw:sr-only">Close</span>
-              </Button>
-            </Sheet.Close>
-          </div>
+        {tabs ? (
+          <>
+            <Sheet.Title visuallyHidden>{title}</Sheet.Title>
+            <TabbedBody
+              tabs={tabs}
+              bar={bar}
+              header={
+                lead ? (
+                  <TabbedLead
+                    lead={lead}
+                    leadEnd={leadEnd}
+                    title={title}
+                    subtitle={subtitle}
+                    flush={flush}
+                    heading={false}
+                  />
+                ) : undefined
+              }
+              close={
+                <Sheet.Close asChild>
+                  <Button variant="invisible" size="small">
+                    <X aria-hidden size={16} />
+                    <span className="tw:sr-only">{closeLabel}</span>
+                  </Button>
+                </Sheet.Close>
+              }
+              body={(content) => (
+                <Sheet.Body
+                  ref={bodyRef}
+                  onScroll={onBodyScroll}
+                  className={[
+                    'side-panel__tabbed-body',
+                    footer ? '' : 'side-panel__body--end',
+                    fill ? 'side-panel__body--fill' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {content}
+                </Sheet.Body>
+              )}
+            >
+              {children}
+            </TabbedBody>
+          </>
         ) : (
-          <Sheet.Header title={title} description={subtitle} />
+          <>
+            {bar && (
+              <PanelBar
+                bar={bar}
+                close={
+                  <Sheet.Close asChild>
+                    <Button variant="invisible" size="small">
+                      <X aria-hidden size={16} />
+                      <span className="tw:sr-only">{closeLabel}</span>
+                    </Button>
+                  </Sheet.Close>
+                }
+              />
+            )}
+            {lead || bar ? (
+              <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+                {lead}
+                <div className="side-panel__lead-text">
+                  <Sheet.Title className="side-panel__lead-title" title={title}>
+                    {title}
+                  </Sheet.Title>
+                  {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+                </div>
+                {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+                {!bar && (
+                  <Sheet.Close asChild>
+                    <Button variant="invisible" size="icon-sm">
+                      <X />
+                      <span className="tw:sr-only">{closeLabel}</span>
+                    </Button>
+                  </Sheet.Close>
+                )}
+              </div>
+            ) : (
+              <Sheet.Header title={title} description={subtitle} />
+            )}
+            <Sheet.Body
+              ref={bodyRef}
+              onScroll={onBodyScroll}
+              className={
+                [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+            >
+              {children}
+            </Sheet.Body>
+          </>
         )}
-        <Sheet.Body>{children}</Sheet.Body>
         {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
       </Sheet.Content>
     </Sheet>
+  )
+}
+
+function DockedPanel({
+  open,
+  onOpenChange,
+  title,
+  subtitle,
+  children,
+  footer,
+  lead,
+  leadEnd,
+  flush = false,
+  tabs,
+  bar,
+  closeLabel = 'Close',
+  fill = false,
+  bodyRef,
+  onBodyScroll,
+}: SidePanelProps) {
+  if (!open) return null
+  const hasRow = Boolean(tabs || bar)
+  const close = (
+    <Button
+      type="button"
+      variant="invisible"
+      size={hasRow ? 'small' : 'icon-sm'}
+      aria-label={closeLabel}
+      onClick={() => onOpenChange(false)}
+    >
+      <X aria-hidden size={16} />
+    </Button>
+  )
+  return (
+    <div className="side-panel--docked" role="region" aria-label={title}>
+      {tabs ? (
+        <TabbedBody
+          tabs={tabs}
+          bar={bar}
+          close={close}
+          header={
+            lead ? (
+              <TabbedLead
+                lead={lead}
+                leadEnd={leadEnd}
+                title={title}
+                subtitle={subtitle}
+                flush={flush}
+                heading
+              />
+            ) : undefined
+          }
+          body={(content) => (
+            <div
+              ref={bodyRef}
+              className={
+                fill
+                  ? 'side-panel--docked__body side-panel__body--fill'
+                  : 'side-panel--docked__body'
+              }
+              onScroll={onBodyScroll}
+            >
+              {content}
+            </div>
+          )}
+        >
+          {children}
+        </TabbedBody>
+      ) : (
+        <>
+          {bar && <PanelBar bar={bar} close={close} />}
+          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+            {lead}
+            <div className="side-panel__lead-text">
+              <h2 className="side-panel__lead-title" title={title}>
+                {title}
+              </h2>
+              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+            </div>
+            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+            {!hasRow && close}
+          </div>
+          <div
+            ref={bodyRef}
+            className={
+              fill ? 'side-panel--docked__body side-panel__body--fill' : 'side-panel--docked__body'
+            }
+            onScroll={onBodyScroll}
+          >
+            {children}
+          </div>
+        </>
+      )}
+      {footer && <div className="side-panel--docked__footer">{footer}</div>}
+    </div>
+  )
+}
+
+export function SidePanel(props: SidePanelProps) {
+  const phone = useNarrow()
+  if (props.docked && !phone) return <DockedPanel {...props} />
+  return <SheetPanel {...props} />
+}
+
+export interface SidePanelSectionProps {
+  title: string
+  description?: ReactNode
+  end?: ReactNode
+  children?: ReactNode
+}
+
+export function SidePanelSection({ title, description, end, children }: SidePanelSectionProps) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="side-panel-section">
+      <div className="side-panel-section__head">
+        <div className="side-panel-section__text">
+          <h3 id={id} className="side-panel-section__title">
+            {title}
+          </h3>
+          {description && <p className="side-panel-section__description">{description}</p>}
+        </div>
+        {end}
+      </div>
+      {children}
+    </section>
   )
 }

@@ -671,16 +671,3 @@ def test_leading_failures_abort_the_concurrent_path_within_one_wave(tmp_path, mo
 
 
 # ------------------------------------------------------- model resolution
-
-
-# ------------------------------------------------- call labelling (ocr)
-
-
-@pytest.fixture
-def llm_records(monkeypatch):
-    """Collect the ``LlmCallRecord`` every traced generation emits (the seam
-    is the name bound inside ``llm_tracing``, see the facts-extraction
-    fixture of the same name)."""
-    records: list = []
-    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
-    return records

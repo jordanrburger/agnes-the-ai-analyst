@@ -6,7 +6,7 @@ from scripts.bench_extraction.arms.claude import ClaudeArm, build_system_prompt_
 from scripts.bench_extraction.corpus import load_corpus
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 
 
 class _StubClient:

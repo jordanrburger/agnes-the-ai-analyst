@@ -73,14 +73,8 @@ def test_the_host_is_derived_from_every_spelling_the_env_uses(raw, expected):
 
 @pytest.mark.parametrize("raw", [None, "", "   "])
 def test_an_absent_server_url_leaves_the_allowlist_untouched(raw):
-    """Fail closed: no host is better than a wrong one, and the four baked
-    entries are what a sandbox needs to function at all."""
-    assert _load_hook(raw).ALLOWED_HOSTS == {
-        "127.0.0.1",
-        "localhost",
-        "api.anthropic.com",
-        "api.github.com",
-    }
+    baked = _load_hook("https://agnes.example.com").ALLOWED_HOSTS - {"agnes.example.com"}
+    assert _load_hook(raw).ALLOWED_HOSTS == baked
 
 
 # ── userinfo in the URL ──────────────────────────────────────────────────────

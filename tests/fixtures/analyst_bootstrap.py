@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -69,6 +70,13 @@ def _find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _listening_socket() -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    return sock
 
 
 def _seed_db(data_dir: Path) -> dict:
@@ -210,10 +218,15 @@ def _seed_db(data_dir: Path) -> dict:
     }
 
 
-def _wait_for_server(url: str, timeout_s: float = 30.0) -> None:
-    """Poll /api/health until the server answers 200 or timeout."""
+def _wait_for_server(
+    url: str,
+    timeout_s: float = 120.0,
+    proc: subprocess.Popen | None = None,
+) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"Server at {url} exited with code {proc.returncode} before it was ready")
         try:
             resp = httpx.get(f"{url}/api/health", timeout=1.0)
             if resp.status_code == 200:
@@ -243,7 +256,8 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
             f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
         )
     assert resp.status_code == 302, (
-        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}"
+        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}\n"
+        f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
     )
     # Sanity: the redirect Location must NOT carry ?error=invalid (form-login
     # bounces back to /login/password on bad creds with status 302 too).
@@ -343,31 +357,27 @@ def _grant_table_access(web_session: httpx.Client, group_id: str, table_id: str)
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
-    """Boot a real FastAPI server in a uvicorn subprocess against tmp_path DATA_DIR.
-
-    Pre-seeds:
-    - Two users: admin@example.com (Admin group) and analyst@example.com
-      (Everyone group only). Both have argon2-hashed passwords usable via
-      `/auth/password/login/web`.
-    - Two system groups (Admin, Everyone) — created by `_ensure_schema`.
-    - Three tables in `table_registry`, one per query_mode (local,
-      materialized, remote).
-
-    The subprocess inherits `DATA_DIR=tmp_path/agnes-data` plus whatever
-    `JWT_SECRET_KEY` / `TESTING` is in the environment, so the parent
-    process can verify JWTs against the same secret it issued.
-
-    Port is allocated via `_find_free_port` so xdist workers don't
-    collide. Server is shut down via SIGTERM in the fixture teardown.
-    """
-    data_dir = tmp_path / "agnes-data"
+@contextlib.contextmanager
+def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
+    data_dir = base_dir / "agnes-data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir_before = os.environ.get("DATA_DIR")
+    try:
+        with _started_server(base_dir, data_dir) as handle:
+            yield handle
+    finally:
+        if data_dir_before is None:
+            os.environ.pop("DATA_DIR", None)
+        else:
+            os.environ["DATA_DIR"] = data_dir_before
+
+
+@contextlib.contextmanager
+def _started_server(base_dir: Path, data_dir: Path) -> Iterator[_ServerHandle]:
     seeded = _seed_db(data_dir)
 
-    port = _find_free_port()
-    url = f"http://127.0.0.1:{port}"
+    listener = _listening_socket()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}"
 
     env = os.environ.copy()
     env["DATA_DIR"] = str(data_dir)
@@ -378,25 +388,27 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
     # Disable LOCAL_DEV_MODE — the smoke test must exercise real auth.
     env.pop("LOCAL_DEV_MODE", None)
 
-    log_path = tmp_path / "server.log"
+    log_path = base_dir / "server.log"
     log_file = log_path.open("wb")
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app",
-         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        env=env,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-    )
+    with listener:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app",
+             "--fd", str(listener.fileno()), "--log-level", "warning"],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            pass_fds=(listener.fileno(),),
+        )
     log_file.close()
     _SERVER_LOGS[url] = log_path
 
     try:
-        _wait_for_server(url)
-    except RuntimeError:
+        _wait_for_server(url, proc=proc)
+    except RuntimeError as exc:
         proc.terminate()
         proc.wait(timeout=5)
         pytest.fail(
-            f"fastapi_test_server failed to start on {url}\nstdout:\n{_log_tail(log_path, 3000)}"
+            f"fastapi_test_server failed to start on {url}: {exc}\nstdout:\n{_log_tail(log_path, 3000)}"
         )
 
     handle = _ServerHandle(
@@ -413,6 +425,12 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
         yield handle
     finally:
         handle.shutdown()
+
+
+@pytest.fixture
+def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
+    with start_test_server(tmp_path) as handle:
+        yield handle
 
 
 @pytest.fixture
@@ -476,23 +494,10 @@ def test_pat_no_grants(fastapi_test_server: _ServerHandle) -> str:
     )
 
 
-@pytest.fixture
-def zero_grants_workspace(
-    tmp_path: Path,
-    fastapi_test_server: _ServerHandle,
-    test_pat_no_grants: str,
-) -> Path:
-    """Run `agnes init` with the no-grants PAT; return the workspace path.
-
-    Subprocess invocation (not in-process Typer call) so the test
-    exercises the same path the paste-prompt installer uses. The CLI
-    binary is the editable install at `.venv/bin/agnes`; we pass
-    `AGNES_CONFIG_DIR=<tmp>/agnes-config` so this test does not stomp on
-    the developer's `~/.config/agnes/`.
-    """
-    workspace = tmp_path / "workspace"
+def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) -> Path:
+    workspace = base_dir / "workspace"
     workspace.mkdir()
-    config_dir = tmp_path / "agnes-config"
+    config_dir = base_dir / "agnes-config"
     config_dir.mkdir()
 
     # Always invoke via `python -m cli.main` rather than the .venv/bin/agnes
@@ -511,15 +516,15 @@ def zero_grants_workspace(
     # `agnes init` installs a launcher shortcut into the shell rc under
     # $HOME — redirect it into tmp so the subprocess cannot append marker
     # blocks to the developer's real ~/.zshrc (guard in tests/conftest.py).
-    fake_home = tmp_path / "fake-home"
+    fake_home = base_dir / "fake-home"
     fake_home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(fake_home)
 
     result = subprocess.run(
         cmd + [
             "init",
-            "--server-url", fastapi_test_server.url,
-            "--token", test_pat_no_grants,
+            "--server-url", server.url,
+            "--token", pat,
             "--workspace", str(workspace),
         ],
         env=env,

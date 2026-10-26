@@ -19,11 +19,14 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.api.data_packages import _validate_color
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.read_scope import get_read_scope
 from src.repositories import audit_repo, memory_domains_repo
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +162,7 @@ async def create_memory_domain(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(
         conn,
@@ -177,8 +180,10 @@ async def get_memory_domain(
     domain_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Detail view including the active memory items in this domain."""
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -187,8 +192,14 @@ async def get_memory_domain(
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     out = _serialize(domain)
     out["items"] = [
-        {"id": item["id"], "title": item.get("title"), "status": item.get("status"), "revision": item.get("revision")}
-        for item in items_in_domain(domain_id)
+        {
+            "id": item["id"],
+            "title": item.get("title"),
+            "status": item.get("status"),
+            "revision": item.get("revision"),
+            "disputed": item["disputed"],
+        }
+        for item in mark_disputed(items_in_domain(domain_id, scope=scope))
     ]
     return out
 

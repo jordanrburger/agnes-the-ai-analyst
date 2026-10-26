@@ -1,7 +1,17 @@
 {
   "path": "/login/email",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Sign in with email link",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "email_login",
+    "guard": "email_login",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

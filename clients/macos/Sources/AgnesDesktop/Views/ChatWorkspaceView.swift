@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 struct ChatWorkspaceView: View {
@@ -66,7 +67,7 @@ struct ChatWorkspaceView: View {
       // first.
       VStack(alignment: .leading, spacing: 3) {
         Text(Vocabulary.desktopOneShotRun)
-          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
+          .font(AgnesTheme.font(size: 20, weight: .bold))
           .foregroundStyle(AgnesTheme.text)
         Text(Vocabulary.desktopOneShotRunLede)
           .font(.caption)
@@ -131,7 +132,7 @@ struct ChatWorkspaceView: View {
         .frame(width: 18)
       VStack(alignment: .leading, spacing: 3) {
         Text("Each prompt is an isolated run")
-          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .semibold))
           .foregroundStyle(AgnesTheme.text)
         Text(
           "The desktop has no durable or reconnectable CLI session. Cleanup after this one turn is best-effort, runs do not share context, and a real session lifecycle is tracked in #1345."
@@ -150,7 +151,7 @@ struct ChatWorkspaceView: View {
     VStack(spacing: 18) {
       VStack(spacing: 7) {
         Image(systemName: "terminal.fill")
-          .font(AgnesTheme.font(size: 28, weight: .regular, relativeTo: .largeTitle))
+          .font(AgnesTheme.font(size: 28, weight: .regular))
           .foregroundStyle(AgnesTheme.action)
         Text("Run an Agnes agent")
           .font(.title2.bold())
@@ -200,7 +201,7 @@ struct ChatWorkspaceView: View {
 
         TextField("agent slug", text: $model.agentSlug)
           .textFieldStyle(.plain)
-          .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
+          .font(AgnesTheme.monoFont(size: 12))
           .padding(.horizontal, 9)
           .frame(height: 30)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 7))
@@ -216,7 +217,7 @@ struct ChatWorkspaceView: View {
       }
 
       TextEditor(text: $model.prompt)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .regular))
         .scrollContentBackground(.hidden)
         .frame(minHeight: 64, maxHeight: 112)
         .padding(9)
@@ -518,7 +519,7 @@ private struct AgentRunCard: View {
           .tracking(1)
           .foregroundStyle(AgnesTheme.textMuted)
         Text(run.prompt)
-          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 14, weight: .regular))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       }
@@ -549,7 +550,7 @@ private struct AgentRunCard: View {
             AgentMarkdownView(markdown: result.answer)
           }
         }
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .regular))
 
         if !result.toolNames.isEmpty {
           HStack(spacing: 7) {

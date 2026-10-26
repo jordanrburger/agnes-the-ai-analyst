@@ -27,7 +27,10 @@ python3 scripts/c4.py generate                # rewrite MODEL.md and DIAGRAMS.md
 
 ## When the code changes
 
-`check` runs in CI whenever `docs/c4/` or `scripts/c4.py` changes
+Before changing a component, read its entry in [`MODEL.md`](MODEL.md) or
+`python3 scripts/c4.py show <id>`. A change that adds a component, a
+relationship, a process, a datastore or an outside system updates the model in
+the same PR. `check` runs in CI whenever `docs/c4/` or `scripts/c4.py` changes
 (`tests/test_c4_model.py`); reviewers check that the model follows the code.
 
 | You | Update |

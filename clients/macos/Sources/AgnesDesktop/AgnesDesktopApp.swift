@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -16,6 +17,10 @@ enum AgnesWindowMetrics {
   static let oneShotWindowID = "one-shot-run"
   static let oneShotMinWidth: CGFloat = 900
   static let oneShotMinHeight: CGFloat = 600
+
+  static let expertWindowID = "expert"
+  static let expertMinWidth: CGFloat = 900
+  static let expertMinHeight: CGFloat = 560
 }
 
 @MainActor
@@ -50,16 +55,43 @@ struct AgnesDesktopApp: App {
   @NSApplicationDelegateAdaptor(AgnesApplicationDelegate.self) private var appDelegate
   @StateObject private var model = AppModel()
   @StateObject private var chat = ChatModel()
-  @StateObject private var account = AccountModel()
+  @StateObject private var account: AccountModel
+  @StateObject private var connect: ConnectLinkModel
+  @StateObject private var workspace = WorkspaceModels()
   @Environment(\.openSettings) private var openSettings
   @Environment(\.openWindow) private var openWindow
+
+  init() {
+    let account = AccountModel()
+    _account = StateObject(wrappedValue: account)
+    _connect = StateObject(wrappedValue: ConnectLinkModel(account: account))
+  }
 
   var body: some Scene {
     // One `Window`, not a `WindowGroup`: a second window would mean a second
     // live chat process, which this revision deliberately does not support.
     Window("Agnes", id: AgnesWindowMetrics.mainWindowID) {
-      ContentView(model: model, chat: chat, account: account)
+      ContentView(model: model, chat: chat, account: account, workspace: workspace)
         .frame(minWidth: AgnesWindowMetrics.minWidth, minHeight: AgnesWindowMetrics.minHeight)
+        .onChange(of: model.appearance, initial: true) { _, appearance in
+          NSApp.appearance = Self.nsAppearance(for: appearance)
+        }
+        .onOpenURL { url in
+          NSApp.activate(ignoringOtherApps: true)
+          Task {
+            if model.executableURL == nil { await model.bootstrap() }
+            await connect.receive(url, executable: model.executableURL)
+          }
+        }
+        .sheet(
+          isPresented: Binding(
+            get: { connect.proposal != nil },
+            set: { if !$0 { connect.cancel() } })
+        ) {
+          if let proposal = connect.proposal {
+            ConnectLinkSheet(connect: connect, proposal: proposal, executable: model.executableURL)
+          }
+        }
         .onAppear {
           // `onAppear` is not one-shot (SwiftUI may fire it again, e.g. on
           // window re-creation), so guard against silently replacing a
@@ -100,8 +132,12 @@ struct AgnesDesktopApp: App {
             model.selectedDestination = .chat
             Task { await chat.beginNewConversation() }
           }
-          .keyboardShortcut("1", modifiers: .command)
+          .keyboardShortcut("o", modifiers: [.command, .shift])
         }
+        Button(Vocabulary.railSearch) {
+          model.isRailSearchPresented = true
+        }
+        .keyboardShortcut("k", modifiers: .command)
         if AppModel.Destination.chats.isVisible(for: account.identity) {
           Button(Vocabulary.railViewAllChats) {
             model.selectedDestination = .chats
@@ -129,6 +165,9 @@ struct AgnesDesktopApp: App {
       // it wholesale.
       if model.isDeveloperMenuVisible {
         CommandMenu(Vocabulary.desktopDeveloper) {
+          Button(Vocabulary.desktopExpertToolsMenuItem) {
+            openWindow(id: AgnesWindowMetrics.expertWindowID)
+          }
           // The ellipsis belongs to the MENU ITEM (it opens a window), not
           // to the window title or in-view header — the same split as for
           // Desktop settings.
@@ -179,6 +218,20 @@ struct AgnesDesktopApp: App {
     }
     .defaultSize(
       width: AgnesWindowMetrics.oneShotMinWidth, height: AgnesWindowMetrics.oneShotMinHeight)
+
+    Window(Vocabulary.desktopExpertTools, id: AgnesWindowMetrics.expertWindowID) {
+      ExpertWindowContent(app: model, chat: chat, account: account, workspace: workspace)
+    }
+    .defaultSize(
+      width: AgnesWindowMetrics.expertMinWidth, height: AgnesWindowMetrics.expertMinHeight)
+  }
+
+  static func nsAppearance(for appearance: AppModel.Appearance) -> NSAppearance? {
+    switch appearance {
+    case .system: nil
+    case .light: NSAppearance(named: .aqua)
+    case .dark: NSAppearance(named: .darkAqua)
+    }
   }
 }
 
@@ -201,8 +254,16 @@ struct OneShotRunWindowContent: View {
   var body: some View {
     Group {
       if showsWorkspace {
-        ChatWorkspaceView(model: model)
-          .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
+        VStack(spacing: 0) {
+          Label(Vocabulary.desktopExpertOneShotWarning, systemImage: "exclamationmark.triangle.fill")
+            .font(AgnesTheme.bodyFont)
+            .foregroundStyle(AgnesTheme.warnInk)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(AgnesTheme.warnBackground)
+          ChatWorkspaceView(model: model)
+        }
+        .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
       } else {
         // A revived window (restoration, the automatic Window menu) with
         // the switch off and no run active: an empty, closing state rather

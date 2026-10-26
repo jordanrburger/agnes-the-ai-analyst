@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
-import type { ToastKind } from '../../components/Toaster'
+import type { ToastKind } from '../../patterns/toast'
 import type { IssueComment, IssueCommentUpload } from './types'
 import {
   deleteCommentUpload,

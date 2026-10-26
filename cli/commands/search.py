@@ -14,6 +14,8 @@ import json as json_lib
 
 import typer
 
+from cli.edition import is_app_edition, refuse_in_app
+from cli.lib.client_session import search_session_params
 from cli.v2_client import V2ClientError, api_get_json
 
 #: Canonical scope vocabulary (`.claude/skills/agnes-conventions/references/
@@ -21,8 +23,6 @@ from cli.v2_client import V2ClientError, api_get_json
 #: the caller can actually reach — with `server`/`local` as explicit
 #: overrides. `--local` remains a frozen legacy shorthand.
 _SCOPES = ("auto", "server", "local")
-
-search_app = typer.Typer(help="Unified search across documents, knowledge, and the catalog.")
 
 
 def _open_suffix(hit: dict) -> str:
@@ -74,7 +74,6 @@ def _local_body(query: str, k: int, *, flag_hint: str) -> dict:
     return {"query": query, "results": local_search(query, workspace=_Path(ws), k=k), "source": "local"}
 
 
-@search_app.callback(invoke_without_command=True)
 def search(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
@@ -93,8 +92,8 @@ def search(
         "--scope",
         help=(
             "auto (default: the server, falling back to the local index when the server "
-            "cannot be reached) | server (documents + knowledge + catalog + metrics + "
-            "glossary + plugins) | local (offline, documents only)"
+            "cannot be reached) | server (documents + knowledge + company decisions + catalog + "
+            "metrics + glossary + plugins) | local (offline, documents only)"
         ),
     ),
 ):
@@ -118,15 +117,17 @@ def search(
     effective_scope = "local" if local else (scope or "auto")
 
     if effective_scope == "local":
+        if is_app_edition():
+            refuse_in_app(["search", "--scope", "local"], as_json=as_json)
         body = _local_body(query, k, flag_hint="--local" if local else "--scope local")
     else:
         try:
-            body = api_get_json("/api/knowledge/search", q=query, k=k)
+            body = api_get_json("/api/knowledge/search", q=query, k=k, **search_session_params())
             # Origin, on the wire as well as in the human output — a `--json`
             # caller must be able to tell which half answered.
             body.setdefault("source", "server")
         except _UNREACHABLE as exc:
-            if effective_scope != "auto":
+            if effective_scope != "auto" or is_app_edition():
                 typer.echo(str(exc), err=True)
                 raise typer.Exit(1) from None
             # `auto` degrades rather than fails — and says so, never silently
@@ -148,7 +149,7 @@ def search(
     sources_line = (
         "sources: documents (local)"
         if body.get("source") == "local"
-        else "sources: documents + knowledge + catalog + metrics + glossary + plugins (server)"
+        else "sources: documents + knowledge + company decisions + catalog + metrics + glossary + plugins (server)"
     )
     results = body.get("results", [])
     if not results:
@@ -166,7 +167,10 @@ def search(
                 f"[{r.get('score')}] doc  {r.get('filename')} #{r.get('ordinal')}{how}: {(r.get('text') or '')[:110]}"
             )
         elif t == "knowledge":
-            line = f"[{r.get('score')}] know {r.get('title')}: {(r.get('snippet') or '')[:110]}"
+            disputed = " (disputed: a newer statement contradicts it)" if r.get("disputed") else ""
+            line = f"[{r.get('score')}] know {r.get('title')}{disputed}: {(r.get('snippet') or '')[:110]}"
+        elif t == "decision":
+            line = f"[{r.get('score')}] dec  {r.get('title')}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"
@@ -175,7 +179,10 @@ def search(
         elif t == "plugin":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] plug {label}: {(r.get('description') or '')[:110]}"
-        else:
+        elif t == "table":
             line = f"[{r.get('score')}] tbl  {r.get('name')} — {r.get('pivot_hint')}"
+        else:
+            label = r.get("title") or r.get("display_name") or r.get("name") or r.get("id") or "?"
+            line = f"[{r.get('score')}] {str(t or '?')[:4]:<4} {label}"
         typer.echo(line + _open_suffix(r))
     typer.echo(sources_line)

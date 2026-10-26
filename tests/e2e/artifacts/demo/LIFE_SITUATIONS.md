@@ -13,8 +13,7 @@ artifact shows and who should open it. It is not part of the document.
 
 - **Main app:** http://localhost:8010. In this test stack the browser is always signed in as
   the admin `dev@localhost`.
-- **Reader host:** artifacts are read on `https://hub.localhost`. The certificate is a local test
-  one: the first time, choose **Advanced → Proceed to hub.localhost**.
+- **Reader host:** artifacts are read on `http://hub.localhost:8010`.
 - **Being someone else:** Admin → Access → **By person**, pick the person, **View a page as
   them**. Do it in a private window, one per person. The session is read-only: you see what
   they see, but you cannot comment or change anything as them.
@@ -149,7 +148,7 @@ The numbers come from the technical account, allowed for Finance and Leadership 
 [Artifact page]({{P11_PAGE}}) · [Reader link]({{P11_READER}})
 
 1. **Versions** lists seven; v2 to v7 each carry a note saying what changed.
-2. **Compare with head** on v1, then switch to side by side: changed passages are highlighted
+2. **Compare with current version** on v1, then switch to side by side: changed passages are highlighted
    and both sides scroll together (the **Scroll both versions together** box turns it off).
 3. Compare v5 with the head: fewer changes.
 

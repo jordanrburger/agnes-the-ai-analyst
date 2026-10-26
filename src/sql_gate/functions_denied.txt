@@ -112,6 +112,7 @@ in_search_path
 json_deserialize_sql
 json_each
 json_execute_serialized_sql
+json_group_object
 json_serialize_plan
 json_serialize_sql
 json_tree

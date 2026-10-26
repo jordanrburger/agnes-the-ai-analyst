@@ -16,13 +16,16 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}" data-user-memory="{{ '1' if chat_user_memory is defined and chat_user_memory.on else '0' }}" data-user-memory-notes="{{ chat_user_memory.notes if chat_user_memory is defined else 0 }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-viewer-id="{{ chat_identity.viewer if chat_identity is defined else '' }}" data-reader-id="{{ chat_identity.reader if chat_identity is defined else '' }}" data-ident="{{ chat_identity.ident if chat_identity is defined else '' }}" data-view-as="{{ '1' if chat_identity is defined and chat_identity.view_as else '0' }}" data-initial-session="{{ initial_session_id or '' }}" data-agent-conversations="{{ '1' if can_agent_conversations else '0' }}" data-agent-topics="{{ '1' if can_agent_topics else '0' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}" data-pin-home="{{ '1' if chat_pin_to_home is defined and chat_pin_to_home else '0' }}" data-user-memory="{{ '1' if chat_user_memory is defined and chat_user_memory.on else '0' }}" data-user-memory-notes="{{ chat_user_memory.notes if chat_user_memory is defined else 0 }}" data-user-memory-agent="{{ chat_user_memory.agent_id or '' if chat_user_memory is defined else '' }}" data-user-memory-auto-noted='{{ (chat_user_memory.auto_noted if chat_user_memory is defined else [])|tojson }}' data-upload-max-mb="{{ chat_upload_max_mb if chat_upload_max_mb is defined else 20 }}" data-store-upload-max-mb="{{ store_upload_max_mb if store_upload_max_mb is defined else 50 }}" data-plugins-destination="{{ '1' if plugins_destination_enabled() else '0' }}" data-agents-inbox-next="{{ '1' if agents_inbox_next_enabled() else '0' }}"{% endblock %}
 
 {% block head_extra %}
   {# Shared markdown typography (.msg-body) — before chat.css, whose later
      rules of equal specificity are meant to win. #}
   <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
+  {% if can_chat_channels %}
+  <link rel="stylesheet" href="{{ static_url('css/chat_channels.css') }}" />
+  {% endif %}
   {# The readable body of an approval card (shared with the agent builder). #}
   <link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
@@ -39,11 +42,11 @@
   <script src="{{ static_url('js/voice_call.js') }}"></script>
   <script type="application/json" id="ag-voice-config">{{ {'available': voice_state.available if voice_state is defined and voice_state else false, 'ready': voice_state.ready if voice_state is defined and voice_state else false, 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
   {% endif %}
-  <script src="{{ static_url('vendor/marked.min.js') }}"></script>
+  <script src="{{ static_url('vendor/marked.min.js') }}" defer></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
      before chat.js, which is a module and so runs after every classic script. #}
-  <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
-  <script src="{{ static_url('vendor/highlight.min.js') }}"></script>
+  <script src="{{ static_url('js/components/markdown_safe.js') }}" defer></script>
+  <script src="{{ static_url('vendor/highlight.min.js') }}" defer></script>
   {# The anti-FOUC pre-paint for the chat sidebar's mini state was here. It
      stamped `data-chat-sidebar="mini"` on <html> before first render, and
      already skipped the rail — "rail has no mini-collapse; a stored flag from
@@ -77,6 +80,79 @@
      .rail-history), which owns #chat-list / #cloud-chat-empty-state /
      #chat-journey there — this page has no in-page sidebar of its own. #}
 
+  {% if can_chat_channels %}
+  <section id="channel-view" class="cc-view" aria-label="Channel" hidden>
+    <header class="cc-head">
+      <div class="cc-head-text">
+        <p id="cc-agent" class="cc-eyebrow"></p>
+        <h2 id="cc-title" class="cc-title"></h2>
+        <div class="cc-members-wrap">
+          <button type="button" id="cc-members" class="cc-members" aria-expanded="false" aria-controls="cc-members-pop" hidden></button>
+          <div id="cc-members-pop" class="cc-members-pop" role="dialog" aria-label="People in this channel" hidden>
+            <input id="cc-members-filter" class="cc-members-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" hidden>
+            <ul id="cc-members-list" class="cc-members-list"></ul>
+            <a id="cc-members-add" class="cc-members-add" href="#" hidden>Add people</a>
+          </div>
+        </div>
+      </div>
+      <a id="cc-settings" class="btn btn-secondary btn-sm" href="#" hidden>Settings</a>
+    </header>
+    <p id="cc-status" class="cc-banner" role="status" hidden></p>
+    <div class="cc-body">
+      <aside class="cc-threads" aria-label="Team topics">
+        <h3 class="cc-threads-title">Team topics</h3>
+        <form id="cc-new-thread" class="cc-new-thread">
+          <label class="cc-sr" for="cc-new-thread-title">New team topic title</label>
+          <input id="cc-new-thread-title" type="text" maxlength="120" placeholder="New team topic" autocomplete="off">
+          <button type="submit" class="btn btn-secondary btn-sm">Start</button>
+        </form>
+        <p id="cc-thread-error" class="cc-error" role="alert" hidden></p>
+        <ul id="cc-thread-list" class="cc-thread-list"></ul>
+        <button type="button" id="cc-closed-toggle" class="cc-closed-toggle" aria-expanded="false" aria-controls="cc-closed-list">Done team topics</button>
+        <ul id="cc-closed-list" class="cc-thread-list" hidden></ul>
+      </aside>
+      <section class="cc-thread" aria-label="Thread">
+        <div id="cc-thread-head" class="cc-thread-head" hidden>
+          <h3 id="cc-thread-title" class="cc-thread-title"></h3>
+          <form id="cc-rename" class="cc-rename" hidden>
+            <label class="cc-sr" for="cc-rename-input">Team topic title</label>
+            <input id="cc-rename-input" type="text" maxlength="120" autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            <button type="button" id="cc-rename-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+          </form>
+          <div class="cc-thread-actions">
+            <button type="button" id="cc-rename-open" class="btn btn-ghost btn-sm">Rename</button>
+            <button type="button" id="cc-close-thread" class="btn btn-secondary btn-sm">Mark done</button>
+          </div>
+        </div>
+        <div id="cc-empty" class="cc-empty" hidden></div>
+        <div id="cc-scroll" class="cc-scroll">
+          <button type="button" id="cc-earlier" class="btn btn-secondary btn-sm cc-earlier" hidden>Load earlier messages</button>
+          <ol id="cc-messages" class="cc-messages" role="log" aria-live="polite" aria-label="Messages"></ol>
+        </div>
+        <div id="cc-working" class="cc-working" role="status" hidden>
+          <span id="cc-working-text"></span>
+          <button type="button" id="cc-stop" class="btn btn-danger btn-sm" hidden>Stop</button>
+        </div>
+        <p id="cc-error" class="cc-error" role="alert" hidden></p>
+        <form id="cc-composer" class="cc-composer" hidden>
+          <label class="cc-sr" for="cc-input">Message</label>
+          <div id="cc-menu" class="cloud-chat-slash-menu" hidden>
+            <ul id="cc-menu-results" class="cloud-chat-slash-menu-results" role="listbox"></ul>
+          </div>
+          <div class="cc-box">
+            <textarea id="cc-input" rows="1" placeholder="Write a message" aria-autocomplete="list" aria-controls="cc-menu-results"></textarea>
+            <button type="submit" id="cc-send" class="cloud-chat-send-btn" aria-label="Send">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <p id="cc-ask-help" class="cc-help"></p>
+        </form>
+      </section>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="cloud-chat-main">
     {# Active conversation header. JS toggles ``hidden`` based on
        whether we're in an empty-state shell (no current chat) or
@@ -107,6 +183,17 @@
          reader's groups gave access, and a way to see how it is set up. Filled
          by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
       <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
+      {% if can_agent_panel %}
+      <button type="button" id="chat-agent-panel-open" class="cloud-chat-agent-panel-btn"
+              title="Agent panel"
+              aria-label="Agent panel" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5"/>
+          <path d="M10 2.5v11"/>
+        </svg>
+      </button>
+      {% endif %}
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -142,13 +229,18 @@
         <span>Copy transcript</span>
       </button>
     </header>
+    <div id="chat-topic-banner" class="cloud-chat-topic-banner" role="status" hidden>
+      <span class="cloud-chat-topic-banner-text">This topic is done</span>
+      <button type="button" id="chat-topic-reopen" class="cloud-chat-topic-banner-action">Reopen</button>
+    </div>
 
     <div id="chat-status" class="cloud-chat-status" aria-live="polite"></div>
 
     <div id="chat-tools-note" class="cloud-chat-tools-note" role="status" hidden>
+      {{ ds.icon('info', klass='cloud-chat-tools-note-icon') }}
       <div id="chat-tools-note-body" class="cloud-chat-tools-note-body"></div>
       <button type="button" id="chat-tools-note-dismiss" class="cloud-chat-tools-note-dismiss"
-              aria-label="Dismiss the tool warning">&times;</button>
+              aria-label="Dismiss the connections note" title="Dismiss">{{ ds.icon('x') }}</button>
     </div>
 
     {# What this conversation is ABOUT — "Discussing: <title> (vN)" above an
@@ -168,6 +260,10 @@
       <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
       <button type="button" id="chat-subject-dock" class="cloud-chat-artifact-dock-btn" hidden>Show beside chat</button>
       <button type="button" id="chat-subject-new" class="cloud-chat-artifact-dock-btn" hidden>New conversation</button>
+    </p>
+    <p id="chat-action-note" class="cloud-chat-subject" hidden>
+      <span class="cloud-chat-subject-label">Task proposed by the report author:</span>
+      <span id="chat-action-note-text"></span>
     </p>
     <p id="chat-legacy-companion" class="cloud-chat-subject" hidden>
       <button type="button" id="chat-subject-legacy" class="cloud-chat-artifact-dock-btn" title="An older Ask {{ instance_brand_short or 'Agnes' }} conversation: copy it into a new chat" hidden>Continue in a new chat</button>
@@ -276,7 +372,7 @@
     {% if admin_setup and not admin_setup.complete %}
     <script>window._agAdminSetupPending = true;</script>
     {% endif %}
-    <aside id="chat-capabilities" class="cloud-chat-capabilities">
+    <aside id="chat-capabilities" class="cloud-chat-capabilities"{% if embedded_view(request) and request.query_params.get('agent') %} hidden{% endif %}>
       {% set _first_name = user.name.split(' ')[0] if user.name else '' %}
       {# The greeting, shared by both intro branches. Extracted so the markup
          cannot drift between them — the setup state is still a person arriving
@@ -395,9 +491,10 @@
         </span>
         {% else %}
         <span class="cld-orb" aria-hidden="true">
-          {{ agnes_orb.orb(css_class='cld-orb-img', size=76) }}
+          {{ agnes_orb.orb(css_class='cld-orb-img', size=96) }}
         </span>
         {% endif %}
+        <span id="chat-hero-avatar" class="cld-agent-avatar" data-agent-avatar-size="96" data-agent-avatar-face="always" data-agent-avatar-track="cursor" hidden></span>
         <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
              data-brand="{{ instance_brand_short or 'Agnes' }}">
           {# An `h1` AROUND the button, not instead of it. The identity is both
@@ -406,7 +503,8 @@
              <button> has no heading at all, which is what the first cut of
              this hero shipped. The zero state has its own h1 and hides this
              one, so there is exactly one either way. #}
-          <h1 class="cld-identity">
+          {% set identity_tag = 'h2' if embedded_view(request) else 'h1' %}
+          <{{ identity_tag }} class="cld-identity">
           <button type="button" id="chat-agent-select-btn"
                   class="cloud-chat-agent-select-btn"
                   aria-haspopup="listbox" aria-expanded="false"
@@ -414,7 +512,7 @@
             <span id="chat-agent-select-label" class="cloud-chat-agent-select-label">{{ instance_brand_short or 'Agnes' }}</span>
             <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          </h1>
+          </{{ identity_tag }}>
           {# The panel. A filter appears only once the list is long enough to need
              one — a search box over five rows is furniture.
 
@@ -600,7 +698,10 @@
       {% endif %}
     </aside>
 
+    <div id="agent-conv-header"></div>
+
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
+    <div data-agnes-island="transcript-items" hidden></div>
 
     <form id="chat-form" class="cloud-chat-form">
       {# Slash menu — GET /api/chat/skills backs it (server-normalized,
@@ -640,6 +741,7 @@
          Empty and hidden until something is pasted; chat.js builds the chips
          with createElement + textContent (file names are user-supplied strings,
          never innerHTML). #}
+      {% macro composer_strips() %}
       <div id="chat-attachments" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attachments"></div>
       {# Artifacts staged for the NEXT message ("+ → Artifact", #2983 PR D):
@@ -648,6 +750,12 @@
          author-written strings, never innerHTML). #}
       <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attached artifacts"></div>
+      <div id="chat-run-reply" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="About a run"></div>
+      {% endmacro %}
+      {% if not look_next() %}
+      {{ composer_strips() }}
+      {% endif %}
       <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
         <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
         <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
@@ -656,10 +764,20 @@
         <pre id="chat-artifact-selection-full" class="cloud-chat-artifact-selection-full" hidden></pre>
         <div id="chat-artifact-selection-images" class="cloud-chat-artifact-selection-images" hidden></div>
       </div>
+      <div data-agnes-island="decision-panel" data-agnes-spa-portal class="tailwindcss-preflight"></div>
+      <p id="chat-composer-reach" class="cloud-chat-composer-reach" hidden aria-live="polite"></p>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
          (chat_dashboard.css). #}
+      {% if look_next() %}
+      <div id="chat-composer-beam" class="cloud-chat-beam ai-beam" data-ai-beam="off">
+      <span class="ai-beam-trace" aria-hidden="true">
+        <span class="ai-beam-comet"></span>
+        <span class="ai-beam-comet ai-beam-comet--second"></span>
+      </span>
+      {{ composer_strips() }}
+      {% endif %}
       <div class="cloud-chat-composer">
       {# "+" button + its upload menu, wrapped together in a position:relative
          anchor so the popover attaches to the BUTTON (not the whole form).
@@ -675,6 +793,51 @@
                 aria-controls="chat-plus-menu">+</button>
         <ul id="chat-plus-menu" class="cloud-chat-plus-menu" hidden
             role="menu" aria-label="Upload options">
+          {% if look_next() %}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="data">
+            {{ ds.icon('file-spreadsheet', klass='cloud-chat-plus-menu-item-icon') }}
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Data file</span>
+              <span class="cloud-chat-plus-menu-item-hint">CSV, Parquet, Excel</span>
+            </span>
+          </li>
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="media">
+            {{ ds.icon('image', klass='cloud-chat-plus-menu-item-icon') }}
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Image or document</span>
+              <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint if upload_hint is defined else 'Images, PDFs and documents' }}</span>
+            </span>
+          </li>
+          {% if can_artifacts %}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="artifact">
+            {{ ds.icon('file-text', klass='cloud-chat-plus-menu-item-icon') }}
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Artifact</span>
+              <span class="cloud-chat-plus-menu-item-hint">A page you can read</span>
+            </span>
+          </li>
+          {% endif %}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="store">
+            {{ ds.icon('puzzle', klass='cloud-chat-plus-menu-item-icon') }}
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Skill, agent or plugin</span>
+              <span class="cloud-chat-plus-menu-item-hint">Lands in your {% if plugins_destination_enabled() %}Plugins{% else %}Library{% endif %}</span>
+            </span>
+          </li>
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="existing">
+            {{ ds.icon('history', klass='cloud-chat-plus-menu-item-icon') }}
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Previous upload</span>
+              <span class="cloud-chat-plus-menu-item-hint">From another conversation</span>
+            </span>
+          </li>
+          <li class="cloud-chat-plus-menu-note" role="none">Files stay in this conversation, up to {{ chat_upload_max_mb if chat_upload_max_mb is defined else 20 }} MB each. Paste or drop works too.</li>
+          {% else %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="data">
             <span class="cloud-chat-plus-menu-item-text">
@@ -686,7 +849,7 @@
               data-upload-action="store">
             <span class="cloud-chat-plus-menu-item-text">
               <span class="cloud-chat-plus-menu-item-label">Skill / Agent / Plugin</span>
-              <span class="cloud-chat-plus-menu-item-hint">Lands in your Library &mdash; share it if you want to</span>
+              <span class="cloud-chat-plus-menu-item-hint">Lands in your {% if plugins_destination_enabled() %}Plugins{% else %}Library{% endif %} &mdash; share it if you want to</span>
             </span>
           </li>
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
@@ -696,10 +859,6 @@
               <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint }} &mdash; or just paste or drag one into the box</span>
             </span>
           </li>
-          {# Ask Agnes in Artifacts (#2983 PR D): attach a published artifact
-             the reader can read to their NEXT message. Staged as a chip
-             (#chat-artifact-chips) and sent as `artifacts` on the user_msg
-             frame; the server resolves it as the sender. #}
           {% if can_artifacts %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="artifact">
@@ -716,7 +875,13 @@
               <span class="cloud-chat-plus-menu-item-hint">Reuse a file from one of your other conversations</span>
             </span>
           </li>
+          {% endif %}
         </ul>
+        {% if look_next() %}
+        <input type="file" id="chat-pick-data" hidden multiple
+               accept=".csv,.parquet,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <input type="file" id="chat-pick-media" hidden multiple accept="{{ upload_accept }}">
+        {% endif %}
       </span>
       <button type="button" id="chat-memory-toggle" class="cloud-chat-memory-toggle" aria-pressed="false" aria-label="Chat without memory" title="Start this chat without memory" hidden>{{ ds.icon('notebook') }}</button>
       <span id="chat-memory-chip" class="cloud-chat-memory-chip" hidden>Memory off</span>
@@ -739,18 +904,8 @@
          thing on the page that can answer anything and the question worth
          suggesting is the setup one — without promising the composer can
          perform the setup itself. #}
-      {# `data-placeholder-blocked` is the third wording, and it is per AGENT
-         rather than per instance, so chat.js swaps it in (`_renderAgentHero`)
-         when the selected agent can reach no data right now.
-         Without it the page's largest, brightest element invited a data
-         question in exactly the four states whose own reach line had just said
-         the data is unavailable — the suggestions were withheld and the
-         composer was not. It still ASKS, because a blocked agent answers
-         general questions perfectly well; it just stops promising the company's
-         numbers. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
         aria-label="Message"
-        data-placeholder-blocked="Ask a general question…"
         data-placeholder-default="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"
         placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>
       {# No agent picker in the composer.
@@ -789,6 +944,9 @@
       </div>
       {# Closes .cloud-chat-composer, opened above. #}
       </div>
+      {% if look_next() %}
+      </div>
+      {% endif %}
       <p id="chat-memory-hint" class="cloud-chat-memory-hint" aria-live="polite" hidden></p>
 
       {# Composer footer — the strip UNDER the input, in both states.
@@ -809,6 +967,11 @@
          on, and its whole row now belongs to the suggestions that follow. The
          Stack itself is one click away from the rail and from the Library. #}
     </form>
+
+    <div id="chat-readonly-bar" class="cloud-chat-readonly-bar" role="status" hidden>
+      <span>Earlier conversation &middot; read only</span>
+      <button type="button" id="chat-readonly-back" class="btn btn-secondary btn-sm">Back to current</button>
+    </div>
 
     {# ── Suggested for you — BELOW the composer ──────────────────────────────
        Its own direct child of .cloud-chat-main; flex order (chat.css) places
@@ -917,7 +1080,7 @@
       <div id="chat-files-error" class="cloud-chat-upload-error" hidden></div>
     </aside>
 
-    {# Dialog 1: Data file upload #}
+    {% if not look_next() %}
     <div id="chat-upload-data-overlay" class="cloud-chat-upload-overlay" hidden
          role="dialog" aria-modal="true" aria-labelledby="chat-upload-data-title">
       <div class="cloud-chat-upload-panel">
@@ -962,6 +1125,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
 
     {# Dialog 2: Skill / Agent / Plugin — submit to store #}
     <div id="chat-upload-store-overlay" class="cloud-chat-upload-overlay" hidden
@@ -972,7 +1136,7 @@
           <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
         </div>
         <p class="cloud-chat-upload-desc">
-          Drop a ZIP (or <code>.skill</code> file) and it lands in your Library, private to you.
+          Drop a ZIP (or <code>.skill</code> file) and it lands in your {% if plugins_destination_enabled() %}Plugins{% else %}Library{% endif %}, private to you.
           It goes through the same automated validation as <a href="/store/new" target="_blank" rel="noopener" style="color:var(--ds-primary)">the full upload page</a>.
         </p>
         <div class="cloud-chat-store-tiles" id="chat-store-type-tiles">
@@ -996,7 +1160,7 @@
              aria-label="Drop a ZIP or .skill file here, or click to browse">
           <span class="cloud-chat-drop-zone-icon" aria-hidden="true">&#x1F4E6;</span>
           <span class="cloud-chat-drop-zone-label">Drop ZIP or .skill here or click to browse</span>
-          <span class="cloud-chat-drop-zone-hint">Max 50 MB</span>
+          <span class="cloud-chat-drop-zone-hint">Max {{ store_upload_max_mb if store_upload_max_mb is defined else 50 }} MB</span>
           <span id="chat-store-drop-filename" class="cloud-chat-drop-zone-filename" hidden></span>
           <input type="file" id="chat-store-file" hidden accept=".zip,.skill">
         </div>
@@ -1028,7 +1192,7 @@
         </label>
         <p class="cloud-chat-upload-desc" style="font-size:var(--text-xs)">
           Name, description, and other metadata are read from the bundle's frontmatter.
-          You can edit them from the item's page in your Library afterwards.
+          You can edit them from the item's page in {% if plugins_destination_enabled() %}Plugins{% else %}your Library{% endif %} afterwards.
         </p>
         <div id="chat-store-error" class="cloud-chat-upload-error" hidden></div>
         <div class="cloud-chat-upload-actions">
@@ -1038,7 +1202,7 @@
       </div>
     </div>
 
-    {# Dialog 3: Image / Document #}
+    {% if not look_next() %}
     <div id="chat-upload-media-overlay" class="cloud-chat-upload-overlay" hidden
          role="dialog" aria-modal="true" aria-labelledby="chat-upload-media-title">
       <div class="cloud-chat-upload-panel">
@@ -1067,6 +1231,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
 
     {# Dialog 4: Attach an existing upload from another chat (TEAG-212).
        An upload is scoped to the chat it landed in; this is the explicit,
@@ -1086,7 +1251,7 @@
         </p>
         <div id="chat-existing-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
         <div id="chat-existing-empty" class="cloud-chat-upload-desc" hidden>
-          No uploads from other conversations yet. Use "Data file" or "Image / Document" above instead.
+          {% if look_next() %}No uploads from other conversations yet. Use "Data file" or "Image or document" instead.{% else %}No uploads from other conversations yet. Use "Data file" or "Image / Document" above instead.{% endif %}
         </div>
         <ul id="chat-existing-list" class="cloud-chat-existing-uploads-list"></ul>
         <div id="chat-existing-error" class="cloud-chat-upload-error" hidden></div>
@@ -1198,6 +1363,10 @@
   {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
      deck; hidden elements take no grid track. #}
   <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  <div data-agnes-island="agent-conversation" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% if can_agent_panel %}
+  <div data-agnes-island="agent-panel" data-placement="docked" data-toasts="own" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -1220,6 +1389,11 @@
   <script id="chat-agent-reach-data" type="application/json">
     {{ chat_agent_reach | tojson }}
   </script>
+  {% if chat_inline_open %}
+  <script id="chat-inline-open-data" type="application/json">
+    {{ chat_inline_open | tojson }}
+  </script>
+  {% endif %}
   {# window.chatRowMenu — shared "⋮" row menu (Pin/Unpin · Rename · Delete),
      also loaded by _app_rail.html; the component self-guards against running
      twice. Classic + defer so it is defined before chat.js builds any row. #}
@@ -1239,18 +1413,35 @@
   {# window.GroundedSelection — a user row copied from an artifact companion
      carries the server's grounded selection block; chat.js shows it as the
      quote chip + the question. Classic script, defined before the module. #}
-  <script src="{{ static_url('js/grounded_selection.js') }}"></script>
-  <script src="{{ static_url('js/chat_conversion_badge.js') }}"></script>
-  <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
-  <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
-  <script src="{{ static_url('js/artifact_dock.js') }}"></script>
+  <script src="{{ static_url('js/grounded_selection.js') }}" defer></script>
+  <script src="{{ static_url('js/chat_conversion_badge.js') }}" defer></script>
+  <script src="{{ static_url('js/chat_artifact_picker.js') }}" defer></script>
+  <script src="{{ static_url('js/artifact_selection_panel.js') }}" defer></script>
+  <script src="{{ static_url('js/artifact_dock.js') }}" defer></script>
 
   {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
      script, before chat.js, which reads window.suggestedQuestionChips. #}
   <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {% if can_chat_channels %}
+  <script src="{{ static_url('js/chat_channels.js') }}" defer></script>
+  {% endif %}
   {% if voice_presence is defined and voice_presence %}
   <script>window.AgnesVoiceCall.restore();</script>
   {% endif %}
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
+  {{ spa_island_tags('src/islands/decision-panel/main.tsx') }}
+  {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
+  {{ spa_island_tags('src/islands/agent-conversation/main.tsx') }}
+  {{ spa_island_tags('src/islands/run-cards/main.tsx') }}
+  {% if look_next() %}
+  {{ spa_island_tags('src/islands/thinking-orb/main.tsx') }}
+  {% endif %}
+  {% if can_agent_panel %}
+  {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
+  {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
+  {% endif %}
+  {% if look_next() %}
+  {{ spa_island_tags('src/islands/chat-starters/main.ts') }}
+  {% endif %}
 {% endblock %}

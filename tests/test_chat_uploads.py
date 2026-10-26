@@ -13,7 +13,6 @@ TDD suite: written before the implementation. Covers:
 from __future__ import annotations
 
 import io
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,9 +37,6 @@ class _AnyChatOwnedByTestUser:
 
 def _make_app(*, data_dir: Path) -> FastAPI:
     """Minimal FastAPI app with the chat uploads router."""
-    os.environ["DATA_DIR"] = str(data_dir)
-
-    # Import AFTER setting DATA_DIR so path helpers pick it up.
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
 
@@ -61,9 +57,10 @@ def _make_app(*, data_dir: Path) -> FastAPI:
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+def data_dir(tmp_path: Path, monkeypatch) -> Path:
     d = tmp_path / "data"
     d.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(d))
     return d
 
 
@@ -96,7 +93,6 @@ def client(data_dir: Path, monkeypatch) -> TestClient:
 @pytest.fixture
 def unauthed_client(data_dir: Path) -> TestClient:
     """Client with no auth override — real dependency."""
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.api.chat_uploads import router as chat_uploads_router
 
     app = FastAPI()
@@ -329,7 +325,6 @@ def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> No
     endpoint has always enforced (#2869: this endpoint
     took chat_id on faith, and only delivery's own owner-email filter
     happened to catch the mismatch downstream, not this endpoint)."""
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
 
@@ -357,7 +352,6 @@ def test_chat_id_must_not_be_an_archived_chat(data_dir: Path) -> None:
     """Scoping a file to an archived chat is not a leak (still the caller's
     own chat) but is pointless — no sandbox spawns for it and the sidebar no
     longer shows it — until the owner restores it first (#2869, round 2)."""
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
 
@@ -384,9 +378,7 @@ def test_chat_id_must_not_be_an_archived_chat(data_dir: Path) -> None:
 def test_co_session_principal_rejected(data_dir: Path) -> None:
     """A SessionPrincipal (co-drive runner) has no personal workspace and no
     ['email'] — the endpoint must 403, not 500 on the dict subscript."""
-    import os
 
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
     from app.auth.session_principal import SessionPrincipal
@@ -658,18 +650,6 @@ def test_known_unsupported_shape_gets_a_plain_english_name(client: TestClient) -
 # ---------------------------------------------------------------------------
 # Response shape completeness
 # ---------------------------------------------------------------------------
-
-
-def test_response_includes_hint(client: TestClient) -> None:
-    """Response always includes a hint pointing to next steps."""
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": "chat-test"},
-        files={"file": ("sample.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
-    )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert "hint" in body, f"expected 'hint' field in response, got: {list(body.keys())}"
 
 
 # ---------------------------------------------------------------------------
@@ -1345,4 +1325,6 @@ def test_sr_l03_register_refuses_non_tabular_extension(client: TestClient, data_
 def test_sr_l03_register_accepts_uppercase_csv(client: TestClient) -> None:
     resp = _post_register(client, "DATA.CSV", b"name,value\na,1\n", "text/csv")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["table_name"] is not None
+    body = resp.json()
+    assert body["registration_error"] is None
+    assert body["table_name"] == "DATA"

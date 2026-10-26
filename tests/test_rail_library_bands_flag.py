@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory")
 LIBRARY_ID = "nav-artefacts"
 
@@ -56,22 +58,9 @@ class TestFlagOffByDefault:
         for row_id in ROW_IDS:
             assert f'id="{row_id}"' not in rail, f"{row_id} rendered while rail_library_bands is off"
 
-    def test_library_row_still_renders(self, seeded_app, monkeypatch):
-        """Hiding the three siblings must not take Library itself down with them."""
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        rail = _rail(_get_library(seeded_app).text)
-        assert _row(rail, LIBRARY_ID) is not None
-
 
 class TestFlagOnRestoresTheRows:
     """The documented override path: AGNES_RAIL_LIBRARY_BANDS=1."""
-
-    def test_env_override_restores_all_three(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
-        rail = _rail(_get_library(seeded_app).text)
-        for row_id in ROW_IDS:
-            row = _row(rail, row_id)
-            assert row is not None, f"{row_id} missing although rail_library_bands=1"
 
     def test_off_then_on_is_a_clean_flip(self, seeded_app, monkeypatch):
         """Same request, same caller — only the switch differs."""
@@ -101,17 +90,10 @@ class TestLibraryAbsorbsTheBandHighlightWhenOff:
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
         assert _is_on(self._library_row(seeded_app, "/library"))
 
-    def test_section_data_package_lights_library_when_off(self, seeded_app, monkeypatch):
+    @pytest.mark.parametrize("query", ["section=data_package", "section=memory_domain", "scope=available"])
+    def test_a_band_url_lights_library_when_off(self, seeded_app, monkeypatch, query):
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?section=data_package"))
-
-    def test_section_memory_domain_lights_library_when_off(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?section=memory_domain"))
-
-    def test_scope_available_lights_library_when_off(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?scope=available"))
+        assert _is_on(self._library_row(seeded_app, f"/library?{query}"))
 
     def test_section_data_package_does_not_light_library_once_on(self, seeded_app, monkeypatch):
         """Sanity check on the flip side, so this file alone proves the gate

@@ -13,14 +13,22 @@
     return t.length > TITLE_MAX ? t.slice(0, TITLE_MAX - 1) + "…" : t;
   }
 
+  function configuredReaderOrigin() {
+    return typeof document !== "undefined" && document.body ? document.body.dataset.artifactReaderOrigin || "" : "";
+  }
+
   function httpUrl(url) {
-    return typeof url === "string" && /^https:\/\//.test(url) ? url : "";
+    if (typeof url !== "string") return "";
+    if (/^https:\/\//.test(url)) return url;
+    var origin = configuredReaderOrigin();
+    if (!origin || !/^http:\/\//.test(url)) return "";
+    try { return new URL(url).origin === origin ? url : ""; } catch (_) { return ""; }
   }
 
   function shareIdFromUrl(url) {
     var u = httpUrl(url);
     if (!u) return "";
-    var m = /^https:\/\/[^/]+\/p\/([A-Za-z0-9_-]{1,128})\/?$/.exec(u);
+    var m = /^https?:\/\/[^/]+\/p\/([A-Za-z0-9_-]{1,128})\/?$/.exec(u);
     return m ? m[1] : "";
   }
 

@@ -46,8 +46,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any
 
 from src.data_apps.identity import viewer_mode
 
@@ -70,6 +71,7 @@ VIEWER_HEADER_PREFIX = "x-agnes-viewer"
 #: on the token's ``typ``, and an assertion must never be mistaken for one.
 VIEWER_ASSERTION_TYP = "data_app_viewer_assertion"
 VIEWER_TOKEN_TYP = "data_app_viewer"
+VIEWER_TOKEN_LINEAGE_CLAIM = "parent_token_ids"
 
 VIEWER_ASSERTION_TTL_S = 300
 VIEWER_TOKEN_TTL_S = 600
@@ -107,19 +109,72 @@ def derive_viewer_secret(slug: str, service_token_id: str) -> str:
 
 
 def can_view_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
-    """Owner, Admin, or a group grant on ``(data_app, <slug>)`` — the ONE
+    """Owner, Admin, collaborator, or a group grant on ``(data_app, <slug>)`` — the ONE
     definition of "may open this app", shared by the control plane's
     ``_can_view`` (``app/api/data_apps.py``), the ingress proxy and the
     viewer-token resolver's live re-check.
     """
     if user_id == row.get("owner_user_id"):
         return True
-    from app.auth.access import can_access, is_user_admin
+    from app.auth.access import can_access, has_explicit_grant, is_user_admin
     from app.resource_types import ResourceType
 
     if is_user_admin(user_id):
+        if admin_reaches_data_app(user_id, row):
+            return True
+        return is_data_app_collaborator(user_id, row) or has_explicit_grant(
+            user_id, ResourceType.DATA_APP.value, row["slug"]
+        )
+    if is_data_app_collaborator(user_id, row):
         return True
     return can_access(user_id, ResourceType.DATA_APP.value, row["slug"])
+
+
+def admin_reaches_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    owner_row = row
+    if row.get("is_draft") and row.get("parent_app_id"):
+        from src.repositories import data_apps_repo
+
+        owner_row = data_apps_repo().get(str(row["parent_app_id"])) or row
+    return admin_reaches_item(owner_row.get("owner_user_id"), user_id)
+
+
+def is_data_app_collaborator(user_id: str, row: Mapping[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo, user_group_members_repo
+
+    app_id = row.get("parent_app_id") if row.get("is_draft") and row.get("parent_app_id") else row.get("id")
+    if not app_id or not user_id:
+        return False
+    try:
+        return data_app_collaborators_repo().is_collaborator(
+            str(app_id), user_id, user_group_members_repo().list_groups_for_user(user_id)
+        )
+    except RequiresPostgresBackend:
+        return False
+
+
+def can_edit_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    if user_id == row.get("owner_user_id"):
+        return True
+    from app.auth.access import is_user_admin
+
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
+        return True
+    return is_data_app_collaborator(user_id, row)
+
+
+def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
+    from app.auth.access import is_user_admin
+
+    if user_id == row.get("owner_user_id"):
+        return "owner"
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
+        return "admin"
+    if is_data_app_collaborator(user_id, row):
+        return "collaborator"
+    return "viewer"
 
 
 def viewer_groups(user_id: str) -> list[str]:
@@ -162,7 +217,7 @@ def viewer_via(user: Mapping[str, Any], via_preview: bool) -> str:
     return "pat" if user.get("token_type") == "pat" else "session"
 
 
-def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> Optional[str]:
+def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> str | None:
     """The per-app-signed identity assertion, or ``None`` when the row has no
     ``service_token_id`` yet (a never-deployed app — cannot be ``running``,
     so this is defensive; there is no secret the container could hold).
@@ -199,8 +254,21 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
+def viewer_credential_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims, revocable_lineage
+
+    claims = credential_anchor_claims(payload, token)
+    lineage = revocable_lineage(payload)
+    if lineage:
+        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
+    return claims
+
+
 def mint_viewer_data_token(
-    row: Mapping[str, Any], user: Mapping[str, Any], chat_session_id: str | None = None
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    chat_session_id: str | None = None,
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
@@ -214,6 +282,7 @@ def mint_viewer_data_token(
     claims: dict[str, Any] = {"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    claims.update(credential_claims or {})
     return create_access_token(
         user_id=user["id"],
         email=user.get("email") or "",
@@ -223,7 +292,7 @@ def mint_viewer_data_token(
     )
 
 
-def verify_viewer_assertion(row: Mapping[str, Any], token: str) -> Optional[dict[str, Any]]:
+def verify_viewer_assertion(row: Mapping[str, Any], token: str) -> dict[str, Any] | None:
     """Server-side check of an ``X-Agnes-Viewer`` assertion an app hands BACK
     (e.g. as ``viewer_assertion`` in a write body, to stamp who submitted a
     row). Returns the claims, or ``None`` for anything that does not verify
@@ -264,7 +333,11 @@ def verify_viewer_assertion(row: Mapping[str, Any], token: str) -> Optional[dict
 
 
 def build_viewer_headers(
-    row: Mapping[str, Any], user: Mapping[str, Any], via: str, chat_session_id: str | None = None
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    via: str,
+    chat_session_id: str | None = None,
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
@@ -274,7 +347,7 @@ def build_viewer_headers(
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
-        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id)
+        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, credential_claims)
     return headers
 
 
@@ -293,7 +366,7 @@ def refuse_viewer_data_for_a_refused_session(chat_session_id: str | None, user: 
 # Resolution (called from app.auth.pat_resolver.resolve_token_to_user)
 # ---------------------------------------------------------------------------
 
-from src.audit_helpers import WindowedAuditGate  # noqa: E402  (after the constants it is sized by)
+from src.audit_helpers import WindowedAuditGate
 
 _VIEWER_QUERY_GATE = WindowedAuditGate(window_s=_VIEWER_QUERY_WINDOW_MINUTES * 60)
 
@@ -307,7 +380,7 @@ def _carried_session_id(payload: Mapping[str, Any]) -> str | None:
 
 def resolve_viewer_principal(
     payload: Mapping[str, Any], request: Any
-) -> "tuple[Optional[DataAppViewerPrincipal], Optional[ResolutionReason]]":
+) -> tuple[DataAppViewerPrincipal | None, ResolutionReason | None]:
     """Turn a verified viewer-token payload into a ``DataAppViewerPrincipal``,
     or ``(None, reason)``. Every step fails closed — a token that decodes
     fine but names an app/viewer/owner that no longer resolves, or an app no
@@ -336,7 +409,16 @@ def resolve_viewer_principal(
         logger.warning("data-app viewer token refused off-surface: scope=%s path=%s", scope, path or "<no-request>")
         return None, "pat_scope_forbidden"
 
-    from src.repositories import data_apps_repo, users_repo
+    lineage = payload.get(VIEWER_TOKEN_LINEAGE_CLAIM, [])
+    if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
+        return None, "invalid_token"
+
+    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal
+    from src.repositories import access_token_repo, data_apps_repo, users_repo
+
+    lineage_refused = lineage_refusal(access_token_repo(), lineage)
+    if lineage_refused:
+        return None, lineage_refused
 
     row = data_apps_repo().get_by_slug(slug)
     if not row or row.get("repo_mode") == "linked" or row.get("state") == "linked_hidden":
@@ -351,6 +433,9 @@ def resolve_viewer_principal(
         return None, "user_not_found"
     if not bool(viewer.get("active", True)):
         return None, "deactivated"
+    anchor_refused = credential_anchor_refusal(viewer, payload)
+    if anchor_refused:
+        return None, anchor_refused
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"

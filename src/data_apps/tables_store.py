@@ -77,6 +77,7 @@ __all__ = [
     "compact_parts",
     "dir_size_bytes",
     "drop_table",
+    "find_keyed_part",
     "find_part_by_tag",
     "list_parts",
     "part_row_count",
@@ -481,6 +482,14 @@ def find_part_by_tag(source_dir: Path, view: str, tag: str) -> Path | None:
     if not table_dir.is_dir():
         return None
     matches = sorted(table_dir.glob(f"*-{tag}.parquet"))
+    return matches[0] if matches else None
+
+
+def find_keyed_part(source_dir: Path, view: str, key_tag: str) -> Path | None:
+    table_dir = _table_dir(source_dir, view)
+    if not table_dir.is_dir():
+        return None
+    matches = sorted(p for p in table_dir.glob(f"*-{key_tag}*.parquet") if p.stem.rsplit("-", 1)[-1][:17] == key_tag)
     return matches[0] if matches else None
 
 

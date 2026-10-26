@@ -1,6 +1,7 @@
 """Per-table_id concurrency: in-process mutex + advisory file lock with
 TTL reclaim. Two overlapping materialize_query calls for the same id
 must NOT corrupt each other's parquet."""
+
 from __future__ import annotations
 import os
 import threading
@@ -22,11 +23,14 @@ from connectors.bigquery.extractor import (
 def reset_locks(monkeypatch):
     # Tests must not share lock state across runs.
     import connectors.bigquery.extractor as mod
+
     monkeypatch.setattr(mod, "_table_locks", {})
     yield
 
 
-def _slow_bq(stall_seconds: float = 1.0):
+def _slow_bq(
+    stall_seconds: float = 1.0, copying: threading.Event | None = None, release: threading.Event | None = None
+):
     """Build a fake BqAccess whose duckdb_session COPY blocks for
     `stall_seconds` so we can race a second call against it."""
     bq = MagicMock()
@@ -36,13 +40,17 @@ def _slow_bq(stall_seconds: float = 1.0):
     class _Session:
         def __enter__(self):
             return self
+
         def __exit__(self, *a):
             return False
+
         def execute(self, sql):
             if sql.startswith("SELECT database_name"):
+
                 class _R:
                     def fetchall(self):
                         return [("memory",)]
+
                 return _R()
             if sql.startswith("ATTACH"):
                 return MagicMock()
@@ -51,15 +59,22 @@ def _slow_bq(stall_seconds: float = 1.0):
                 # then sleeping so a second call can race us.
                 # Extract the path from the COPY statement.
                 import re
+
                 m = re.search(r"TO '([^']+)'", sql)
                 assert m
                 Path(m.group(1)).write_bytes(b"PARQUET_STUB_HEADER" + b"\x00" * 200)
-                time.sleep(stall_seconds)
+                if release is not None:
+                    copying.set()
+                    release.wait(5)
+                else:
+                    time.sleep(stall_seconds)
                 return MagicMock()
             if sql.startswith("SELECT count"):
+
                 class _R:
                     def fetchone(self):
                         return (42,)
+
                 return _R()
             return MagicMock()
 
@@ -68,7 +83,11 @@ def _slow_bq(stall_seconds: float = 1.0):
 
 
 def test_concurrent_calls_for_same_id_raise_in_flight(tmp_path):
-    bq = _slow_bq(stall_seconds=2.0)
+    from tests._wait import wait_until
+
+    copying = threading.Event()
+    release = threading.Event()
+    bq = _slow_bq(copying=copying, release=release)
 
     out_dir = str(tmp_path)
     captured: list = []
@@ -76,8 +95,11 @@ def test_concurrent_calls_for_same_id_raise_in_flight(tmp_path):
     def runner(tag):
         try:
             r = materialize_query(
-                table_id="t1", sql="SELECT 1",
-                bq=bq, output_dir=out_dir, max_bytes=None,
+                table_id="t1",
+                sql="SELECT 1",
+                bq=bq,
+                output_dir=out_dir,
+                max_bytes=None,
             )
             captured.append(("ok", tag, r))
         except MaterializeInFlightError as e:
@@ -86,12 +108,13 @@ def test_concurrent_calls_for_same_id_raise_in_flight(tmp_path):
             captured.append(("err", tag, str(e)))
 
     t1 = threading.Thread(target=runner, args=("first",))
-    t2 = threading.Thread(target=runner, args=("second",))
     t1.start()
-    time.sleep(0.2)  # let t1 acquire the lock
-    t2.start()
-    t1.join()
-    t2.join()
+    try:
+        wait_until(copying.is_set)
+        runner("second")
+    finally:
+        release.set()
+        t1.join()
 
     outcomes = [c[0] for c in captured]
     assert outcomes.count("ok") == 1, f"expected exactly one success, got {captured}"
@@ -103,12 +126,18 @@ def test_sequential_calls_for_same_id_both_succeed(tmp_path):
 
     out_dir = str(tmp_path)
     r1 = materialize_query(
-        table_id="t1", sql="SELECT 1",
-        bq=bq, output_dir=out_dir, max_bytes=None,
+        table_id="t1",
+        sql="SELECT 1",
+        bq=bq,
+        output_dir=out_dir,
+        max_bytes=None,
     )
     r2 = materialize_query(
-        table_id="t1", sql="SELECT 1",
-        bq=bq, output_dir=out_dir, max_bytes=None,
+        table_id="t1",
+        sql="SELECT 1",
+        bq=bq,
+        output_dir=out_dir,
+        max_bytes=None,
     )
     assert r1["rows"] == 42
     assert r2["rows"] == 42
@@ -122,8 +151,11 @@ def test_different_ids_run_in_parallel(tmp_path):
     def runner(tid):
         try:
             r = materialize_query(
-                table_id=tid, sql="SELECT 1",
-                bq=bq, output_dir=out_dir, max_bytes=None,
+                table_id=tid,
+                sql="SELECT 1",
+                bq=bq,
+                output_dir=out_dir,
+                max_bytes=None,
             )
             captured.append((tid, r["rows"]))
         except Exception as e:
@@ -131,8 +163,10 @@ def test_different_ids_run_in_parallel(tmp_path):
 
     threads = [threading.Thread(target=runner, args=(f"tab_{i}",)) for i in range(3)]
     start = time.time()
-    for t in threads: t.start()
-    for t in threads: t.join()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     elapsed = time.time() - start
     # If they were serialized, would take >= 3s. Parallel: ~1s.
     assert elapsed < 2.9, f"expected parallel, elapsed={elapsed:.2f}s"
@@ -156,8 +190,11 @@ def test_stale_file_lock_is_reclaimed_after_ttl(tmp_path, monkeypatch):
     os.utime(lock_path, (old_ts, old_ts))
 
     r = materialize_query(
-        table_id="t1", sql="SELECT 1",
-        bq=bq, output_dir=str(tmp_path), max_bytes=None,
+        table_id="t1",
+        sql="SELECT 1",
+        bq=bq,
+        output_dir=str(tmp_path),
+        max_bytes=None,
     )
     assert r["rows"] == 42
 
@@ -174,13 +211,17 @@ def test_fresh_file_lock_blocks_with_in_flight_error(tmp_path, monkeypatch):
     # mtime-only would let the test pass even if flock acquisition was
     # broken.
     import fcntl
+
     holder = open(lock_path, "w")
     fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
         with pytest.raises(MaterializeInFlightError):
             materialize_query(
-                table_id="t1", sql="SELECT 1",
-                bq=bq, output_dir=str(tmp_path), max_bytes=None,
+                table_id="t1",
+                sql="SELECT 1",
+                bq=bq,
+                output_dir=str(tmp_path),
+                max_bytes=None,
             )
     finally:
         fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
@@ -229,8 +270,7 @@ def test_stale_held_lock_is_reclaimed_despite_live_holder(tmp_path, monkeypatch)
         # → unlink + new inode → flock succeeds → returns a holder fd.
         new_holder = _try_acquire_file_lock(lock_path)
         assert new_holder is not None, (
-            "TTL reclaim is dead code: the old-mtime lock should have "
-            "been unlinked and a new inode acquired"
+            "TTL reclaim is dead code: the old-mtime lock should have been unlinked and a new inode acquired"
         )
         assert new_holder.fileno() != holder.fileno()
         new_holder.close()
@@ -276,8 +316,7 @@ def test_failed_probe_does_not_self_refresh_lock_mtime(tmp_path, monkeypatch):
         # "last-attempted-acquire" signal. We're not asserting "mtime
         # unchanged" — just that the operation is bounded (no runaway).
         assert post_call_mtime - pre_call_mtime < 5, (
-            "failed probe shifted mtime by more than 5s — implausible "
-            "unless the helper looped"
+            "failed probe shifted mtime by more than 5s — implausible unless the helper looped"
         )
     finally:
         fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
@@ -298,4 +337,5 @@ def test_lock_ttl_reads_from_instance_config(tmp_path, monkeypatch):
     )
 
     from connectors.bigquery.extractor import _get_lock_ttl_seconds
+
     assert _get_lock_ttl_seconds() == 60

@@ -107,7 +107,14 @@ def test_0061_noops_gracefully_when_agents_table_is_absent(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS agents CASCADE"))
 
-    command.upgrade(cfg, "0061_agent_status_backfill_v115")  # must not raise
+    command.upgrade(cfg, "0061_agent_status_backfill_v115")
+
+    with pg_engine.connect() as conn:
+        assert (
+            conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
+            == "0061_agent_status_backfill_v115"
+        )
+        assert not sa.inspect(conn).has_table("agents")
 
 
 def test_0061_downgrade_is_a_documented_noop(pg_engine):

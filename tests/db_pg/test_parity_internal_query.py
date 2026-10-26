@@ -108,6 +108,7 @@ def test_cte_shadow_cannot_escape_rbac_both_backends(_env):
         )
 
 
+@pytest.mark.pg_only
 def test_postgres_tvf_is_unavailable_pg(_env):
     """PG-only: the DuckDB ``postgres`` extension is NOT loaded on the query
     handle (we materialise instead of ATTACHing), so ``postgres_query`` &
@@ -119,8 +120,6 @@ def test_postgres_tvf_is_unavailable_pg(_env):
     ``@parametrize("state_backend", ["pg"], indirect=True)`` marker: re-parametrizing
     a name already supplied by the parametrized ``state_backend`` fixture is a
     duplicate-parametrization collection error under newer pytest."""
-    if _env != "pg":
-        pytest.skip("PG-only: the DuckDB query handle never loads the postgres extension")
     from connectors.internal.access import execute_internal_query
 
     _seed_events()

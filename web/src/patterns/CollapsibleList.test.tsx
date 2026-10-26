@@ -109,6 +109,28 @@ describe('CollapsibleList', () => {
     expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
   })
 
+  it('starts a group wherever the group changes, keyed or not', () => {
+    const shared = <strong>Security</strong>
+    render(
+      <CollapsibleList
+        label="Changes"
+        initialCount={10}
+        items={[
+          { id: 'a', summary: 'One', group: 'Added' },
+          { id: 'b', summary: 'Two', group: 'Added' },
+          { id: 'c', summary: 'Three' },
+          { id: 'd', summary: 'Four', group: <strong>Fixed</strong> },
+          { id: 'e', summary: 'Five', group: <strong>Removed</strong> },
+          { id: 'f', summary: 'Six', group: <strong>Removed</strong>, groupKey: 'removed' },
+          { id: 'g', summary: 'Seven', group: <strong>Removed</strong>, groupKey: 'removed' },
+          { id: 'h', summary: 'Eight', group: shared },
+          { id: 'i', summary: 'Nine', group: shared },
+        ]}
+      />,
+    )
+    expect(screen.getAllByRole('heading')).toHaveLength(5)
+  })
+
   it('wraps long summaries instead of truncating when asked', () => {
     const { container } = render(
       <CollapsibleList label="Notes" wrap items={[{ id: 'a', summary: 'A long note' }]} />,

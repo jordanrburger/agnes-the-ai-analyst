@@ -6,7 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Memory items",
+    "title": "Corporate memory",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": false,

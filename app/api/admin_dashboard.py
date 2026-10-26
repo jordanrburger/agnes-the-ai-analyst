@@ -20,16 +20,97 @@ Resolution, per-signal error isolation, and the TTL cache all live in
 
 from __future__ import annotations
 
+from typing import Literal, Optional
+
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.services.admin_dashboard import resolve_needs_fixing
+from app.services.admin_dashboard import resolve_journey, resolve_needs_fixing, resolve_needs_you
 from app.web.admin_signals import ZONE_NEEDS_FIXING
 
 router = APIRouter(prefix="/api/admin/dashboard", tags=["admin-dashboard"])
 
 
-@router.get("/signals")
+class DashboardSignal(BaseModel):
+    key: str
+    title: str
+    zone: str
+    severity: Literal["action", "warn", "error"]
+    failed: bool
+    count: int
+    href: Optional[str] = None
+    blurb: str
+
+
+class DashboardSignalsResponse(BaseModel):
+    zone: str
+    signals: list[DashboardSignal]
+
+
+class SetupStepFact(BaseModel):
+    n: int
+    label: str
+
+
+class SetupStepHealth(BaseModel):
+    level: Literal["ok", "warn"]
+    text: str
+    href: Optional[str] = None
+
+
+class SetupStepLink(BaseModel):
+    href: str
+    label: str
+
+
+class SetupStep(BaseModel):
+    key: str
+    n: int
+    title: str
+    state: Literal["done", "current", "later"]
+    done: bool
+    failed: bool
+    current: bool
+    detail: str
+    why: str
+    facts: list[SetupStepFact]
+    health: Optional[SetupStepHealth] = None
+    href: str
+    cta: str
+    done_cta: str
+    done_href: str
+    aside: Optional[SetupStepLink] = None
+
+
+class SetupChain(BaseModel):
+    steps: list[SetupStep]
+    complete: bool
+    done_count: int
+    total: int
+    summary: str
+
+
+class DashboardOverviewResponse(BaseModel):
+    needs_you: list[DashboardSignal]
+    setup: Optional[SetupChain] = None
+
+
+@router.get("/overview", response_model=DashboardOverviewResponse)
+async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
+    """The setup chain and the "Needs you" approval queues of `/admin`.
+
+    Both are cheap repo counts, resolved on every call. ``setup`` is null only
+    when the whole chain failed to build; a step whose area could not be read
+    comes back with ``failed: true``.
+    """
+    return {
+        "needs_you": [r.as_dict() for r in resolve_needs_you()],
+        "setup": resolve_journey().get("setup"),
+    }
+
+
+@router.get("/signals", response_model=DashboardSignalsResponse)
 async def dashboard_signals(_admin: dict = Depends(require_admin)) -> dict:
     """Signals in the "Needs fixing" zone that currently have something to say.
 

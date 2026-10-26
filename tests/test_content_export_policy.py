@@ -31,7 +31,7 @@ def _push_env(monkeypatch, workspace, sessions=("s1",)):
     files = []
     for name in sessions:
         path = workspace / f"{name}.jsonl"
-        path.write_text('{"event":"x"}\n', encoding="utf-8")
+        path.write_text('{"type":"user","event":"x"}\n', encoding="utf-8")
         files.append(path)
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
@@ -178,7 +178,7 @@ def test_a_session_missed_by_one_session_end_is_uploaded_by_the_next_push(tmp_pa
 
 
 def test_retract_pending_private_makes_no_upload_and_no_request_without_work(tmp_path, monkeypatch):
-    from cli.commands.push import retract_pending_private
+    from cli.commands.push import _private_results, retract_pending_private
 
     workspace = _workspace(tmp_path)
 
@@ -189,4 +189,4 @@ def test_retract_pending_private_makes_no_upload_and_no_request_without_work(tmp
     monkeypatch.setattr("cli.client.api_post", no_network)
     monkeypatch.setattr("cli.client.api_delete", no_network)
 
-    assert retract_pending_private(workspace) == {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
+    assert retract_pending_private(workspace) == _private_results()

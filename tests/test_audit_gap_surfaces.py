@@ -35,18 +35,24 @@ def _params(row: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_report_event_swallows_a_connection_error(monkeypatch):
+def test_report_event_swallows_a_connection_error(monkeypatch, caplog):
     import httpx
 
     from services.apps_runner import audit_report
 
+    attempts = []
+
     def _raise(*args, **kwargs):
+        attempts.append(args)
         raise httpx.ConnectError("control plane unreachable")
 
     monkeypatch.setattr(audit_report.httpx, "post", _raise)
 
-    # Must not raise.
-    audit_report.report_event("data_app.container_up", {"slug": "s1"})
+    with caplog.at_level("WARNING", logger=audit_report.logger.name):
+        assert audit_report.report_event("data_app.container_up", {"slug": "s1"}) is None
+
+    assert len(attempts) == 1
+    assert any("data_app.container_up" in r.getMessage() for r in caplog.records)
 
 
 def test_report_event_posts_action_and_params(monkeypatch):
@@ -117,7 +123,11 @@ def test_up_reports_container_up(runner_client):
     monkeypatch_report = lambda action, params: calls.append((action, params))  # noqa: E731
     api.report_event = monkeypatch_report
     try:
-        r = client.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": _spec(tmp), "config_json": {}})
+        r = client.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": _spec(tmp), "config_json": {}},
+        )
         assert r.status_code == 200, r.text
         assert calls == [("data_app.container_up", {"slug": "s"})]
     finally:
@@ -133,7 +143,11 @@ def test_up_still_returns_when_report_event_raises(runner_client):
 
     api.report_event = _raise
     try:
-        r = client.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": _spec(tmp), "config_json": {}})
+        r = client.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": _spec(tmp), "config_json": {}},
+        )
         assert r.status_code == 200, r.text
     finally:
         del api.report_event
@@ -141,12 +155,20 @@ def test_up_still_returns_when_report_event_raises(runner_client):
 
 def test_stop_reports_container_stop_with_mode(runner_client):
     client, fake, tmp, api = runner_client
-    client.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": _spec(tmp), "config_json": {}})
+    client.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": _spec(tmp), "config_json": {}},
+    )
 
     calls = []
     api.report_event = lambda action, params: calls.append((action, params))
     try:
-        r = client.post("/apps/s/stop", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"mode": "recreate"})
+        r = client.post(
+            "/apps/s/stop",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"mode": "recreate"},
+        )
         assert r.status_code == 200, r.text
         assert calls == [("data_app.container_stop", {"slug": "s", "mode": "removed"})]
     finally:
@@ -159,7 +181,11 @@ def test_stop_absent_does_not_report(runner_client):
     calls = []
     api.report_event = lambda action, params: calls.append((action, params))
     try:
-        r = client.post("/apps/never-existed/stop", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"mode": "recreate"})
+        r = client.post(
+            "/apps/never-existed/stop",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"mode": "recreate"},
+        )
         assert r.status_code == 200, r.text
         assert calls == []
     finally:
@@ -168,7 +194,11 @@ def test_stop_absent_does_not_report(runner_client):
 
 def test_resume_reports_container_resume(runner_client):
     client, fake, tmp, api = runner_client
-    client.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": _spec(tmp), "config_json": {}})
+    client.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": _spec(tmp), "config_json": {}},
+    )
 
     calls = []
     api.report_event = lambda action, params: calls.append((action, params))

@@ -1,0 +1,133 @@
+name: Coverage map
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-map
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [main, pg]
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: |
+          scripts/ci/install-from-lock.sh dev server extraction
+          uv pip install --system "coverage==${COVERAGE_VERSION}" "pytest-cov==${PYTEST_COV_VERSION}"
+        env:
+          COVERAGE_VERSION: "7.16.2"
+          PYTEST_COV_VERSION: "7.1.0"
+
+      - name: Run the shard with per-test coverage contexts
+        run: |
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          if [ "$SUITE" = pg ]; then
+            python3 scripts/ci/shard_files.py --splits 8 --group "$GROUP" tests/db_pg > "$shard_list"
+            roots=(tests/db_pg/)
+          else
+            python3 scripts/ci/shard_files.py --splits 8 --group "$GROUP" --ignore tests/db_pg tests connectors > "$shard_list"
+            roots=(tests/ connectors/ --ignore=tests/db_pg)
+          fi
+          echo "shard $SUITE/$GROUP: $(wc -l < "$shard_list") test files"
+          if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py$' "$shard_list"; then
+            python -m playwright install --with-deps chromium
+            export AGNES_REQUIRE_BROWSER=1
+          fi
+          mkdir -p "$RUNNER_TEMP/cov"
+          printf '[run]\nsource = app, src, services, connectors, cli, scripts\nrelative_files = true\nparallel = true\ndata_file = %s/cov/.coverage\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/covrc"
+          status=0
+          pytest "${roots[@]}" --shard-files "$shard_list" -n logical -q --tb=no -p no:cacheprovider \
+            --cov --cov-context=test --cov-config="$RUNNER_TEMP/covrc" --cov-report= || status=$?
+          echo "pytest exit status $status"
+          if [ "$status" -gt 1 ]; then
+            exit 1
+          fi
+          coverage combine --append --rcfile="$RUNNER_TEMP/covrc" || true
+          test -s "$RUNNER_TEMP/cov/.coverage"
+          mv "$RUNNER_TEMP/cov/.coverage" "$RUNNER_TEMP/cov/$SUITE-$GROUP.coverage"
+        env:
+          TESTING: "1"
+          COVERAGE_CORE: ctrace
+          SUITE: ${{ matrix.suite }}
+          GROUP: ${{ matrix.group }}
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-shard-${{ matrix.suite }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/cov/${{ matrix.suite }}-${{ matrix.group }}.coverage
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    needs: measure
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install coverage
+        run: python -m pip install "coverage==${COVERAGE_VERSION}"
+        env:
+          COVERAGE_VERSION: "7.16.2"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coverage-shard-*
+          path: ${{ runner.temp }}/shards
+          merge-multiple: true
+
+      - name: Combine the shards and build the map
+        run: |
+          printf '[run]\nrelative_files = true\ndata_file = %s/combined.coverage\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/covrc"
+          coverage combine --rcfile="$RUNNER_TEMP/covrc" "$RUNNER_TEMP"/shards/*.coverage
+          python3 scripts/ci/coverage_map.py --data "$RUNNER_TEMP/combined.coverage" --out coverage-map.json.gz --commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-map
+          path: coverage-map.json.gz
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep the coverage map in Keboola Files
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          python3 scripts/ci/keboola_files.py upload --path coverage-map.json.gz \
+            --tag agnes-ci --tag coverage-map --tag "commit-$GITHUB_SHA" --permanent
+          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag coverage-map --keep 52
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}

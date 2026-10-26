@@ -1,12 +1,12 @@
 # Admin pages
 
 Admin-only (the rail shows the Admin row only to admins). Organized exactly
-like the admin sidebar: Overview, then the three MANAGE sections, then the
-three MAINTAIN sections. When a non-admin needs one of these, tell them to
+like the admin sidebar: Overview, then the MANAGE sections (People, Data, Access,
+Improvement), then the three MAINTAIN sections. When a non-admin needs one of these, tell them to
 ask their admin and name the page. The one exception is the Improvement page
 (`/admin/improvement`): a memory curator who is not an admin opens its
-Review, Memory items and Conflicts tabs from the "Review proposals" link on
-`/memory`.
+Review, Corporate memory and Conflicts tabs from the Improvement row in the main menu or the
+"Review proposals" link on `/memory`.
 
 - `/admin` — Overview: the admin dashboard — what needs attention (failing
   syncs, pending submissions, signals), not a menu.
@@ -50,9 +50,13 @@ who receives it:
 
 ### Access
 
+- `/admin/access/resources` — Access by resource: every grantable thing with
+  the groups that hold it; open one to change a group's tier, revoke a grant
+  or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
-  The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
-  exactly does this user see?". Switching to the by-resource lens lists every
+  A person's page (`/admin/users/<id>`) answers "what
+  exactly does this user see?". The by-resource view now lives at
+  `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in
   collections* — each naming its owner and, for a collection, its file count,
   so "what files exist here and whose are they" is answerable without opening
@@ -61,6 +65,58 @@ who receives it:
   opens Agnes with that person's access, read-only, behind a banner with a
   one-click exit — every write is refused while it is on, and it never
   confers admin authority (viewing as another admin included).
+
+### Improvement
+
+- `/admin/improvement` — the Improvement page, where reviewers work the
+  Improvement Loop. Memory curators who are not admins get an Improvement row in the main menu
+  (and the "Review proposals" link on `/memory`). It needs `corporate_memory_v2.enabled`
+  and the Postgres app-state backend; otherwise there is no menu row and it
+  redirects home. Its tabs:
+  - Review (`/admin/improvement`): open, applied and rejected proposals. Each
+    row shows what is proposed (the statement), why (the signal kind and how
+    many people and conversations support it), who it is shared with (from
+    its audience and the groups its domains are shared with; "Admins only"
+    when a domain is shared with nobody), the check result in plain words
+    (not checked yet, checking, passed, failed, couldn't check with the
+    reason, stopped) and the next step. Each
+    proposal (`/admin/improvement/proposals/<id>`) is edited and approved, or
+    rejected, there; an admin can also move a semantic-layer proposal to
+    memory.
+  - Corporate memory (`/admin/improvement/items`): every approved item with
+    who it is shared with, its revisions, evidence, checks and the chat
+    conversations that used it; retire one from its page. An empty domain
+    says how many proposals in it are waiting in Review. Memory domains are
+    shared with groups on `/admin/access` and created, edited, deleted and
+    restored with `agnes admin memory-domain`; there is no admin page for a
+    domain. Opening a domain from the Memory page (`/memory`) shows a person
+    what they receive from it.
+  - Conflicts (`/admin/improvement/conflicts`): proposals that settle a
+    disagreement between items.
+  - Source gaps (`/admin/improvement/source-gaps`, admins only): open
+    semantic-layer proposals and the annotations already written.
+  - Open questions (`/admin/improvement/questions`, admins only): what people
+    needed the organisation to have decided, grouped from conversations. An
+    answer goes to Review as a proposal after the next improvement run; a
+    dismissed question comes back when someone new asks it.
+  - Loop health (`/admin/improvement/health`, admins only): whether each
+    corporate-memory job runs, what memory checks cost against the daily
+    budget, the memory signals arriving, how many signal references found in
+    conversations were stored or dropped (and why), how reviewers judged each
+    kind of signal, and whether retrieval is on the lexical fallback.
+  - Impact (`/admin/improvement/impact`, admins only): proposals created and
+    approved, the share their memory checks verified, items delivered, and the
+    success rate of chat and analyst conversations that used an item beside
+    comparable ones that did not, per Conversation Theme, Category and Topic.
+  - Topic Findings (`/admin/improvement/findings`, admins only, while
+    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    Categories a daily check found with low success, recurring missing
+    knowledge or repeated teaching, open ones apart from closed ones. Dismiss
+    one from its row; a finding closes itself once its condition stays clear
+    for a full window. `agnes admin session-analysis findings list|dismiss`
+    does the same from the CLI.
+  The same work is in the CLI as `agnes admin memory
+  proposals|items|questions|pipeline|impact`.
 
 ## Maintain
 
@@ -71,6 +127,10 @@ who receives it:
 - `/admin/store` — store moderation: approve or reject published items. Hidden
   by default (`features.store_moderation_enabled`); redirects home when off.
 - `/admin/store/submissions` — community submissions queue.
+- `/admin/apps` — every app on the instance, whoever owns it, with its state, last
+  use and opens. A row's menu moves the app to another owner (it must then be
+  redeployed) or deletes it, with a choice to delete the tables it collected;
+  Remove unused apps previews and deletes apps nobody has used for a while.
 - `/admin/agents` — every agent people have built, whoever owns it: owner,
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has
@@ -88,41 +148,6 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — the memory-domains admin: create, edit, share,
-  delete and restore the domains that group corporate memory items. It does
-  not show or review the items themselves; that is the Improvement page below.
-- `/admin/improvement` — the Improvement page, where reviewers work the
-  Improvement Loop. Memory curators who are not admins can open it too, from
-  the "Review proposals" link on `/memory`. It needs `corporate_memory_v2.enabled`
-  and the Postgres app-state backend; otherwise there is no sidebar row and it
-  redirects home. Its tabs:
-  - Review (`/admin/improvement`): open, applied and rejected proposals with
-    their evidence, support, check result and suggested audience. Each
-    proposal (`/admin/improvement/proposals/<id>`) is edited and approved, or
-    rejected, there; an admin can also move a semantic-layer proposal to
-    memory.
-  - Memory items (`/admin/improvement/items`): every item with its revisions,
-    evidence, checks and the chat conversations that used it; retire one from
-    its page.
-  - Conflicts (`/admin/improvement/conflicts`): proposals that settle a
-    disagreement between items.
-  - Source gaps (`/admin/improvement/source-gaps`, admins only): open
-    semantic-layer proposals and the annotations already written.
-  - Open questions (`/admin/improvement/questions`, admins only): what people
-    needed the organisation to have decided, grouped from conversations. An
-    answer goes to Review as a proposal after the next improvement run; a
-    dismissed question comes back when someone new asks it.
-  - Loop health (`/admin/improvement/health`, admins only): whether each
-    corporate-memory job runs, what memory checks cost against the daily
-    budget, the memory signals arriving, how reviewers judged each kind of
-    signal, and whether retrieval is on the lexical fallback.
-  - Impact (`/admin/improvement/impact`, admins only): proposals created and
-    approved, the share their memory checks verified, items delivered, and the
-    success rate of chat conversations that used an item beside comparable
-    ones that did not.
-  The same work is in the CLI as `agnes admin memory
-  proposals|items|questions|pipeline|impact`.
-
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag
@@ -143,8 +168,8 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 ### Instance
 
-- `/admin/server-config` — server configuration switches (feature flags,
-  caps, providers).
+- `/admin/server-config` — Instance settings: branding, sign-in, feature
+  switches, caps and providers.
 - `/admin/database` — app-state database backend status and the
   DuckDB↔Postgres migration controls. No sidebar row: reached from the command
   palette (`g d`) or from the DuckDB-only notices that link it in context.

@@ -13,9 +13,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.candidates import candidate_item_id
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD
 from src.models.improvement_proposals import ImprovementProposal
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
-from src.models.memory_items import MemoryItemDomain
+from src.models.memory_items import MemoryItem, MemoryItemDomain
+from src.corporate_memory.scope import MemoryReader
 
 CHECK_ACTIVE = "active"
 CHECK_SUPERSEDED = "superseded"
@@ -52,6 +54,27 @@ def _not_recheck(evaluations: Any) -> sa.ColumnElement:
 
 def _lease_expiry(seconds: int) -> sa.ColumnElement:
     return sa.func.now() + sa.func.make_interval(0, 0, 0, 0, 0, 0, sa.cast(seconds, sa.Float))
+
+
+def _visible_source(reader: MemoryReader, table: Any) -> sa.ColumnElement:
+    items = MemoryItem.__table__
+    proposals = ImprovementProposal.__table__
+    hidden_item = sa.exists().where(items.c.id == table.c.item_id, reader.item_clause(items).is_not(sa.true()))
+    hidden_proposal = sa.exists().where(
+        proposals.c.id == table.c.proposal_id, reader.proposal_clause(proposals).is_not(sa.true())
+    )
+    has_source = sa.or_(table.c.item_id.is_not(None), table.c.proposal_id.is_not(None))
+    return sa.and_(has_source, sa.not_(sa.or_(hidden_item, hidden_proposal)))
+
+
+def _after_statement_edit(evaluations: Any) -> sa.ColumnElement:
+    proposals = ImprovementProposal.__table__
+    edited_at = (
+        sa.select(sa.cast(proposals.c.payload["statement_edited_at"].astext, evaluations.c.started_at.type))
+        .where(proposals.c.id == evaluations.c.proposal_id)
+        .scalar_subquery()
+    )
+    return sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at)
 
 
 class MemoryChecksPgRepository:
@@ -101,9 +124,10 @@ class MemoryChecksPgRepository:
             )
             return _row(c.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).one())
 
-    def get_check(self, check_id: str) -> dict | None:
+    def get_check(self, check_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).first()
+            row = conn.execute(sa.select(self._checks).where(self._checks.c.id == check_id, _visible_source(reader, self._checks))).first()
         return _row(row) if row is not None else None
 
     def list_checks(
@@ -114,9 +138,11 @@ class MemoryChecksPgRepository:
         status: str | None = CHECK_ACTIVE,
         limit: int = 50,
         domain_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
     ) -> list[dict]:
+        reader.require_organisation()
         checks = self._checks
-        stmt = sa.select(checks).order_by(checks.c.created_at, checks.c.id).limit(limit)
+        stmt = sa.select(checks).where(_visible_source(reader, checks)).order_by(checks.c.created_at, checks.c.id).limit(limit)
         if domain_ids is not None:
             stmt = stmt.where(self._in_domains(list(domain_ids)))
         if proposal_id is not None:
@@ -127,6 +153,13 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.status == status)
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
+
+    def _visible_run(self, reader: MemoryReader, table: Any) -> sa.ColumnElement:
+        checks, evaluations = self._checks, self._evaluations
+        return sa.and_(
+            sa.exists().where(checks.c.id == table.c.check_id, _visible_source(reader, checks)),
+            sa.exists().where(evaluations.c.id == table.c.evaluation_id, _visible_source(reader, evaluations)),
+        )
 
     def _in_domains(self, domain_ids: list[str]) -> sa.ColumnElement:
         if not domain_ids:
@@ -151,7 +184,8 @@ class MemoryChecksPgRepository:
             sa.or_(checks.c.item_id.is_(None), on_item),
         )
 
-    def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
+    def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return []
@@ -163,7 +197,7 @@ class MemoryChecksPgRepository:
                 .over(partition_by=checks.c.item_id, order_by=(checks.c.created_at.desc(), checks.c.id))
                 .label("_rank"),
             )
-            .where(checks.c.item_id.in_(wanted), checks.c.status == CHECK_ACTIVE)
+            .where(checks.c.item_id.in_(wanted), checks.c.status == CHECK_ACTIVE, _visible_source(reader, checks))
             .subquery()
         )
         stmt = (
@@ -201,7 +235,12 @@ class MemoryChecksPgRepository:
         return len(rows)
 
     def retire_checks(
-        self, *, proposal_id: str | None = None, item_id: str | None = None, conn: Connection | None = None
+        self,
+        *,
+        proposal_id: str | None = None,
+        item_id: str | None = None,
+        created_by: str | None = None,
+        conn: Connection | None = None,
     ) -> int:
         if proposal_id is None and item_id is None:
             raise ValueError("retire_checks_needs_a_scope")
@@ -215,8 +254,33 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.proposal_id == proposal_id)
         if item_id is not None:
             stmt = stmt.where(checks.c.item_id == item_id)
+        if created_by is not None:
+            stmt = stmt.where(checks.c.created_by == created_by)
         with self._conn(conn) as c:
             return c.execute(stmt).rowcount
+
+    def move_authored_checks(self, from_id: str, to_id: str, *, runner: str, conn: Connection) -> int:
+        checks = self._checks
+        rows = conn.execute(
+            sa.select(checks.c.id, checks.c.expectations)
+            .where(
+                checks.c.proposal_id == from_id,
+                checks.c.status == CHECK_ACTIVE,
+                checks.c.created_by.is_distinct_from(runner),
+            )
+            .with_for_update()
+        ).all()
+        placeholder = {"memory_item": candidate_item_id(from_id)}
+        for check_id, expectations in rows:
+            moved = dict(expectations or {})
+            if moved.get("expected_source") == placeholder:
+                moved["expected_source"] = {"memory_item": candidate_item_id(to_id)}
+            conn.execute(
+                sa.update(checks)
+                .where(checks.c.id == check_id)
+                .values(proposal_id=to_id, expectations=moved, updated_at=sa.func.now())
+            )
+        return len(rows)
 
     def open_evaluation(
         self,
@@ -296,7 +360,8 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
 
-    def running_recheck(self, item_id: str) -> dict | None:
+    def running_recheck(self, item_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -304,22 +369,29 @@ class MemoryChecksPgRepository:
                     evaluations.c.item_id == item_id,
                     evaluations.c.trigger == TRIGGER_RECHECK,
                     evaluations.c.status == EVALUATION_RUNNING,
+                    _visible_source(reader, evaluations),
                 )
             ).first()
         return _row(row) if row is not None else None
 
-    def latest_recheck(self, item_id: str) -> dict | None:
+    def latest_recheck(self, item_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.select(evaluations)
-                .where(evaluations.c.item_id == item_id, evaluations.c.trigger == TRIGGER_RECHECK)
+                .where(
+                    evaluations.c.item_id == item_id,
+                    evaluations.c.trigger == TRIGGER_RECHECK,
+                    _visible_source(reader, evaluations),
+                )
                 .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
                 .limit(1)
             ).first()
         return _row(row) if row is not None else None
 
-    def stale_rechecks(self, *, idle_before: datetime) -> list[dict]:
+    def stale_rechecks(self, *, idle_before: datetime, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = (
             sa.select(evaluations)
@@ -327,6 +399,7 @@ class MemoryChecksPgRepository:
                 evaluations.c.trigger == TRIGGER_RECHECK,
                 evaluations.c.status == EVALUATION_RUNNING,
                 _lease_is_free(evaluations),
+                _visible_source(reader, evaluations),
                 sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
             )
             .order_by(evaluations.c.started_at, evaluations.c.id)
@@ -334,10 +407,13 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def get_evaluation(self, evaluation_id: str) -> dict | None:
+    def get_evaluation(self, evaluation_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).first()
+            row = conn.execute(sa.select(evaluations).where(
+                    evaluations.c.id == evaluation_id, _visible_source(reader, evaluations)
+                )).first()
         return _row(row) if row is not None else None
 
     def lease_evaluation(self, evaluation_id: str, *, owner: str, seconds: int) -> bool:
@@ -396,7 +472,8 @@ class MemoryChecksPgRepository:
                 )
             ).rowcount
 
-    def running_evaluation(self, proposal_id: str) -> dict | None:
+    def running_evaluation(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -404,14 +481,17 @@ class MemoryChecksPgRepository:
                     evaluations.c.proposal_id == proposal_id,
                     evaluations.c.status == EVALUATION_RUNNING,
                     _not_recheck(evaluations),
+                    _visible_source(reader, evaluations),
                 )
             ).first()
         return _row(row) if row is not None else None
 
-    def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+    def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = sa.select(evaluations).where(
-            evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations), _not_recheck(evaluations)
+            evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations), _not_recheck(evaluations),
+            _visible_source(reader, evaluations),
         )
         if proposal_ids is not None:
             stmt = stmt.where(evaluations.c.proposal_id.in_(list(proposal_ids)))
@@ -459,7 +539,8 @@ class MemoryChecksPgRepository:
             )
             return result.rowcount == 1
 
-    def stale_evaluations(self, *, idle_before: datetime) -> list[dict]:
+    def stale_evaluations(self, *, idle_before: datetime, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = (
             sa.select(evaluations)
@@ -468,24 +549,32 @@ class MemoryChecksPgRepository:
                 _lease_is_free(evaluations),
                 sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
                 _not_recheck(evaluations),
+                _visible_source(reader, evaluations),
             )
             .order_by(evaluations.c.started_at, evaluations.c.id)
         )
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def latest_evaluation(self, proposal_id: str) -> dict | None:
+    def latest_evaluation(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.select(evaluations)
-                .where(evaluations.c.proposal_id == proposal_id, _not_recheck(evaluations))
+                .where(
+                    evaluations.c.proposal_id == proposal_id,
+                    _not_recheck(evaluations),
+                    _after_statement_edit(evaluations),
+                    _visible_source(reader, evaluations),
+                )
                 .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
                 .limit(1)
             ).first()
         return _row(row) if row is not None else None
 
-    def latest_evaluations(self, proposal_ids: Sequence[str]) -> dict[str, dict]:
+    def latest_evaluations(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:
             return {}
@@ -493,20 +582,30 @@ class MemoryChecksPgRepository:
         stmt = (
             sa.select(evaluations)
             .distinct(evaluations.c.proposal_id)
-            .where(evaluations.c.proposal_id.in_(wanted))
+            .where(
+                evaluations.c.proposal_id.in_(wanted),
+                _after_statement_edit(evaluations),
+                _visible_source(reader, evaluations),
+            )
             .order_by(evaluations.c.proposal_id, evaluations.c.started_at.desc(), evaluations.c.id.desc())
         )
         with self._engine.connect() as conn:
             return {row.proposal_id: _row(row) for row in conn.execute(stmt)}
 
-    def evaluation_count(self, proposal_id: str) -> int:
+    def evaluation_count(self, proposal_id: str, *, reader: MemoryReader) -> int:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.select(sa.func.count())
                     .select_from(evaluations)
-                    .where(evaluations.c.proposal_id == proposal_id, _not_recheck(evaluations))
+                    .where(
+                        evaluations.c.proposal_id == proposal_id,
+                        _not_recheck(evaluations),
+                        _after_statement_edit(evaluations),
+                        _visible_source(reader, evaluations),
+                    )
                 ).scalar()
                 or 0
             )
@@ -534,26 +633,31 @@ class MemoryChecksPgRepository:
                 ).one()
             )
 
-    def runs_for_evaluation(self, evaluation_id: str) -> list[dict]:
+    def runs_for_evaluation(self, evaluation_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         runs = self._runs
         with self._engine.connect() as conn:
             return [
                 _row(r)
                 for r in conn.execute(
                     sa.select(runs)
-                    .where(runs.c.evaluation_id == evaluation_id)
+                    .where(runs.c.evaluation_id == evaluation_id, self._visible_run(reader, runs))
                     .order_by(runs.c.created_at, runs.c.arm, runs.c.id)
                 )
             ]
 
-    def runs_for_check(self, check_id: str, *, limit: int = 20) -> list[dict]:
+    def runs_for_check(
+        self, check_id: str, *, limit: int = 20, roles: Sequence[str] | None = None, reader: MemoryReader
+    ) -> list[dict]:
+        reader.require_organisation()
         runs = self._runs
+        role_filter = runs.c.role.in_(list(roles)) if roles is not None else sa.true()
         with self._engine.connect() as conn:
             return [
                 _row(r)
                 for r in conn.execute(
                     sa.select(runs)
-                    .where(runs.c.check_id == check_id)
+                    .where(runs.c.check_id == check_id, role_filter, self._visible_run(reader, runs))
                     .order_by(runs.c.created_at.desc(), runs.c.id.desc())
                     .limit(limit)
                 )
@@ -617,10 +721,13 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).one())
 
-    def attempt_for_session(self, session_id: str) -> dict | None:
+    def attempt_for_session(self, session_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         attempts = self._attempts
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).first()
+            row = conn.execute(sa.select(attempts).where(
+                    attempts.c.session_id == session_id, self._visible_run(reader, attempts)
+                )).first()
         return _row(row) if row is not None else None
 
     def mark_materialised(
@@ -671,14 +778,56 @@ class MemoryChecksPgRepository:
                 )
             )
 
-    def attempts_for_run(self, run_id: str) -> list[dict]:
+    def settle_costs_from_ledger(self, *, finished_since: datetime, finished_before: datetime) -> int:
+        attempts = sa.text(
+            "UPDATE memory_check_attempts a SET cost_usd = l.cost FROM ("
+            " SELECT a2.session_id, CAST(COALESCE(SUM(c.cost_usd), 0) AS DOUBLE PRECISION) AS cost"
+            " FROM memory_check_attempts a2 LEFT JOIN llm_calls c ON c.session_id = a2.session_id"
+            " WHERE a2.status <> :running AND a2.finished_at >= :since AND a2.finished_at < :before"
+            " GROUP BY a2.session_id) l"
+            " WHERE a.session_id = l.session_id AND ABS(a.cost_usd - l.cost) > 1e-9"
+        )
+        runs = sa.text(
+            "UPDATE memory_check_runs r SET cost_usd = s.cost FROM ("
+            " SELECT r2.id, COALESCE(SUM(a.cost_usd), 0) AS cost FROM memory_check_runs r2"
+            " JOIN memory_check_evaluations e ON e.id = r2.evaluation_id"
+            " LEFT JOIN memory_check_attempts a ON a.run_id = r2.id"
+            " WHERE e.status <> :evaluating AND e.finished_at >= :since AND e.finished_at < :before"
+            " GROUP BY r2.id) s"
+            " WHERE r.id = s.id AND ABS(r.cost_usd - s.cost) > 1e-9"
+        )
+        evaluations = sa.text(
+            "UPDATE memory_check_evaluations e SET cost_usd = s.cost FROM ("
+            " SELECT e2.id,"
+            " COALESCE((SELECT SUM(a.cost_usd) FROM memory_check_attempts a WHERE a.evaluation_id = e2.id), 0)"
+            " + CAST(COALESCE((SELECT SUM(c.cost_usd) FROM llm_calls c"
+            " WHERE e2.proposal_id IS NOT NULL AND c.workload = :workload AND c.purpose = :drafting"
+            " AND c.subject_id = e2.proposal_id AND c.created_at >= e2.started_at"
+            " AND c.created_at <= e2.finished_at), 0) AS DOUBLE PRECISION) AS cost"
+            " FROM memory_check_evaluations e2"
+            " WHERE e2.status <> :evaluating AND e2.finished_at >= :since AND e2.finished_at < :before) s"
+            " WHERE e.id = s.id AND ABS(e.cost_usd - s.cost) > 1e-9"
+        )
+        params = {
+            "running": ATTEMPT_RUNNING,
+            "evaluating": EVALUATION_RUNNING,
+            "workload": CHECK_WORKLOAD,
+            "drafting": CHECK_DRAFT_PURPOSE,
+            "since": finished_since,
+            "before": finished_before,
+        }
+        with self._engine.begin() as conn:
+            return sum(conn.execute(statement, params).rowcount for statement in (attempts, runs, evaluations))
+
+    def attempts_for_run(self, run_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         attempts = self._attempts
         with self._engine.connect() as conn:
             return [
                 _row(r)
                 for r in conn.execute(
                     sa.select(attempts)
-                    .where(attempts.c.run_id == run_id)
+                    .where(attempts.c.run_id == run_id, self._visible_run(reader, attempts))
                     .order_by(attempts.c.ordinal, attempts.c.created_at, attempts.c.session_id)
                 )
             ]

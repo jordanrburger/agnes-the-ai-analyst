@@ -5,7 +5,7 @@ Agnes refuses to be framed. Every response carries `X-Frame-Options: DENY` and
 (`app/middleware/security_headers.py`), because the admin and owner pages are
 the most valuable clickjacking target in the product.
 
-The Inbox pane is the one place Agnes frames its own pages. A React page
+The Inbox pane and the Agents page are the places Agnes frames its own pages. A React page
 renders natively in the pane and needs nothing from this document. An older
 Jinja page cannot, so it is framed, and each framed page is a reviewed
 exception listed in one place: `EMBEDDABLE_PAGES` in
@@ -51,9 +51,7 @@ its toasts.
 `html[data-embedded]` so the full page never changes, and a small script:
 
 - A link to the same page, or to a page in the same `section`, stays in the
-  pane and keeps `embedded=1`. The store submissions list, a submission's
-  detail and a store entry form one section, so a moderator moves between them
-  without leaving the pane. A link back to the page the frame came from keeps
+  pane and keeps `embedded=1`. A link back to the page the frame came from keeps
   that page's filters. Every other link, and every link that is not `http(s)`
   after parsing, is left to the browser or opens in the main window
   (`target="_top"`), so the pane never becomes a second browser.
@@ -148,32 +146,6 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   ancestor on the same origin still satisfies it. Its `message` listeners check
   `event.source` against its own frames, so the Inbox cannot spoof them.
 
-### Store submissions (`store-submissions`)
-
-- **Route:** `/admin/store/submissions`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** none on the list itself. Filters are a `GET` form and links.
-- **Links out:** a row and its name open the submission detail in the pane.
-  "Store lint" and every other page open in the main window.
-- **Reviewed:** 2026-10-07. Hash, size, findings and model are hidden in the
-  pane so name, version and status stay visible; the detail page shows the
-  findings. A test pins which columns those are.
-
-### Store submission detail (`store-submission-detail`)
-
-- **Route:** `/admin/store/submissions/{submission_id}`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** override and publish, rescan, retry and delete are `fetch`
-  calls to `/api/admin/store/*` behind `require_admin` and
-  `CsrfOriginMiddleware`; confirmations use the page's own modal. "Download
-  bundle" is a link, so it downloads from the main window.
-- **Links out:** the "Back to all submissions" link is hidden in the pane,
-  since each submission now has its own Inbox notification; links to sibling
-  submissions and "Manage this skill" stay in the pane. The page's section
-  cards lose their frame in the pane. After a delete the pane returns to the
-  list.
-- **Reviewed:** 2026-10-07.
-
 ### Corporate memory (`corporate-memory`)
 
 - **Route:** `/admin/corporate-memory`
@@ -193,8 +165,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Actions:** add to my agents, restore a version, delete (owner), and the
   quarantine banner's details. All are `fetch` calls to `/api/store/*` and
   `/api/marketplace/*` behind owner or admin checks and `CsrfOriginMiddleware`.
-- **Links out:** "Open submission detail" (admins only) stays in the pane. The
-  marketplace and an entry's inner skill and agent pages open in the main
+- **Links out:** "Open submission detail" (admins only) opens in the main
+  window, since the submission pages render in React and are no longer framed.
+  The marketplace and an entry's inner skill and agent pages open in the main
   window. After a delete the main window goes to the marketplace.
 - **Reviewed:** 2026-10-07.
 
@@ -206,3 +179,35 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   main origin is a separate review.
 - Pages that have moved to React: Store moderation, Issue reports, Studio
   suggestions and Schedules render natively in the pane.
+
+### Agent conversation (`agent-conversation`)
+
+- **Route:** `/chat`
+- **Who can open it:** anyone who may chat, as on the full page; a caller
+  without chat access is redirected home inside the frame, which the host
+  detects and replaces with a plain message. Only the Agents page frames it,
+  with `?agent=<id>` and optionally `&session=<id>` for an earlier
+  conversation. Inbox links never frame it (`inbox=False`).
+- **Actions:** the conversation itself: send, stop, start fresh, restore and
+  read earlier conversations. All are `fetch` calls to `/api/chat/*` or the
+  chat WebSocket, gated per caller server-side and by `CsrfOriginMiddleware`.
+  No HTML form posts.
+- **Links out:** every link leaves through the main window except the page's
+  own. Opened standalone, `/chat?agent=<id>` and `/chat?session=<id>` for a
+  named agent redirect the main window to `/agents`, so the frame is the only
+  place a named agent's conversation renders.
+- **Reviewed:** 2026-10-14. The rail is dropped, the conversation fills the
+  frame and the agent panel opens as an overlay.
+- **Run cards:** scheduled and Run now results render in the conversation as
+  cards. The page posts `{type: "agnes:run-details", runId}` to the parent when
+  a card's Run details is chosen, and listens for `{type: "agnes:show-run",
+  runId}` from the parent (accepted only from the Agnes origin and its own
+  parent) to scroll to a card, opening the conversation that holds it first. The
+  same two names fire as window events (`agnes:run-details`,
+  `agnes:show-run`) on the standalone page. Cards read
+  `GET /api/chat/agents/{agent_ref}/runs` and Run again calls the schedule's
+  existing Run now endpoint.
+  The page script owns the data and where each card sits among the messages;
+  each card itself is drawn by the `run-cards` React island, which registers
+  `window.agnesRunCards.render(element, card, handlers)` and `unmount(element)`
+  and fires `agnes:run-cards-ready` once loaded.

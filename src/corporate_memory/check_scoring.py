@@ -70,12 +70,24 @@ def run_verdict(passes: int, attempts: int, errors: int) -> str:
     return "flaky"
 
 
+def required_attempts(expected: int) -> int:
+    return max(1, -(-2 * expected // 3))
+
+
 def _unverified(reason: str, baseline: float | None = None, candidate: float | None = None) -> Verdict:
     return Verdict(STATUS_UNVERIFIED, reason, baseline, candidate)
 
 
 def _rate(result: ArmResult) -> float:
     return result.passes / result.attempts if result.attempts else 0.0
+
+
+def got_worse(candidate_rate: float, baseline_rate: float) -> bool:
+    return candidate_rate < baseline_rate - _TOLERANCE
+
+
+def clears_margin(lift: float, margin: float) -> bool:
+    return lift >= margin - _TOLERANCE
 
 
 def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
@@ -95,20 +107,20 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     for arms in pairs.values():
         if ARM_BASELINE not in arms or ARM_CANDIDATE not in arms:
             return _unverified("incomplete")
-        if any(r.attempts < r.expected for r in arms.values()):
+        if any(r.attempts < required_attempts(r.expected) for r in arms.values()):
             return _unverified("incomplete")
     proposal_pairs = [pairs[check_id] for check_id in sorted(proposal_ids)]
     baseline_rate = sum(_rate(p[ARM_BASELINE]) for p in proposal_pairs) / len(proposal_pairs)
     candidate_rate = sum(_rate(p[ARM_CANDIDATE]) for p in proposal_pairs) / len(proposal_pairs)
     for arms in proposal_pairs:
-        if _rate(arms[ARM_CANDIDATE]) < _rate(arms[ARM_BASELINE]) - _TOLERANCE:
+        if got_worse(_rate(arms[ARM_CANDIDATE]), _rate(arms[ARM_BASELINE])):
             return _unverified("regression", baseline_rate, candidate_rate)
     for check_id, arms in pairs.items():
         if check_id in proposal_ids:
             continue
-        if arms[ARM_CANDIDATE].passes < arms[ARM_BASELINE].passes:
+        if got_worse(_rate(arms[ARM_CANDIDATE]), _rate(arms[ARM_BASELINE])):
             return _unverified("regression", baseline_rate, candidate_rate)
-    if candidate_rate - baseline_rate < margin - _TOLERANCE:
+    if not clears_margin(candidate_rate - baseline_rate, margin):
         return _unverified("no_lift", baseline_rate, candidate_rate)
     return Verdict(STATUS_VERIFIED, "verified", baseline_rate, candidate_rate)
 

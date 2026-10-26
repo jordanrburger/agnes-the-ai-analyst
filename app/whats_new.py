@@ -272,7 +272,11 @@ def page(page_no: int, per_page: int = 10) -> tuple[list[Version], int]:
     total = max(1, -(-len(versions) // per_page))
     page_no = min(max(1, page_no), total)
     chunk = versions[(page_no - 1) * per_page : page_no * per_page]
-    with _lock:
-        for v in chunk:
-            _render(v)
+    render(chunk)
     return chunk, total
+
+
+def render(versions: list[Version]) -> None:
+    with _lock:
+        for v in versions:
+            _render(v)

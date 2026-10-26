@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   EditableRows,
   FactList,
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   type Column,
   type DetailSection,
   type EditableRowEntry,
@@ -22,7 +23,8 @@ import {
   staleAuthMessage,
   TRANSPORT_OPTIONS,
 } from './settings'
-import { creatorLabel, sourceStatus, type SourceStatus } from '../mcp-sources/status'
+import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
   endpointText,
@@ -51,17 +53,8 @@ function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-const STATUS_COLOR: Record<SourceStatus['dot'], PageHeaderStatus['color']> = {
-  success: 'green-inverse',
-  warning: 'orange-inverse',
-  info: 'gray-inverse',
-  destructive: 'red',
-  neutral: 'gray-inverse',
-}
-
 export function headerStatus(source: MCPSourceDetail): PageHeaderStatus {
-  const status = sourceStatus(source)
-  return { label: status.label, color: STATUS_COLOR[status.dot] }
+  return sourceStatusMark(source)
 }
 
 export function headerFacts(source: MCPSourceDetail): PageHeaderFact[] {
@@ -114,6 +107,7 @@ function configurationFacts(source: MCPSourceDetail): Fact[] {
     { label: 'Transport', value: source.transport },
     { label: 'Endpoint', value: <code>{endpointText(source)}</code> },
     { label: 'Auth secret env', value: source.auth_secret_env || '—' },
+    { label: 'Enabled', value: source.enabled ? 'yes' : 'no' },
     { label: 'Created by', value: creatorLabel(source) },
   ]
 }
@@ -346,10 +340,10 @@ function oauthSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
 }
 
 const MY_SECRET_DESCRIPTION =
-  'This source is per_user-scoped: every analyst connects their own credential (yours is what Introspect / Test connection run under). Analysts do this on My connections (/me/connections); as an admin you can connect yours right here. Write-only — the value is never shown back.'
+  'This source is per_user-scoped: every analyst connects their own credential (yours is what Introspect / Test connection run under). Analysts do this in Settings › Connections (/settings/connections); as an admin you can connect yours right here. Write-only — the value is never shown back.'
 
 const MY_OAUTH_DESCRIPTION =
-  'This source is OAuth-authenticated: every analyst authorizes their own account in their browser (yours is what Introspect / Test connection run under). Analysts do this on My connections; as an admin you can connect yours right here.'
+  'This source is OAuth-authenticated: every analyst authorizes their own account in their browser (yours is what Introspect / Test connection run under). Analysts do this on Settings › Connections; as an admin you can connect yours right here.'
 
 function myStatusText(ctx: SourceSectionsContext): string {
   if (ctx.my.failed) return 'Status unavailable'
@@ -525,7 +519,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <Badge color="gray-inverse">disabled</Badge>
+            <StatusMark tone="stopped" label="Disabled" />
           </span>
         )}
       </>

@@ -1,14 +1,12 @@
 name: Release
 
-# Optional Artifact Registry mirror (Cloud Run consumers): set repo vars
-#   AR_LOCATION (e.g. europe-west1), AR_PROJECT, AR_REPO
-# and secret GCP_SA_KEY (SA with artifactregistry.writer). Absent → skipped.
-
 on:
   push:
     branches:
       - main
       - "**"  # build :dev-<slug> image for any branch push (e.g. feature/x, zs/edit, fix/y)
+      - "!gh-readonly-queue/**"
+      - "!dependabot/**"
   workflow_dispatch:  # manual trigger for explicit dev-<slug> builds
 
 permissions:
@@ -26,7 +24,7 @@ permissions:
 # one for CalVer tags.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   # Cheap gate that replaces the removed `paths-ignore` push filter. GitHub's
@@ -46,7 +44,7 @@ jobs:
   # behavior). The actual glob-matching rules live in a tested script —
   # `scripts/ci/docs_only_change.py` — rather than bash-in-YAML.
   decide:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -76,6 +74,58 @@ jobs:
           echo "$output" | head -1 >> "$GITHUB_OUTPUT"
           echo "$output" | tail -1
 
+  identity:
+    needs: decide
+    if: |
+      always() && !endsWith(github.ref, '-autopilot') && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && needs.decide.outputs.build != 'false')
+      )
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    outputs:
+      year_month: ${{ steps.identity.outputs.year_month }}
+      build_id: ${{ steps.identity.outputs.build_id }}
+      base_version: ${{ steps.identity.outputs.base_version }}
+      official: ${{ steps.identity.outputs.official }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve the build identity the image and the macOS app share
+        id: identity
+        run: |
+          set -euo pipefail
+          YEAR_MONTH=$(date +%Y.%m)
+          BASE=$(grep '^version' pyproject.toml | head -1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+          if [ -z "$BASE" ]; then
+            echo "::error::Could not extract version from pyproject.toml"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            OFFICIAL=true
+          else
+            OFFICIAL=false
+          fi
+          {
+            echo "year_month=${YEAR_MONTH}"
+            echo "build_id=${YEAR_MONTH}.${GITHUB_RUN_ID}"
+            echo "base_version=${BASE}"
+            echo "official=${OFFICIAL}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Build ${YEAR_MONTH}.${GITHUB_RUN_ID}, version ${BASE}, official image: ${OFFICIAL}"
+
+  macos-app:
+    needs: identity
+    if: always() && needs.identity.result == 'success' && needs.identity.outputs.official == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos-app.yml
+    with:
+      ref: ${{ github.sha }}
+      version: ${{ needs.identity.outputs.base_version }}
+      build_id: ${{ needs.identity.outputs.build_id }}
+
   # Tests + lint live in `ci.yml` (the sharded `test-shard` matrix and the
   # `lint` job). `release.yml` is the image-build pipeline only — it no
   # longer re-runs the suite, which previously meant the full ~10 min test
@@ -92,7 +142,7 @@ jobs:
   # accepted cost of not running the suite twice. `build-and-push` is gated
   # only by its own `if:` below.
   build-and-push:
-    needs: decide
+    needs: [decide, identity, macos-app]
     # Publish on:
     #   - any push whose diff isn't docs-only per the `decide` job above
     #     (main → :stable-* / non-main → :dev-* + :dev-<slug>) — this also
@@ -132,29 +182,92 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     outputs:
       image_tag: ${{ steps.meta.outputs.versioned_tag }}
       version: ${{ steps.meta.outputs.version }}
       channel: ${{ steps.meta.outputs.channel }}
+      macos_app_in_image: ${{ steps.desktop.outputs.in_image }}
     steps:
+      - name: Require the shared build identity
+        env:
+          IDENTITY_RESULT: ${{ needs.identity.result }}
+        run: |
+          if [ "$IDENTITY_RESULT" != "success" ]; then
+            echo "::error::the identity job ended '$IDENTITY_RESULT'; no image is built without the shared build id"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          awk 'toupper($1)=="FROM"{print $2}' Dockerfile \
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
+            | xargs -n1 docker pull
+
+      - name: Fetch the macOS app for the image
+        if: needs.macos-app.outputs.available == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: macos-app
+          path: desktop-dist
+
+      - name: Decide whether the image carries the macOS app
+        id: desktop
+        env:
+          OFFICIAL: ${{ needs.identity.outputs.official }}
+          MACOS_APP_RESULT: ${{ needs.macos-app.result }}
+          MACOS_APP_AVAILABLE: ${{ needs.macos-app.outputs.available }}
+        run: scripts/ci/check_desktop_dist.sh
+
       - name: Claim version tag (with retry to avoid race conditions)
         id: meta
+        env:
+          YEAR_MONTH: ${{ needs.identity.outputs.year_month }}
+          BUILD_ID: ${{ needs.identity.outputs.build_id }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          YEAR_MONTH=$(date +%Y.%m)
           if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
             CHANNEL="stable"
           else
             CHANNEL="dev"
           fi
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$GITHUB_REF_NAME is not a vX.Y.Z version tag"
+              exit 1
+            fi
+            HEAD_SHA=$(git rev-parse HEAD)
+            if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::checked out $HEAD_SHA, but $GITHUB_REF_NAME names $GITHUB_SHA"
+              exit 1
+            fi
+            {
+              echo "channel=stable"
+              echo "version=${GITHUB_REF_NAME#v}"
+              echo "versioned_tag=${GITHUB_REF_NAME}"
+              echo "build_id=${BUILD_ID}"
+              echo "short_sha=${SHORT_SHA}"
+            } >> "$GITHUB_OUTPUT"
+            echo "Version tag build: ${GITHUB_REF_NAME} at ${GITHUB_SHA}"
+            exit 0
+          fi
 
           # Claim a unique version by pushing a git tag BEFORE building.
           # Retry up to 5 times if another CI run took our N.
@@ -203,7 +316,7 @@ jobs:
           # advertise a version that is not strictly greater, and
           # `agnes self-upgrade` then never installs it. Run ids are assigned
           # by GitHub, increase repository-wide and are never reused.
-          echo "build_id=${YEAR_MONTH}.${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
           # Per-branch slug for dev builds (enables branch-aware dev VMs)
@@ -258,6 +371,10 @@ jobs:
             echo "::error::Could not extract version from pyproject.toml"
             exit 1
           fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ "$BASE" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::pyproject.toml at ${GITHUB_REF_NAME} says ${BASE}; the tag names ${GITHUB_REF_NAME#v}"
+            exit 1
+          fi
           VERSION=$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$BASE")
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Package version: ${VERSION} (base ${BASE}, build ${BUILD_ID})"
@@ -271,8 +388,15 @@ jobs:
 
       - name: Resolve AR mirror config
         id: armirror
+        env:
+          AR_LOCATION: ${{ vars.AR_LOCATION }}
+          AR_PROJECT: ${{ vars.AR_PROJECT }}
+          AR_REPO: ${{ vars.AR_REPO }}
+          AR_WIF_PROVIDER: ${{ vars.AR_WIF_PROVIDER }}
+          AR_WRITER_SA: ${{ vars.AR_WRITER_SA }}
         run: |
-          if [ -n "${{ vars.AR_LOCATION }}" ] && [ -n "${{ vars.AR_PROJECT }}" ] && [ -n "${{ vars.AR_REPO }}" ]; then
+          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ] \
+             && [ -n "$AR_WIF_PROVIDER" ] && [ -n "$AR_WRITER_SA" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -283,8 +407,10 @@ jobs:
         if: steps.armirror.outputs.enabled == 'true'
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: ${{ vars.AR_WIF_PROVIDER }}
+          service_account: ${{ vars.AR_WRITER_SA }}
           token_format: access_token
+          create_credentials_file: false
 
       - name: Log in to Artifact Registry
         if: steps.gcp_auth.outcome == 'success'
@@ -293,6 +419,26 @@ jobs:
           registry: ${{ vars.AR_LOCATION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.gcp_auth.outputs.access_token }}
+
+      - name: Refuse to replace an existing version image
+        id: immutable
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.versioned_tag }}
+          AR_IMAGE: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
+        run: |
+          set -uo pipefail
+          for IMAGE in "$GHCR_IMAGE" ${AR_IMAGE:+"$AR_IMAGE"}; do
+            if answer=$(docker manifest inspect "$IMAGE" 2>&1); then
+              echo "::error::$IMAGE already exists; a version image is never replaced, so cut the next version instead"
+              exit 1
+            fi
+            if ! grep -qi 'manifest unknown\|no such manifest\|not found' <<< "$answer"; then
+              echo "::error::could not tell whether $IMAGE exists: ${answer//[$'\r\n']/ }"
+              exit 1
+            fi
+            echo "$IMAGE does not exist yet"
+          done
 
       # ── The tag list, assembled ONCE ────────────────────────────────────
       #    The push below is attempted twice (see its own note), and two
@@ -305,26 +451,38 @@ jobs:
       - name: Assemble image tags
         id: tags
         env:
+          GHCR_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && format('ghcr.io/{0}:{1}', github.repository, steps.meta.outputs.versioned_tag) || '' }}
           GHCR_CHANNEL: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}
           # `rapid` is the delivery-channel name for what `stable` has always
           # been — every main build, live within one auto-upgrade tick. Both
           # tags move together; `stable` stays for instances still pinned to it.
-          # GHCR only: rollback.yml cannot re-point a mirror tag, so the mirror
-          # offers `daily` (promote-daily.yml) and CalVer pins instead.
           GHCR_RAPID: ${{ steps.meta.outputs.channel == 'stable' && format('ghcr.io/{0}:rapid', github.repository) || '' }}
           GHCR_VERSIONED: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.versioned_tag }}
           GHCR_SHA: ghcr.io/${{ github.repository }}:sha-${{ steps.meta.outputs.short_sha }}
           GHCR_DEV_SLUG: ${{ steps.meta.outputs.channel == 'dev' && format('ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
           GHCR_DEV_PREFIX_LATEST: ${{ steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('ghcr.io/{0}:dev-{1}-latest', github.repository, steps.meta.outputs.user_prefix) || '' }}
           AR_CHANNEL: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.channel) || '' }}
+          AR_RAPID: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'stable' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:rapid', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) || '' }}
           AR_VERSIONED: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
+          AR_DEV_SLUG: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.branch_slug) || '' }}
+          AR_DEV_PREFIX_LATEST: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}-latest', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.user_prefix) || '' }}
         run: |
           set -euo pipefail
+          if [ -n "${GHCR_RELEASE:-}" ]; then
+            {
+              echo "list<<TAGS_EOF"
+              echo "$GHCR_RELEASE"
+              if [ -n "${AR_VERSIONED:-}" ]; then echo "$AR_VERSIONED"; fi
+              echo "TAGS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           {
             echo "list<<TAGS_EOF"
             for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
-                     "$AR_CHANNEL" "$AR_VERSIONED"; do
+                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED" \
+                     "$AR_DEV_SLUG" "$AR_DEV_PREFIX_LATEST"; do
               if [ -n "$t" ]; then echo "$t"; fi
             done
             echo "TAGS_EOF"
@@ -337,6 +495,15 @@ jobs:
               *:|*:'') echo "::error::empty image tag computed: '$required'"; exit 1 ;;
             esac
           done
+
+      - name: Refuse to build with cloud credential files in the context
+        run: |
+          set -euo pipefail
+          found=$(find . -path ./.git -prune -o -type f -name 'gha-creds-*.json' -print)
+          if [ -n "$found" ]; then
+            echo "::error::credential files in the build context would ship in the image: $found"
+            exit 1
+          fi
 
       # ── Build, then push — twice if the registry drops the first one ─────
       #    `unknown blob` from GHCR has failed this job on a fully SUCCESSFUL
@@ -366,11 +533,16 @@ jobs:
       #    because the failure then cleared on its own with provenance still
       #    on — so it is not established as the cause, and a change to what
       #    the published image IS does not belong in a flake workaround.
+      - name: Pick the build cache date
+        id: cachedate
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         id: push
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          context: .
           push: true
           build-args: |
             AGNES_VERSION=${{ steps.pkgver.outputs.version }}
@@ -379,13 +551,19 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       - name: Build and push (retry)
         id: push_retry
-        if: steps.push.outcome == 'failure'
+        if: steps.push.outcome == 'failure' && !startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          context: .
           push: true
           build-args: |
             AGNES_VERSION=${{ steps.pkgver.outputs.version }}
@@ -394,7 +572,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       # Without this the job would be green whenever the first attempt was
       # skipped-by-continue-on-error and the retry never ran or also failed
@@ -408,11 +591,13 @@ jobs:
 
   smoke-test:
     needs: build-and-push
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: read
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -443,6 +628,18 @@ jobs:
             echo "login attempt $attempt failed; retrying in $((attempt * 5))s"
             sleep $((attempt * 5))
           done
+
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          touch .env
+          docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml config --images \
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
+            | xargs -n1 docker pull
 
       - name: Start Agnes from built image
         run: |
@@ -509,7 +706,7 @@ jobs:
 
   rollback-on-smoke-fail:
     needs: [build-and-push, smoke-test]
-    if: failure() && needs.smoke-test.result == 'failure'
+    if: failure() && needs.smoke-test.result == 'failure' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/rollback.yml
     with:
       failed_image_tag: ${{ needs.build-and-push.outputs.image_tag }}
@@ -517,6 +714,7 @@ jobs:
       contents: read
       packages: write
       issues: write
+      id-token: write
 
   # Reproduces the deploy shape that broke agnes-development on 2026-04-29:
   # the production stack uses docker-compose.host-mount.yml to bind-mount /data
@@ -531,11 +729,18 @@ jobs:
   e2e-bind-mount:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The image carries the macOS app
+        if: needs.build-and-push.outputs.macos_app_in_image == 'true'
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.build-and-push.outputs.image_tag }}"
+          docker run --rm --entrypoint python "$IMAGE" -c "from app.api.desktop_artifacts import macos_app_release; release = macos_app_release(); print(release.model_dump_json()); assert release.available, release.reason"
 
       - name: Pre-create /data with root-owned subdirs (mimics fresh GCE PD)
         run: |

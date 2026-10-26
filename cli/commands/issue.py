@@ -237,10 +237,10 @@ def list_issues(
     # when triage classifies it. The KIND column these replaced was a
     # reporter's own guess, and since no client sends one any more it would
     # read `bug` on every row for ever.
-    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
+    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
     for r in rows:
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
             f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
             f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )

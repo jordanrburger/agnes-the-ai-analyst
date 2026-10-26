@@ -9,6 +9,7 @@ conventions").
 """
 
 from __future__ import annotations
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 import datetime as dt
 
@@ -115,7 +116,7 @@ def test_collection_reader_sees_only_what_this_file_states(pg_env, repo):
     client, engagement, edge, person = _seed_two_files(repo)
     caller = _reader_of("carla", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
 
     assert s["total_nodes"] == 2 and s["total_edges"] == 1
     assert s["type_counts"] == {"client": 1, "engagement": 1}
@@ -143,7 +144,7 @@ def test_differs_elsewhere_ignores_documents_the_caller_cannot_read(pg_env, repo
     _, engagement, _, _ = _seed_two_files(repo)
     caller = _reader_of("dora", CORPUS_B)
 
-    s = repo.file_graph_summary(caller, "cf_b1", corpus_id=CORPUS_B)
+    s = repo.file_graph_summary(_scope(caller), "cf_b1", corpus_id=CORPUS_B)
     (node,) = s["nodes"]
     assert node["id"] == engagement
     # cf_a1 ("active") and cf_a2 ("closed") are in col_a, which dora cannot read.
@@ -154,7 +155,7 @@ def test_no_access_sees_nothing(pg_env, repo):
     _seed_two_files(repo)
     caller = _reader_of("dave", "col_never_granted")
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     assert s["nodes"] == [] and s["edges"] == [] and s["total_nodes"] == 0 and s["type_counts"] == {}
 
 
@@ -167,9 +168,9 @@ def test_file_grant_viewer_sees_this_file_and_nothing_else_in_its_collection(pg_
 
     # Control: without the grant signal the same caller sees nothing, so the
     # assertions below prove the widening, not a leak.
-    assert repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)["nodes"] == []
+    assert repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)["nodes"] == []
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
     by_id = {n["id"]: n for n in s["nodes"]}
     assert set(by_id) == {client, engagement}
     assert _attrs(by_id[engagement]) == {"status": ("active", False)}
@@ -180,7 +181,7 @@ def test_file_grant_viewer_sees_this_file_and_nothing_else_in_its_collection(pg_
 
     # The same flag on a sibling file changes nothing for cf_a1's summary
     # being scoped: cf_a2's own read names only its own nodes.
-    s2 = repo.file_graph_summary(caller, "cf_a2", corpus_id=CORPUS_A, via_file_grant=True)
+    s2 = repo.file_graph_summary(_scope(caller), "cf_a2", corpus_id=CORPUS_A, via_file_grant=True)
     assert {n["type"] for n in s2["nodes"]} == {"engagement", "person"}
 
 
@@ -196,7 +197,7 @@ def test_wrong_correction_hides_the_node_and_its_edges(pg_env, repo):
     )
     caller = _reader_of("gale", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     assert [n["id"] for n in s["nodes"]] == [engagement]
     assert s["edges"] == []  # its only edge points at the withheld node
 
@@ -213,7 +214,7 @@ def test_revealed_node_keeps_attributes_but_blanks_quotes(pg_env, repo):
     )
     caller = _reader_of("hana", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     node = next(n for n in s["nodes"] if n["id"] == engagement)
     assert node["revealed"] is True
     assert node["quotes"] == []
@@ -226,7 +227,7 @@ def test_audience_variants_collapse_to_the_callers_best(pg_env, repo):
     top = _user("ivy")
     _add_member("ivy", reader_gid)
     _add_member("ivy", full_gid)
-    s = repo.file_graph_summary(top, "cf_mixed", corpus_id=CORPUS_TIERED)
+    s = repo.file_graph_summary(_scope(top), "cf_mixed", corpus_id=CORPUS_TIERED)
     (node,) = s["nodes"]
     assert node["id"] == fact_mixed
     assert _attrs(node) == {"budget": ("$20k", False)}
@@ -234,7 +235,7 @@ def test_audience_variants_collapse_to_the_callers_best(pg_env, repo):
 
     reader = _user("jon")
     _add_member("jon", reader_gid)
-    s = repo.file_graph_summary(reader, "cf_mixed", corpus_id=CORPUS_TIERED)
+    s = repo.file_graph_summary(_scope(reader), "cf_mixed", corpus_id=CORPUS_TIERED)
     # Holds no class on the tiered scope: neither tagged variant is readable.
     assert s["nodes"] == []
 
@@ -243,7 +244,7 @@ def test_admin_sees_every_variant(pg_env, repo):
     _, _, _, _, fact_mixed = _seed_matrix(pg_env, repo)
     admin = _admin_user(pg_env)
 
-    s = repo.file_graph_summary(admin, "cf_mixed", corpus_id=CORPUS_TIERED)
+    s = repo.file_graph_summary(_scope(admin), "cf_mixed", corpus_id=CORPUS_TIERED)
     (node,) = s["nodes"]
     assert {a["value"] for a in node["attrs"]} == {"$20k", "<redacted>"}
     assert node["claim_count"] == 2
@@ -258,7 +259,7 @@ def test_limits_cap_the_list_and_say_so(pg_env, repo):
         repo.add_claim(fact_id=nid, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"P{i}.")
     caller = _reader_of("kim", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, node_limit=3)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A, node_limit=3)
     assert s["total_nodes"] == 4
     assert len(s["nodes"]) == 3
     assert s["type_counts"] == {"person": 4}
@@ -275,7 +276,7 @@ def test_all_evidence_mode_hides_a_node_with_evidence_the_caller_cannot_read(pg_
     client, engagement, _, _ = _seed_two_files(repo)
     caller = _reader_of("lena", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     assert [n["id"] for n in s["nodes"]] == [client]
     assert s["edges"] == []
 
@@ -305,14 +306,14 @@ def test_file_grant_viewer_gets_a_sole_alias_but_not_one_of_several(pg_env, repo
         )
 
     sharer = _reader_of("nia", "col_never_granted")
-    s = repo.file_graph_summary(sharer, "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
+    s = repo.file_graph_summary(_scope(sharer), "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
     dst_name = {e["dst"]["id"]: e["dst"]["display_name"] for e in s["edges"]}
     assert dst_name[sole] == "client:fabrikam"
     assert dst_name[merged] == merged  # opaque id: never either merged alias
     assert "contoso" not in repr(s).lower()
 
     reader = _reader_of("omar", CORPUS_A)
-    s = repo.file_graph_summary(reader, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(reader), "cf_a1", corpus_id=CORPUS_A)
     dst_name = {e["dst"]["id"]: e["dst"]["display_name"] for e in s["edges"]}
     assert dst_name[sole] == "client:fabrikam"
     assert dst_name[merged] == "client:contoso"
@@ -322,7 +323,7 @@ def test_elsewhere_names_the_disagreeing_document(pg_env, repo):
     _seed_two_files(repo)
     caller = _reader_of("pia", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     node = next(n for n in s["nodes"] if n["type"] == "engagement")
     (status,) = node["attrs"]
     (other,) = status["elsewhere"]  # cf_b1 ("on hold") is in col_b, unreadable
@@ -348,7 +349,7 @@ def test_an_edge_heavy_file_does_not_crowd_out_its_nodes(pg_env, repo, monkeypat
         repo.add_claim(edge_id=e, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"E{i}.")
     caller = _reader_of("quin", CORPUS_A)
 
-    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    s = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A)
     assert [n["id"] for n in s["nodes"]] == [a]
     assert s["limit_applied"] is True
 
@@ -369,7 +370,7 @@ def test_the_quotes_shown_are_the_newest(pg_env, repo):
         )
     caller = _reader_of("rita", CORPUS_A)
 
-    (node,) = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=2)["nodes"]
+    (node,) = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=2)["nodes"]
     assert [q["quote"] for q in node["quotes"]] == ["Month 4.", "Month 3."]
 
 
@@ -401,7 +402,7 @@ def test_the_quotes_kept_cover_every_attribute_the_row_shows(pg_env, repo):
         )
     caller = _reader_of("sven", CORPUS_A)
 
-    (node,) = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=3)["nodes"]
+    (node,) = repo.file_graph_summary(_scope(caller), "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=3)["nodes"]
     quotes = [q["quote"] for q in node["quotes"]]
     assert "Region is EMEA." in quotes
     assert quotes[0] == "Northwind, month 4."  # still newest first

@@ -44,8 +44,8 @@ def _reset_singleton(monkeypatch, tmp_path):
 def test_get_analytics_db_caches_connection():
     """Two consecutive calls must share the same underlying DuckDB
     connection object — not open a fresh one each time."""
-    from src.db import get_analytics_db
     import src.db as db_mod
+    from src.db import get_analytics_db
 
     cur1 = get_analytics_db()
     cur2 = get_analytics_db()
@@ -65,8 +65,8 @@ def test_get_analytics_db_caches_connection():
 def test_closing_cursor_does_not_close_connection():
     """The whole point of `.cursor()` indirection — close the cursor
     handle, the underlying connection stays usable for the next call."""
-    from src.db import get_analytics_db
     import src.db as db_mod
+    from src.db import get_analytics_db
 
     cur1 = get_analytics_db()
     cur1.execute("CREATE TABLE probe (x INTEGER)")
@@ -106,8 +106,8 @@ def test_get_analytics_db_reopens_on_data_dir_change(tmp_path, monkeypatch):
 def test_get_analytics_db_thread_safe():
     """Concurrent calls from N threads must produce exactly ONE
     underlying connection (the lock serializes the init branch)."""
-    from src.db import get_analytics_db
     import src.db as db_mod
+    from src.db import get_analytics_db
 
     errors: list[BaseException] = []
     cursors: list = []
@@ -189,6 +189,7 @@ class TestReadonlyOnFreshDataDir:
         """The connection handed to the query path must be read-only even
         on the very first call, when the factory had to create the file."""
         import duckdb
+
         from src.db import get_analytics_db_readonly
 
         conn = get_analytics_db_readonly()
@@ -278,6 +279,7 @@ class TestReadonlySurvivesStrictTzFailureDuringMaterialization:
         monkeypatch.setenv("AGNES_DUCKDB_TZ_STRICT", "1")
 
         import duckdb as duckdb_mod
+
         from src.db import get_analytics_db_readonly
 
         real_connect = duckdb_mod.connect
@@ -330,3 +332,48 @@ class TestReadonlySurvivesStrictTzFailureDuringMaterialization:
             assert conn.execute("SELECT 1").fetchone() == (1,)
         finally:
             conn.close()
+
+
+class TestReadonlyHandlesArePrivate:
+    def test_attached_catalogs_spill_dirs_and_rebuilds_do_not_cross_handles(self, tmp_path):
+        import os
+
+        import duckdb
+
+        from src.db import get_analytics_db_readonly
+
+        first = get_analytics_db_readonly()
+        first.execute("ATTACH ':memory:' AS scratch_remote")
+        second = get_analytics_db_readonly()
+        names = {r[0] for r in second.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "scratch_remote" not in names
+        assert second.execute("SELECT current_database()").fetchone() == ("server",)
+        spill_dirs = {h.execute("SELECT current_setting('temp_directory')").fetchone()[0] for h in (first, second)}
+        assert len(spill_dirs) == 2
+
+        db_path = tmp_path / "analytics" / "server.duckdb"
+        rebuilt = duckdb.connect(str(db_path) + ".tmp")
+        rebuilt.execute("CREATE VIEW rebuilt_view AS SELECT 1 AS n")
+        rebuilt.close()
+        os.replace(str(db_path) + ".tmp", str(db_path))
+        third = get_analytics_db_readonly()
+        assert third.execute("SELECT n FROM rebuilt_view").fetchone() == (1,)
+        assert first.execute("SELECT 1").fetchone() == (1,)
+        for handle in (first, second, third):
+            handle.close()
+
+    def test_remote_catalogs_attach_only_on_demand(self, tmp_path, monkeypatch):
+        import src.db as db_mod
+
+        (tmp_path / "extracts").mkdir()
+        calls: list[int] = []
+        monkeypatch.setattr(
+            db_mod, "_reattach_remote_extensions", lambda conn, extracts_dir, **kw: calls.append(1) or False
+        )
+        eager = db_mod.get_analytics_db_readonly()
+        lazy = db_mod.get_analytics_db_readonly(attach_remote=False)
+        assert calls == [1]
+        db_mod.attach_remote_catalogs(lazy)
+        assert calls == [1, 1]
+        eager.close()
+        lazy.close()

@@ -30,6 +30,13 @@ def repo() -> Any:
     return issue_reports_repo()
 
 
+def store_attachment_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
+    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
+
+    publish_bytes(attachment_dir(issue_id), attachment_id, data)
+    return attachment_rel_path(issue_id, attachment_id)
+
+
 def file_report(client, token: str, *, title: str = "Tables render raw", **body) -> dict:
     """POST one report and return it. Extra kwargs go on the request body."""
     r = client.post("/api/issues", json={"title": title, **body}, headers=auth(token))
@@ -84,11 +91,15 @@ def make_due(issue_id: str | None = None) -> None:
     """
     import sqlalchemy as sa
 
+    from app.services.support_sender import _IMMEDIATE_SEND_GRACE_SECONDS
     from src.db_pg import get_engine
 
-    reports = "UPDATE issue_reports SET next_attempt_at = current_timestamp"
+    reports = (
+        "UPDATE issue_reports SET next_attempt_at = current_timestamp,"
+        " created_at = LEAST(created_at, current_timestamp - make_interval(secs => :grace))"
+    )
     comments = "UPDATE issue_comments SET next_attempt_at = current_timestamp"
-    params: dict = {}
+    params: dict = {"grace": _IMMEDIATE_SEND_GRACE_SECONDS}
     if issue_id is not None:
         reports += " WHERE id = :id"
         comments += " WHERE issue_id = :id"
@@ -96,3 +107,15 @@ def make_due(issue_id: str | None = None) -> None:
     with get_engine().begin() as conn:
         conn.execute(sa.text(reports), params)
         conn.execute(sa.text(comments), params)
+
+
+def make_attachments_due(issue_id: str) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_comment_attachments SET next_attempt_at = current_timestamp WHERE issue_id = :id"),
+            {"id": issue_id},
+        )

@@ -369,7 +369,7 @@ class TestAutoUpgradeTickConverges:
 
     def test_hash_config_files_covers_the_marker(self):
         body = AUTO_UPGRADE.read_text()
-        assert f'"${{CONFIG_FILES[@]}}" {OVERLAY} {MARKER}; do' in body, (
+        assert f"agnes_config_hash /opt/agnes {OVERLAY} {MARKER}" in body, (
             "hash_config_files must hash the probe marker alongside the "
             "overlay so an arm/disarm transition triggers a recreate instead "
             "of waiting for an unrelated change"

@@ -1,6 +1,6 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import type { Column } from '../../patterns'
+import { AppLink, type Column } from '../../patterns'
 import { crossHref, objectHref } from './links'
 import type { OverviewRow, OverviewTab, SemanticModelOverview } from './types'
 
@@ -56,7 +56,11 @@ function dataset(
   linkable: boolean,
   modelId: string | undefined,
 ): ReactNode {
-  return linkable ? <Link href={objectHref(slug, 'dataset', name, modelId)}>{name}</Link> : name
+  return linkable ? (
+    <AppLink href={objectHref(slug, 'dataset', name, modelId)}>{name}</AppLink>
+  ) : (
+    name
+  )
 }
 
 export function overviewRows(
@@ -69,14 +73,14 @@ export function overviewRows(
       return overview.datasets.map((d) => ({
         key: d.name,
         cells: {
-          name: <Link href={objectHref(slug, 'dataset', d.name, modelId)}>{d.name}</Link>,
+          name: <AppLink href={objectHref(slug, 'dataset', d.name, modelId)}>{d.name}</AppLink>,
           source: d.source ?? dash,
           fields: d.field_count,
           description: d.description ?? '',
           related: (
-            <Link href={crossHref(slug, 'metrics', d.name, modelId)}>
+            <AppLink href={crossHref(slug, 'metrics', d.name, modelId)}>
               metrics on this dataset →
-            </Link>
+            </AppLink>
           ),
         },
       }))
@@ -84,7 +88,7 @@ export function overviewRows(
       return overview.metrics.map((m) => ({
         key: m.name,
         cells: {
-          name: <Link href={objectHref(slug, 'metric', m.name, modelId)}>{m.name}</Link>,
+          name: <AppLink href={objectHref(slug, 'metric', m.name, modelId)}>{m.name}</AppLink>,
           description: m.description ?? '',
           dialects: (
             <span className="tw:flex tw:flex-wrap tw:gap-1">
@@ -96,9 +100,9 @@ export function overviewRows(
             </span>
           ),
           related: (
-            <Link href={crossHref(slug, 'constraints', m.name, modelId)}>
+            <AppLink href={crossHref(slug, 'constraints', m.name, modelId)}>
               constraints on this metric →
-            </Link>
+            </AppLink>
           ),
         },
       }))
@@ -106,13 +110,13 @@ export function overviewRows(
       return overview.constraints.map((c) => ({
         key: c.name,
         cells: {
-          name: <Link href={objectHref(slug, 'constraint', c.name, modelId)}>{c.name}</Link>,
+          name: <AppLink href={objectHref(slug, 'constraint', c.name, modelId)}>{c.name}</AppLink>,
           type: c.constraint_type ?? dash,
           rule: <code className="tw:text-xs">{c.rule}</code>,
           severity: (
             <Badge
               variant="pill"
-              color={c.severity.toLowerCase() === 'error' ? 'red' : 'amber-inverse'}
+              color={c.severity.toLowerCase() === 'error' ? 'orange-inverse' : 'amber-inverse'}
               data-severity={c.severity}
             >
               {c.severity}
@@ -125,7 +129,9 @@ export function overviewRows(
       return overview.relationships.map((r) => ({
         key: r.name,
         cells: {
-          name: <Link href={objectHref(slug, 'relationship', r.name, modelId)}>{r.name}</Link>,
+          name: (
+            <AppLink href={objectHref(slug, 'relationship', r.name, modelId)}>{r.name}</AppLink>
+          ),
           from: dataset(slug, r.from_name, r.from_linkable, modelId),
           to: dataset(slug, r.to_name, r.to_linkable, modelId),
           columns: `${r.from_columns.join(', ')} = ${r.to_columns.join(', ')}`,
@@ -135,7 +141,7 @@ export function overviewRows(
       return overview.glossary.map((g) => ({
         key: g.term,
         cells: {
-          term: <Link href={objectHref(slug, 'glossary', g.term, modelId)}>{g.term}</Link>,
+          term: <AppLink href={objectHref(slug, 'glossary', g.term, modelId)}>{g.term}</AppLink>,
           definition: g.definition ?? '',
           see_also: g.see_also.join(', '),
         },

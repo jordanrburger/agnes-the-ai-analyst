@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
 
 
 @pytest.fixture(autouse=True)
@@ -35,8 +35,8 @@ def _count(pg_engine, pub) -> int:
         ).scalar_one()
 
 
+@pytest.mark.pg_only
 def test_crud_round_trip_and_reader_visibility(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner, visibility="instance", instance_audience="everyone")
@@ -72,8 +72,8 @@ def test_crud_round_trip_and_reader_visibility(state_backend, seeded_app_both):
     assert c.get(f"{_decisions(pub)}/{row['id']}", headers=owner).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_a_reader_cannot_write_and_a_stranger_cannot_see(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     shared = _create(c, owner, visibility="instance", instance_audience="everyone")
@@ -87,8 +87,8 @@ def test_a_reader_cannot_write_and_a_stranger_cannot_see(state_backend, seeded_a
     assert c.get(_decisions(private), headers=reader).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_validation_errors_are_typed(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, owner)
     r = c.post(_decisions(pub), json={"title": "D", "version_number": 9}, headers=owner)
@@ -96,8 +96,8 @@ def test_validation_errors_are_typed(state_backend, seeded_app_both):
     assert c.post(_decisions(pub), json={"title": "D", "outcome": "maybe"}, headers=owner).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_writes_leave_audit_rows_without_content(state_backend, seeded_app_both, pg_engine):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, owner)
     made = c.post(_decisions(pub), json={"title": "D", "statement": "SECRET-STATEMENT"}, headers=owner).json()
@@ -151,8 +151,8 @@ def _publish_v2(c, owner, pub, note="Switched to business class over 6 hours"):
     assert r.status_code == 201, r.text
 
 
+@pytest.mark.pg_only
 def test_suggestions_are_drafts_only_and_cite_real_threads(state_backend, seeded_app_both, fake_llm, pg_engine):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, owner)
     thread = c.post(
@@ -189,8 +189,8 @@ def test_suggestions_are_drafts_only_and_cite_real_threads(state_backend, seeded
     assert c.get(_decisions(pub), headers=owner).json()["data"] == []
 
 
+@pytest.mark.pg_only
 def test_suggestions_need_an_editor_and_a_model(state_backend, seeded_app_both, fake_llm, monkeypatch):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner, visibility="instance", instance_audience="everyone")
@@ -209,10 +209,10 @@ def test_suggestions_need_an_editor_and_a_model(state_backend, seeded_app_both, 
     assert r.status_code == 409 and r.json()["detail"]["error"] == "llm_not_configured"
 
 
+@pytest.mark.pg_only
 def test_a_provider_failure_is_a_readable_502_and_an_empty_version_a_409(
     state_backend, seeded_app_both, fake_llm, monkeypatch
 ):
-    _skip_unless_pg(state_backend)
     from connectors.llm.exceptions import LLMTimeoutError
 
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -241,8 +241,8 @@ def test_decisions_fail_clean_on_duckdb(state_backend, seeded_app_both):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
+@pytest.mark.pg_only
 def test_context_graph_carries_decision_nodes(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     private = _create(c, owner, "Hidden")

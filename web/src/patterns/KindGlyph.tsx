@@ -1,6 +1,10 @@
+import { AgnesIcon, type AgnesIconName } from './icons/AgnesIcon'
 import type { ReactElement, ReactNode } from 'react'
 
 export type KindGlyphName =
+  | 'folder'
+  | 'agent_template'
+  | 'definitions'
   | 'group'
   | 'doc'
   | 'plugins'
@@ -11,6 +15,11 @@ export type KindGlyphName =
   | 'recipe'
   | 'skill'
   | 'table'
+  | 'connection'
+  | 'app'
+  | 'page'
+  | 'collection'
+  | 'metric'
   | 'flag'
   | 'bulb'
   | 'fallback'
@@ -50,155 +59,16 @@ function Stroked({ size, children }: ShapeProps & { children: ReactNode }) {
   )
 }
 
-function GroupShape({ size }: ShapeProps) {
+function MetricShape({ size }: ShapeProps) {
   return (
     <Shape size={size}>
       <path
-        d="M16 20v-1.6a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx={9.5} cy={7.5} r={3.5} stroke="currentColor" strokeWidth={1.6} />
-      <path
-        d="M16.5 4.4a3.5 3.5 0 0 1 0 6.7M21 20v-1.6a4 4 0 0 0-3-3.87"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Shape>
-  )
-}
-
-function DocShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <path d="M7 4h7l4 4v12H7z" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" />
-      <path d="M13 4v4h4" stroke="currentColor" strokeWidth={1.6} />
-    </Shape>
-  )
-}
-
-function PluginsShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <path
-        d="M10 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h2a2 2 0 1 1 0 4h-2v3a1 1 0 0 1-1 1h-3v-2a2 2 0 1 0-4 0v2H7a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h2V7a1 1 0 0 1 1-1h3V4Z"
+        d="M12 7.2C10.4 5.7 7.9 5.1 4 5.6v12.6c3.9-.5 6.4.1 8 1.6 1.6-1.5 4.1-2.1 8-1.6V5.6c-3.9-.5-6.4.1-8 1.6Z"
         stroke="currentColor"
         strokeWidth={1.6}
         strokeLinejoin="round"
       />
-    </Shape>
-  )
-}
-
-function MemoryShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <rect
-        x={4.5}
-        y={3.5}
-        width={15}
-        height={17}
-        rx={2.5}
-        stroke="currentColor"
-        strokeWidth={1.6}
-      />
-      <path
-        d="M9.9 3.5v8.5l2.1-1.8 2.1 1.8v-8.5"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-    </Shape>
-  )
-}
-
-function AgentShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <rect x={4} y={8} width={16} height={11} rx={2.5} stroke="currentColor" strokeWidth={1.6} />
-      <path
-        d="M12 4v4M8.5 13h.01M15.5 13h.01"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-      />
-      <circle cx={12} cy={4} r={1.2} fill="currentColor" />
-    </Shape>
-  )
-}
-
-function DataShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <ellipse cx={12} cy={6} rx={7} ry={3} stroke="currentColor" strokeWidth={1.7} />
-      <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6" stroke="currentColor" strokeWidth={1.7} />
-      <path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" stroke="currentColor" strokeWidth={1.7} />
-    </Shape>
-  )
-}
-
-function LibraryShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <path
-        d="M9 7h6l4 4v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-      <path d="M15 7v4h4" stroke="currentColor" strokeWidth={1.6} />
-      <path
-        d="M6 16H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l1 1"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Shape>
-  )
-}
-
-function RecipeShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <path
-        d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M14 3v4h4M8.5 12h7M8.5 16h7"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-      />
-    </Shape>
-  )
-}
-
-function TableShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <rect x={3.5} y={4.5} width={17} height={15} rx={2} stroke="currentColor" strokeWidth={1.6} />
-      <path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10" stroke="currentColor" strokeWidth={1.6} />
-    </Shape>
-  )
-}
-
-function SkillShape({ size }: ShapeProps) {
-  return (
-    <Shape size={size}>
-      <path
-        d="M13 3 4 14h6l-1 7 9-11h-6l1-7Z"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
+      <path d="M12 7.2v12.6" stroke="currentColor" strokeWidth={1.6} />
     </Shape>
   )
 }
@@ -227,23 +97,76 @@ function FallbackShape({ size }: ShapeProps) {
   )
 }
 
-const SHAPE: Record<KindGlyphName, (props: ShapeProps) => ReactElement> = {
-  group: GroupShape,
-  doc: DocShape,
-  plugins: PluginsShape,
-  memory: MemoryShape,
-  agent: AgentShape,
-  data: DataShape,
-  library: LibraryShape,
-  recipe: RecipeShape,
-  skill: SkillShape,
-  table: TableShape,
+const SET: Partial<Record<KindGlyphName, AgnesIconName>> = {
+  group: 'group',
+  doc: 'file',
+  plugins: 'plugin',
+  memory: 'memory',
+  agent: 'agents',
+  data: 'data',
+  library: 'collection',
+  recipe: 'recipe',
+  skill: 'skill',
+  table: 'table',
+  connection: 'connection',
+  app: 'app',
+  collection: 'folder',
+  folder: 'folder',
+}
+
+function AgentTemplateShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path d="M6 3h8l4 4v14H6z" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" />
+      <path d="M14 3v4h4" stroke="currentColor" strokeWidth={1.6} />
+      <rect x={8.5} y={12} width={7} height={5} rx={1.5} stroke="currentColor" strokeWidth={1.5} />
+      <path
+        d="M12 10.2V12M11 14.5h.01M13.5 14.5h.01"
+        stroke="currentColor"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+      />
+      <circle cx={12} cy={9.4} r={0.9} fill="currentColor" />
+    </Shape>
+  )
+}
+
+function DefinitionsShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M12 7.2C10.4 5.7 7.9 5.1 4 5.6v12.6c3.9-.5 6.4.1 8 1.6 1.6-1.5 4.1-2.1 8-1.6V5.6c-3.9-.5-6.4.1-8 1.6Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <path d="M12 7.2v12.6" stroke="currentColor" strokeWidth={1.6} />
+    </Shape>
+  )
+}
+
+function PageShape({ size }: ShapeProps) {
+  return (
+    <Stroked size={size}>
+      <rect x={6} y={2.75} width={12} height={18.5} rx={2} />
+      <path d="M9 7.5h6M9 11h6M9 14.5h3.5" />
+    </Stroked>
+  )
+}
+
+const OWN: Partial<Record<KindGlyphName, (props: ShapeProps) => ReactElement>> = {
+  page: PageShape,
+  metric: MetricShape,
   flag: FlagShape,
   bulb: BulbShape,
   fallback: FallbackShape,
+  agent_template: AgentTemplateShape,
+  definitions: DefinitionsShape,
 }
 
 export function KindGlyph({ kind, size }: KindGlyphProps) {
-  const Glyph = SHAPE[kind]
+  const name = SET[kind]
+  if (name) return <AgnesIcon name={name} size={size} />
+  const Glyph = OWN[kind] ?? FallbackShape
   return <Glyph size={size} />
 }

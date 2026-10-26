@@ -24,6 +24,8 @@ from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -436,6 +438,7 @@ def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
     import app.services.support_sender as sender
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
     calls = _stub(monkeypatch)
 
@@ -446,6 +449,26 @@ def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
     _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
     assert sender.deliver_report(row["id"]) is True
     assert calls["file"] == 1
+
+
+def _resolved_while_being_filed(seeded: dict, monkeypatch) -> dict:
+    import app.services.support_sender as sender
+
+    c = seeded["client"]
+    row = _file(c, seeded["analyst_token"])
+
+    def _resolve_mid_flight(_row):
+        done = c.post(
+            f"/api/admin/issues/{row['id']}/resolve",
+            json={"resolution_note": "fixed while it was being filed"},
+            headers=_auth(seeded["admin_token"]),
+        )
+        assert done.status_code == 200, done.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
+    assert sender.deliver_report(row["id"]) is False
+    return row
 
 
 def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_app_both, configured, monkeypatch):
@@ -463,29 +486,75 @@ def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_a
     orphan ticket a human can close.
     """
     _pg_only(state_backend)
-    import app.services.support_sender as sender
-
-    c = seeded_app_both["client"]
-    row = _file(c, seeded_app_both["analyst_token"])
-
-    def _resolve_mid_flight(_row):
-        # Exactly the window: the request is away, the answer has not landed.
-        done = c.post(
-            f"/api/admin/issues/{row['id']}/resolve",
-            json={"resolution_note": "fixed while it was being filed"},
-            headers=_auth(seeded_app_both["admin_token"]),
-        )
-        assert done.status_code == 200, done.text
-        return sender.SendResult(external_id="SUP-42")
-
-    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
-
-    assert sender.deliver_report(row["id"]) is False
+    row = _resolved_while_being_filed(seeded_app_both, monkeypatch)
 
     stored = _repo().get(row["id"])
     assert stored["status"] == "resolved", "the local resolve must stand"
     assert stored["external_key"] is None, "the tracker must not take over a report Agnes closed"
     assert stored["resolution_note"] == "fixed while it was being filed"
+
+
+def test_a_resolve_that_wins_the_race_is_not_reopened_by_the_orphan_tickets_push(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _resolved_while_being_filed(seeded_app_both, monkeypatch)
+    before = _repo().get(row["id"])
+    assert before["status"] == "resolved" and before["external_key"] is None
+
+    secret = "p" * 40
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", secret)
+    change = {
+        "issue_id": row["id"],
+        "issue_key": "SUP-42",
+        "status": "open",
+        "category": None,
+        "updated_at": datetime.now(UTC).isoformat(),
+        "comments": [{"id": "10001", "author_kind": "admin", "body": "on it", "created_at": "2026-09-10T12:00:00Z"}],
+    }
+    pushed = c.post("/api/support/changes", json={"contract_version": 1, "changes": [change]}, headers=_auth(secret))
+
+    assert pushed.status_code == 200, pushed.text
+    assert (pushed.json()["applied"], pushed.json()["stale"]) == (0, 1)
+    stored = _repo().get(row["id"])
+    assert (stored["status"], stored["external_key"]) == ("resolved", None)
+    assert stored["resolution_note"] == "fixed while it was being filed"
+    assert _repo().list_comments(row["id"]) == []
+
+
+def test_a_filing_answered_after_the_trackers_push_linked_it_is_recorded_once(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    secret = "p" * 40
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", secret)
+    change = {
+        "issue_id": row["id"],
+        "issue_key": "SUP-42",
+        "status": "open",
+        "category": None,
+        "updated_at": datetime.now(UTC).isoformat(),
+        "comments": [],
+    }
+
+    def _pushed_before_the_answer(_row):
+        pushed = c.post(
+            "/api/support/changes", json={"contract_version": 1, "changes": [change]}, headers=_auth(secret)
+        )
+        assert pushed.json()["applied"] == 1, pushed.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _pushed_before_the_answer)
+    assert sender.deliver_report(row["id"]) is True
+    assert sender.deliver_report(row["id"]) is True
+
+    stored = _repo().get(row["id"])
+    assert stored["external_key"] == "SUP-42" and stored["external_filed_at"] is not None
 
 
 def test_an_unconfigured_instance_records_no_attempt(state_backend, seeded_app_both, monkeypatch):

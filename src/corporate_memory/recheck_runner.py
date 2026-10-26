@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
@@ -8,7 +10,8 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
-from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_budget import CheckBudget
+from src.corporate_memory.check_judge import ClaimJudge, Judge
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -96,8 +99,8 @@ def _evaluation_cost(evaluation_id: str) -> float:
     repo = memory_checks_repo()
     return sum(
         float(a.get("cost_usd") or 0.0)
-        for run in repo.runs_for_evaluation(evaluation_id)
-        for a in repo.attempts_for_run(run["id"])
+        for run in repo.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation())
+        for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation())
     )
 
 
@@ -115,7 +118,7 @@ def _close(evaluation: Mapping, status: str, reason: str, rate: float | None = N
 def _sweep_stale(moment: datetime, owner: str) -> int:
     checks = memory_checks_repo()
     swept = 0
-    for evaluation in checks.stale_rechecks(idle_before=moment - STALE_AFTER):
+    for evaluation in checks.stale_rechecks(idle_before=moment - STALE_AFTER, reader=MemoryReader.organisation()):
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
             continue
         checks.abandon_running_attempts(evaluation["id"])
@@ -130,7 +133,7 @@ def _propose_retire(item: Mapping, days: int, moment: datetime) -> str | None:
     with items.transaction() as conn:
         if items.lock_items([item["id"]], conn=conn).get(item["id"]) != ITEM_ACTIVE:
             return None
-        if not items.still_stale(item["id"], stale_after_days=days, now=moment, conn=conn):
+        if not items.still_stale(item["id"], stale_after_days=days, now=moment, conn=conn, reader=MemoryReader.organisation()):
             return None
         payload = {
             "title": item["title"],
@@ -138,7 +141,7 @@ def _propose_retire(item: Mapping, days: int, moment: datetime) -> str | None:
             "reason": STALE_REASON.format(days=days),
             "domain_ids": list(item["domain_ids"]),
             "conflict_item_ids": [],
-            "audience": item["audience"],
+            "scope": item["scope"],
         }
         return proposals.create(
             action="retire",
@@ -158,8 +161,8 @@ def _propose_stale_retirements(config: Mapping, moment: datetime) -> int:
         return 0
     items = memory_items_repo()
     created = 0
-    for row in items.stale_candidates(stale_after_days=days, limit=MAX_STALE_PROPOSALS_PER_TICK, now=moment):
-        item = items.get(row["id"])
+    for row in items.stale_candidates(stale_after_days=days, limit=MAX_STALE_PROPOSALS_PER_TICK, now=moment, reader=MemoryReader.organisation()):
+        item = items.get(row["id"], reader=MemoryReader.organisation())
         if item is not None and _propose_retire(item, days, moment) is not None:
             created += 1
     return created
@@ -170,6 +173,8 @@ def _expected(check: Mapping) -> str:
     wanted = [str(v) for v in expectations.get("must_contain") or []]
     avoided = [str(v) for v in expectations.get("must_not_contain") or []]
     parts = []
+    if expectations.get("must_state"):
+        parts.append(f"expected claim: {expectations['must_state']}")
     if wanted:
         parts.append("expected: " + ", ".join(wanted))
     if avoided:
@@ -200,16 +205,16 @@ def _propose_update(
     with items.transaction() as conn:
         if items.lock_items([item["id"]], conn=conn).get(item["id"]) != ITEM_ACTIVE:
             return None
-        current = items.get(item["id"], conn=conn)
+        current = items.get(item["id"], conn=conn, reader=MemoryReader.organisation())
         if current is None or current["revision"] != item["revision"]:
             return None
-        if proposals.has_open_for_target(target_id=item["id"], action="update", conn=conn):
+        if proposals.has_open_for_target(target_id=item["id"], action="update", conn=conn, reader=MemoryReader.organisation()):
             return None
         payload = {
             "title": current["title"],
             "statement": current["statement"],
             "entities": list(current.get("entities") or []),
-            "audience": current["audience"],
+            "scope": current["scope"],
             "domain_ids": list(current["domain_ids"]),
             "conflict_item_ids": [],
             "reason": UPDATE_REASON.format(question=first["question"]),
@@ -229,7 +234,7 @@ def _propose_update(
 
 def _record_not_checkable(item: Mapping, moment: datetime) -> None:
     checks = memory_checks_repo()
-    latest = checks.latest_recheck(item["id"])
+    latest = checks.latest_recheck(item["id"], reader=MemoryReader.organisation())
     if not (
         latest is not None
         and latest.get("reason") == REASON_NOT_CHECKABLE
@@ -246,9 +251,7 @@ def _gate(evaluation: Mapping, item: Mapping, config: Mapping, deadline: float, 
         return _LOST
     if not _room_for_an_attempt(deadline):
         return _DEADLINE
-    if budget_left(config) <= 0:
-        return _BUDGET
-    current = memory_items_repo().get(item["id"])
+    current = memory_items_repo().get(item["id"], reader=MemoryReader.organisation())
     if current is None or current["status"] != ITEM_ACTIVE or current["revision"] != item["revision"]:
         return _DECIDED
     return None
@@ -259,7 +262,7 @@ def _close_runs(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> li
     expected = int(evaluation["runs_per_arm"])
     results: list[ArmResult] = []
     for (check_id, arm), run in runs.items():
-        attempts = repo.attempts_for_run(run["id"])
+        attempts = repo.attempts_for_run(run["id"], reader=MemoryReader.organisation())
         counted = sorted((a for a in attempts if a["status"] in RESULT_STATUSES), key=lambda a: a["ordinal"])
         passes = sum(1 for a in counted if a["status"] == "passed")
         repo.close_run(
@@ -327,7 +330,7 @@ def _act(
 
 def _open_or_resume(item: Mapping, config: Mapping, owner: str) -> dict | None:
     checks = memory_checks_repo()
-    running = checks.running_recheck(item["id"])
+    running = checks.running_recheck(item["id"], reader=MemoryReader.organisation())
     if running is not None:
         if not checks.lease_evaluation(running["id"], owner=owner, seconds=LEASE_SECONDS):
             return None
@@ -335,7 +338,7 @@ def _open_or_resume(item: Mapping, config: Mapping, owner: str) -> dict | None:
         if running.get("item_revision") != item["revision"]:
             _close(running, EVALUATION_ABANDONED, REASON_DECIDED)
             return None
-        return checks.get_evaluation(running["id"])
+        return checks.get_evaluation(running["id"], reader=MemoryReader.organisation())
     try:
         return checks.open_recheck(
             item_id=item["id"],
@@ -351,20 +354,29 @@ def _open_or_resume(item: Mapping, config: Mapping, owner: str) -> dict | None:
 
 
 def _recheck_item(
-    row: Mapping, config: Mapping, *, executor, deadline: float, owner: str, moment: datetime, stats: dict
+    row: Mapping,
+    config: Mapping,
+    *,
+    executor,
+    judge: Judge | None,
+    deadline: float,
+    owner: str,
+    moment: datetime,
+    stats: dict,
+    budget: CheckBudget,
 ) -> str:
     items, checks = memory_items_repo(), memory_checks_repo()
-    item = items.get(row["id"])
+    item = items.get(row["id"], reader=MemoryReader.organisation())
     if item is None or item["status"] != ITEM_ACTIVE:
         return SKIPPED
     if recheck_audience(item, domain_ids=runner_domain_ids()) is None:
         _record_not_checkable(item, moment)
         return NOT_CHECKABLE
-    adopted = checks.list_checks(item_id=item["id"], limit=MAX_RECHECK_CHECKS)
+    adopted = checks.list_checks(item_id=item["id"], limit=MAX_RECHECK_CHECKS, reader=MemoryReader.organisation())
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS
-    if budget_left(config) <= 0 or executor.chat_cap_reached():
+    if budget.spent():
         return STOPPED
     evaluation = _open_or_resume(item, config, owner)
     if evaluation is None:
@@ -383,8 +395,10 @@ def _recheck_item(
             runs,
             None,
             executor=executor,
+            judge=judge,
             gate=lambda: _gate(evaluation, item, config, deadline, owner),
             parallel=_parallel_attempts(config),
+            budget=budget,
         )
         reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
         if reason in (_LOST, _DEADLINE):
@@ -405,20 +419,28 @@ def _recheck_item(
         checks.release_evaluation(evaluation["id"], owner=owner)
 
 
-def _tick(config: Mapping, *, executor, deadline: float, owner: str, moment: datetime) -> dict:
+def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, owner: str, moment: datetime) -> dict:
     stats = _new_stats()
     stats["stale"] = _sweep_stale(moment, owner)
     stats["stale_retire_proposals"] = _propose_stale_retirements(config, moment)
     due = memory_items_repo().due_for_recheck(
-        interval_days=int(config.get("recheck_interval_days") or 0), limit=MAX_ITEMS_PER_TICK, now=moment
-    )
+        interval_days=int(config.get("recheck_interval_days") or 0), limit=MAX_ITEMS_PER_TICK, now=moment, reader=MemoryReader.organisation())
     stats["due"] = len(due)
+    budget = CheckBudget(config)
     for row in due:
         if not _room_for_an_attempt(deadline):
             break
         try:
             outcome = _recheck_item(
-                row, config, executor=executor, deadline=deadline, owner=owner, moment=moment, stats=stats
+                row,
+                config,
+                executor=executor,
+                judge=judge,
+                deadline=deadline,
+                owner=owner,
+                moment=moment,
+                stats=stats,
+                budget=budget,
             )
         except Exception:
             logger.exception("memory re-checks: re-checking %s failed; it stays due", row["id"])
@@ -433,7 +455,14 @@ def _tick(config: Mapping, *, executor, deadline: float, owner: str, moment: dat
     return stats
 
 
-def run_rechecks(*, executor, deadline: float, owner: str | None = None, now: datetime | None = None) -> dict:
+def run_rechecks(
+    *,
+    executor,
+    deadline: float,
+    extractor=None,
+    owner: str | None = None,
+    now: datetime | None = None,
+) -> dict:
     config = get_memory_config()
     if config is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
@@ -447,6 +476,7 @@ def run_rechecks(*, executor, deadline: float, owner: str | None = None, now: da
         return _tick(
             config,
             executor=executor,
+            judge=ClaimJudge(extractor) if extractor is not None else None,
             deadline=deadline,
             owner=owner or uuid.uuid4().hex,
             moment=now or datetime.now(UTC),

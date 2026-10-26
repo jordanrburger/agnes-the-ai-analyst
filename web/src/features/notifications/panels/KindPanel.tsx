@@ -1,9 +1,9 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
+import { AgentSharedPanel } from './AgentSharedPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { MentionPanel } from './MentionPanel'
 import type { PanelSpec } from './panelFor'
-import { ScheduleAttentionPanel } from './ScheduleAttentionPanel'
 import { SharePanel } from './SharePanel'
 import { ShareRequestPanel } from './ShareRequestPanel'
 import { SharingDecisionPanel } from './SharingDecisionPanel'
@@ -55,13 +55,14 @@ export function KindPanel({
       />
     )
   }
-  if (panel.name === 'schedule') {
+  if (panel.name === 'agent_shared') {
     return (
-      <ScheduleAttentionPanel
+      <AgentSharedPanel
         key={item.id}
         api={api}
         item={item}
-        scheduleId={panel.scheduleId}
+        agentId={panel.agentId}
+        now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />
@@ -88,6 +89,7 @@ export function KindPanel({
         item={item}
         agentId={panel.agentId}
         kind={panel.kind}
+        now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />

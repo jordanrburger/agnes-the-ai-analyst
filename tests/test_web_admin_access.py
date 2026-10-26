@@ -42,7 +42,7 @@ class TestAccessPage:
         (or its own table) is how the group tab and this view would start
         disagreeing about who can use what."""
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "/api/admin/access-overview" in body
         assert "/api/admin/grants" in body
 
@@ -93,7 +93,7 @@ class TestAccessPage:
         only the word.
         """
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert ">Automatic<" in body and ">Optional<" in body
         assert '"available"' in body and '"required"' in body
         assert ">Available<" not in body
@@ -103,7 +103,7 @@ class TestAccessPage:
         already exposes, not recomputed in the page — recomputing it is how a
         debugging view starts disagreeing with enforcement."""
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "effective-access" in body
         assert "memberships" in body
 
@@ -112,8 +112,34 @@ class TestAccessPage:
         short-circuits every check). A page about access that does not say so
         invites an admin to conclude their grants are what let them in."""
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "Admins can always reach everything" in body
+
+
+class TestResourceView:
+    @pytest.mark.parametrize(
+        "legacy, target",
+        [
+            (
+                "/admin/access?by=bundle&reach=nobody,group&tier=required&q=sales",
+                "/admin/access/resources?q=sales&reach=Nobody%2CGroups&tier=Automatic",
+            ),
+            ("/admin/access?resource=table:orders", "/admin/access/resources?resource=table%3Aorders"),
+            ("/admin/access?lens=simulate&user=u1", "/admin/users/u1"),
+            ("/admin/access?group=g1&q=fin", "/admin/access?open=g1&q=fin"),
+        ],
+    )
+    def test_the_resource_lens_moves_to_its_own_page(self, seeded_app, legacy, target):
+        c = seeded_app["client"]
+        resp = c.get(legacy, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
+        assert resp.status_code in (302, 308)
+        assert resp.headers["location"] == target
+
+    def test_the_resource_page_is_admin_only(self, seeded_app):
+        c = seeded_app["client"]
+        assert c.get("/admin/access/resources", headers=_auth(seeded_app["analyst_token"])).status_code in (401, 403)
+        assert 'id="agnes-spa"' in c.get("/admin/access/resources", headers=_auth(seeded_app["admin_token"])).text
+        assert 'id="agnes-spa"' in c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
 
 
 class TestLegacyGrantsUrl:
@@ -168,11 +194,11 @@ class TestAccessIsInTheNav:
             assert m, f"no {pane} pane in the response"
             return m.group(1)
 
-        bare = c.get("/admin/access", headers=auth).text
+        bare = c.get("/_legacy/admin/access", headers=auth).text
         assert "is-on" in pane_classes(bare, "edit")
         assert "is-on" not in pane_classes(bare, "sim")
 
-        sim = c.get("/admin/access?lens=simulate", headers=auth).text
+        sim = c.get("/_legacy/admin/access?lens=simulate", headers=auth).text
         assert "is-on" not in pane_classes(sim, "edit")
         assert "is-on" in pane_classes(sim, "sim")
 
@@ -190,7 +216,7 @@ class TestMembersInContext:
 
     def _body(self, seeded_app) -> str:
         c = seeded_app["client"]
-        return with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        return with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
 
     def test_it_uses_the_canonical_membership_endpoints(self, seeded_app):
         """Same rows the group detail page's Members tab writes — a second
@@ -230,7 +256,7 @@ class TestTheGroupItself:
 
     def _body(self, seeded_app) -> str:
         c = seeded_app["client"]
-        return with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        return with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
 
     def test_the_row_menu_is_a_sibling_of_the_row_button(self, seeded_app):
         """A <button> inside a <button> is invalid, and browsers resolve it by
@@ -268,12 +294,6 @@ class TestTheRowIsOneLineAndTheGroupOpensOnItsGrants:
     @pytest.fixture(scope="class")
     def js(self):
         return access_js()
-
-    @pytest.fixture(scope="class")
-    def tpl(self):
-        from tests.helpers.access_page import access_template
-
-        return access_template()
 
     def test_the_per_family_counts_are_gone_from_every_row(self, js):
         assert "familyCounts" not in js or "`familyCounts()` stood here" in js

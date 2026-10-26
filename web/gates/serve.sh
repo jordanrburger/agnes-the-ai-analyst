@@ -327,7 +327,8 @@ reset_data() {
     exit 1
   fi
   rm -rf "$DATA"
-  mkdir -p "$DATA"
+  mkdir -p "$DATA/state"
+  printf 'features:\n  plugins_destination_enabled: true\n' >"$DATA/state/instance.yaml"
   echo "$PORT" >"$DATA/$DATA_MARKER"
 }
 
@@ -406,8 +407,8 @@ case "${1:-}" in
       AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
       AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
       AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
-      AGNES_NAMED_BROWSE_DESTINATIONS=1 \
-      JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" \
+      AGNES_NAMED_BROWSE_DESTINATIONS=1 AGNES_DATA_APPS_ENABLED=1 \
+      JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" SESSION_DATA_DIR="$DATA/user_sessions" \
       STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" \
       "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 9>&- 8>&- &
       echo $! >"$PIDFILE"

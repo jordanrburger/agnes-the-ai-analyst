@@ -1,0 +1,32 @@
+{
+  "apply": [
+    "0288_drop_empty_analyst_facets",
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type",
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review",
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id",
+    "0306_artifact_follows_and_events",
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks",
+    "0317_node_acl_membership",
+    "0318_private_client_sessions",
+    "0319_session_probe_and_fit_mode",
+    "0320_session_facets_user_agent",
+    "0321_personal_agents",
+    "0322_personal_agent_wake_starts",
+    "0323_pa_rule_proposals",
+    "0324_agents_memory_auto_default",
+    "0325_personal_agent_digests",
+    "0326_session_failure_issues",
+    "0327_personal_agent_budget_mark",
+    "0328_pa_digest_defaults",
+    "0329_pa_undecided_wakes",
+    "0330_pa_notices"
+  ],
+  "stamp": "0331_data_app_files_deployments"
+}

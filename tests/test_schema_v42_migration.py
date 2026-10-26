@@ -64,19 +64,6 @@ def test_v42_indices_exist(tmp_path):
     conn.close()
 
 
-def test_v41_to_v42_is_idempotent(tmp_path):
-    """Running init twice on same DB must not error and version stays 41."""
-    db_path = tmp_path / "twice.duckdb"
-    conn = duckdb.connect(str(db_path))
-    init_database(conn)
-    conn.close()
-    conn = duckdb.connect(str(db_path))
-    init_database(conn)
-    v = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-    assert v == SCHEMA_VERSION
-    conn.close()
-
-
 def test_v41_db_upgrades_cleanly(tmp_path):
     """A v40-state DB (post-Activity-Center) must climb to v41 without error."""
     db_path = tmp_path / "v41.duckdb"

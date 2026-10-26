@@ -1,0 +1,15 @@
+{
+  "path": "/features/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Agnes features",
+    "chrome": "app",
+    "admin": false,
+    "guard": "agnes_features",
+    "entity": "agnes_features_page"
+  }
+}

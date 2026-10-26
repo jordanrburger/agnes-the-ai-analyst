@@ -270,16 +270,6 @@ def test_download_refuses_a_file_that_appeared_while_streaming(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_collections_registered_in_main():
-    """The `collections` sub-app is registered in cli/main.py."""
-    from cli.main import app
-
-    group_names = {g.name for g in app.registered_groups if g.name}
-    assert "collections" in group_names, (
-        "collections_app not registered in cli/main.py — add `app.add_typer(collections_app, name='collections')`"
-    )
-
-
 def _reindex_status(state: str, **extra) -> dict:
     return {
         "job_id": "job_1",

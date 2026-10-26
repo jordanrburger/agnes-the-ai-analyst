@@ -60,6 +60,12 @@ def _undelivered_submit_block() -> str:
     return js[start:end]
 
 
+def _session_readonly_block() -> str:
+    js = _read()
+    start = js.index("const _sessionReadOnlyNotices = new Map();")
+    return js[start : js.index("function _wsStallDeadline", start)]
+
+
 def _onclose_body() -> str:
     """`sock.onclose`'s body, from the active-socket guard to its close."""
     js = _read()
@@ -207,7 +213,9 @@ def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
         }));
         """
     )
-    assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True, "turnStatus": None}]]
+    assert res["opened"] == [
+        ["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True, "turnStatus": None}]
+    ]
     assert res["statuses"] == [], "a recovery that worked says nothing"
     # The replay watermark is not checked here any more: `openSession` is
     # stubbed in this harness, and dropping the watermark is now its job rather
@@ -1250,7 +1258,8 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
+        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);"
+        in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
     assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
@@ -1470,8 +1479,8 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
             "const _stopTurnWatcher = () => {};\n"
-        "const _turnWatcher = { trackedIds: () => [] };\n"
-        "const turnFlags = [];\n"
+            "const _turnWatcher = { trackedIds: () => [] };\n"
+            "const turnFlags = [];\n"
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"
             "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
@@ -1553,14 +1562,19 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
         "let currentChatId = 'c1';\n"
         # The stopped-turn cases cancel the socket's first-token journey (#2951).
         "let ws = null;\n"
+        + _session_readonly_block()
         + _DOM_STUB
         + _undelivered_submit_block()
         + "const bubble = _bubble('hello there');\n"
         + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
         + (
             "function _flushStreamingTail() {}\n"
+            + "const currentAssistantArticle = null;\n"
             + (copy_stub or "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n")
             + "function chatErrorTone() { return 'warn'; }\n"
+            + "function chatErrorDetail() { return ''; }\n"
+            + "function chatErrorRetryable() { return true; }\n"
+            + "function _retryTurnAction() { return { label: 'Retry', onClick() {} }; }\n"
             "const statuses = [];\n"
             "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
             "function setTurnInFlight() {}\n"
@@ -1700,7 +1714,7 @@ def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
     assert unnamed["pending"] == ["this-submit"]
     assert unnamed["unsent"] == []
     assert unnamed["screen"] == [{"text": "hello there", "unsent": False, "row": False, "id": None}]
-    assert len(unnamed["statuses"]) == 1
+    assert unnamed["statuses"] == []
 
 
 def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not_sent():
@@ -1755,6 +1769,8 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     assert switched_exit < refreshed
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
-        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
+        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index(
+            "_reattachGuessedTurn = false;"
+        )
     ]
     assert "_neverLeft" not in takeover

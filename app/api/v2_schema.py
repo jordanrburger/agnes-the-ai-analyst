@@ -538,7 +538,7 @@ def schema(
 
             raise HTTPException(
                 status_code=403,
-                detail=table_not_in_stack_message(table_id),
+                detail=table_not_in_stack_message(table_id, user),
             )
         if isinstance(exc, ValueError):
             raise HTTPException(

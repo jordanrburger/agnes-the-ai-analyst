@@ -1,20 +1,20 @@
-import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
-import { approverLabel, attentionLabel, fmtTime, stateBadge } from './state'
+import { AppLink, Timestamp, type Column } from '../../patterns'
+import { approvalStatus, approverLabel, attentionLabel } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
+import { StatusMark } from '../../patterns/StatusMark'
 
 export function metricTitle(row: MetricRow): string {
   return row.display_name || row.name || row.id
 }
 
 export function StateBadge({ state }: { state: string }) {
-  const { label, color } = stateBadge(state)
+  const { label, tone } = approvalStatus(state)
   return (
-    <Badge variant="pill" color={color} data-state={state}>
-      {label}
-    </Badge>
+    <span data-state={state}>
+      <StatusMark tone={tone} label={label} />
+    </span>
   )
 }
 
@@ -33,7 +33,7 @@ export function metricColumns(
       id: 'metric',
       header: 'Metric',
       cell: (row) => (
-        <Link
+        <AppLink
           href={metricPath(row.id) + (fromChat ? `?from_chat=${encodeURIComponent(fromChat)}` : '')}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -42,7 +42,7 @@ export function metricColumns(
           }}
         >
           {metricTitle(row)}
-        </Link>
+        </AppLink>
       ),
     },
     {
@@ -72,9 +72,9 @@ export function metricColumns(
             cell: (row: MetricRow) => (
               <span className="tw:flex tw:flex-wrap tw:gap-1">
                 {(row.attention_reasons ?? []).map((code) => (
-                  <Badge key={code} variant="pill" color="amber-inverse" data-reason={code}>
-                    {attentionLabel(code)}
-                  </Badge>
+                  <span key={code} data-reason={code}>
+                    <StatusMark tone="needs-you" label={attentionLabel(code)} />
+                  </span>
                 ))}
               </span>
             ),
@@ -95,9 +95,13 @@ export function metricColumns(
       id: 'approved',
       header: 'Approved by / at',
       cell: (row) =>
-        row.approval?.approved_at
-          ? `${approverLabel(row.approval)} · ${fmtTime(row.approval.approved_at)}`
-          : '',
+        row.approval?.approved_at ? (
+          <>
+            {approverLabel(row.approval)} · <Timestamp value={row.approval.approved_at} />
+          </>
+        ) : (
+          ''
+        ),
     },
   ]
 }

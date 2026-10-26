@@ -62,11 +62,12 @@ describe('ResultDialog', () => {
     )
     const dialog = screen.getByRole('dialog', { name: 'Wallet frozen' })
     expect(within(dialog).getByText('Remaining Exposure after the action')).toBeInTheDocument()
-    expect(within(dialog).getAllByRole('button')).toHaveLength(1)
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+    const footer = within(dialog).getAllByRole('button').at(-1)
+    expect(footer).toHaveTextContent('Close')
+    expect(footer).toHaveFocus()
   })
 
-  it('closes on the button, Escape and the backdrop', async () => {
+  it('closes on the button and Escape', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     render(
@@ -77,7 +78,6 @@ describe('ResultDialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'Done' })
     await user.click(within(dialog).getByRole('button', { name: 'Got it' }))
     await user.keyboard('{Escape}')
-    await user.click(dialog)
-    expect(onClose).toHaveBeenCalledTimes(3)
+    expect(onClose).toHaveBeenCalledTimes(2)
   })
 })

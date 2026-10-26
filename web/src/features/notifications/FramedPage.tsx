@@ -8,6 +8,7 @@ export interface FramedPageProps {
   onUnavailable: (confirmed: boolean) => void
   onLoaded?: () => void
   onChanged?: () => void
+  onMessage?: (message: Record<string, unknown>, source: MessageEventSource | null) => void
 }
 
 const FRAME_STYLE = { border: 0, width: '100%', height: '100%', display: 'block' } as const
@@ -38,10 +39,11 @@ export function FramedPage({
   onUnavailable,
   onLoaded,
   onChanged,
+  onMessage,
 }: FramedPageProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
+    const handle = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return
       if (!frame.current || event.source !== frame.current.contentWindow) return
       const data: unknown = event.data
@@ -52,23 +54,24 @@ export function FramedPage({
       else if (message.type === 'agnes:embedded-location' && typeof message.url === 'string') {
         const url = new URL(message.url, window.location.origin)
         if (url.origin === window.location.origin) onLocation(url.pathname + url.search + url.hash)
-      }
+      } else onMessage?.(message as Record<string, unknown>, event.source)
     }
     const onBlur = () => {
       const current = frame.current
       if (!current || document.activeElement !== current) return
+      if (current.closest('[aria-hidden="true"], [inert]')) return
       const init = { bubbles: true, cancelable: true, button: 0 }
       current.dispatchEvent(new PointerEvent('pointerdown', { ...init, pointerType: 'mouse' }))
       current.dispatchEvent(new MouseEvent('mousedown', init))
       current.dispatchEvent(new MouseEvent('click', init))
     }
-    window.addEventListener('message', onMessage)
+    window.addEventListener('message', handle)
     window.addEventListener('blur', onBlur)
     return () => {
-      window.removeEventListener('message', onMessage)
+      window.removeEventListener('message', handle)
       window.removeEventListener('blur', onBlur)
     }
-  }, [onEscape, onLocation, onChanged])
+  }, [onEscape, onLocation, onChanged, onMessage])
   return (
     <iframe
       ref={frame}

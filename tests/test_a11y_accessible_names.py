@@ -59,54 +59,6 @@ class TestChatComposerHasAName:
         assert _named(attrs)
 
 
-class TestFeatureFlagsRegionIsReachableByKeyboard:
-    def test_the_scrolling_flag_list_is_a_focusable_labelled_region(self, seeded_app):
-        _, attrs = _element(_page(seeded_app, "/admin/server-config/classic"), "feature-flags-list")
-        assert "overflow-x" in (attrs.get("style") or "")
-        assert attrs.get("tabindex") == "0"
-        assert attrs.get("role") == "region"
-        assert _named(attrs)
-
-
-class _Wraps(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.wraps: list[dict[str, str | None]] = []
-
-    def handle_starttag(self, tag, attrs):
-        attributes = dict(attrs)
-        if "data-table-wrap" in (attributes.get("class") or "").split():
-            self.wraps.append(attributes)
-
-
-class TestUsersPageScrollRegions:
-    def test_every_scrolling_table_wrap_is_a_focusable_labelled_region(self, seeded_app):
-        parser = _Wraps()
-        parser.feed(_page(seeded_app, "/_legacy/admin/users"))
-        assert len(parser.wraps) == 2
-        for attrs in parser.wraps:
-            assert attrs.get("tabindex") == "0"
-            assert attrs.get("role") == "region"
-            assert _named(attrs)
-        assert len({_named(attrs) for attrs in parser.wraps}) == 2
-
-
-class TestServiceAccountToggleHasAName:
-    def test_the_active_checkbox_template_carries_an_aria_label(self, seeded_app):
-        html = _page(seeded_app, "/_legacy/admin/users")
-        checkboxes = re.findall(r"<input[^>]*data-sa-toggle=[^>]*>", html)
-        assert len(checkboxes) == 1
-        assert 'aria-label="Active' in checkboxes[0]
-        assert "${esc(a.email)}" in checkboxes[0]
-
-    def test_every_toggle_on_the_page_names_its_checkbox(self, seeded_app):
-        html = _page(seeded_app, "/_legacy/admin/users")
-        toggles = re.findall(r'<label class="toggle">\s*(<input[^>]*>)', html)
-        assert len(toggles) >= 2
-        for checkbox in toggles:
-            assert "aria-label=" in checkbox, checkbox
-
-
 @pytest.fixture(scope="module")
 def builder_shell() -> str:
     return BUILDER_SHELL.read_text(encoding="utf-8")

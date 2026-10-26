@@ -25,23 +25,16 @@ from sqlalchemy import text as sa_text
 
 from app.worker import kinds_session_topics as worker
 from src.db_pg import get_engine
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
     """Upgrade a fresh PG schema to head and point the factory at it."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -49,14 +42,14 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def pg_app(pg_engine, monkeypatch):
+def pg_app(pg_engine_at_head, monkeypatch):
     """Schema-ready Postgres engine wired into the repository factory.
 
     Named ``pg_app`` for parity with the brief's tests and with Task 5's own
     local fixture of the same name in ``test_session_topics_repo.py``.
     """
-    _make_pg_repos(pg_engine, monkeypatch)
-    return pg_engine
+    _make_pg_repos(pg_engine_at_head, monkeypatch)
+    return pg_engine_at_head
 
 
 def _facet(pg_app, source, thread_id, label="a label"):
@@ -101,6 +94,7 @@ def clustering_on(monkeypatch):
             "min_conversations": 2,
             "max_topics": 500,
             "refit_interval_days": 7,
+            "cold_refit_interval_days": 30,
             "refit_drift_threshold": 0.20,
             "random_seed": 42,
             "max_embed_per_run": 2000,
@@ -149,7 +143,7 @@ def fake_kmeans(monkeypatch):
     """
     from src.session_analysis.fit import KMeansResult
 
-    def _fit(vectors, k, *, seed, n_init=3):
+    def _fit(vectors, k, *, seed, n_init=3, init=None):
         if not vectors:
             raise ValueError("kmeans_fit needs at least one vector")
         if k > len(vectors):
@@ -450,6 +444,22 @@ def test_assignment_continues_while_a_refit_is_merely_overdue(
 
     assert result["refit_enqueued"] == "run_is_stale"
     assert result["assigned"] == 1, "a stale-but-active run must still receive new assignments"
+
+
+def test_an_embedding_model_change_enqueues_a_cold_refit_and_pauses_assignment(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    monkeypatch.setattr(worker, "embedding_model_name", lambda: "another-model")
+    seed_facets([("chat", "t3", "gamma")])
+    result = worker.run_assign({})
+
+    assert result["refit_enqueued"] == "embedding_model_changed"
+    assert result["assigned"] == 0
+    assert worker.run_fit({})["fit_mode"] == "cold"
 
 
 def test_run_assign_places_a_new_conversation_via_nearest_centroid(pg_app, clustering_on, fake_embedder, seed_facets):

@@ -139,7 +139,9 @@ The `expect` block uses the memory-check vocabulary (`docs/superpowers/specs/202
 improvement-loop-design.md`):
 - `must_contain` and `must_not_contain`, checked against the answer;
 - `tables` and `metrics`, checked against tool arguments;
-- `expected_source`, checked against tool results and the delivered bundle.
+- `expected_source`, checked against tool results and the delivered bundle;
+- `must_state`, optional: the claim a correct answer states. A check drafted by the memory-check job carries it, and
+  the judge reads it beside the lesson's statement. Corpus lessons leave it out.
 
 `expected_source` is the CBB's one addition: either a memory item or an annotation address. When M4 builds memory
 checks, a check drafted for a real proposal can be promoted into the CBB by copying its `expect` block.

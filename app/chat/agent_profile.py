@@ -29,29 +29,6 @@ write failure is an audit-trail gap, not a reason to fail the chat spawn
 the user is waiting on. All internals are wrapped in try/except with
 ``logger.exception`` so a repo error (or a malformed agent row) is logged
 and swallowed.
-
-3. ``materialize_memories`` (V1c Task 3) writes an agent's active memories
-   into the session workdir *before* spawn — the same host-dir-then-
-   uploaded seam ``build_profile``'s persona takes (``ChatManager.
-   _spawn_live`` calls it right before ``_spawn_runner``, which is what
-   actually uploads ``session_dir`` into the remote sandbox). This is the
-   read side of agent memory; the write side is the remember tool (V1c
-   Task 4).
-
-   **Precedence note (important):** ``agent_memories_repo().list_active``
-   returns memories newest-first, and ``select_in_budget`` consumes them
-   in that order, packing as many as fit under ``_MEMORY_BUDGET_CHARS``.
-   A memory's "active" status therefore does NOT guarantee it is actually
-   "in effect" for a given spawn — if the active set exceeds the budget,
-   older active memories (and, in principle, a just-approved one sitting
-   behind enough older-but-still-active content) are silently shadowed for
-   that spawn. ``select_in_budget`` returns both halves precisely so a
-   management surface (V1c Task 5) can show admins which active memories
-   are in-budget vs shadowed, instead of that distinction only being
-   visible by reading generated sandbox files.
-
-``materialize_memories`` must never raise into the spawn path, for the
-same reason as ``record_snapshot`` — see below.
 """
 
 from __future__ import annotations
@@ -59,7 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -68,11 +45,6 @@ from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
-
-# ~6000 tokens at a conservative 4 chars/token — the active-memory budget
-# materialized into a spawned session's workdir. See the module docstring's
-# "Precedence note" for what happens when the active set exceeds this.
-_MEMORY_BUDGET_CHARS = 6000 * 4
 
 #: Platform data-access floor appended to every persona.
 #:
@@ -606,6 +578,14 @@ however you reached it (an explicit read, a collection search, the fact graph):
   than naming none. An answer read entirely out of documents declares
   `document:` lines and no `table:` — that is a complete answer to "where did
   this come from", not a gap.
+- `memory:` — every corporate-memory item the answer relied on, by its id
+  (`memory: mem_…`, on the line under the item's heading in your
+  `.claude/rules/km_*.md` files or in a `knowledge_search` result), whether or
+  not you searched for it.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`, on the line under the decision's heading in
+  `.claude/rules/km_decisions.md`, or in a `knowledge_search` or
+  `decision_get` result).
 - `assumption:` — anything the number depends on that you chose rather than
   read, one per line, and never a source: a file you read is a `document:`
   and a term you looked up is a `glossary:`, and filing either here shows the
@@ -617,6 +597,11 @@ however you reached it (an explicit read, a collection search, the fact graph):
   value, so a proxy or a subset stood in), `judgment` (your own choice, with
   nothing behind it); `why:` is one short sentence a reader could check. An
   assumption without them is shown to the reader as "origin not stated".
+
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
 
 The chat lifts this block out of your reply and renders it as provenance next
 to the answer; it never appears as text. Never report a number whose origin
@@ -658,6 +643,21 @@ def _facts_rails_enabled() -> bool:
     from app.instance_config import feature_enabled_with_legacy
 
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def graph_enabled_for(agent_row: dict | None) -> bool:
+    if not _facts_rails_enabled():
+        return False
+    return (agent_row or {}).get("graph_mode") != "none"
+
+
+def workspace_prompt_without_graph(agent_row: dict, render_workspace_prompt: Callable[[], str | None]) -> str | None:
+    if not _facts_rails_enabled() or graph_enabled_for(agent_row):
+        return None
+    rendered = render_workspace_prompt()
+    if not rendered or not rendered.strip():
+        return None
+    return ensure_provenance_rails(rendered)
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
@@ -769,6 +769,7 @@ _MODE_FIELD_TO_SCOPE = {
     "connections_mode": ("connections", "connection"),
     "tables_mode": ("tables", "table"),
     "memory_mode": ("memory_domains", "memory_domain"),
+    "graph_mode": ("graph", "graph"),
 }
 
 
@@ -825,10 +826,11 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     # with agent profiles disabled every call would 403 — treat flag-off the
     # same as memory_write_mode='off': don't advertise a tool the sandbox
     # cannot use (the router guard still enforces regardless of this text).
+    from app.chat.user_memory import write_mode_of
     from app.instance_config import get_agent_profiles_enabled
     from src.corporate_memory.explicit_capture import organization_capture_available
 
-    memory_write_mode = agent_row.get("memory_write_mode") or "propose"
+    memory_write_mode = write_mode_of(agent_row)
     if advertise_memory_write and memory_write_mode != "off" and get_agent_profiles_enabled():
         lines.append(
             "\n## Remember\n\n"
@@ -957,7 +959,7 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
-    if _facts_rails_enabled():
+    if graph_enabled_for(agent_row):
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += GENERAL_QUESTION_RAILS
@@ -974,15 +976,6 @@ def build_profile(
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
-    """Map an agent's four scope modes + its ``agent_scope`` rows into
-    ``{"plugins": [...] | "all", "connections": [...] | "all",
-    "tables": [...] | "all", "memory_domains": [...] | "all"}``.
-
-    ``mode == 'all'`` -> the literal string ``"all"``. ``mode ==
-    'selected'`` -> the sorted list of ``item_id`` for that item_type drawn
-    from ``scope_items`` (each a ``{"item_type": ..., "item_id": ...}``
-    dict, e.g. from ``agents_repo().get_scope``).
-    """
     by_type: dict[str, list[str]] = {}
     for item in scope_items:
         item_type = item.get("item_type")
@@ -998,6 +991,8 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
             effective[scope_key] = sorted(by_type.get(item_type, []))
         elif mode == "all":
             effective[scope_key] = "all"
+        elif mode == "none":
+            effective[scope_key] = []
         else:
             # Fail CLOSED (treat as empty selection), matching live
             # enforcement (src/agent_scope_intersection.py). The audit
@@ -1021,7 +1016,7 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
 def _is_default_all_scope(agent_row: dict) -> bool:
     if not agent_row.get("is_default"):
         return False
-    return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
+    return all((agent_row.get(mode_field) or "all") == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
 
 
 def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
@@ -1074,57 +1069,6 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
         )
 
 
-def select_in_budget(memories: list[dict], max_chars: int) -> tuple[list[dict], list[dict]]:
-    """Split ``memories`` — assumed already newest-first, the order
-    ``agent_memories_repo().list_active`` returns — into ``(in_budget,
-    shadowed)`` by a cumulative character budget on each memory's
-    ``content``.
-
-    Newest-first precedence: memories are consumed in list order: the
-    earliest ones that fit land in ``in_budget``; everything after the
-    budget is exhausted lands in ``shadowed``, regardless of how relevant a
-    later (older) memory might be. See the module docstring's "Precedence
-    note" — this is what makes "active" not synonymous with "in effect".
-    Reused by both ``materialize_memories`` and the memory-management
-    surface (V1c Task 5), which needs to render the same split for admins.
-    """
-    in_budget: list[dict] = []
-    shadowed: list[dict] = []
-    used = 0
-    for memory in memories:
-        content = memory.get("content") or ""
-        length = len(content)
-        if used + length <= max_chars:
-            in_budget.append(memory)
-            used += length
-        else:
-            shadowed.append(memory)
-    return in_budget, shadowed
-
-
-def _memory_date(memory: dict) -> str:
-    """Best-effort ``YYYY-MM-DD`` from a memory's ``created_at``, which may
-    arrive as a ``datetime``, a ``date``, an ISO string, or (defensively)
-    be missing — DuckDB and Postgres don't guarantee the same Python type
-    back from the repo layer."""
-    value = memory.get("created_at")
-    if not value:
-        return "unknown-date"
-    text = str(value)
-    return text[:10] if text else "unknown-date"
-
-
-def memory_visible_to(memory: dict, owner_user_id: Any, reader_ids: list[str]) -> bool:
-    if not reader_ids:
-        return False
-    writer = memory.get("written_by_user_id")
-    shared = memory.get("shared_at") is not None
-    owner = str(owner_user_id) if owner_user_id is not None else None
-    return all(
-        shared or reader == owner or (writer is not None and reader == str(writer)) for reader in map(str, reader_ids)
-    )
-
-
 def memory_reader_ids(session: Any) -> list[str]:
     try:
         if getattr(session, "is_co_session", False):
@@ -1150,102 +1094,19 @@ def memory_reader_ids(session: Any) -> list[str]:
         return []
 
 
-def active_memories_for_readers(agent_row: dict, reader_ids: list[str]) -> list[dict]:
-    from src.repositories import agent_memories_repo
-
-    owner = agent_row.get("owner_user_id")
-    return [m for m in agent_memories_repo().list_active(agent_row["id"]) if memory_visible_to(m, owner, reader_ids)]
+def memory_audience_is_public(session: Any) -> bool:
+    return getattr(session, "surface", None) == Surface.SLACK_THREAD
 
 
-def _rendered_memories_with_count(agent_row: dict, reader_ids: list[str]) -> tuple[str | None, int]:
-    """``(document, count)`` for this agent's in-budget active memories —
-    ``(None, 0)`` when there is nothing to write. Shared never-raises core of
-    :func:`render_memories` and :func:`materialize_memories`."""
-    agent_id = agent_row.get("id")
-    try:
-        if not agent_id:
-            return None, 0
+def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, shared_only: bool = False) -> list[dict]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-        memories = active_memories_for_readers(agent_row, reader_ids)
-        if not memories:
-            return None, 0
-
-        in_budget, _shadowed = select_in_budget(memories, _MEMORY_BUDGET_CHARS)
-        if not in_budget:
-            return None, 0
-
-        lines = ["# Agent memory\n\n"]
-        for memory in in_budget:
-            content = (memory.get("content") or "").strip()
-            lines.append(f"- **{_memory_date(memory)}** — {content}\n")
-        return "".join(lines), len(in_budget)
-    except Exception:
-        logger.exception(
-            "agent memory render failed for agent_id=%s — continuing without memories",
-            agent_id,
-        )
-        return None, 0
+    if not reader_ids or agent_row.get("is_default"):
+        return []
+    agent_id = str(agent_row["id"])
+    reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
+    return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
 
 
-def render_memories(agent_row: dict, reader_ids: list[str]) -> str | None:
-    """Render this agent's in-budget active memories as the ``agent-memory.md``
-    document, or ``None`` when there is nothing to write.
-
-    The single renderer behind both delivery shapes: the native session
-    workdir (:func:`materialize_memories` writes it to
-    ``.claude/agent-memory.md``) and the embedded engine's workspace tarball
-    (``app/api/kai.py`` packs the same bytes at the same arcname), so the two
-    sandboxes cannot drift in what an agent remembers.
-
-    Same never-raises posture as :func:`materialize_memories`: any failure
-    (repo error, malformed row) is logged and answered with ``None``.
-    """
-    return _rendered_memories_with_count(agent_row, reader_ids)[0]
-
-
-def materialize_memories(agent_row: dict, session_dir: Path, reader_ids: list[str]) -> int:
-    """Write this agent's active memories into the session workdir.
-
-    Called from ``ChatManager._spawn_live`` at the same pre-spawn seam as
-    ``build_profile`` — before the provider delivers ``session_dir``
-    into the (remote) sandbox. A file written after spawn
-    would never reach the agent; see the module docstring.
-
-    Renders via the shared memory renderer (newest-first, capped to
-    ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``) and writes the result
-    to ``session_dir / ".claude" / "agent-memory.md"``.
-
-    This is the read side of agent memory; the write side is the remember
-    tool (V1c Task 4).
-
-    Never raises into spawn — mirrors ``record_snapshot``: any failure
-    (repo error, malformed row, disk error) is logged via
-    ``logger.exception`` and swallowed, so a memory-materialization bug can
-    never block the chat spawn the user is waiting on.
-    """
-    try:
-        import shutil
-
-        from app.chat.workdir import AGENT_MEMORY_FILENAME
-
-        rendered, count = _rendered_memories_with_count(agent_row, reader_ids)
-        claude_dir = session_dir / ".claude"
-        if rendered is None:
-            if claude_dir.is_dir() and not claude_dir.is_symlink():
-                (claude_dir / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
-            return 0
-
-        if claude_dir.is_symlink():
-            claude_dir.unlink()
-            shared = session_dir.parent.parent / "workspace" / ".claude"
-            if session_dir.parent.name == "sessions" and shared.is_dir() and not shared.is_symlink():
-                shutil.copytree(shared, claude_dir, ignore=shutil.ignore_patterns(AGENT_MEMORY_FILENAME))
-        claude_dir.mkdir(parents=True, exist_ok=True)
-        (claude_dir / AGENT_MEMORY_FILENAME).write_text(rendered, encoding="utf-8")
-        return count
-    except Exception:
-        logger.exception(
-            "agent memory materialization failed for agent_id=%s — spawn continues without memories",
-            agent_row.get("id"),
-        )
-        return 0

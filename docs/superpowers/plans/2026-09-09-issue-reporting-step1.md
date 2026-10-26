@@ -1812,7 +1812,7 @@ Vendor: `curl -sSL https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html
 
 - [ ] **Step 5: Verify in a browser, then commit**
 
-Run `tests/test_issue_dialog_template.py tests/test_web_static_assets.py tests/test_design_system_contract.py tests/test_web_admin_nav.py -q` — Expected: PASS. Then with a Postgres dev stack (see `docs/QUICKSTART.md`; the `local-chat-ui` skill explains running the server locally) open `/chat`, click "Report a problem", submit with the screenshot on, and confirm: the 201, the PNG under `DATA_DIR/issues/<id>/`, `agnes issue list` shows it. If no PG stack is available locally, state that in the commit body and leave the live check to the PR author.
+Run `tests/test_issue_dialog_template.py tests/test_web_static_assets.py tests/test_design_system_contract.py tests/test_web_admin_nav.py -q` — Expected: PASS. Then with a Postgres dev stack (see `docs/QUICKSTART.md`; the `verify-agnes-app` skill explains running the server locally) open `/chat`, click "Report a problem", submit with the screenshot on, and confirm: the 201, the PNG under `DATA_DIR/issues/<id>/`, `agnes issue list` shows it. If no PG stack is available locally, state that in the commit body and leave the live check to the PR author.
 
 ```bash
 git add app/web/router.py app/web/templates/_app_rail.html app/web/templates/_issue_dialog.html app/web/templates/base_ds.html \

@@ -68,9 +68,9 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
     Boots a real pgserver, so marked ``slow``.
     """
     import tempfile
-    import time
     from pathlib import Path
 
+    from tests._wait import wait_until
     from tests.db_pg.conftest import _resolve_backend, _start_dedicated_pgserver
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL, _pid_alive
 
@@ -102,24 +102,59 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
         with pytest.raises(StopIteration):
             next(gen)  # drives the fixture's finally: cleanup() + rmtree
 
-    # `pg_ctl -w stop` waits, so the postmaster should already be gone; the
-    # short grace poll only absorbs scheduler noise. The old behavior took
-    # ~15 s (PANIC on the deleted pidfile), which this deadline rejects.
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and _pid_alive(postmaster_pid):
-        time.sleep(0.1)
-    assert not _pid_alive(postmaster_pid)
+    wait_until(lambda: not _pid_alive(postmaster_pid), timeout=5)
     assert not Path(captured["dir"]).exists()
+
+
+_DURABILITY = ("fsync", "synchronous_commit", "full_page_writes")
+
+
+def _settings(engine, names) -> dict[str, str]:
+    with engine.connect() as conn:
+        return {name: conn.execute(sa.text(f"SHOW {name}")).scalar() for name in names}
+
+
+def test_the_shared_pgserver_runs_without_durability(pg_engine):
+    from tests.db_pg.conftest import _resolve_backend
+
+    if _resolve_backend() != "pgserver":
+        pytest.skip("only meaningful on the pgserver backend")
+
+    assert _settings(pg_engine, _DURABILITY) == dict.fromkeys(_DURABILITY, "off")
+
+
+@pytest.mark.slow
+def test_a_dedicated_pgserver_keeps_the_postgres_durability_defaults():
+    from tests.db_pg.conftest import _TEST_MAX_LOCKS_PER_TRANSACTION, _resolve_backend, _start_dedicated_pgserver
+
+    if _resolve_backend() != "pgserver":
+        pytest.skip("only meaningful on the pgserver backend")
+
+    gen = _start_dedicated_pgserver()
+    try:
+        engine = sa.create_engine(next(gen), poolclass=sa.pool.NullPool)
+        try:
+            settings = _settings(engine, (*_DURABILITY, "max_locks_per_transaction"))
+        finally:
+            engine.dispose()
+    finally:
+        gen.close()
+
+    assert settings == {
+        **dict.fromkeys(_DURABILITY, "on"),
+        "max_locks_per_transaction": str(_TEST_MAX_LOCKS_PER_TRANSACTION),
+    }
 
 
 def _shared_pgdata_for(testrun_uid: str):
     """Mirror of the data-dir path ``_start_pgserver`` derives, for assertions."""
     import hashlib
-    import tempfile
     from pathlib import Path
 
+    from tests.db_pg.pgserver_reaper import pgdata_root
+
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
-    return Path(tempfile.gettempdir()) / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
+    return pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
 
 
 # Stands in for a second xdist worker; see the test below for why it cannot
@@ -180,11 +215,11 @@ def test_shared_pgserver_serves_every_worker_from_one_postmaster(tmp_path):
     """
     import subprocess
     import sys
-    import time
     from pathlib import Path
 
     import sqlalchemy as sa
 
+    from tests._wait import wait_until
     from tests.db_pg.conftest import _resolve_backend, _start_pgserver, _worker_database_name
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL, _pid_alive
 
@@ -230,7 +265,4 @@ def test_shared_pgserver_serves_every_worker_from_one_postmaster(tmp_path):
         with pytest.raises(StopIteration):
             next(gw0)  # last handle out
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and _pid_alive(postmaster_pid):
-        time.sleep(0.1)
-    assert not _pid_alive(postmaster_pid), "last worker out must stop the postmaster"
+    wait_until(lambda: not _pid_alive(postmaster_pid), timeout=10)

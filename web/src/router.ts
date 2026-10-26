@@ -7,6 +7,7 @@ import { routeTree } from './routeTree.gen'
 export interface RouterContext {
   bootstrap: Bootstrap
   api: ApiClient
+  embedded?: boolean
 }
 
 // `history` is for tests: the browser supplies its own, but jsdom has one URL
@@ -16,6 +17,7 @@ export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: 
     routeTree,
     context: { bootstrap, api },
     defaultPreload: false,
+    scrollRestoration: true,
     defaultPendingComponent: PageSkeleton,
     defaultPendingMs: 0,
     defaultPendingMinMs: 0,

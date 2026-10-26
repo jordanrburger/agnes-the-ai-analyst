@@ -29,6 +29,7 @@ build/
 .codex/
 .idea
 node_modules/
+formal/
 docs/
 # ...except the starter design-system bundles: they are documentation AND
 # the payload of POST /api/admin/design-systems/import-examples, which the
@@ -44,6 +45,7 @@ docs/
 !docs/curated-marketplace-format.md
 dev_docs/
 infra/
+scripts/backlog/
 server/
 .dockerignore
 web/node_modules/
@@ -54,3 +56,6 @@ web/src/routeTree.gen.ts
 # from there. Never take a developer's local build out of the context —
 # that is how an image ends up serving whatever happened to be on disk.
 app/web/static/spa/
+clients/macos/.build/
+clients/macos/dist/
+**/gha-creds-*.json

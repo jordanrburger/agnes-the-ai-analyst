@@ -79,15 +79,11 @@ class TestXSGeneration:
         """Payments should be >= orders (some have failed retries)."""
         assert self.manifest["tables"]["payments"] >= self.manifest["tables"]["orders"]
 
-    def test_csv_headers_not_empty(self):
-        """Every CSV should have a header and at least one data row."""
+    def test_every_csv_holds_the_rows_the_manifest_reports(self):
         for csv_path in self.output_dir.glob("*.csv"):
             with open(csv_path) as f:
-                reader = csv.reader(f)
-                header = next(reader)
-                assert len(header) > 0, f"{csv_path.name}: empty header"
-                first_row = next(reader, None)
-                assert first_row is not None, f"{csv_path.name}: no data rows"
+                rows = list(csv.DictReader(f))
+            assert len(rows) == self.manifest["tables"][csv_path.stem] > 0, csv_path.name
 
 
 class TestReferentialIntegrity:

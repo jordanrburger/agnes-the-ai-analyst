@@ -248,9 +248,18 @@ def test_materialized_sql_edit_preserves_registered_at(
     original_ts = row["registered_at"]
     assert original_ts is not None
 
-    # Edit the SQL.
-    import time
-    time.sleep(0.01)  # ensure a clock tick elapses so a fresh stamp would differ
+    from datetime import datetime
+
+    import src.repositories.table_registry as registry_duckdb
+    import src.repositories.table_registry_pg as registry_pg
+
+    class _Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2099, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr(registry_duckdb, "datetime", _Later)
+    monkeypatch.setattr(registry_pg, "datetime", _Later)
     r3 = c.put(f"/api/admin/registry/{table_id}", json={
         "query_mode": "materialized",
         "source_query": "SELECT 2 AS n",
@@ -265,6 +274,21 @@ def test_materialized_sql_edit_preserves_registered_at(
         f"Expected registered_at preserved (issue #130 contract). "
         f"Original: {original_ts}, after edit: {row['registered_at']}"
     )
+
+    r5 = c.post(
+        "/api/admin/register-table",
+        json={
+            "name": "sql_edit_control",
+            "source_type": "bigquery",
+            "query_mode": "materialized",
+            "source_query": "SELECT 3 AS n",
+        },
+        headers=_auth(token),
+    )
+    assert r5.status_code == 201, r5.json()
+    r6 = c.get("/api/admin/registry", headers=_auth(token))
+    control = next(t for t in r6.json()["tables"] if t["id"] == r5.json()["id"])
+    assert control["registered_at"].startswith("2099-01-01")
 
 
 def test_materialized_zero_rows_logs_warning(stub_bq, tmp_path, caplog):

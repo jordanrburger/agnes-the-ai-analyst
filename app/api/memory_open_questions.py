@@ -8,17 +8,26 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.auth.super_admin import require_transcript_access
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
     dismiss_open_question,
+    get_open_question,
     list_open_questions,
+    merge_open_questions,
     reopen_open_question,
+    set_open_question_domain,
+    split_open_question,
+    unsplit_open_question,
 )
 
-router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+router = APIRouter(
+    prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
 
 
 class OpenQuestionSampleOut(BaseModel):
@@ -27,14 +36,55 @@ class OpenQuestionSampleOut(BaseModel):
     conversation_end: str | None
 
 
+class OpenQuestionTopicOut(BaseModel):
+    topic_id: str
+    topic_name: str | None
+    conversations: int
+    finding_id: str | None = Field(
+        None,
+        description="The open Topic Finding for recurring missing knowledge on this Topic or its Category, when "
+        "Topic Findings are on. Questions in a flagged Topic sort first.",
+    )
+
+
+class OpenQuestionWordingOut(BaseModel):
+    question_id: str
+    subject: str
+    status: Literal["open", "answered", "dismissed", "decided"]
+    signals: int
+    distinct_users: int
+    conversations: int
+    last_seen_at: str | None
+    split: bool
+
+
+class OpenQuestionSuggestionOut(BaseModel):
+    question_id: str
+    subject: str
+
+
+class OpenQuestionOwnerOut(BaseModel):
+    user_id: str
+    name: str
+
+
+class OpenQuestionDomainOut(BaseModel):
+    domain_id: str
+    name: str
+    owners: list[OpenQuestionOwnerOut]
+
+
 class OpenQuestionOut(BaseModel):
     question_id: str
     subject: str
-    status: Literal["open", "answered", "dismissed"]
+    status: Literal["open", "answered", "dismissed", "decided"]
     reopened: bool
     signals: int
     distinct_users: int
     conversations: int
+    versions: dict[str, int]
+    topics: list[OpenQuestionTopicOut]
+    paraphrases: list[str]
     first_seen_at: str | None
     last_seen_at: str | None
     samples: list[OpenQuestionSampleOut]
@@ -42,6 +92,13 @@ class OpenQuestionOut(BaseModel):
     decided_at: str | None
     answer_signal_id: str | None
     note: str | None
+    decision_id: str | None
+    decision_title: str | None
+    wordings: list[OpenQuestionWordingOut]
+    group_id: str | None
+    split: bool
+    domain: OpenQuestionDomainOut | None
+    suggested_merges: list[OpenQuestionSuggestionOut]
 
 
 class OpenQuestionListResponse(BaseModel):
@@ -64,7 +121,54 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else value
 
 
-def _out(question: OpenQuestion) -> OpenQuestionOut:
+def _decision_titles(questions: list[OpenQuestion]) -> dict[str, str]:
+    ids = [q.decision_id for q in questions if q.decision_id]
+    if not ids:
+        return {}
+    from src.repositories import company_decisions_repo
+
+    return {decision_id: row["title"] for decision_id, row in company_decisions_repo().get_many(ids).items()}
+
+
+def _person_name(info: dict[str, Any], user_id: str) -> str:
+    return str(info.get("name") or info.get("email") or user_id)
+
+
+def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
+    ids = sorted({q.domain_id for q in questions if q.domain_id})
+    if not ids:
+        return {}
+    from src.company_decisions.routing import SOURCE_DECISION_DOMAIN, owners_for
+    from src.repositories import memory_domains_repo, users_repo
+
+    domains: dict[str, OpenQuestionDomainOut] = {}
+    for domain_id in ids:
+        row = memory_domains_repo().get(domain_id)
+        if row is None:
+            continue
+        routing = owners_for(domain_id)
+        owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
+        info = users_repo().get_info_by_ids(owner_ids)
+        domains[domain_id] = OpenQuestionDomainOut(
+            domain_id=domain_id,
+            name=row["name"],
+            owners=[
+                OpenQuestionOwnerOut(user_id=user_id, name=_person_name(info.get(user_id) or {}, user_id))
+                for user_id in owner_ids
+            ],
+        )
+    return domains
+
+
+def _out(
+    question: OpenQuestion,
+    titles: dict[str, str] | None = None,
+    domains: dict[str, OpenQuestionDomainOut] | None = None,
+) -> OpenQuestionOut:
+    if titles is None:
+        titles = _decision_titles([question])
+    if domains is None:
+        domains = _domains([question])
     return OpenQuestionOut(
         question_id=question.question_id,
         subject=question.subject,
@@ -73,6 +177,9 @@ def _out(question: OpenQuestion) -> OpenQuestionOut:
         signals=question.signals,
         distinct_users=question.distinct_users,
         conversations=question.conversations,
+        versions=question.versions,
+        topics=[OpenQuestionTopicOut(**topic) for topic in question.topics],
+        paraphrases=question.paraphrases,
         first_seen_at=_iso(question.first_seen_at),
         last_seen_at=_iso(question.last_seen_at),
         samples=[
@@ -87,6 +194,28 @@ def _out(question: OpenQuestion) -> OpenQuestionOut:
         decided_at=_iso(question.decided_at),
         answer_signal_id=question.answer_signal_id,
         note=question.note,
+        decision_id=question.decision_id,
+        decision_title=titles.get(question.decision_id) if question.decision_id else None,
+        wordings=[
+            OpenQuestionWordingOut(
+                question_id=v.question_id,
+                subject=v.subject,
+                status=v.status,
+                signals=v.signals,
+                distinct_users=v.distinct_users,
+                conversations=v.conversations,
+                last_seen_at=_iso(v.last_seen_at),
+                split=v.split,
+            )
+            for v in question.wordings
+        ],
+        group_id=question.group_id,
+        split=question.split,
+        domain=domains.get(question.domain_id) if question.domain_id else None,
+        suggested_merges=[
+            OpenQuestionSuggestionOut(question_id=question_id, subject=subject)
+            for question_id, subject in question.suggested
+        ],
     )
 
 
@@ -113,19 +242,32 @@ def list_memory_open_questions(
 ) -> OpenQuestionListResponse:
     """Open knowledge questions: what people needed the organisation to have decided, and it had not.
 
-    Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
-    ignored, most-asked first. An answered or dismissed
-    question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
-    `include_decided=true` to list answered and dismissed questions too. Admin only.
+    One row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`
+    memory signals whose wording matches once case and spacing are ignored; questions join one group when their
+    conversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and
+    leave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the
+    group's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`
+    are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
+    later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
+    decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
+    the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+    worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
+    and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
+    first, for an admin to merge; nothing is merged until they do. Pass
+    `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
+    Admin only.
     """
     try:
         questions = list_open_questions(include_decided=include_decided, limit=limit)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
-    return OpenQuestionListResponse(questions=[_out(q) for q in questions])
+    titles = _decision_titles(questions)
+    domains = _domains(questions)
+    return OpenQuestionListResponse(questions=[_out(q, titles, domains) for q in questions])
 
 
 @router.post("/{question_id}/answer", response_model=OpenQuestionOut)
+@refreshes_admin_queue
 def answer_memory_open_question(
     question_id: str,
     body: OpenQuestionAnswerIn,
@@ -148,6 +290,7 @@ def answer_memory_open_question(
 
 
 @router.put("/{question_id}/dismissal", response_model=OpenQuestionOut)
+@refreshes_admin_queue
 def dismiss_memory_open_question(
     question_id: str,
     body: OpenQuestionDismissIn,
@@ -167,6 +310,7 @@ def dismiss_memory_open_question(
 
 
 @router.delete("/{question_id}/dismissal", status_code=204)
+@refreshes_admin_queue
 def reopen_memory_open_question(
     question_id: str,
     user: dict = Depends(require_admin),
@@ -179,3 +323,146 @@ def reopen_memory_open_question(
         raise _error(exc) from exc
     _audit(user, "memory.open_question_reopened", question_id, {})
     return Response(status_code=204)
+
+
+class OpenQuestionConversationOut(BaseModel):
+    source: str
+    thread_id: str
+    conversation_end: str | None
+    prompt_version: int
+    topic_id: str | None
+    topic_name: str | None
+
+
+class OpenQuestionGroupOut(BaseModel):
+    question_ids: list[str]
+    signals: int
+    distinct_users: int
+    conversations: int
+
+
+class OpenQuestionDetailOut(BaseModel):
+    question: OpenQuestionOut
+    conversations: list[OpenQuestionConversationOut]
+    paraphrase_group: OpenQuestionGroupOut
+
+
+@router.get("/{question_id}", response_model=OpenQuestionDetailOut)
+def get_memory_open_question(
+    question_id: str,
+    _user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionDetailOut:
+    """One open knowledge question's group with its history: the most recent conversations of every question in the
+    group across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)
+    with the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.
+    Any wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
+    `404 question_not_found` for an unknown id.
+    """
+    try:
+        detail = get_open_question(question_id)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    question = _out(detail.question)
+    return OpenQuestionDetailOut(
+        question=question,
+        conversations=[
+            OpenQuestionConversationOut(**{**row, "conversation_end": _iso(row["conversation_end"])})
+            for row in detail.conversations
+        ],
+        paraphrase_group=OpenQuestionGroupOut(
+            question_ids=sorted([question.question_id, *question.paraphrases]),
+            signals=question.signals,
+            distinct_users=question.distinct_users,
+            conversations=question.conversations,
+        ),
+    )
+
+
+class OpenQuestionMergeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_ids: list[str] = Field(..., min_length=2, max_length=200)
+
+
+class OpenQuestionDomainIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    domain_id: str | None
+
+
+@router.post("/merge", response_model=OpenQuestionOut)
+@refreshes_admin_queue
+def merge_memory_open_questions(
+    body: OpenQuestionMergeIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionOut:
+    """Merge the groups of the listed open knowledge questions into one group. Admin only.
+
+    The group keeps the most-asked question's id. A question split out earlier joins the group. Every question
+    keeps its own decision; the group's status follows its latest decision, so merging an open question into an
+    answered group closes it unless it was asked after the answer. `422 nothing_to_merge` when the ids name fewer
+    than two groups, `404 question_not_found` for an unknown id.
+    """
+    try:
+        question = merge_open_questions(body.question_ids, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_questions_merged", question.question_id, {"question_ids": body.question_ids})
+    return _out(question)
+
+
+@router.put("/{question_id}/split", response_model=OpenQuestionOut)
+@refreshes_admin_queue
+def split_memory_open_question(
+    question_id: str,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionOut:
+    """Split one question out of its group, so it stands alone and is never grouped automatically again. Admin only.
+
+    A question split out of a closed group is open again on its own. Returns the question on its own.
+    """
+    try:
+        question = split_open_question(question_id, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_split", question_id, {})
+    return _out(question)
+
+
+@router.delete("/{question_id}/split", status_code=204)
+@refreshes_admin_queue
+def unsplit_memory_open_question(
+    question_id: str,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> Response:
+    """Undo a split: the question may be grouped with its paraphrases again. Admin only."""
+    try:
+        unsplit_open_question(question_id, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_unsplit", question_id, {})
+    return Response(status_code=204)
+
+
+@router.put("/{question_id}/domain", response_model=OpenQuestionOut)
+def set_memory_open_question_domain(
+    question_id: str,
+    body: OpenQuestionDomainIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionOut:
+    """Set the owning domain of an open knowledge question's group, or clear it with `null`. Admin only.
+
+    The domain's decision-rights holders are shown as the group's owners, and a decision requested from the group
+    goes to them. `422 unknown_domain` for a domain that does not exist.
+    """
+    try:
+        question = set_open_question_domain(question_id, domain_id=body.domain_id, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_domain_set", question_id, {"domain_id": body.domain_id})
+    return _out(question)

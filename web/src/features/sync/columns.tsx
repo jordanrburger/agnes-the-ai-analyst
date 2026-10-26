@@ -1,6 +1,7 @@
-import { Badge } from '@keboola/design'
-import { RowActions, type Column } from '../../patterns'
+import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 
 export function fmtSize(bytes: number | null | undefined): string {
   if (bytes == null || bytes === 0) return '—'
@@ -8,18 +9,6 @@ export function fmtSize(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
   if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB'
   return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB'
-}
-
-export function fmtDate(s: string | null | undefined): string {
-  if (!s) return '—'
-  const d = new Date(s)
-  if (isNaN(d.getTime())) return s
-  const now = new Date()
-  const diff = Math.floor((now.getTime() - d.getTime()) / 1000)
-  if (diff < 60) return diff + 's ago'
-  if (diff < 3600) return Math.floor(diff / 60) + 'm ago'
-  if (diff < 86400) return Math.floor(diff / 3600) + 'h ago'
-  return d.toLocaleDateString()
 }
 
 const REFRESH_MODE_LABEL: Record<string, string> = {
@@ -39,13 +28,11 @@ export function searchText(row: TableRegistryRow): string[] {
   return [row.id, row.source_type || '', row.bucket || '']
 }
 
-type StatusColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'
-
-const STATUS_COLOR: Record<string, StatusColor> = {
-  ok: 'green-inverse',
-  error: 'red',
-  running: 'orange-inverse',
-  skipped: 'blue-inverse',
+function syncStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'error') return { tone: 'failed', label: 'Failed' }
+  if (status === 'running') return { tone: 'running', label: 'Running' }
+  if (status === 'skipped') return { tone: 'nothing-new', label: 'Skipped' }
+  return { tone: 'draft', label: sentenceWord(status || 'unknown') }
 }
 
 export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
@@ -74,11 +61,12 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'status',
     header: 'Status',
-    cell: (row) => (
-      <Badge variant="pill" color={STATUS_COLOR[row.last_sync_status] ?? 'gray-inverse'}>
-        {row.last_sync_status}
-      </Badge>
-    ),
+    cell: (row) =>
+      row.last_sync_status === 'ok' ? (
+        <span className="tw:text-muted-foreground">Synced</span>
+      ) : (
+        <StatusMark {...syncStatus(row.last_sync_status)} />
+      ),
   },
   {
     id: 'refresh',
@@ -88,22 +76,22 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'upstream_changed',
     header: 'Upstream changed',
-    cell: (row) => fmtDate(row.upstream_changed_at),
+    cell: (row) => <Timestamp value={row.upstream_changed_at} />,
   },
   {
     id: 'downloaded',
     header: 'Downloaded',
-    cell: (row) => fmtDate(row.downloaded_at),
+    cell: (row) => <Timestamp value={row.downloaded_at} />,
   },
   {
     id: 'last_checked',
     header: 'Last checked',
-    cell: (row) => fmtDate(row.last_checked_at),
+    cell: (row) => <Timestamp value={row.last_checked_at} />,
   },
   {
     id: 'views_rebuilt',
     header: 'Views rebuilt',
-    cell: (row) => fmtDate(row.last_sync),
+    cell: (row) => <Timestamp value={row.last_sync} />,
   },
   {
     id: 'rows',

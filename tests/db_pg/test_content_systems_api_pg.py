@@ -21,8 +21,6 @@ def _artifacts_env(monkeypatch):
 
 
 def _client(state_backend, seeded_app_both):
-    if state_backend != "pg":
-        pytest.skip("content systems ride the Postgres-only artifacts tables")
     return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
 
@@ -30,6 +28,7 @@ def _ref(slug="data-report"):
     return next(s for s in starters.latest_versions() if s.slug == slug).ref
 
 
+@pytest.mark.pg_only
 def test_the_list_offers_every_starter(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.get("/api/content-systems", headers=tok)
@@ -39,6 +38,7 @@ def test_the_list_offers_every_starter(state_backend, seeded_app_both):
     assert all("content_kind" in row for row in resp.json()["content_systems"])
 
 
+@pytest.mark.pg_only
 def test_the_list_filters_by_kind(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     structures = c.get("/api/content-systems", params={"kind": "structure"}, headers=tok)
@@ -51,6 +51,7 @@ def test_the_list_filters_by_kind(state_backend, seeded_app_both):
     assert c.get("/api/content-systems", params={"kind": "bogus"}, headers=tok).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_show_fences_the_brief_unless_raw(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     fenced = c.get(f"/api/content-systems/{_ref()}", headers=tok)
@@ -61,6 +62,7 @@ def test_show_fences_the_brief_unless_raw(state_backend, seeded_app_both):
     assert raw.json()["brief"].startswith("# ")
 
 
+@pytest.mark.pg_only
 def test_unknown_and_malformed_refs(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     assert c.get("/api/content-systems/agnes/nothing-here@1", headers=tok).status_code == 404
@@ -69,6 +71,7 @@ def test_unknown_and_malformed_refs(state_backend, seeded_app_both):
     assert malformed.json()["detail"]["code"] == "content_system_invalid"
 
 
+@pytest.mark.pg_only
 def test_check_reports_structure_and_fences_the_checklist(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.post(
@@ -84,6 +87,7 @@ def test_check_reports_structure_and_fences_the_checklist(state_backend, seeded_
     assert body["checklist"].startswith(FENCE_BEGIN)
 
 
+@pytest.mark.pg_only
 def test_check_refuses_an_oversized_draft(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.post(
@@ -95,6 +99,7 @@ def test_check_refuses_an_oversized_draft(state_backend, seeded_app_both):
     assert resp.json()["detail"]["code"] == "content_system_too_large"
 
 
+@pytest.mark.pg_only
 def test_an_artifact_records_the_content_system_and_meta_shows_it(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     created = c.post("/api/artifacts", json={"markdown": "# Q3", "content_system": _ref()}, headers=tok)
@@ -116,6 +121,7 @@ def test_an_artifact_records_the_content_system_and_meta_shows_it(state_backend,
     assert cleared.json()["content_system_ref"] is None
 
 
+@pytest.mark.pg_only
 def test_an_unknown_content_system_refuses_the_artifact(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.post("/api/artifacts", json={"markdown": "# Q3", "content_system": "agnes/nope@1"}, headers=tok)

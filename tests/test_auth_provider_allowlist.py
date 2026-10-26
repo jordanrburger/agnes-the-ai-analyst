@@ -30,11 +30,6 @@ def make_client(tmp_path, monkeypatch, shared_app):
 
 
 class TestRegistry:
-    def test_microsoft_is_known(self):
-        from app.auth.provider_registry import KNOWN_PROVIDERS
-
-        assert "microsoft" in KNOWN_PROVIDERS
-
     def test_set_narrows(self, monkeypatch):
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google")
         from app.auth import provider_registry
@@ -142,8 +137,8 @@ class TestLockoutRescue:
         # the lockout scenario. Login page must still offer usable methods and
         # the shared-router password grant must answer.
         client = make_client("keboola")
-        html = client.get("/login").text
-        assert "Sign in with Email Link" in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
         resp = client.post("/auth/token", data={"email": "nobody@example.com", "password": "x"})
         assert resp.status_code != 404
 
@@ -184,6 +179,6 @@ class TestEndpointGating:
 
     def test_login_page_hides_excluded_buttons(self, make_client):
         client = make_client("email")
-        html = client.get("/login").text
-        assert "Sign in with Email Link" in html
-        assert "Sign in with Email &amp; Password" not in html and "Sign in with Email & Password" not in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
+        assert "Sign in with Email & Password" not in labels

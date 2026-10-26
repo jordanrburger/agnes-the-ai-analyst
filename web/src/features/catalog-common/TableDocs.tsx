@@ -1,5 +1,5 @@
-import { FactList, Note, PromptList, type Fact } from '../../patterns'
-import { exactDate, formatBytes, formatRows } from './format'
+import { FactList, Note, PromptList, formatAbsolute, type Fact } from '../../patterns'
+import { formatBytes, formatRows } from './format'
 import { shapeFacts, type TableShape } from './shape'
 
 export interface TableSummary extends TableShape {
@@ -17,7 +17,9 @@ export function tableFacts(table: TableSummary): Fact[] {
   return [
     { label: 'Query mode', value: table.query_mode || 'local' },
     ...shapeFacts(table),
-    ...(table.last_sync ? [{ label: 'Last sync', value: exactDate(table.last_sync) ?? '' }] : []),
+    ...(table.last_sync
+      ? [{ label: 'Last sync', value: formatAbsolute(table.last_sync, { dateOnly: true }) }]
+      : []),
     ...(rows ? [{ label: 'Rows', value: rows }] : []),
     ...(size ? [{ label: 'Size', value: size }] : []),
   ]

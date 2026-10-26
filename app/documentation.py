@@ -126,10 +126,71 @@ def _gate_voice_calls() -> bool:
     return bool(switch_value("voice_calls")) and _gate_agent_profiles()
 
 
+def _gate_push_notifications() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("push_notifications"))
+
+
+def _gate_agent_conversations() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_conversations")) and _gate_agent_profiles()
+
+
+def _gate_agent_topics() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_topics")) and _gate_agent_conversations()
+
+
+def _gate_autonomous_agent() -> bool:
+    from app.agent_autonomy import autonomous_agent_enabled
+
+    return autonomous_agent_enabled() and _gate_agent_profiles()
+
+
+def _gate_chat_channels() -> bool:
+    from src.chat_channels.config import channels_enabled
+
+    return _gate_agent_profiles() and channels_enabled()
+
+
+def _gate_agent_panel() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_panel")) and bool(get_agent_profiles_enabled())
+
+
+def _gate_standing_instructions() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("standing_instructions"))
+
+
+def _gate_knowledge_repository() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge_repository"))
+
+
 def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("chat_data_overview"))
+
+
+def _gate_product_events() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("product_events"))
+
+
+def _gate_ops_export() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("ops_export"))
 
 
 def _gate_notifications() -> bool:
@@ -142,6 +203,18 @@ def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
     return bool(get_news_enabled())
+
+
+def _gate_agnes_features() -> bool:
+    from app.instance_config import get_agnes_features_enabled
+
+    return get_agnes_features_enabled()
+
+
+def _gate_desktop_app_download() -> bool:
+    from app.api.desktop_artifacts import download_enabled
+
+    return download_enabled()
 
 
 def _gate_metric_governance() -> bool:
@@ -162,6 +235,18 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_home_dashboard() -> bool:
+    from app.instance_config import get_home_dashboard_enabled
+
+    return get_home_dashboard_enabled()
+
+
+def _gate_company_decisions() -> bool:
+    from app.web.router import _company_decisions_available
+
+    return _company_decisions_available()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -172,15 +257,29 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "agnes_features": _gate_agnes_features,
+    "desktop_app_download": _gate_desktop_app_download,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
+    "agent_conversations": _gate_agent_conversations,
+    "agent_topics": _gate_agent_topics,
+    "autonomous_agent": _gate_autonomous_agent,
+    "chat_channels": _gate_chat_channels,
+    "agent_panel": _gate_agent_panel,
+    "standing_instructions": _gate_standing_instructions,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
+    "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
+    "company_decisions": _gate_company_decisions,
+    "product_events": _gate_product_events,
+    "ops_export": _gate_ops_export,
+    "knowledge_repository": _gate_knowledge_repository,
+    "home_dashboard": _gate_home_dashboard,
 }
 
 
@@ -290,13 +389,18 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/features": "agnes_features",
+    "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
+    "/dashboard": "home_dashboard",
     "/memory/items": "corporate_memory_v2",
+    "/channels/new": "chat_channels",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
@@ -384,7 +488,8 @@ def _snippet(prose: str, terms: list[str], *, brand: str, width: int = 200) -> s
         text = line.strip()
         if not text or text.startswith("#") or set(text) <= set("|-: "):
             continue
-        hits = sum(t in substitute(text, brand=brand, server_url="").lower() for t in terms)
+        shown = substitute(text, brand=brand, server_url="").lower()
+        hits = sum(t in shown for t in terms)
         if hits > best_hits:
             best, best_hits = text, hits
     clean = re.sub(r"[`*_]", "", _MD_LINK_RE.sub(r"\1", best)).strip(" -|>")
@@ -407,7 +512,7 @@ def search(query: str, *, brand: str, limit: int = 10) -> list[tuple[DocPage, in
     the pages titled with it; the snippet is substituted the same way.
     """
     words = _WORD_RE.findall(query.lower())
-    terms = [w for w in words if w not in _STOP_WORDS] or words
+    terms = list(dict.fromkeys([w for w in words if w not in _STOP_WORDS] or words))
     pages = visible_pages()
     if not terms:
         return [(p, 0, "") for p in pages[:limit]]

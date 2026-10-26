@@ -1,12 +1,7 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
-/// Cmd+, and the user menu's "Desktop settings…" item (spec 3.6): the CLI
-/// path card, the signed-in account block with Sign out (spec 3.8), and the
-/// Developer section — the one switch that reveals the Developer menu, the
-/// chat inspector and the One-shot run window. Reachable before the CLI is
-/// configured or signed in, which is why this is a `Settings` scene rather
-/// than a rail destination.
 struct DesktopSettingsView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
@@ -18,14 +13,15 @@ struct DesktopSettingsView: View {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
           Text(Vocabulary.desktopSettingsHeading)
-            .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
+            .font(AgnesTheme.pageTitleFont)
             .foregroundStyle(AgnesTheme.text)
           Text(Vocabulary.desktopSettingsLede)
-            .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 14, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
 
         cliCard
+        appearanceCard
         authenticationCard
         accountCard
         developerSection
@@ -61,7 +57,7 @@ struct DesktopSettingsView: View {
       HStack(spacing: 9) {
         TextField(Vocabulary.desktopCliPathPlaceholder, text: $app.preferredExecutablePath)
           .textFieldStyle(.plain)
-          .font(AgnesTheme.monoFont(size: 13, relativeTo: .body))
+          .font(AgnesTheme.monoFont(size: 13))
           .padding(.horizontal, 12)
           .frame(height: 40)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 9))
@@ -87,20 +83,39 @@ struct DesktopSettingsView: View {
       if let path = app.resolvedExecutablePath {
         Label(path, systemImage: "checkmark.circle.fill")
           .font(.caption.monospaced())
-          .foregroundStyle(.green)
+          .foregroundStyle(AgnesTheme.successInk)
           .textSelection(.enabled)
       }
 
       if case .unavailable(let message) = app.cliStatus {
         HStack(alignment: .top, spacing: 9) {
           Image(systemName: "exclamationmark.triangle.fill")
-            .foregroundStyle(.orange)
+            .foregroundStyle(AgnesTheme.warnInk)
           Text(message)
             .font(.caption)
             .foregroundStyle(AgnesTheme.textSecondary)
             .textSelection(.enabled)
         }
       }
+    }
+    .agnesCard(padding: 20)
+  }
+
+  private var appearanceCard: some View {
+    VStack(alignment: .leading, spacing: 13) {
+      Label(Vocabulary.desktopAppearance, systemImage: "circle.lefthalf.filled")
+        .font(.headline)
+        .foregroundStyle(AgnesTheme.text)
+      Picker(selection: $app.appearance) {
+        ForEach(AppModel.Appearance.allCases) { appearance in
+          Text(appearance.title).tag(appearance)
+        }
+      } label: {
+        EmptyView()
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .frame(maxWidth: 360)
     }
     .agnesCard(padding: 20)
   }
@@ -112,7 +127,7 @@ struct DesktopSettingsView: View {
         .foregroundStyle(AgnesTheme.text)
 
       Text(Vocabulary.desktopAuthenticationBody)
-      .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+      .font(AgnesTheme.font(size: 14, weight: .regular))
       .foregroundStyle(AgnesTheme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
     }
@@ -134,14 +149,14 @@ struct DesktopSettingsView: View {
       if let identity = account.identity {
         VStack(alignment: .leading, spacing: 4) {
           Text(identity.name)
-            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+            .font(AgnesTheme.font(size: 14, weight: .semibold))
             .foregroundStyle(AgnesTheme.text)
           Text(identity.email)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
             .textSelection(.enabled)
           Text(identity.instance.webUrl)
-            .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
+            .font(AgnesTheme.monoFont(size: 12))
             .foregroundStyle(AgnesTheme.textMuted)
             .textSelection(.enabled)
         }
@@ -153,7 +168,7 @@ struct DesktopSettingsView: View {
         .disabled(account.isBusy)
       } else {
         Text(Vocabulary.accountSignedOutLede)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.textSecondary)
 
         Button(Vocabulary.accountSignIn) {
@@ -179,15 +194,16 @@ struct DesktopSettingsView: View {
     }
   }
 
-  /// Spec 3.6: the one switch that reveals every developer-only surface.
-  /// The command-surface card lives here, inside Developer, rather than as
-  /// its own top-level card — it is a developer surface, not something the
-  /// default app shows.
   private var developerSection: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Label(Vocabulary.desktopDeveloper, systemImage: "hammer")
+      Label(Vocabulary.desktopDeveloper, systemImage: "stethoscope")
         .font(.headline)
         .foregroundStyle(AgnesTheme.text)
+
+      Text(Vocabulary.desktopExpertModeLede)
+        .font(AgnesTheme.bodyFont)
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
 
       Toggle(
         Vocabulary.desktopDeveloperShowTools,
@@ -238,7 +254,7 @@ struct DesktopSettingsView: View {
 
   private func command(_ value: String) -> some View {
     Text(value)
-      .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
+      .font(AgnesTheme.monoFont(size: 12))
       .foregroundStyle(AgnesTheme.textSecondary)
       .textSelection(.enabled)
       .padding(.horizontal, 11)
@@ -289,8 +305,8 @@ private struct CLIStatusBadge: View {
 
   private var color: Color {
     switch status {
-    case .ready: .green
-    case .unavailable: .orange
+    case .ready: AgnesTheme.successInk
+    case .unavailable: AgnesTheme.warnIcon
     case .checking: AgnesTheme.action
     case .idle: AgnesTheme.textMuted
     }

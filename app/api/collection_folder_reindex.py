@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.auth.access import PRINCIPAL_TYPES, can_access_collection, can_access_session, require_collection_access
+from app.auth.access import PRINCIPAL_TYPES, can_access_session, can_user_access_collection, require_collection_access
+from app.auth.read_scope import get_read_scope
 from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
 from connectors.sharepoint import crawler, graph_client
@@ -19,6 +20,7 @@ from connectors.sharepoint.folder_reindex import (
     FOLDER_REINDEX_JOB_KIND,
     FolderRefusal,
     ReindexFailure,
+    can_open_folder_path,
     folder_reindex_idempotency_key,
     folder_up_to_date_as_of,
     normalize_rel_path,
@@ -30,6 +32,7 @@ from connectors.sharepoint.folder_reindex import (
 from connectors.sharepoint.settings import SharePointSettingsError
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ class FolderReindexRequest(BaseModel):
 class FolderReindexQueued(BaseModel):
     job_id: str
     state: JobState
-    path: str
+    path: str | None = None
     files_in_folder: int
     size_level: SizeLevel | None
 
@@ -81,12 +84,13 @@ class FolderReindexCounts(BaseModel):
 class FolderReindexStatus(BaseModel):
     job_id: str
     state: JobState
-    path: str
+    path: str | None = None
     started_at: datetime | None
     finished_at: datetime | None
     counts: FolderReindexCounts | None
     error: str | None
     up_to_date_as_of: datetime | None
+    permission_check: Literal["waiting"] | None = None
 
 
 @dataclass(frozen=True)
@@ -127,13 +131,13 @@ def folder_reindex_available(collection_id: str) -> bool:
     return ready and bool(plain_feeding_scopes(collection_id))
 
 
-def reindexable_folder(collection_id: str, raw_folder: str | None) -> str | None:
+def reindexable_folder(collection_id: str, raw_folder: str | None, scope: ReadScope) -> str | None:
     from src.repositories import corpus_files_repo
 
     folder = normalize_rel_path(raw_folder or "")
     if folder is None or not folder_reindex_available(collection_id):
         return None
-    if corpus_files_repo().count_under_folder(collection_id, folder, cap=1) == 0:
+    if corpus_files_repo().count_under_folder(collection_id, folder, cap=1, scope=scope) == 0:
         return None
     return folder
 
@@ -147,7 +151,11 @@ def folder_link_target(collection_id: str, raw_query: str | None, user: dict) ->
     try:
         if not folder_reindex_available(collection_id):
             return FolderLinkTarget(link=query, path=None)
-        resolved = asyncio.run(resolve_link(collection_id, query, can_access=_requester(user).can_access))
+        resolved = asyncio.run(
+            resolve_link(
+                collection_id, query, can_access=_requester(user).can_access, read_scope=read_scope_for_request(user)
+            )
+        )
     except (RequiresPostgresBackend, *SHAREPOINT_DID_NOT_ANSWER) as exc:
         logger.info("folder reindex: a pasted link could not be resolved for collection %s: %s", collection_id, exc)
         return FolderLinkTarget(link=query, path=None)
@@ -158,7 +166,7 @@ def folder_link_target(collection_id: str, raw_query: str | None, user: dict) ->
 
 
 def folder_reindex_panel(
-    collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None
+    collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None, scope: ReadScope
 ) -> FolderReindexPanel | None:
     from src.repositories import corpus_files_repo, jobs_repo
 
@@ -167,11 +175,19 @@ def folder_reindex_panel(
             if link_target.path is None:
                 return None
             folder = link_target.path
-        else:
-            folder = reindexable_folder(collection_id, raw_folder)
-            if folder is None:
+            if (
+                scope.sp_active
+                and corpus_files_repo().count_under_folder(collection_id, folder, cap=1, scope=scope) == 0
+            ):
                 return None
-        files_in_folder = corpus_files_repo().count_under_folder(collection_id, folder, cap=FOLDER_FILE_COUNT_CAP)
+        else:
+            shown = reindexable_folder(collection_id, raw_folder, scope)
+            if shown is None or not asyncio.run(can_open_folder_path(collection_id, shown, scope)):
+                return None
+            folder = shown
+        files_in_folder = corpus_files_repo().count_under_folder(
+            collection_id, folder, cap=FOLDER_FILE_COUNT_CAP, scope=scope
+        )
         return FolderReindexPanel(
             path=folder,
             up_to_date_as_of=folder_up_to_date_as_of(collection_id, folder),
@@ -180,7 +196,7 @@ def folder_reindex_panel(
             link=link_target.link if link_target is not None else None,
             active_job_id=jobs_repo().active_folder_job_id(FOLDER_REINDEX_JOB_KIND, collection_id, folder),
         )
-    except RequiresPostgresBackend:
+    except (RequiresPostgresBackend, *SHAREPOINT_DID_NOT_ANSWER):
         return None
 
 
@@ -219,7 +235,7 @@ def _requester(user: Any) -> Requester:
         agent_id=None,
         caller_user_id=None,
         notify_user_id=user["id"],
-        can_access=lambda collection_id: can_access_collection(user["id"], collection_id),
+        can_access=lambda collection_id: can_user_access_collection(user, collection_id),
     )
 
 
@@ -232,6 +248,7 @@ def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
     "/{collection_id}/folder-reindex",
     status_code=202,
     response_model=FolderReindexQueued,
+    response_model_exclude_unset=True,
     responses={
         403: {
             "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
@@ -250,11 +267,14 @@ async def request_folder_reindex(
     collection_id: str,
     body: FolderReindexRequest,
     user=Depends(require_collection_access("{collection_id}")),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
     background sync: new and changed files are indexed and files deleted from the folder are removed.
     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
-    more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true."""
+    more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
+    Under the Document read model the caller must also be able to open the folder in SharePoint, the
+    answers carry no path, and reindexed files stay hidden until a permission check."""
     if isinstance(user, PRINCIPAL_TYPES) and not isinstance(user, AgentPrincipal):
         raise HTTPException(status_code=403, detail={"error": "folder_reindex_requires_a_user_or_agent"})
     from src.repositories import corpus_files_repo, jobs_repo
@@ -264,12 +284,12 @@ async def request_folder_reindex(
         if body.link is not None:
             if not folder_reindex_available(collection_id):
                 return _not_reindexable(collection_id, "unavailable")
-            resolved = await resolve_link(collection_id, body.link, can_access=requester.can_access)
+            resolved = await resolve_link(collection_id, body.link, can_access=requester.can_access, read_scope=scope)
         else:
-            folder = reindexable_folder(collection_id, body.path)
+            folder = reindexable_folder(collection_id, body.path, scope)
             if folder is None:
                 return _not_reindexable(collection_id, "not_shown")
-            resolved = await resolve_folder(collection_id, folder, can_access=requester.can_access)
+            resolved = await resolve_folder(collection_id, folder, can_access=requester.can_access, read_scope=scope)
     except SHAREPOINT_DID_NOT_ANSWER as exc:
         logger.warning("folder reindex: SharePoint did not answer for collection %s: %s", collection_id, exc)
         return JSONResponse(status_code=502, content={"error": "sharepoint_unavailable"})
@@ -279,7 +299,7 @@ async def request_folder_reindex(
     from app.worker.registry import job_max_attempts
 
     files_in_folder = corpus_files_repo().count_under_folder(
-        collection_id, resolved.rel_path, cap=FOLDER_FILE_COUNT_CAP
+        collection_id, resolved.rel_path, cap=FOLDER_FILE_COUNT_CAP, scope=scope
     )
     size_level = folder_size_level(files_in_folder)
     if size_level is not None and not body.confirm_large:
@@ -287,7 +307,7 @@ async def request_folder_reindex(
             status_code=409,
             content={
                 "error": "folder_is_large",
-                "path": resolved.rel_path,
+                **scope.folder_path(resolved.rel_path),
                 "files_in_folder": files_in_folder,
                 "size_level": size_level,
             },
@@ -306,6 +326,7 @@ async def request_folder_reindex(
             "requested_by_agent": requester.agent_id,
             "requested_by_caller": requester.caller_user_id,
             "notify_user_id": requester.notify_user_id,
+            "credential_surface": user.get("credential_surface") if isinstance(user, dict) else None,
         },
         idempotency_key=folder_reindex_idempotency_key(resolved.connection_id, resolved.folder_item_id),
         max_attempts=job_max_attempts(FOLDER_REINDEX_JOB_KIND),
@@ -327,7 +348,7 @@ async def request_folder_reindex(
     return FolderReindexQueued(
         job_id=job["id"],
         state=_state_of(job),
-        path=resolved.rel_path,
+        **scope.folder_path(resolved.rel_path),
         files_in_folder=files_in_folder,
         size_level=size_level,
     )
@@ -336,12 +357,14 @@ async def request_folder_reindex(
 @router.get(
     "/{collection_id}/folder-reindex/{job_id}",
     response_model=FolderReindexStatus,
+    response_model_exclude_unset=True,
     responses={404: {"description": "no folder reindex with this id was requested through this collection"}},
 )
 async def get_folder_reindex(
     collection_id: str,
     job_id: str,
     user=Depends(require_collection_access("{collection_id}")),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Progress of a folder reindex requested through this collection, and how current the folder is."""
     from src.repositories import jobs_repo
@@ -357,16 +380,17 @@ async def get_folder_reindex(
         raise HTTPException(status_code=404, detail={"error": "folder_reindex_not_found"})
     state = _state_of(job)
     result = payload.get("result")
+    finished = result if state == "done" and isinstance(result, dict) else None
+    projection = scope.folder_result_projection(payload, finished)
+    counts = projection.pop("counts")
     path = str(payload.get("rel_path") or "")
     return FolderReindexStatus(
         job_id=job_id,
         state=state,
-        path=path,
+        **projection,
         started_at=job.get("started_at"),
         finished_at=job.get("finished_at"),
-        counts=FolderReindexCounts(**{k: int(result.get(k) or 0) for k in FolderReindexCounts.model_fields})
-        if state == "done" and isinstance(result, dict)
-        else None,
+        counts=FolderReindexCounts(**counts) if counts is not None else None,
         error=_public_error(job.get("error")) if state == "failed" else None,
         up_to_date_as_of=folder_up_to_date_as_of(collection_id, path) if path else None,
     )

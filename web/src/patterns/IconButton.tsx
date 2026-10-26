@@ -1,0 +1,46 @@
+import { Children, forwardRef, type ComponentProps, type ReactNode } from 'react'
+import { Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { Info as InfoIcon } from '@keboola/design/icons'
+
+export interface IconButtonProps extends Omit<ComponentProps<typeof Button>, 'aria-label'> {
+  label: string
+  tooltipPlacement?: ComponentProps<typeof Tooltip>['placement']
+}
+
+function hasVisibleText(children: ReactNode): boolean {
+  return Children.toArray(children).some(
+    (child) => (typeof child === 'string' && child.trim() !== '') || typeof child === 'number',
+  )
+}
+
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, tooltipPlacement = 'top', type = 'button', children, ...rest },
+  ref,
+) {
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={label} placement={tooltipPlacement} triggerAsChild>
+        <Button
+          ref={ref}
+          type={type}
+          aria-label={hasVisibleText(children) ? undefined : label}
+          {...rest}
+        >
+          {children}
+        </Button>
+      </Tooltip>
+    </TooltipProvider>
+  )
+})
+
+export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={children} placement="top" triggerAsChild>
+        <button type="button" className="tw:inline-flex tw:align-middle" aria-label={label}>
+          <InfoIcon aria-hidden size={14} />
+        </button>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}

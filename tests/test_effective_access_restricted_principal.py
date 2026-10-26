@@ -20,6 +20,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.session_principal import (
     PRINCIPAL_TYPES,
     AgentPrincipal,
+    ChannelPrincipal,
     DataAppViewerPrincipal,
     SessionPrincipal,
 )
@@ -45,6 +46,17 @@ RESTRICTED_PRINCIPALS = [
         owner_email="u1@example.com",
         viewer_user_id="u2",
         viewer_email="u2@example.com",
+        intersection={},
+    ),
+    ChannelPrincipal(
+        session_id="s1",
+        channel_id="c1",
+        thread_id="t1",
+        agent_id="a1",
+        member_user_ids=("u1", "u2"),
+        turn_id="turn1",
+        attempt=1,
+        actor_user_id="u1",
         intersection={},
     ),
 ]

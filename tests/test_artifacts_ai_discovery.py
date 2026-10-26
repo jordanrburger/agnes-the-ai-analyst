@@ -140,7 +140,7 @@ def test_an_agent_gets_markdown_instructions(reader_client, instance_only):
     text = response.text
     assert "Agnes Artifact" in text
     assert "Authorization: Bearer" in text
-    assert f"{MAIN_URL}/me/profile#tokens" in text
+    assert f"{MAIN_URL}/settings/api" in text
     assert "artifact_get" in text
     assert "agnes artifact" in text
     assert "/context" in text and "/llms.txt" in text
@@ -245,7 +245,7 @@ def test_locked_browser_gets_unlock_form_with_ai_section(reader_client, locked):
 def test_context_describes_negotiation_and_links_llms(reader_client):
     body = reader_client.get("/context").json()
     auth = body["authentication"]
-    assert auth["personal_access_token_page"] == f"{MAIN_URL}/me/profile#tokens"
+    assert auth["personal_access_token_page"] == f"{MAIN_URL}/settings/api"
     assert "text/markdown" in auth["unauthenticated_response"]["default"]
     assert body["llms_txt"] == "/llms.txt"
     assert "guest_proposals" not in body and "feedback" not in body
@@ -257,7 +257,7 @@ def test_context_describes_negotiation_and_links_llms(reader_client):
 def test_llms_txt_describes_negotiation_and_links_context(reader_client):
     text = reader_client.get("/llms.txt").text
     assert "/context" in text
-    assert "/me/profile#tokens" in text
+    assert "/settings/api" in text
     assert "Markdown" in text and "401" in text
     assert "comments" in text.lower()
     assert "live data" in text.lower()

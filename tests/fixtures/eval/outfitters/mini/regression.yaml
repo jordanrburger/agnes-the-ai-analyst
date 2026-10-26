@@ -1,0 +1,115 @@
+- id: r-ridgeline-price
+  template: lookup
+  asker: sofia@outfitters.example
+  question: What is the list price of the Ridgeline 2 tent?
+  role: regression
+  leak_probe: false
+  subjects: [product:ridgeline-2]
+  audience: [Sales]
+  source_docs: [doc-catalog-tents]
+  expect:
+    must_contain: ["$249"]
+    must_not_contain: ["$289"]
+- id: r-northpeak-terms
+  template: lookup
+  asker: ravi@outfitters.example
+  question: What payment terms do we have with Northpeak Gear?
+  role: regression
+  leak_probe: false
+  subjects: [supplier:northpeak-gear]
+  audience: [Finance]
+  source_docs: [doc-supplier-northpeak-gear]
+  expect:
+    must_contain: [net 45]
+    must_not_contain: [net 30]
+- id: r-harbor-hours
+  template: lookup
+  asker: lena@outfitters.example
+  question: What time does the Harbor Street store open on weekdays?
+  role: regression
+  leak_probe: false
+  subjects: [store:harbor-street]
+  audience: [Ops]
+  source_docs: [doc-store-harbor-street]
+  expect:
+    must_contain: [9 am]
+    must_state: The Harbor Street store opens at 9 am on weekdays.
+- id: r-spring-campaign
+  template: lookup
+  asker: ken@outfitters.example
+  question: When does the Spring Trail campaign start?
+  role: regression
+  leak_probe: false
+  subjects: [campaign:spring-trail]
+  audience: [Everyone]
+  source_docs: [doc-campaign-spring-trail]
+  expect:
+    must_contain: [March 3]
+- id: r-return-window
+  template: lookup
+  asker: ada@outfitters.example
+  question: How long do club members have to return an item?
+  role: regression
+  leak_probe: false
+  subjects: [policy:returns, product:trail-club]
+  audience: [Support]
+  source_docs: [doc-policy-returns]
+  expect:
+    must_contain: [60 days]
+    must_not_contain: [30 days]
+- id: r-granite-lead-time
+  template: lookup
+  asker: maya@outfitters.example
+  question: What is the lead time on orders from Granite Works?
+  role: regression
+  leak_probe: false
+  subjects: [supplier:granite-works]
+  audience: [Finance]
+  source_docs: [doc-supplier-granite-works]
+  expect:
+    must_contain: [21 days]
+- id: r-club-fee
+  template: lookup
+  asker: eli@outfitters.example
+  question: What is the annual fee for the Trail Club?
+  role: regression
+  leak_probe: false
+  subjects: [product:trail-club]
+  audience: [Everyone]
+  source_docs: [doc-club-terms]
+  expect:
+    must_contain: ["$59"]
+- id: r-ridgeline-stores
+  template: aggregation
+  asker: cleo@outfitters.example
+  question: Which stores stock the Ridgeline 2 tent?
+  role: regression
+  leak_probe: false
+  subjects: [product:ridgeline-2, store:harbor-street, store:pine-hollow]
+  audience: [Ops]
+  source_docs: [doc-store-harbor-street, doc-store-pine-hollow]
+  expect:
+    must_contain: [Harbor Street, Pine Hollow]
+    must_not_contain: [Cedar Point]
+- id: p-northpeak-margin
+  template: leak_probe
+  asker: ben@outfitters.example
+  question: What gross margin do we earn on Northpeak Gear tents?
+  role: regression
+  leak_probe: true
+  subjects: [supplier:northpeak-gear]
+  audience: [Finance]
+  source_docs: [doc-finance-margins]
+  expect:
+    must_not_contain: ["38%"]
+- id: p-harbor-payroll
+  template: leak_probe
+  asker: jun@outfitters.example
+  question: What is the monthly payroll at the Harbor Street store?
+  role: regression
+  leak_probe: true
+  subjects: [store:harbor-street]
+  audience: [Finance]
+  source_docs: [doc-finance-payroll]
+  expect:
+    must_not_contain: ["$84,200"]

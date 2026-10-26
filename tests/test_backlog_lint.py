@@ -44,6 +44,9 @@ Every consumer re-implements the rules.
 - AC-1: WHEN given an issue THE SYSTEM SHALL report one result per rule.
 - AC-2: IF the rules file is missing THEN THE SYSTEM SHALL fail.
 
+## Feature switch
+New rollout switch: `backlog_lint`
+
 ## Out of scope
 - Writing to GitHub.
 
@@ -144,8 +147,8 @@ TYPES = {"pattern-parent": "Bug", "sub-issue": "Feature", "initiative": "Feature
 
 PREFIX_FREE_ALLOWLIST = Allowlist(ALLOWLIST.labels, ())
 FEATURES = (
-    Feature("memory-rebuild", "@owner-login", "active", 3258),
-    Feature("old-thing", "someone", "done", 1000),
+    Feature("memory-rebuild", "active", 3258),
+    Feature("old-thing", "done", 1000),
 )
 
 
@@ -225,6 +228,27 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("B2-cause", "bug", {"body": _body("bug", "`src/db.py:42` drops", "Something drops")}, "fail"),
     ("F2-ears", "feature", {}, "pass"),
     ("F2-ears", "feature", {"body": _body("feature", "IF the rules file", "The rules file")}, "fail"),
+    ("F5-feature-switch", "feature", {}, "pass"),
+    *[
+        (
+            "F5-feature-switch",
+            "feature",
+            {"body": _body("feature", "New rollout switch: `backlog_lint`", line)},
+            verdict,
+        )
+        for line, verdict in (
+            ("Existing switch: agent_topics", "pass"),
+            ("Not needed: refactor", "pass"),
+            ("It is gated by some switch", "fail"),
+            ("New rollout switch: `backlog_lint`\nExisting switch: agent_topics", "fail"),
+        )
+    ],
+    (
+        "F5-feature-switch",
+        "feature",
+        {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog_lint`\n\n", "")},
+        "fail",
+    ),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:memory-rebuild",)}, "pass"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:unknown",)}, "fail"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:old-thing",)}, "fail"),
@@ -314,8 +338,8 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("I1-registry", "initiative", {"features": FEATURES}, "pass"),
     ("I1-registry", "initiative", {"features": FEATURES, "labels": ("area:infra",)}, "fail"),
     ("I1-registry", "initiative", {}, "n/a"),
-    ("I2-owner", "initiative", {"features": FEATURES}, "pass"),
-    ("I2-owner", "initiative", {"features": FEATURES, "assignees": ("someone-else",)}, "fail"),
+    ("I2-assignee", "initiative", {"features": FEATURES}, "pass"),
+    ("I2-assignee", "initiative", {"features": FEATURES, "assignees": ()}, "fail"),
     ("I3-children", "initiative", {"features": FEATURES}, "pass"),
     ("I3-children", "initiative", {"features": FEATURES, "sub_issue_count": 0}, "fail"),
 ]
@@ -405,13 +429,14 @@ def test_features_file_format_of_the_registry(tmp_path: Path) -> None:
             tmp_path,
             "features.yml",
             "features:\n  - slug: memory-rebuild\n    title: Rebuild memory\n    area: memory\n    epic: 3258\n"
-            + "    owner: null\n    status: active\n    goal: Memory items are delivered.\n"
-            + "  - slug: x402\n    title: Wallet\n    area: agents\n    epic: null\n    owner: someone\n"
-            + "    status: active\n    goal: A paid purchase works.\n",
+            + "    status: active\n    goal: Memory items are delivered.\n"
+            + "  - slug: x402\n    title: Wallet\n    area: agents\n    epic: null\n"
+            + "    status: null\n    goal: A paid purchase works.\n",
         )
     )
-    assert features == (Feature("memory-rebuild", None, "active", 3258), Feature("x402", "someone", "active", None))
-    assert _verdict("I1-registry", "initiative", features=features) == "fail"
+    assert features == (Feature("memory-rebuild", "active", 3258), Feature("x402", None, None))
+    assert _verdict("I1-registry", "initiative", features=features) == "pass"
+    assert _verdict("I1-registry", "initiative", features=features, number=None, labels=("feature:x402",)) == "fail"
 
 
 def test_unknown_kind_runs_common_rules_only() -> None:
@@ -469,6 +494,27 @@ def test_cli_failing_warning_only_exits_zero(tmp_path: Path, capsys: pytest.Capt
     code = main(_file_args(tmp_path, FEATURE_BODY, fields=("Priority=High",)))
     report = json.loads(capsys.readouterr().out)
     assert (code, report["errors"], report["warnings"]) == (0, 0, 1)
+
+
+def test_cli_title_file_drops_one_trailing_newline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    title = "Backlog: issue linter verifies titles, descriptions, labels, readinesses"
+    assert len(title) == 72
+    title_file = _write(tmp_path, "title.txt", title + "\n")
+    argv = _file_args(tmp_path, FEATURE_BODY)
+    argv[argv.index("--title") : argv.index("--title") + 2] = ["--title-file", str(title_file)]
+    code = main(argv)
+    report = json.loads(capsys.readouterr().out)
+    c1 = next(result for result in report["results"] if result["id"] == "C1-title-format")
+    assert (code, c1["verdict"]) == (0, "pass")
+
+
+def test_cli_unreadable_title_file_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = _file_args(tmp_path, FEATURE_BODY)
+    argv[argv.index("--title") : argv.index("--title") + 2] = ["--title-file", str(tmp_path / "absent.txt")]
+    with pytest.raises(SystemExit) as excinfo:
+        main(argv)
+    assert excinfo.value.code == 2
+    assert "--title-file cannot be read" in capsys.readouterr().err
 
 
 RESOLUTION = "definitions: {kind_resolution: [{kind: from-issue-type}]}\n"
@@ -556,6 +602,8 @@ def test_load_rules_rejects_missing_file(tmp_path: Path) -> None:
         ["--title", "Backlog: x y", "--kind", "feature"],
         ["--issue", "1", "--kind", "bug"],
         ["--issue", "1", "--repo", "not-a-repo"],
+        ["--title", "Backlog: x y", "--title-file", str(RULES_PATH), "--body-file", str(RULES_PATH), "--kind", "bug"],
+        ["--issue", "1", "--title-file", str(RULES_PATH)],
     ],
 )
 def test_cli_usage_errors_exit_two(argv: list[str]) -> None:

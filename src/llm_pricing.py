@@ -30,7 +30,10 @@ approximation — the relative shape (cached vs uncached) still holds.
 
 from __future__ import annotations
 
+import difflib
+import re
 from dataclasses import dataclass
+from typing import Any
 
 CACHE_WRITE_MULTIPLIER = 1.25
 CACHE_READ_MULTIPLIER = 0.1
@@ -74,9 +77,8 @@ PRICES: dict[str, ModelPrice] = {
     "claude-opus-4-8": ModelPrice(5.0, 25.0),
     "claude-opus-4-7": ModelPrice(5.0, 25.0),
     "claude-opus-4-6": ModelPrice(5.0, 25.0),
-    # $2/$10 was the introductory rate, through 2026-08-31 only; standard
-    # pricing (matching Sonnet 4.6) applies from 2026-09-01.
-    "claude-sonnet-5": ModelPrice(3.0, 15.0),
+    "claude-sonnet-5-5": ModelPrice(2.0, 10.0, cache_read_multiplier=0.05),
+    "claude-sonnet-5": ModelPrice(2.0, 10.0),
     "claude-sonnet-4-6": ModelPrice(3.0, 15.0),
     "claude-haiku-5-5": ModelPrice(0.10, 0.50, long_prompt_tokens=100_000, long_prompt_price=ModelPrice(0.50, 2.50)),
     "claude-haiku-4-5": ModelPrice(1.0, 5.0),
@@ -113,6 +115,34 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
 
 def known_model(model: str | None) -> bool:
     return _resolve(model)[0] is not None
+
+
+def costliest_model() -> str:
+    return max(PRICES, key=lambda key: (PRICES[key].output_per_mtok, PRICES[key].input_per_mtok))
+
+
+_SNAPSHOT_SUFFIX = re.compile(r"(-\d{8}|@[\w.-]+|-v\d+(:\d+)?)")
+
+
+def _known_model_id(model_id: str) -> bool:
+    return any(
+        model_id == known
+        or (model_id.startswith(known) and _SNAPSHOT_SUFFIX.fullmatch(model_id[len(known) :]) is not None)
+        for known in PRICES
+    )
+
+
+def unknown_claude_model_warning(model: Any) -> str | None:
+    if not isinstance(model, str):
+        return None
+    candidate = model.strip()
+    bare = candidate.lower().removeprefix("anthropic.")
+    if not bare.startswith("claude") or _known_model_id(bare):
+        return None
+    dashed = re.sub(r"[._]", "-", bare)
+    suggestion = dashed if _known_model_id(dashed) else next(iter(difflib.get_close_matches(bare, PRICES, n=1)), None)
+    hint = f"; did you mean {suggestion}?" if suggestion else "."
+    return f"{candidate} isn't a known model id{hint} If the provider does not serve it, every call that uses it fails."
 
 
 def resolve_price(model: str | None) -> ModelPrice:

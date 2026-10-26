@@ -36,7 +36,7 @@ class _StubRegistryRepo:
         return []
 
 
-def test_metrics_export_and_validate_never_open_system_duckdb_on_pg(monkeypatch, tmp_path):
+def test_metrics_export_and_validate_never_open_system_duckdb_on_pg(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(db_mod, "get_system_db", _boom)
     monkeypatch.setattr(metrics_mod, "use_pg", lambda: True)
     monkeypatch.setattr(repos_mod, "use_pg", lambda: True)
@@ -47,8 +47,12 @@ def test_metrics_export_and_validate_never_open_system_duckdb_on_pg(monkeypatch,
     metrics_mod.export_metrics(output_dir=str(tmp_path))
     metrics_mod.validate_metrics()
 
+    out = capsys.readouterr().out
+    assert f"Exported 0 metric(s) to {tmp_path}" in out
+    assert "Total: 0 metric(s) — 0 OK, 0 WARN" in out
 
-def test_break_glass_grant_admin_never_opens_system_duckdb_on_pg(monkeypatch):
+
+def test_break_glass_grant_admin_never_opens_system_duckdb_on_pg(monkeypatch, capsys):
     monkeypatch.setattr(db_mod, "get_system_db", _boom)
     monkeypatch.setattr(repos_mod, "use_pg", lambda: True)
 
@@ -70,6 +74,8 @@ def test_break_glass_grant_admin_never_opens_system_duckdb_on_pg(monkeypatch):
 
     # Would raise RuntimeError before the fix.
     admin_mod.break_glass_grant_admin(email="ops@example.com", yes=True)
+
+    assert f"ops@example.com is already a member of '{db_mod.SYSTEM_ADMIN_GROUP}'." in capsys.readouterr().out
 
 
 def test_break_glass_grant_admin_tolerates_a_padded_address(monkeypatch):

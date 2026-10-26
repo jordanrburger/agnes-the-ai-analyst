@@ -9,22 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def store_engine(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def store_engine(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
     db_pg.dispose()
     return db_pg.get_engine()
@@ -403,6 +394,25 @@ def test_store_submission_list_for_admin_default_hides_lifecycle_end(store_engin
     # Explicit deleted chip surfaces the dead row
     items, _ = repo.list_for_admin(lifecycle="deleted")
     assert {i["name"] for i in items} == {"dead"}
+
+    repo.create(submitter_id="u2", submitter_email="ana@example.com", type="agent",
+                name="helper", version="2.0", status="approved")
+    items, _ = repo.list_for_admin(status=["approved"], lifecycle=["deleted"])
+    assert {i["name"] for i in items} == {"dead", "helper"}
+    items, _ = repo.list_for_admin(types=["agent", "plugin"])
+    assert {i["name"] for i in items} == {"helper"}
+    items, _ = repo.list_for_admin(query="ANA@")
+    assert {i["name"] for i in items} == {"helper"}
+    items, _ = repo.list_for_admin(query="helper ana@")
+    assert {i["name"] for i in items} == {"helper"}
+    items, _ = repo.list_for_admin(query="helper nobody")
+    assert items == []
+    repo.create(submitter_id="u2", submitter_email=None, type="skill",
+                name="100%_done", version="1", status="approved")
+    items, _ = repo.list_for_admin(query="0%_")
+    assert {i["name"] for i in items} == {"100%_done"}
+    items, _ = repo.list_for_admin(query="h_lper")
+    assert items == []
 
 
 def test_browse_listing_and_category_counts_see_an_everyone_scoped_grant(store_engine):

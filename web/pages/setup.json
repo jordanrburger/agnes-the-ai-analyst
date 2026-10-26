@@ -1,7 +1,15 @@
 {
   "path": "/setup",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Setup",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

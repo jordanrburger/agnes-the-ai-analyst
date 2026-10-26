@@ -77,7 +77,7 @@ def world(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
     monkeypatch.setattr(sa_bq, "get_valid_access_token", lambda user_id, *, connection_key: (f"tok-{user_id}", 1))
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_RecordingAnalytics()), raising=False)
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_RecordingAnalytics()), raising=False)
     runner = _UserRunner()
     monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
     upstream = _Upstream()
@@ -87,6 +87,8 @@ def world(tmp_path, monkeypatch, pg_engine):
         runner=runner,
         upstream=upstream,
         browser_token=create_access_token("owner1", "owner@test.com"),
+        pg_engine=pg_engine,
+        monkeypatch=monkeypatch,
     )
 
 
@@ -186,3 +188,106 @@ def test_a_refused_session_gets_no_viewer_data_token_on_a_websocket(world, monke
 
     assert exc.value.code == 4403
     assert connected == []
+
+
+def _pat(name: str) -> tuple[str, str]:
+    import hashlib
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token("owner1", "owner@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id="owner1",
+        name=name,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    return token_id, token
+
+
+def _viewer_token_via_bearer(world, token: str) -> str:
+    from app.auth.data_app_viewer import VIEWER_TOKEN_HEADER
+
+    served = world.client.get(f"/apps/{SLUG}/hello", headers=_auth(token))
+    assert served.status_code == 200, served.text
+    return world.upstream.requests[-1].headers[VIEWER_TOKEN_HEADER]
+
+
+@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["pat", "preview"])
+def test_a_viewer_token_dies_with_the_pat_it_was_minted_from(world, mint):
+    from src.repositories import access_token_repo
+
+    pat_id, pat = _pat("cli")
+    viewer_token = mint(world, pat)
+    assert _query(world, viewer_token).status_code == 200
+
+    access_token_repo().revoke(pat_id)
+
+    r = _query(world, viewer_token)
+    assert r.status_code == 401, r.text
+    assert world.runner.calls[1:] == []
+
+
+def _browser_session(world) -> tuple[str, object]:
+    import sqlalchemy as sa
+
+    def revoke() -> None:
+        with world.pg_engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET session_revoked_before = now() + interval '1 minute' WHERE id = 'owner1'")
+            )
+
+    return world.browser_token, revoke
+
+
+def _expiring_browser_session(world) -> tuple[str, object]:
+    from datetime import UTC, datetime, timedelta
+
+    from app.auth import pat_resolver
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("owner1", "owner@test.com", expires_delta=timedelta(minutes=1))
+
+    class _AfterSessionExpiry(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz or UTC) + timedelta(minutes=2)
+
+    return token, lambda: world.monkeypatch.setattr(pat_resolver, "datetime", _AfterSessionExpiry)
+
+
+def _mcp_oauth(world) -> tuple[str, object]:
+    import time
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import oauth_clients_repo
+
+    token = create_access_token("owner1", "owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    oauth_clients_repo().save_access_token(
+        token=token, client_id="test-connector", scopes=[], expires_at=int(time.time()) + 3600, subject="owner1"
+    )
+    return token, lambda: oauth_clients_repo().revoke_access_token(token)
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [_browser_session, _expiring_browser_session, _mcp_oauth],
+    ids=["session", "expired-session", "mcp-oauth"],
+)
+@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["direct", "preview"])
+def test_a_viewer_token_dies_with_the_session_or_connector_token_it_was_minted_from(world, mint, credential):
+    token, revoke = credential(world)
+    viewer_token = mint(world, token)
+    assert _query(world, viewer_token).status_code == 200
+
+    revoke()
+
+    r = _query(world, viewer_token)
+    assert r.status_code == 401, r.text
+    assert world.runner.calls[1:] == []

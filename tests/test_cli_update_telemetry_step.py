@@ -33,7 +33,7 @@ def _enable(env, *, claude=True, codex=True):
     telemetry_token.save(record)
     grants = {}
     if claude:
-        grants["claude-code"] = telemetry_setup.apply_claude(SERVER, force=False)["grant"]
+        grants["claude-code"] = telemetry_setup.install_claude(SERVER, force=False)["grant"]
     if codex:
         grants["codex"] = telemetry_setup.apply_codex(SERVER, "SECRET", force=False)["grant"]
     save_config({"telemetry_enabled": True, "telemetry_grant": grants})
@@ -112,11 +112,14 @@ def test_server_change_reports_the_claude_row_as_a_warning(env):
     from cli.config import save_config
 
     save_config({"server": "https://b.example.com"})
+    assert (env / "agnes" / "telemetry-headers.json").exists()
     row = _run()
     assert row["status"] == "warning"
     assert "claude-code=no_token" in row["detail"]
     assert "helper refuses" in row["detail"]
     assert SERVER in row["detail"]
+    assert not (env / "agnes" / "telemetry-headers.json").exists()
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "https://b.example.com/api/otlp"
 
 
 def test_non_default_profile_skips_codex(env, monkeypatch):
@@ -144,3 +147,98 @@ def test_a_grant_holding_a_token_is_migrated(env):
     assert "SECRET" in (env / "agnes" / "config.yaml").read_text()
     _run()
     assert "SECRET" not in (env / "agnes" / "config.yaml").read_text()
+
+
+def test_update_moves_an_earlier_cli_helper_to_the_helper_file(env):
+    from cli.config import save_config
+
+    grants = _enable(env, codex=False)
+    legacy = "/home/u/.local/bin/agnes --profile default telemetry headers"
+    data = _settings(env)
+    data["otelHeadersHelper"] = legacy
+    (env / "claude" / "settings.json").write_text(json.dumps(data))
+    save_config({"telemetry_grant": {"claude-code": {**grants["claude-code"], "otelHeadersHelper": legacy}}})
+    (env / "agnes" / "telemetry-headers.json").unlink()
+    row = _run()
+    assert row["status"] == "ok", row
+    assert _settings(env)["otelHeadersHelper"] == str(env / "agnes" / "telemetry-headers.sh")
+    header = json.loads((env / "agnes" / "telemetry-headers.json").read_text())
+    assert header == {"Authorization": "Bearer SECRET"}
+
+
+@pytest.fixture
+def required_server(env, monkeypatch):
+    import httpx
+
+    (env / "agnes" / "token.json").write_text(
+        json.dumps({"access_token": "pat-1", "email": "a@example.com", "server": SERVER})
+    )
+    fake = {
+        "routes": {
+            ("GET", "/api/me"): httpx.Response(200, json={"telemetry": {"required": True}}),
+            ("GET", "/api/catalog/tables"): httpx.Response(200, json=[]),
+            ("POST", "/auth/tokens/telemetry"): httpx.Response(201, json={"token": "tel-9", "id": "9", "name": "t"}),
+        },
+        "seen": [],
+    }
+
+    def handler(request):
+        fake["seen"].append((request.method, request.url.path))
+        return fake["routes"].get((request.method, request.url.path), httpx.Response(404, json={}))
+
+    def fake_get_client(timeout=30.0):
+        return httpx.Client(base_url=SERVER, transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("cli.client.get_client", fake_get_client)
+    return fake
+
+
+def test_a_server_that_requires_telemetry_turns_it_on_when_it_was_off(env, required_server):
+    from cli.config import load_config
+
+    row = _run()
+    assert row["status"] == "ok", row
+    assert load_config()["telemetry_enabled"] is True
+    assert telemetry_token.load()["token"] == "tel-9"
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"
+    assert ("POST", "/auth/tokens/telemetry") in required_server["seen"]
+
+
+def test_a_disabled_telemetry_stays_off_when_the_server_does_not_require_it(env, required_server):
+    import httpx
+
+    required_server["routes"][("GET", "/api/me")] = httpx.Response(200, json={"telemetry": {"required": False}})
+    assert _run()["status"] == "skipped"
+    assert ("POST", "/auth/tokens/telemetry") not in required_server["seen"]
+
+
+def test_a_required_member_gets_a_deleted_token_and_an_edited_setting_back(env, required_server):
+    _enable(env)
+    telemetry_token.clear()
+    assert _run()["status"] == "ok"
+    assert telemetry_token.load()["token"] == "tel-9"
+
+    data = _settings(env)
+    data["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://elsewhere.example.com/api/otlp"
+    (env / "claude" / "settings.json").write_text(json.dumps(data))
+    assert _run()["status"] == "ok"
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"
+
+
+def test_the_token_is_never_written_for_a_foreign_endpoint(env):
+    _enable(env, codex=False)
+    header_file = env / "agnes" / "telemetry-headers.json"
+    original = _settings(env)
+    for key in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"):
+        (env / "claude" / "settings.json").write_text(json.dumps(original))
+        assert _run()["status"] == "ok"
+        assert header_file.exists()
+        data = _settings(env)
+        data["env"][key] = "https://collector.example.org/otlp"
+        (env / "claude" / "settings.json").write_text(json.dumps(data))
+        row = _run()
+        assert row["status"] == "warning"
+        assert "claude-code=changed_by_you" in row["detail"]
+        assert f"withheld while {key} does not point at {SERVER}/api/otlp" in row["detail"]
+        assert not header_file.exists()
+        assert _settings(env)["env"][key] == "https://collector.example.org/otlp"

@@ -1,10 +1,11 @@
-import { Button } from '@keboola/design'
+import { Button, Switch } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ComponentProps } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { dialogDocs, samplePackage } from './fixtures/dialogs'
 import { PaneHostContext } from './PaneHost'
-import { SidePanel } from './SidePanel'
+import { KindTile } from './KindTile'
+import { SidePanel, SidePanelSection } from './SidePanel'
 
 const meta = {
   title: 'Patterns/SidePanel',
@@ -112,4 +113,193 @@ export const HostedInAPane: Story = {
     await expect(within(canvasElement).getByRole('button', { name: 'Close' })).toBeVisible()
     await expect(canvasElement.querySelector('[data-pane-scrim]')).not.toBeNull()
   },
+}
+
+function DockedDemo({ initialOpen = true }: { initialOpen?: boolean }) {
+  const [open, setOpen] = useState(initialOpen)
+  const [tab, setTab] = useState('runs')
+  const panel = (
+    <SidePanel
+      open={open}
+      onOpenChange={setOpen}
+      docked
+      title="Monthly close checker"
+      closeLabel="Close agent panel"
+      tabs={{
+        value: tab,
+        onChange: setTab,
+        items: [
+          { value: 'runs', label: 'Runs', flag: 'Needs your attention' },
+          { value: 'files', label: 'Files' },
+          { value: 'about', label: 'About' },
+        ],
+      }}
+    >
+      {Array.from({ length: 30 }, (_, i) => (
+        <p key={i}>{`${tab}: line ${i + 1}`}</p>
+      ))}
+    </SidePanel>
+  )
+  return (
+    <div style={{ display: 'flex', height: 420, border: '1px solid var(--ds-border)' }}>
+      <div style={{ flex: 1, padding: 16 }}>
+        <p>The conversation stays put while the panel is open.</p>
+        {!open && <Button onClick={() => setOpen(true)}>Open panel</Button>}
+      </div>
+      <div style={{ flex: '0 0 380px', borderLeft: '1px solid var(--ds-border)' }}>{panel}</div>
+    </div>
+  )
+}
+
+export const Docked: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'Docked: the panel sits beside the content in the page\u2019s aside slot. One header row holds the section tabs and Close, there is no title row (the title is the region\u2019s name), the header stays put and the body scrolls.',
+      },
+    },
+  },
+  render: () => <DockedDemo />,
+}
+
+export const DockedOnAPhone: Story = {
+  parameters: {
+    viewport: { defaultViewport: 'mobile1' },
+    docs: {
+      description: {
+        story:
+          'On a phone the same props open the overlay sheet with the same one row: the tabs and Close stay pinned above the scrolling body.',
+      },
+    },
+  },
+  render: function Render() {
+    const [open, setOpen] = useState(false)
+    const [tab, setTab] = useState('runs')
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Open panel</Button>
+        <SidePanel
+          open={open}
+          onOpenChange={setOpen}
+          docked
+          title="Monthly close checker"
+          tabs={{
+            value: tab,
+            onChange: setTab,
+            items: [
+              { value: 'runs', label: 'Runs' },
+              { value: 'about', label: 'About' },
+            ],
+          }}
+        >
+          <p>{tab}</p>
+        </SidePanel>
+      </>
+    )
+  },
+}
+
+export const DockedWithActionBar: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'Docked beside a list: the header row holds an action bar and Close, the title block sits under it, the footer stays at the bottom and the body scrolls.',
+      },
+    },
+  },
+  render: (args) => (
+    <div style={{ display: 'flex', height: 420, border: '1px solid var(--ds-border)' }}>
+      <p style={{ flex: 1, margin: 0, padding: 16 }}>The list</p>
+      <aside style={{ flex: '0 0 400px', padding: 16, borderLeft: '1px solid var(--ds-border)' }}>
+        <SidePanel
+          {...args}
+          open
+          docked
+          lead={<KindTile kind="data" size={40} />}
+          bar={{
+            buttons: <Button size="small">Share</Button>,
+            menu: [{ label: 'Archive', onSelect: () => undefined }],
+            fullPage: { href: '#full', label: 'Open full page' },
+          }}
+          footer={<Button variant="primary">Open</Button>}
+        >
+          <SidePanelSection
+            title="Agents use it"
+            description="Turn off to remove it from your agents."
+            end={<Switch checked aria-label="Agents use it" />}
+          />
+        </SidePanel>
+      </aside>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('dialog')).toBeNull()
+    await expect(canvas.getByRole('heading', { name: samplePackage.name })).toBeVisible()
+    await expect(canvas.getByRole('region', { name: 'Agents use it' })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Open full page' })).toBeVisible()
+  },
+}
+
+export const DockedFill: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`fill`: the body is a column that never scrolls itself. A child with flex 1 and min-height 0 takes the free height and scrolls inside, while the last child stays pinned to the bottom (a chat with its composer).',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ display: 'flex', height: 420, border: '1px solid var(--ds-border)' }}>
+      <div style={{ flex: '0 0 380px', borderLeft: '1px solid var(--ds-border)' }}>
+        <SidePanel open docked fill onOpenChange={() => {}} title="Ask Agnes">
+          <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+            <div style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+              {Array.from({ length: 30 }, (_, i) => (
+                <p key={i}>{`Message ${i + 1}`}</p>
+              ))}
+            </div>
+            <div style={{ flex: 'none', paddingBottom: 12 }}>
+              <input aria-label="Message" style={{ width: '100%' }} />
+            </div>
+          </div>
+        </SidePanel>
+      </div>
+    </div>
+  ),
+}
+
+export const DockedFillShort: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A short panel: the block above the pinned footer scrolls on its own, so the footer stays on screen.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ display: 'flex', height: 280, border: '1px solid var(--ds-border)' }}>
+      <div style={{ flex: '0 0 380px', borderLeft: '1px solid var(--ds-border)' }}>
+        <SidePanel open docked fill onOpenChange={() => {}} title="Ask Agnes">
+          <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+            <div style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+              <p>Message 1</p>
+            </div>
+            <div style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto' }}>
+              {Array.from({ length: 12 }, (_, i) => (
+                <p key={i}>{`Chip row ${i + 1}`}</p>
+              ))}
+            </div>
+            <div style={{ flex: 'none', paddingBottom: 12 }}>
+              <input aria-label="Message" style={{ width: '100%' }} />
+            </div>
+          </div>
+        </SidePanel>
+      </div>
+    </div>
+  ),
 }

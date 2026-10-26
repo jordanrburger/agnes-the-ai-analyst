@@ -15,7 +15,6 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 from src.wallet.refusals import WalletRefused
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.wallet.fake_chain import FakeChain
 from tests.wallet.fake_merchant import MERCHANT_ORIGIN, MERCHANT_PAY_TO, FakeMerchant
@@ -331,16 +330,10 @@ class WalletConcurrency(RuleBasedStateMachine):
 
 
 @pytest.fixture
-def wallet_env(monkeypatch, pg_engine):
-    from alembic.config import Config
-
+def wallet_env(monkeypatch, pg_engine_at_head):
     from src.repositories.wallet_pg import WalletPgRepository
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    repo = WalletPgRepository(pg_engine)
+    repo = WalletPgRepository(pg_engine_at_head)
     monkeypatch.setattr("src.wallet.reconcile.wallet_repo", lambda: repo)
     monkeypatch.setattr("src.wallet.reconcile.deliver_pending", lambda r: (0, 0))
     return repo

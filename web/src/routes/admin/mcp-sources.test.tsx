@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -246,7 +247,7 @@ describe('MCPSourcesPage', () => {
 
   it('shows the empty state with a single way to connect a source', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json([]) })
-    await screen.findByText('No MCP sources registered')
+    await screen.findByText('No MCP sources yet')
     expect(screen.getAllByRole('button', { name: '+ Connect an MCP server' })).toHaveLength(1)
   })
 
@@ -254,7 +255,7 @@ describe('MCPSourcesPage', () => {
     mount()
     await screen.findByText('Local tools')
     expect(screen.getAllByRole('button', { name: '+ Connect an MCP server' })).toHaveLength(1)
-    expect(screen.queryByText('No MCP sources registered')).toBeNull()
+    expect(screen.queryByText('No MCP sources yet')).toBeNull()
   })
 
   it('opens the catalog from the toolbar button', async () => {
@@ -269,14 +270,14 @@ describe('MCPSourcesPage', () => {
       'GET /api/admin/mcp-sources': () => json([]),
       'GET /api/admin/mcp-catalog': () => json({ entries: [] }),
     })
-    await screen.findByText('No MCP sources registered')
+    await screen.findByText('No MCP sources yet')
     await userEvent.click(screen.getByRole('button', { name: '+ Connect an MCP server' }))
     expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()
   })
 
   it('links the empty state to the guided builder for a server that is not in the catalog', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json([]) })
-    await screen.findByText('No MCP sources registered')
+    await screen.findByText('No MCP sources yet')
     expect(screen.getByRole('link', { name: 'add one by its URL' })).toHaveAttribute(
       'href',
       '/admin/mcp-sources/new?from=admin',
@@ -312,7 +313,7 @@ describe('MCPSourcesPage', () => {
       'data-state-kind',
       'nothing_found',
     )
-    expect(screen.queryByText('No MCP sources registered')).toBeNull()
+    expect(screen.queryByText('No MCP sources yet')).toBeNull()
   })
 
   it('filters client-side on name, transport, url and command', async () => {
@@ -413,7 +414,7 @@ describe('MCPSourcesPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load sources: boom')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load sources: boom', 'error')
   })
 
   it('links Name and Detail to the source detail page', async () => {

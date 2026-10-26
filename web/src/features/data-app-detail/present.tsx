@@ -1,4 +1,14 @@
-import type { PageHeaderFact, PageHeaderStatus } from '../../patterns'
+import { Badge, Link } from '@keboola/design'
+import type { ReactNode } from 'react'
+import {
+  Timestamp,
+  parseTimestamp,
+  type PageHeaderFact,
+  type PageHeaderStatus,
+} from '../../patterns'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
+import { ownerOf } from '../data-apps-index/types'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -7,35 +17,44 @@ const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
   workspace: 'Everyone',
 }
 
-export function appStatus(app: DataAppDetail): PageHeaderStatus {
-  if (app.kind === 'linked') return { label: 'Linked' }
-  if (app.state === 'running') return { label: 'Running', color: 'green-inverse' }
-  if (app.state === 'failed') return { label: 'Failed', color: 'red' }
-  if (app.state === 'stopped') return { label: 'Stopped' }
-  return { label: app.state_label || app.state }
+export function sharingReadout(app: DataAppDetail): string {
+  return VISIBILITY_LABEL[app.visibility]
 }
 
-export function relativeDay(iso: string, now: number = Date.now()): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return ''
-  const days = Math.floor((now - t) / 86_400_000)
-  if (days < 1) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 30) return `${days} days ago`
-  return new Date(t).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
+export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
+  tone: StatusTone
+  label: string
+} {
+  if (app.state === 'running') return { label: 'Running', tone: 'ready' }
+  if (app.state === 'failed' || app.state === 'error') return { label: 'Failed', tone: 'failed' }
+  if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
+  if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
+  if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
+  return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
+}
+
+export function linkedBadge(app: Pick<DataAppDetail, 'kind'>): ReactNode {
+  return app.kind === 'linked' ? <Badge color="gray-inverse">Linked</Badge> : undefined
+}
+
+export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {
+  const mark = listStatus(app)
+  if (mark) return { label: mark.label, tone: mark.tone }
+  if (isUnpublished(app)) return { label: NOT_PUBLISHED, tone: 'draft' }
+  return undefined
+}
+
+export function appStatusLabel(app: DataAppDetail): string {
+  const status = appStatus(app)
+  if (status && 'label' in status) return status.label
+  if (app.kind === 'linked') return 'Linked'
+  return !app.state || app.state === 'running' ? 'Ready' : appState(app).label
 }
 
 export function appFacts(app: DataAppDetail): PageHeaderFact[] {
+  const owner = ownerOf(app)
   const facts: PageHeaderFact[] = [
-    {
-      label: app.kind === 'linked' ? 'Source' : 'Owner',
-      value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
-    },
-    { label: 'Sharing', value: VISIBILITY_LABEL[app.visibility] },
+    owner ? { label: 'Owner', value: owner } : { label: 'Source', value: 'Keboola' },
   ]
   if (app.data_package_ids.length > 0) {
     facts.push({
@@ -44,15 +63,22 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       hint: app.data_package_ids.join(', '),
     })
   }
-  if (app.kind === 'hosted' && app.last_deploy_at) {
-    const label = relativeDay(app.last_deploy_at)
-    if (label) {
-      facts.push({
-        label: 'Deployed',
-        value: label,
-        hint: new Date(app.last_deploy_at).toLocaleString('en-US'),
-      })
-    }
+  if (app.kind === 'hosted' && parseTimestamp(app.last_deploy_at)) {
+    facts.push({
+      label: 'Deployed',
+      value: <Timestamp value={app.last_deploy_at} />,
+    })
   }
+  facts.push({
+    label: 'URL',
+    wide: true,
+    value: app.reachable ? (
+      <Link href={app.url} title={app.url}>
+        {app.url} ↗
+      </Link>
+    ) : (
+      <code title={app.url}>{app.url}</code>
+    ),
+  })
   return facts
 }

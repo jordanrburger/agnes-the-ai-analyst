@@ -40,7 +40,7 @@ def query_command(
     scope: Optional[str] = typer.Option(
         None,
         "--scope",
-        help="Where to run: auto (local first, fall back to server), local, server [default: auto]",
+        help="Where to run: auto (local first, fall back to server), local, server \\[default: auto]",
     ),
     fmt: str = typer.Option("table", "--format", "-f", help="Output format: table, json, csv"),
     json_flag: bool = typer.Option(False, "--json", help="Shortcut for --format json"),
@@ -54,6 +54,15 @@ def query_command(
             "auto-materialize the view as a local snapshot and re-run the "
             "query against it (reuses a fresh snapshot within 24h). "
             "Requires --remote/--scope server; no-op for physical-table queries."
+        ),
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help=(
+            "Run nothing: check the statement as a real run would and print the engine that would run it, "
+            "the BigQuery scan estimate, whether the scan cap would refuse it, and the SQL as it would be "
+            "sent (withheld when a table has an access policy). Honors --scope; --limit does not apply."
         ),
     ),
 ):
@@ -70,6 +79,13 @@ def query_command(
             )
             raise typer.Exit(1)
         fmt = "json"
+
+    if dry_run and auto_snapshot:
+        typer.echo("Error: --auto-snapshot cannot be combined with --dry-run.", err=True)
+        raise typer.Exit(1)
+    if dry_run and fmt not in ("table", "json"):
+        typer.echo(f"Error: --dry-run prints text or JSON, not --format={fmt}.", err=True)
+        raise typer.Exit(1)
 
     if scope is not None and scope not in _VALID_SCOPES:
         typer.echo(
@@ -131,7 +147,9 @@ def query_command(
     else:
         resolved_sql = sql
 
-    if effective_scope == "server":
+    if dry_run:
+        _dry_run(resolved_sql, fmt, effective_scope)
+    elif effective_scope == "server":
         _query_remote(resolved_sql, fmt, limit, auto_snapshot=auto_snapshot)
     elif effective_scope == "local":
         _query_local(resolved_sql, fmt, limit)
@@ -270,6 +288,105 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
     except Exception as e:
         typer.echo(f"Query error: {e}", err=True)
         raise typer.Exit(1)
+
+
+_ENGINE_LABELS = {"duckdb": "DuckDB", "bigquery": "BigQuery", "databricks": "Databricks"}
+
+
+def _require_local_db(sql: str) -> None:
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    if decide_scope(sql, resolve_data_workspace())[0] == "server":
+        raise _LocalDbMissing()
+
+
+def _dry_run(sql: str, fmt: str, scope: str):
+    from cli.lib.query_dry_run import local_report, local_scope
+    from cli.lib.query_scope import table_miss_note
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    if scope == "server":
+        _dry_run_remote(sql, fmt)
+        return
+    try:
+        _require_local_db(sql)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, 'query --remote --dry-run "<SQL>"')
+    except _LocalDbMissing:
+        if scope == "local":
+            typer.echo("No local DuckDB yet (nothing pulled), so there is nothing to check locally.", err=True)
+            raise typer.Exit(1)
+        typer.echo(no_local_data_note(), err=True)
+        _dry_run_remote(sql, fmt)
+    else:
+        if scope == "auto":
+            runs_here, missing = local_scope(sql, resolve_data_workspace())
+            if not runs_here:
+                if missing:
+                    typer.echo(table_miss_note(missing), err=True)
+                _dry_run_remote(sql, fmt)
+                return
+        _print_dry_run(local_report(sql), fmt)
+
+
+def _dry_run_remote(sql: str, fmt: str):
+    from cli.client import QUERY_TIMEOUT_S, api_post
+    from cli.error_render import render_error
+    from cli.lib.query_dry_run import UNSUPPORTED_SERVER_MESSAGE, server_supports_query_dry_run
+
+    if not server_supports_query_dry_run():
+        typer.echo(f"Error: {UNSUPPORTED_SERVER_MESSAGE}.", err=True)
+        raise typer.Exit(1)
+    resp = api_post("/api/query", json={"sql": sql, "dry_run": True}, timeout=QUERY_TIMEOUT_S)
+    if resp.status_code != 200:
+        try:
+            body = resp.json()
+        except Exception:
+            body = resp.text
+        typer.echo(render_error(resp.status_code, body), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if data.get("dry_run") is not True:
+        typer.echo("Error: the server answered without a dry-run report; the statement may have run.", err=True)
+        raise typer.Exit(1)
+    _print_dry_run(data, fmt)
+    scope_note = row_scope_note(data.get("row_scope"))
+    if scope_note:
+        typer.echo(scope_note, err=True)
+
+
+def _print_dry_run(report: dict, fmt: str):
+    if fmt == "json":
+        typer.echo(json.dumps(report, indent=2, default=str))
+        return
+    from cli.commands.snapshot import _format_size
+
+    if report.get("scope") == "local":
+        typer.echo("Dry run on this machine: nothing was executed and the statement was not checked.")
+    else:
+        typer.echo("Dry run, checked on the server: nothing was executed.")
+    typer.echo(f"Engine:         {_ENGINE_LABELS.get(report.get('engine'), report.get('engine'))}")
+    estimated = report.get("estimated_bytes")
+    if estimated is not None:
+        typer.echo(f"Estimated scan: {_format_size(estimated)}")
+    else:
+        typer.echo(f"Estimated scan: not available. {report.get('estimated_bytes_note') or ''}".rstrip())
+    cap = report.get("scan_cap_bytes")
+    if report.get("would_exceed_scan_cap"):
+        typer.echo(f"Scan cap:       {_format_size(cap)}. This statement would be REFUSED for exceeding it.")
+        if report.get("scan_cap_suggestion"):
+            typer.echo(f"                {report['scan_cap_suggestion']}")
+    elif cap is not None and report.get("would_exceed_scan_cap") is False:
+        typer.echo(f"Scan cap:       {_format_size(cap)}. This statement is within it.")
+    elif cap is not None:
+        typer.echo(f"Scan cap:       {_format_size(cap)}, enforced by BigQuery when the statement runs.")
+    if report.get("rewritten_sql") is not None:
+        typer.echo("Rewritten SQL:")
+        typer.echo(report["rewritten_sql"])
+    elif report.get("rewritten_sql_withheld") == "access_policy":
+        typer.echo("Rewritten SQL:  withheld, because a table in this statement has an access policy.")
+    if report.get("check_note"):
+        typer.echo(report["check_note"])
 
 
 def _normalize_sql(sql: str) -> str:
@@ -471,7 +588,15 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     for warning in (data.get("semantic_validation") or {}).get("warnings") or []:
         typer.echo(f"[semantic] {warning}", err=True)
     if data.get("truncated"):
-        typer.echo(f"(truncated at {limit} rows)", err=True)
+        shown = len(data["rows"])
+        if shown < limit:
+            typer.echo(
+                f"(truncated at {shown} rows: the result reached a server limit, the answer size "
+                "(query.max_result_bytes) or the row ceiling; select fewer columns or filter the rows)",
+                err=True,
+            )
+        else:
+            typer.echo(f"(truncated at {limit} rows)", err=True)
     # BigQuery dry-run scan estimate — present only for query_mode='remote'
     # rows; local queries return None and emit no line. Written to STDERR so
     # json/csv stdout stays pure (#393).

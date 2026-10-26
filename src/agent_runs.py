@@ -30,6 +30,7 @@ discipline"): ``src/repositories/agent_runs_pg.py`` with no DuckDB sibling.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -53,6 +54,8 @@ TRIGGER_KINDS = frozenset(
         # queue, so wave 1 writes no row for it (module docstring above).
         "delegation",  # another agent delegated one sub-request to this one
         "api",  # a PAT-authenticated `POST /responses` from outside
+        "event",
+        "task",
     }
 )
 
@@ -65,7 +68,7 @@ TRIGGER_KINDS = frozenset(
 #: activity to find a run that has no schedule row to be found under.
 #: `app.chat.agent_display` labels conversations from these same kinds
 #: "Automated"; one definition, two uses.
-UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation"})
+UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation", "event", "task"})
 
 #: The kinds the rail's attention badge counts: the unattended kinds that
 #: have a SURFACE — a row on /agents/schedules a reader can open, pause, edit
@@ -116,6 +119,10 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancel
 #: every surface (design note §4.2), and collapsing them loses the
 #: distinction that makes the signal worth acting on.
 ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
+
+ACTIVE_STATUSES = frozenset({"queued", "running"})
+
+STUCK_AFTER = timedelta(hours=1)
 
 COMPLETION_EXECUTOR_END = "executor_end"
 COMPLETION_NOT_SUBMITTED = "not_submitted"
@@ -269,8 +276,12 @@ def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None
 
 
 FAILURE_ATTENTION_REASONS: dict[str, str] = {
+    "budget_exhausted": (
+        "this agent used up its monthly token budget and its model call was refused "
+        "- raise its monthly token cap in the agent's boundaries"
+    ),
     "run_budget_exhausted": (
-        "this run reached its run budget and the next model call was refused "
+        "this run reached its run budget and was stopped "
         "- raise the run budget in the agent's execution settings"
     ),
 }
@@ -358,8 +369,83 @@ def summarize_answer(answer: str | None) -> str | None:
     return first or None
 
 
+REPORT_KINDS = ("none", "findings", "question", "problem")
+HEADLINE_MAX_CHARS = 140
+
+RUN_REPORT_DIRECTIVE = (
+    "Nobody is watching this run, so close it with a report of what it found, as a fenced block "
+    "labelled run_report holding ONE JSON object: ```run_report\n"
+    '{"kind": "none|findings|question|problem", "headline": "<one plain sentence, at most 140 characters>"}\n'
+    "```\n"
+    'Use "none" when there is nothing new or noteworthy (the person is not shown a result), "findings" when '
+    'you found or produced something worth reading, "question" when you need the person to decide or answer '
+    'something, and "problem" when you could not do what was asked. The headline says what happened, in the '
+    "words of the person who reads it. This block is the one exception to any rule above about code fences or "
+    "about what must come last: if you were also asked for a JSON outcome block, put run_report immediately "
+    "before it; otherwise write it as the last thing."
+)
+
+_FAILED_KIND_BY_STATUS = {
+    "failed": "problem",
+    "needs_input": "question",
+    "needs_attention": "question",
+    "expired": "question",
+    "cancelled": "none",
+}
+
+
+def clean_headline(text: Any) -> str | None:
+    if not isinstance(text, str):
+        return None
+    line = " ".join(text.split())
+    if not line:
+        return None
+    if len(line) > HEADLINE_MAX_CHARS:
+        return line[: HEADLINE_MAX_CHARS - 1].rstrip() + "…"
+    return line
+
+
+def run_report(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The stored report of a run, or the status-derived one for a row closed
+    before reports were recorded."""
+    kind, headline = row.get("report_kind"), row.get("headline")
+    if kind is not None:
+        return kind, headline
+    derived_kind, derived_headline = report_for(row.get("status"), row.get("summary"))
+    if derived_kind == "findings":
+        derived_kind = None
+    return derived_kind, headline or derived_headline
+
+
+def report_for(
+    status: str | None, summary: str | None, reported: Mapping[str, Any] | None = None
+) -> tuple[str | None, str | None]:
+    """``(report_kind, headline)`` of a closed run. The status decides every kind
+    but a success: a run that failed or is waiting on a person is a problem or a
+    question whatever it wrote about itself; a success reports its own kind, or
+    ``findings`` when it wrote a summary and ``none`` when it wrote nothing."""
+    if status is None or status in ACTIVE_STATUSES:
+        return None, None
+    reported = reported or {}
+    headline = clean_headline(reported.get("headline")) or clean_headline(summarize_answer(summary))
+    kind = _FAILED_KIND_BY_STATUS.get(status)
+    if kind is None:
+        asked = reported.get("kind")
+        kind = asked if asked in REPORT_KINDS else ("findings" if summary else "none")
+    return kind, headline
+
+
 END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
-END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
+END_DETAIL_LOCAL_CAUSES = frozenset(
+    {
+        "human_input_timeout",
+        "cancel_requested",
+        "budget_exhausted",
+        "run_budget_exhausted",
+        "turn_crashed",
+        "turn_spend_fuse",
+    }
+)
 END_DETAIL_RESULT_SUBTYPES = frozenset(
     {
         "success",
@@ -411,6 +497,7 @@ _END_DETAIL_PUBLIC_KEYS = (
     "context_exhausted",
     "background_tasks_pending",
     "compactions_complete",
+    "sandbox_restarts",
 )
 
 
@@ -452,6 +539,7 @@ def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     out["result_attributed"] = raw.get("result_attributed") is not False
     out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
     out["compactions_complete"] = raw.get("compactions_complete") is True
+    out["sandbox_restarts"] = _bounded_int(raw.get("sandbox_restarts"), 0, 1000)
     return out
 
 
@@ -490,8 +578,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     if error_code == "wait_exhausted":
         return "timed_out"
     if (
-        error_code == "run_budget_exhausted"
-        or cause in ("run_budget_exhausted", "turn_spend_fuse")
+        error_code in ("budget_exhausted", "run_budget_exhausted")
+        or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse")
         or detail.get("result_subtype") == "error_max_budget_usd"
     ):
         return "budget_exhausted"

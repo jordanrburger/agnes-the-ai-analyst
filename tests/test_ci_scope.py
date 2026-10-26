@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import subprocess
 from pathlib import Path
@@ -17,6 +18,7 @@ from scripts.ci.ci_scope import (
     main,
     plan,
     sample_area,
+    selected_selector,
     string_literals,
     suite_groups,
 )
@@ -319,6 +321,26 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
     assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
 
 
+@pytest.mark.parametrize(
+    ("change", "scope"),
+    [
+        pytest.param({"src/orders.py": "def total():\n    return 2\n"}, IMPACTED, id="impacted"),
+        pytest.param({"src/db.py": "SCHEMA = 2\n"}, SAMPLE, id="sample"),
+    ],
+)
+def test_test_files_the_merge_queue_left_failed_are_added_to_the_lane(
+    repo: Path, impacted_base: str, change: dict[str, str], scope: str
+) -> None:
+    head = _commit(repo, change, "change")
+
+    result = plan(
+        repo, impacted_base, head, impacted=True, main_shards=4, pg_shards=4, also=["tests/test_left_by_queue.py"]
+    )
+
+    assert result.scope == scope
+    assert "tests/test_left_by_queue.py" in result.tests
+
+
 def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
     base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
     head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
@@ -347,7 +369,20 @@ def test_a_c4_view_change_with_its_rendered_figure_stays_targeted(repo: Path, im
 def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
     result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
-    assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], True)
+    assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], False)
+
+
+@pytest.mark.parametrize("path", ["web/src/app.tsx", "tests/snapshots/openapi.json"])
+def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(
+    repo: Path, impacted_base: str, path: str
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", path: "changed\n"}, "both")
+    assert _plan(repo, impacted_base, head, impacted=False).web is True
+
+
+def test_a_full_suite_forced_by_a_bad_sha_keeps_the_web_jobs(repo: Path, impacted_base: str) -> None:
+    result = _plan(repo, impacted_base, "0" * 40, impacted=False)
+    assert (result.scope, result.web) == (FULL, True)
 
 
 @pytest.mark.parametrize(
@@ -631,3 +666,94 @@ def test_markdown_read_at_runtime_runs_a_sample_on_a_pull_request(repo: Path, im
     start = _commit(repo, {"app/web/router.py": 'GUIDE = ROOT / "docs" / "api-reference.md"\n'}, "router")
     head = _commit(repo, {"docs/api-reference.md": "# API\n"}, "api guide")
     assert decide(repo, start, head, impacted=True)[0] == SAMPLE
+
+
+COVERAGE_SOURCE = "def total(rows):\n    return sum(rows)\n\n\ndef count(rows):\n    return len(rows)\n"
+
+
+@pytest.fixture
+def coverage_base(repo: Path, tmp_path: Path) -> tuple[str, Path]:
+    base = _commit(
+        repo,
+        {
+            "src/report.py": COVERAGE_SOURCE,
+            "tests/test_report.py": "def test_total(): pass\n\n\ndef test_count(): pass\n",
+            "tests/db_pg/test_report_pg.py": "def test_pg(): pass\n",
+            ".test_durations": _durations(
+                {
+                    "tests/test_report.py::test_total": 2.0,
+                    "tests/test_report.py::test_count": 6.0,
+                    "tests/db_pg/test_report_pg.py::test_pg": 2.0,
+                }
+            ),
+        },
+        "init",
+    )
+    coverage_map = {
+        "version": 1,
+        "commit": "abc",
+        "created": "2026-10-17T00:00:00+00:00",
+        "tests": ["tests/test_report.py::test_total", "tests/test_report.py::test_count"],
+        "files": {"src/report.py": {"<module>": [], "total": [0], "count": [1]}},
+    }
+    path = tmp_path / "coverage-map.json.gz"
+    path.write_bytes(gzip.compress(json.dumps(coverage_map).encode()))
+    return base, path
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", "impacted"),
+        ("impacted", "impacted"),
+        ("unknown", "impacted"),
+        ("coverage", "coverage"),
+        ("Coverage", "impacted"),
+    ],
+)
+def test_only_the_coverage_value_switches_the_selector(value: str, expected: str) -> None:
+    assert selected_selector(value) == expected
+
+
+def test_the_coverage_selector_runs_test_ids_and_sizes_the_shards_from_them(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    head = _commit(repo, {"src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}, "total")
+    result = plan(
+        repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
+    )
+    assert result.scope == IMPACTED
+    assert "tests/test_report.py::test_total" in result.tests
+    assert not any("test_count" in entry for entry in result.tests)
+    assert result.main_groups == [1]
+    assert result.selector == "coverage" and "1 test ids" in result.summary
+
+
+def test_the_coverage_selector_without_a_map_still_applies_the_rules(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, _ = coverage_base
+    head = _commit(repo, {"uv.lock": "x\n"}, "lock")
+    result = plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage")
+    assert (result.scope, result.selector) == (FULL, "coverage")
+
+
+def test_an_unset_selector_keeps_the_impacted_lane_even_when_a_map_is_passed(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    head = _commit(repo, {"src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}, "total")
+    kept = plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4)
+    same = plan(
+        repo,
+        base,
+        head,
+        impacted=True,
+        main_shards=4,
+        pg_shards=4,
+        selector=selected_selector(""),
+        coverage_map=map_path,
+    )
+    assert kept == same
+    assert kept.selector == "impacted"

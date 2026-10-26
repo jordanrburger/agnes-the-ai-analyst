@@ -105,6 +105,7 @@ class ServerConfigUpdateResponse(BaseModel):
     sections_updated: list[str]
     diff_count: int
     danger_fields: list[str]
+    warnings: list[str] = []
 
 
 def _dig(tree: Any, path: list[str]) -> Any:
@@ -370,7 +371,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             **card,
             href="/admin/initial-workspace"
             if card["card_id"] == "iw-section"
-            else f"/admin/server-config/classic#{card['card_id']}",
+            else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
         )
         for card in CARDS
     ]

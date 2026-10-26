@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../patterns'
 import { CloudUrlField } from '../../features/admin-database/CloudUrlField'
 import { dbStateApi } from '../../features/admin-database/api'
@@ -13,7 +13,7 @@ const SUBTITLE = (
   <>
     Application state lives in one of three places: a DuckDB file on the VM, a Postgres container
     running next to the app, or a managed cloud Postgres. Migrate between them from here. See{' '}
-    <a href="/docs/postgres-cutover-runbook">the runbook</a> for operator detail.
+    <a href="/documentation/admin-database-backend">the documentation</a> for detail.
   </>
 )
 
@@ -40,7 +40,6 @@ function AdminDatabaseRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => dbStateApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const cloudUrlFieldId = useId()
 
   const [confirmingTarget, setConfirmingTarget] = useState<string | null>(null)
@@ -155,7 +154,6 @@ function AdminDatabaseRoute() {
         onCancel={closeConfirm}
         onConfirm={confirm}
       />
-      <ToastStack toasts={toasts} />
     </DetailPage>
   )
 }

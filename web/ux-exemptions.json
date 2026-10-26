@@ -1,5 +1,13 @@
 {
   "list-quick-filter": {
+    "features/library-classic/DraftsGroup.tsx": {
+      "kind": "bounded",
+      "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
+    "features/library/DraftsGroup.tsx": {
+      "kind": "bounded",
+      "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
     "features/wallet/access/AccessPanel.tsx": {
       "kind": "debt",
       "reason": "Offset paginated by the server; needs a server-side search (server: true)."
@@ -20,6 +28,10 @@
       "kind": "debt",
       "reason": "Running chat sessions are not capped at 6 and the table has no search."
     },
+    "routes/admin/extraction.tsx": {
+      "kind": "bounded",
+      "reason": "The reconciliation table is four fixed figures from code: files seen, indexed, accounted for and unexplained."
+    },
     "routes/admin/improvement/health.tsx": {
       "kind": "bounded",
       "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states."
@@ -36,10 +48,6 @@
       "kind": "debt",
       "reason": "Lint findings are not capped at 6; only a dismissed toggle exists."
     },
-    "routes/admin/store/submissions/index.tsx": {
-      "kind": "debt",
-      "reason": "Skip/limit paginated by the server; needs a server-side search (server: true)."
-    },
     "routes/admin/studio/index.tsx": {
       "kind": "debt",
       "reason": "Seven Studio domains are registered in code today, already past 6, and the set grows."
@@ -47,10 +55,6 @@
     "routes/admin/studio/suggestions.tsx": {
       "kind": "debt",
       "reason": "Suggestions queue grows without bound; only a status filter exists."
-    },
-    "routes/apps/index.tsx": {
-      "kind": "debt",
-      "reason": "Data apps a person can see are not capped at 6."
     },
     "routes/documentation/index.tsx": {
       "kind": "debt",
@@ -60,7 +64,7 @@
       "kind": "debt",
       "reason": "A person's own reports grow without bound; only a status filter exists."
     },
-    "routes/me/memories.tsx": {
+    "routes/settings/memory.tsx": {
       "kind": "debt",
       "reason": "An agent's notes are not capped at 6 and the sections have no search."
     }

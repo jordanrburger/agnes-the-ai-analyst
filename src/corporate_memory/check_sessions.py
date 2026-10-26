@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
+from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
 EVALUATING = "evaluating"
@@ -28,10 +29,24 @@ def runner_domain_ids() -> frozenset[str]:
     return frozenset(_allowed_ids_for_user(runner["id"], ResourceType.MEMORY_DOMAIN.value))
 
 
+def live_domain_ids(domain_ids: Iterable[str]) -> frozenset[str]:
+    from src.repositories import memory_domains_repo
+
+    wanted = frozenset(domain_ids)
+    if not wanted:
+        return wanted
+    domains = memory_domains_repo()
+    return frozenset(d for d in wanted if domains.get(d) is not None)
+
+
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
-    if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
+    if str(payload.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids))
+    named = frozenset(str(d) for d in payload.get("domain_ids") or ())
+    readers = (named & domain_ids) | live_domain_ids(named - domain_ids)
+    if named and not readers:
+        return None
+    return DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(domain_ids) | readers)
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:
@@ -45,7 +60,7 @@ def rules_fingerprint(files: Mapping[str, str]) -> str:
 
 
 def recheck_audience(item: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
-    if not set(item.get("domain_ids") or ()) & domain_ids:
+    if not item.get("domain_ids"):
         return None
     return check_audience(item, domain_ids=domain_ids)
 
@@ -53,7 +68,7 @@ def recheck_audience(item: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAu
 def _recheck_delivery(session_id: str, evaluation: Mapping) -> CheckDelivery | None:
     from src.repositories import memory_items_repo
 
-    item = memory_items_repo().get(str(evaluation.get("item_id") or ""))
+    item = memory_items_repo().get(str(evaluation.get("item_id") or ""), reader=MemoryReader.organisation())
     if item is None or item["status"] != ACTIVE or item["revision"] != evaluation.get("item_revision"):
         return None
     audience = recheck_audience(item, domain_ids=runner_domain_ids())
@@ -68,14 +83,14 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
     checks = memory_checks_repo()
-    attempt = checks.attempt_for_session(session_id)
+    attempt = checks.attempt_for_session(session_id, reader=MemoryReader.organisation())
     if attempt is None:
         return None
-    evaluation = checks.get_evaluation(attempt["evaluation_id"])
+    evaluation = checks.get_evaluation(attempt["evaluation_id"], reader=MemoryReader.organisation())
     if evaluation is not None and evaluation.get("trigger") == RECHECK:
         return _recheck_delivery(session_id, evaluation)
     proposals = improvement_proposals_repo()
-    subject = proposals.get(evaluation["proposal_id"]) if evaluation else None
+    subject = proposals.get(evaluation["proposal_id"], reader=MemoryReader.organisation()) if evaluation else None
     if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:
         return None
     audience = check_audience(subject.get("payload") or {}, domain_ids=runner_domain_ids())
@@ -84,7 +99,7 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     if attempt["arm"] != CANDIDATE_ARM:
         return CheckDelivery(session_id=session_id, arm=BASELINE_ARM, audience=audience, overlay=None)
     proposal_ids = list(dict.fromkeys(attempt.get("proposal_ids") or []))
-    named = [proposals.get(pid) for pid in proposal_ids]
+    named = [proposals.get(pid, reader=MemoryReader.organisation()) for pid in proposal_ids]
     if not named or any(p is None or p["status"] != EVALUATING for p in named):
         return CheckDelivery(session_id=session_id, arm=CANDIDATE_ARM, audience=audience, overlay=None)
     targets = [p.get("target_id") for p in named] + [

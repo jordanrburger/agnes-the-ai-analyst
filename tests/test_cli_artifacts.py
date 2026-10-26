@@ -89,20 +89,6 @@ def test_cli_wheel_versioned_rejects_other_filenames(monkeypatch, tmp_path):
     assert resp_wrong.status_code == 404
 
 
-def test_cli_agnes_whl_alias_is_gone(monkeypatch, tmp_path):
-    """The bareword alias was removed — it never worked with `uv tool install`
-    (uv validates the filename before fetching) and only confused users. The
-    only CLI wheel URL is now `/cli/wheel/{filename}`."""
-    wheel = tmp_path / "agnes_fake-1.0-py3-none-any.whl"
-    wheel.write_bytes(b"PK\x03\x04")
-    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
-    from fastapi.testclient import TestClient
-    from app.main import app
-    client = TestClient(app)
-    resp = client.get("/cli/agnes.whl", follow_redirects=False)
-    assert resp.status_code == 404
-
-
 def test_install_page_renders_with_server_url(tmp_path, monkeypatch):
     """Parallel-test isolation: GET /install routes through the shared
     system.duckdb. Without per-worker DATA_DIR isolation, two xdist
@@ -114,10 +100,9 @@ def test_install_page_renders_with_server_url(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
     client = TestClient(app)
-    resp = client.get("/setup", headers={"host": "agnes.test", "Accept": "text/html"})
+    resp = client.get("/api/setup/install", headers={"host": "agnes.test"})
     assert resp.status_code == 200
-    assert "agnes.test" in resp.text
-    assert "agnes auth whoami" in resp.text
+    assert resp.json()["server_url"] == "http://agnes.test"
 
 
 def test_safe_url_re_accepts_reverse_proxy_path_prefix():
@@ -402,8 +387,8 @@ def test_install_keeps_a_config_pointing_at_another_server(tmp_path):
     assert result.returncode == 0, result.stderr
     assert cfg.read_text() == original
     assert "already points at https://other.example.org; left it unchanged." in result.stdout
-    assert "AGNES_PROFILE=<name> bash" in result.stdout
-    assert "agnes --profile <name> auth whoami" in result.stdout
+    assert "AGNES_PROFILE=agnes-example-com bash" in result.stdout
+    assert "agnes --profile agnes-example-com auth whoami" in result.stdout
     assert "Next steps" not in result.stdout
 
 
@@ -446,7 +431,7 @@ def test_install_leaves_a_duplicate_server_key_untouched(tmp_path):
     assert result.returncode == 1
     assert cfg.read_text() == original
     assert "left it untouched" in result.stderr
-    assert "AGNES_PROFILE=<name> bash" in result.stderr
+    assert "AGNES_PROFILE=agnes-example-com bash" in result.stderr
 
 
 def test_install_leaves_malformed_yaml_untouched(tmp_path):
@@ -500,7 +485,7 @@ def test_install_leaves_a_config_with_document_markers_untouched(tmp_path):
         assert result.returncode == 1, original
         assert cfg.read_text() == original
         assert "left it untouched" in result.stderr
-        assert "AGNES_PROFILE=<name> bash" in result.stderr
+        assert "AGNES_PROFILE=agnes-example-com bash" in result.stderr
 
 
 def test_install_keeps_the_original_when_the_merged_config_does_not_read_back(tmp_path):

@@ -1,7 +1,8 @@
 import { ButtonInline } from '@keboola/design'
 import { Eye, Globe, Lock, KeyRound, Maximize2, PenLine, Plus, Users } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import { Members } from './Members'
+import type { adminAgentsApi } from '../admin-agents/api'
+import { MemberNames, Members } from './Members'
 import type { ShareRequest } from './requests'
 import type { LineIcon, SummaryLine } from './reviewModel'
 
@@ -23,9 +24,11 @@ export function ApprovalLines({
   lines,
   flat = false,
   people,
+  client,
 }: {
   lines: SummaryLine[]
   flat?: boolean
+  client?: ReturnType<typeof adminAgentsApi>
   /** Lets the Who line expand the group's members (a group request in the panel). */
   people?: ShareRequest
 }) {
@@ -34,7 +37,7 @@ export function ApprovalLines({
     <div className="rd-ifa" data-flat={flat ? '' : undefined} data-testid="approval-lines">
       {!flat && <h5>If you approve</h5>}
       {lines.map((line) => {
-        const seePeople = line.key === 'who' && people && !people.request.is_everyone
+        const seePeople = line.key === 'who' && people && client && !people.request.is_everyone
         return (
           <div
             key={line.key}
@@ -47,6 +50,13 @@ export function ApprovalLines({
               <span className="rd-k">{line.label}</span>
               {line.segs.map((seg, i) =>
                 seg.bold ? <b key={i}>{seg.text}</b> : <span key={i}>{seg.text}</span>,
+              )}
+              {seePeople && !open && (
+                <MemberNames
+                  client={client}
+                  groupId={people.request.group_id}
+                  ownerId={people.row.owner_id}
+                />
               )}
             </div>
             {seePeople && (
@@ -63,7 +73,7 @@ export function ApprovalLines({
             )}
             {seePeople && open && (
               <div className="rd-ln__people">
-                <Members item={people} />
+                <Members item={people} client={client} />
               </div>
             )}
           </div>

@@ -11,34 +11,25 @@ a UI-rotated key is silently discarded — chat then breaks with a 401.
 
 from __future__ import annotations
 
+from tests.helpers.process_env import restore_env_after_test
 
-def test_env_overlay_overrides_baked_env_on_boot(e2e_env, monkeypatch):
+
+def test_env_overlay_overrides_baked_env_and_sets_absent_keys_on_boot(e2e_env, monkeypatch):
     from app.main import create_app
 
-    # A stale/invalid value already in the container env (image-baked / .env).
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-stale-baked-invalid")
+    restore_env_after_test(monkeypatch, "SENDGRID_API_KEY")
+    monkeypatch.delenv("SENDGRID_API_KEY", raising=False)
 
-    # The admin's persisted overlay carries the freshly-rotated key.
     overlay = e2e_env["data_dir"] / "state" / ".env_overlay"
-    overlay.write_text("ANTHROPIC_API_KEY=sk-overlay-rotated-valid\n", encoding="utf-8")
+    overlay.write_text(
+        "ANTHROPIC_API_KEY=sk-overlay-rotated-valid\nSENDGRID_API_KEY=sg-from-overlay\n",
+        encoding="utf-8",
+    )
 
     create_app()
 
     import os
 
     assert os.environ["ANTHROPIC_API_KEY"] == "sk-overlay-rotated-valid"
-
-
-def test_env_overlay_sets_key_absent_from_baked_env(e2e_env, monkeypatch):
-    """Sanity: overlay still populates a key that isn't in the baked env."""
-    from app.main import create_app
-
-    monkeypatch.delenv("SENDGRID_API_KEY", raising=False)
-    overlay = e2e_env["data_dir"] / "state" / ".env_overlay"
-    overlay.write_text("SENDGRID_API_KEY=sg-from-overlay\n", encoding="utf-8")
-
-    create_app()
-
-    import os
-
     assert os.environ["SENDGRID_API_KEY"] == "sg-from-overlay"

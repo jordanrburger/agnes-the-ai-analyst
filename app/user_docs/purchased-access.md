@@ -139,7 +139,7 @@ failed to provision, or was paid but could not be delivered. A paid access
 whose response was lost cannot be requested again from the service: contact
 the service with the purchase's transaction hash. The settings
 (`wallet.access_*`: timeouts, size limits, rate, notice timing) are in
-[server configuration](/admin/server-config).
+[Instance settings](/admin/server-config).
 
 ## Refusals
 

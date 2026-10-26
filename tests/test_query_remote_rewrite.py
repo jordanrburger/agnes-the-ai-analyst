@@ -795,14 +795,53 @@ def stub_bq_for_endpoint(monkeypatch):
         data = "test-data-prj"
         billing = "test-billing-prj"
 
-    class _FakeBqAccess:
-        projects = _FakeProjects()
-
+    service = _FakeBqAccess(_FakeProjects())
     monkeypatch.setattr(
         "app.api.query.get_bq_access",
-        lambda: _FakeBqAccess(),
+        lambda: service,
         raising=False,
     )
+    return service
+
+
+class _FakeJob:
+    job_id = "job_1"
+    total_bytes_processed = 1024
+    total_bytes_billed = 10_485_760
+
+    def __init__(self, failure):
+        self._failure = failure
+
+    def result(self, timeout=None):
+        if self._failure is not None:
+            raise self._failure
+        return self
+
+    def to_arrow(self, create_bqstorage_client=True):
+        import pyarrow as pa
+
+        if self._failure is not None:
+            raise self._failure
+        return pa.table({"c0": [1]})
+
+
+class _FakeClient:
+    def __init__(self, access):
+        self._access = access
+
+    def query(self, sql, job_config=None, **kwargs):
+        self._access.sqls.append(sql)
+        return _FakeJob(self._access.failure)
+
+
+class _FakeBqAccess:
+    def __init__(self, projects):
+        self.projects = projects
+        self.sqls: list[str] = []
+        self.failure = None
+
+    def client(self):
+        return _FakeClient(self)
 
 
 def test_endpoint_executes_rewritten_sql_against_analytics(
@@ -810,23 +849,14 @@ def test_endpoint_executes_rewritten_sql_against_analytics(
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """The /api/query handler must call ``analytics.execute(rewritten_sql)``
-    — NOT the user's original SQL — when a BQ-remote table is referenced.
-    Capture what reaches DuckDB and assert the bigquery_query() wrap is
-    present.
-    """
     _register_bq_remote_row("ue", "fin", "ue")
-
-    # Capture analytics.execute calls. The handler does
-    # `analytics = get_analytics_db_readonly(); analytics.execute(sql)`,
-    # so we patch the connection factory to return a stub.
-    captured = {"sql": None}
+    executed: list[str] = []
 
     class _StubAnalytics:
         description = [("c0",)]
 
         def execute(self, sql, *args, **kwargs):
-            captured["sql"] = sql
+            executed.append(sql)
 
             class _R:
                 def fetchmany(self, _n):
@@ -839,24 +869,19 @@ def test_endpoint_executes_rewritten_sql_against_analytics(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "SELECT count(*) FROM ue WHERE country = 'CZ'"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.json()
-    sent = captured["sql"]
-    assert sent is not None, "analytics.execute was never called"
-    assert "bigquery_query(" in sent, f"endpoint did not wrap user SQL in bigquery_query(); sent: {sent!r}"
-    assert "test-data-prj" in sent
-    assert "`test-data-prj.fin.ue`" in sent
-
+    assert len(stub_bq_for_endpoint.sqls) == 1
+    assert "`test-data-prj.fin.ue`" in stub_bq_for_endpoint.sqls[0]
+    assert not any("bigquery_query(" in sql for sql in executed)
 
 def test_endpoint_passes_original_sql_when_no_bq_table(
     seeded_app,
@@ -886,7 +911,7 @@ def test_endpoint_passes_original_sql_when_no_bq_table(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -904,78 +929,32 @@ def test_endpoint_wraps_rewritten_sql_with_outer_limit(
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """Memory-safety regression — when the rewriter fires, the handler
-    MUST wrap the bigquery_query() call in an outer ``LIMIT N+1`` so a
-    `SELECT *` against a billion-row remote table doesn't materialise the
-    full result into the worker before fetchmany applies the cap.
-    Code-review #2a fix.
-    """
     _register_bq_remote_row("ue", "fin", "ue")
 
-    captured = {"sql": None}
-
-    class _StubAnalytics:
-        description = [("c0",)]
-
-        def execute(self, sql, *args, **kwargs):
-            captured["sql"] = sql
-
-            class _R:
-                def fetchmany(self, _n):
-                    return []
-
-            return _R()
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(
-        "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
-        raising=False,
-    )
-
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "SELECT * FROM ue", "limit": 100},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.json()
-    sent = captured["sql"]
-    # The bigquery_query() wrap is present, AND the whole thing is wrapped
-    # again with an outer LIMIT that includes the user-requested cap +1
-    # (the +1 is the existing truncation-detection pattern).
-    assert "bigquery_query(" in sent
-    assert "_bqq_outer" in sent
-    assert "LIMIT 101" in sent  # request.limit (100) + 1
-
+    assert "LIMIT 101" in stub_bq_for_endpoint.sqls[0]
 
 def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
     seeded_app,
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """When the rewritten ``bigquery_query()`` path fails with a parse-
-    level error (e.g. user SQL contained DuckDB-only syntax that BQ
-    can't parse), the handler MUST retry with the original SQL via the
-    ATTACH-catalog path so the user request still succeeds. Code-review
-    #4 fix.
-    """
-    _register_bq_remote_row("ue", "fin", "ue")
+    from google.api_core import exceptions as gexc
 
-    calls = {"sqls": []}
+    _register_bq_remote_row("ue", "fin", "ue")
+    stub_bq_for_endpoint.failure = gexc.BadRequest("Syntax error: Unexpected token at [1:42]")
+    executed: list[str] = []
 
     class _StubAnalytics:
         description = [("c0",)]
 
         def execute(self, sql, *args, **kwargs):
-            calls["sqls"].append(sql)
-            # First call (rewritten) raises a BQ-style parse error;
-            # second call (original SQL fallback) returns rows.
-            if "bigquery_query(" in sql:
-                raise RuntimeError("BinderException: Query execution failed: Syntax error: Unexpected token at [1:42]")
+            executed.append(sql)
 
             class _R:
                 def fetchmany(self, _n):
@@ -988,24 +967,18 @@ def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
-        # DuckDB-only ::INT cast — survives identifier rewrite, BQ refuses.
         json={"sql": "SELECT (count(*))::INT FROM ue"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.json()
-    # Two execute calls: 1) rewritten (raised) 2) fallback to original.
-    assert len(calls["sqls"]) == 2
-    assert "bigquery_query(" in calls["sqls"][0]
-    assert calls["sqls"][1] == "SELECT (count(*))::INT FROM ue"
-
+    assert len(stub_bq_for_endpoint.sqls) == 1
+    assert executed[-1] == "SELECT (count(*))::INT FROM ue"
 
 def test_rewriter_uses_billing_project_for_bigquery_query_first_arg(
     seeded_registry,
@@ -1180,140 +1153,106 @@ def test_fallback_does_not_trigger_on_user_column_typo(
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """Devil's-advocate R1 finding #2: previously the fallback
-    heuristic matched `Unrecognized name`, which BQ surfaces for both
-    DuckDB-only-name AND user-column-typo cases. The user-typo case
-    triggered re-running the original SQL through the slow ATTACH-
-    catalog path (90+ s) → 2× latency tax on every typo.
+    from google.api_core import exceptions as gexc
 
-    Post-fix: heuristic only matches `Syntax error`. A BQ-side
-    `Unrecognized name: bad_col` should propagate as-is, NOT trigger
-    a fallback retry.
-    """
     _register_bq_remote_row("ue", "fin", "ue")
-
-    calls = {"sqls": []}
+    stub_bq_for_endpoint.failure = gexc.BadRequest("Unrecognized name: bad_col at [1:8]")
+    executed: list[str] = []
 
     class _StubAnalytics:
         description = [("c0",)]
 
         def execute(self, sql, *args, **kwargs):
-            calls["sqls"].append(sql)
-            raise RuntimeError("BinderException: Query execution failed: Unrecognized name: bad_col at [1:8]")
+            executed.append(sql)
+            raise AssertionError("the fallback ran for a column typo")
 
         def close(self):
             pass
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "SELECT bad_col FROM ue"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
-    # Error propagates; fallback NOT triggered (only one execute call).
-    assert r.status_code in (400, 500, 502)
-    assert len(calls["sqls"]) == 1, "user column typo must NOT trigger fallback retry"
-    assert "bigquery_query(" in calls["sqls"][0]
-
+    assert r.status_code == 400, r.text
+    assert len(stub_bq_for_endpoint.sqls) == 1
+    assert not [sql for sql in executed if "bad_col" in sql]
 
 def test_endpoint_does_not_fall_back_on_non_parse_errors(
     seeded_app,
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """Non-parse-error exceptions from the rewritten path (network,
-    quota, forbidden, generic runtime) must propagate, NOT silently
-    retry against the legacy path. Otherwise the legacy path would
-    just fail again and the user sees a slow + double-failure.
-    """
-    _register_bq_remote_row("ue", "fin", "ue")
+    from google.api_core import exceptions as gexc
 
-    calls = {"sqls": []}
+    _register_bq_remote_row("ue", "fin", "ue")
+    stub_bq_for_endpoint.failure = gexc.ServiceUnavailable("Network unreachable: BQ endpoint timed out")
+    executed: list[str] = []
 
     class _StubAnalytics:
         description = [("c0",)]
 
         def execute(self, sql, *args, **kwargs):
-            calls["sqls"].append(sql)
-            raise RuntimeError("Network unreachable: BQ endpoint timed out")
+            executed.append(sql)
+            raise AssertionError("the fallback ran for a non-parse error")
 
         def close(self):
             pass
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "SELECT count(*) FROM ue"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
-    # Generic 400 from the handler's outer except — body will surface
-    # the runtime error message; we just need to confirm no fallback.
-    assert r.status_code in (400, 500, 502)
-    assert len(calls["sqls"]) == 1, "must not retry on non-parse error"
-
+    assert r.status_code == 502, r.text
+    assert len(stub_bq_for_endpoint.sqls) == 1
+    assert not [sql for sql in executed if "count(*) FROM ue" in sql]
 
 def test_endpoint_backtick_only_path_wraps_not_local_parse(
     seeded_app,
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """Issue #363 regression: SQL using only a full backtick BQ path must
-    be wrapped in bigquery_query() before reaching analytics.execute() —
-    NOT passed raw to the local DuckDB instance that would reject the
-    backtick syntax with "syntax error at or near `"".
-    """
     _register_bq_remote_row("ue", "fin", "ue")
-
-    captured = {"sql": None}
+    executed: list[str] = []
 
     class _StubAnalytics:
         description = [("cnt",)]
 
         def execute(self, sql, *args, **kwargs):
-            captured["sql"] = sql
-
-            class _R:
-                def fetchmany(self, _n):
-                    return [(42,)]
-
-            return _R()
+            executed.append(sql)
+            raise AssertionError("backtick SQL reached the local DuckDB parser")
 
         def close(self):
             pass
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
+        lambda *a, **k: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "SELECT COUNT(*) FROM `test-data-prj.fin.ue` WHERE x = 1"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.json()
-    sent = captured["sql"]
-    assert sent is not None
-    assert "bigquery_query(" in sent, f"backtick-path SQL must be wrapped in bigquery_query(); got: {sent!r}"
-    # The backtick path survives verbatim inside the wrapper.
-    assert "test-data-prj.fin.ue" in sent
+    assert "test-data-prj.fin.ue" in stub_bq_for_endpoint.sqls[0]
+    assert not [sql for sql in executed if "`test-data-prj.fin.ue`" in sql]
+
 
 
 # ---------------------------------------------------------------------------
@@ -1330,59 +1269,19 @@ def test_endpoint_accepts_leading_comment_and_wraps_bq_remote(
     stub_bq_for_endpoint,
     monkeypatch,
 ):
-    """`agnes query --remote` posts to /api/query. A stored metric whose SQL
-    opens with a `-- header` comment used to 400 (`Query must start with SELECT
-    or WITH`). It must now (1) pass the guard and (2) rewrite to a single
-    bigquery_query() call whose outer LIMIT wrap is valid — the comment sits
-    INSIDE the dollar-quoted inner literal, never at the front where it would
-    comment out the wrap's closing paren."""
     _register_bq_remote_row("ue", "fin", "ue")
 
-    captured = {"sql": None}
-
-    class _StubAnalytics:
-        description = [("c0",)]
-
-        def execute(self, sql, *args, **kwargs):
-            captured["sql"] = sql
-
-            class _R:
-                def fetchmany(self, _n):
-                    return []
-
-            return _R()
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(
-        "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_StubAnalytics()),
-        raising=False,
-    )
-
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
+    r = seeded_app["client"].post(
         "/api/query",
         json={"sql": "-- Usage metric header\nSELECT count(*) FROM ue WHERE country = 'CZ'"},
-        headers=_auth(token),
+        headers=_auth(seeded_app["admin_token"]),
     )
-    # Guard accepted the leading comment (previously HTTP 400).
     assert r.status_code == 200, r.json()
-    sent = captured["sql"]
-    assert sent is not None, "analytics.execute was never called"
-    # Rewritten to a single bigquery_query() wrap with the BQ-native path...
-    assert "bigquery_query(" in sent
+    sent = stub_bq_for_endpoint.sqls[0]
     assert "`test-data-prj.fin.ue`" in sent
-    # ...and the leading comment sits INSIDE the dollar-quoted inner literal,
-    # so the outer wrap the handler applies stays valid: the final SQL starts
-    # with SELECT (not the comment), and the comment appears only after the
-    # `$bqq_inner$` opener.
-    assert sent.lstrip().lower().startswith("select")
-    assert "$bqq_inner$" in sent
-    assert sent.index("$bqq_inner$") < sent.index("-- Usage metric header")
-
+    commented = [line for line in sent.splitlines() if "--" in line]
+    assert commented and not any("LIMIT" in line for line in commented)
+    assert any("LIMIT" in line for line in sent.splitlines())
 
 def test_server_only_materialized_table_is_not_rewritten(seeded_registry, monkeypatch):
     """A server_only table is materialized/local on the server (query_mode !=

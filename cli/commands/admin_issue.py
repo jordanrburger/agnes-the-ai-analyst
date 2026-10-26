@@ -92,13 +92,13 @@ def list_queue(
         typer.echo("No issues in the queue.")
         return
 
-    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28}TITLE")
+    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28} TITLE")
     for r in rows:
         reporter = r.get("created_by_email") or r.get("created_by") or ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
             f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
-            f"{reporter:<28}{r.get('title', '')}"
+            f"{reporter:<28} {r.get('title', '')}"
         )
     truncated = body.get("truncated")
     if truncated:
@@ -140,7 +140,10 @@ def reply(
     text: str = typer.Argument(..., metavar="TEXT", help="Reply text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Reply to a user's issue report — the same comment thread `agnes issue show` reads."""
+    """Reply to a user's issue report.
+
+    Posts to the same comment thread `agnes issue show` reads.
+    """
     ref = _ref(issue_id)
     resp = api_post(f"{_ISSUES_PATH}/{ref}/comments", json={"body": text}, headers=_CLIENT_HEADER)
     if resp.status_code != 201:

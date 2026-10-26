@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,6 +58,12 @@ class _PgChatFacade:
     def list_for_sessions(self, session_ids):
         return self._messages.list_for_sessions(session_ids)
 
+    def latest_message_heads(self, session_ids, **kwargs):
+        return self._messages.latest_message_heads(session_ids, **kwargs)
+
+    def conversation_heads(self, session_ids, **kwargs):
+        return self._messages.conversation_heads(session_ids, **kwargs)
+
     def has_turn(self, session_id, turn_id):
         return self._messages.has_turn(session_id, turn_id)
 
@@ -68,8 +73,8 @@ class _PgChatFacade:
     def list_messages(self, session_id, *, after_id=None, limit=500):
         return self._messages.list_messages(session_id, after_id=after_id, limit=limit)
 
-    def has_message(self, session_id, message_id):
-        return self._messages.has_message(session_id, message_id)
+    def has_message(self, session_id, message_id, **kwargs):
+        return self._messages.has_message(session_id, message_id, **kwargs)
 
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
@@ -78,21 +83,15 @@ class _PgChatFacade:
         return self._messages.turn_has_message(session_id, turn_id, message_id)
 
 
-def _make_pg_repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return _PgChatFacade(pg_engine)
+def _make_pg_repo(pg_engine_at_head):
+    return _PgChatFacade(pg_engine_at_head)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
 def repo(request, tmp_path):
     if request.param == "duckdb":
         return _make_duckdb_repo(tmp_path)
-    return _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
 
 
 def test_list_for_sessions_groups_by_session_ordered_oldest_first(repo):
@@ -123,6 +122,51 @@ def test_list_for_sessions_empty_input_returns_empty_dict(repo):
     repo.append_message(session_id=s1.id, role="user", content="hi")
 
     assert repo.list_for_sessions([]) == {}
+
+
+def test_latest_message_heads_reads_each_sessions_newest_spoken_message(repo):
+    s1 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s2 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s3 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=s1.id, role="user", content="question")
+    repo.append_message(session_id=s1.id, role="assistant", content="answer " * 20)
+    repo.append_message(session_id=s1.id, role="tool", content="tool output")
+    repo.append_message(session_id=s1.id, role="assistant", content="  ")
+    repo.append_message(session_id=s2.id, role="user", content="only question")
+
+    heads = repo.latest_message_heads([s1.id, s2.id, s3.id], chars=12)
+
+    assert heads == {s1.id: "answer answe", s2.id: "only questio"}
+    assert repo.latest_message_heads([]) == {}
+
+
+def test_conversation_heads_reads_first_question_count_and_last_speaker(repo):
+    from app.chat.types import ConversationHead
+
+    answered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    unanswered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    empty = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=answered.id, role="user", content="Which region sells more?")
+    repo.append_message(session_id=answered.id, role="assistant", content="North.")
+    repo.append_message(session_id=answered.id, role="user", content="And last year?")
+    repo.append_message(session_id=answered.id, role="assistant", content="South.")
+    repo.append_message(session_id=answered.id, role="user", content="And the year before?")
+    repo.append_message(session_id=answered.id, role="assistant", content="East.")
+    repo.append_message(session_id=answered.id, role="tool", content="tool output")
+    repo.append_message(session_id=answered.id, role="assistant", content="  ")
+    repo.append_message(session_id=unanswered.id, role="user", content="Summarize a document")
+    repo.append_message(session_id=empty.id, role="assistant", content="  ")
+    greeted = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=greeted.id, role="assistant", content="Hi, what can I do?")
+
+    heads = repo.conversation_heads([answered.id, unanswered.id, empty.id, greeted.id], chars=12)
+
+    assert heads == {
+        answered.id: ConversationHead(first_question="Which region", questions=2, last_speaker="assistant"),
+        unanswered.id: ConversationHead(first_question="Summarize a ", questions=1, last_speaker="user"),
+        greeted.id: ConversationHead(first_question="", questions=0, last_speaker="assistant"),
+    }
+    assert repo.conversation_heads([]) == {}
 
 
 def test_has_turn_vouches_only_for_the_sessions_own_turns(repo, request):
@@ -270,12 +314,14 @@ def test_has_message_vouches_only_for_the_sessions_own_messages(repo):
     on columns both backends have, so both must answer identically."""
     mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
     other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
-    m = repo.append_message(session_id=mine.id, role="user", content="hello")
+    m = repo.append_message(session_id=mine.id, role="user", content="hello", sender_email="a@test.com")
     o = repo.append_message(session_id=other.id, role="user", content="hi")
     mine_msg = m.id if hasattr(m, "id") else m["id"]
     other_msg = o.id if hasattr(o, "id") else o["id"]
 
     assert repo.has_message(mine.id, mine_msg) is True
+    assert repo.has_message(mine.id, mine_msg, sender_email="A@test.com") is True
+    assert repo.has_message(mine.id, mine_msg, sender_email="b@test.com") is False
     assert repo.has_message(mine.id, other_msg) is False
     assert repo.has_message(mine.id, "msg_nowhere") is False
     assert repo.has_message("", mine_msg) is False

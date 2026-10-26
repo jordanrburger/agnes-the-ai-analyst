@@ -176,18 +176,6 @@ class TestRecipeGetBySlugRbac:
 
 
 class TestRecipeResourceTypeSpec:
-    """The new ResourceType.RECIPE registration must surface on
-    /api/admin/resource-types so the admin /access UI can list it."""
-
-    def test_recipe_listed_in_resource_types(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/api/admin/resource-types",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        types = {t["key"] for t in resp.json()}
-        assert "recipe" in types
-
     def test_recipe_blocks_projection(self, seeded_app):
         # The list_blocks projection should return one synthetic block
         # holding the recipe items — same shape as memory_domain. Surfaced

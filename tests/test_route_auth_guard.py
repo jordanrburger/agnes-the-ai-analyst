@@ -77,7 +77,17 @@ _EXEMPT: dict[str, str] = {
         "repository is resolved; bad, expired and deleted all answer 404; served as an "
         "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
     ),
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": (
+        "signed view link for a report's screenshot, carried by the operator chat mirror "
+        "to channel readers who are neither the reporter nor an admin. Admission is an "
+        "HMAC-SHA256 signature over the report and the expiry (30 days), compared in "
+        "constant time before any repository is resolved; bad, expired and deleted all "
+        "answer 404; only the stored PNG is served; audit-logged. See "
+        "app/api/issues.py::view_linked_screenshot"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
+    "/api/auth/login-options": "signed-out sign-in page data — offered providers and branding, no secrets (app/api/login_options.py)",
+    "/api/setup/install": "signed-out /setup page data — server URL, version and CLI profile name; the setup script only for a signed-in caller (app/api/setup_install.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
         "killing a running extractor mid-flight; documented no-auth-by-design in "
@@ -258,6 +268,65 @@ def test_all_routes_authenticated():
         "Depends(require_broker_ticket) to the route, or — only if it is genuinely "
         "public or authenticated outside the Depends chain (webhook signature, "
         "liveness probe) — add it to _EXEMPT above with a documented reason."
+    )
+
+
+_RESOLVED_BEFORE_AUTH_OK: dict[str, str] = {
+    "app.auth.dependencies._get_db": "opens the connection, refuses nothing",
+    "src.request_memo.request_memo_scope": "opens the per-request memo, refuses nothing",
+    "app.auth.provider_registry.require_provider.<locals>._dep": (
+        "sign-in provider state is public anyway: GET /api/auth/login-options lists the enabled providers"
+    ),
+    "app.api.kai._require_mcp_surface": (
+        "503 means the embedded engine is not on this instance; decided before any ticket is inspected on purpose"
+    ),
+}
+
+
+def _resolution_order(dependant, acc):
+    for sub in dependant.dependencies:
+        _resolution_order(sub, acc)
+        acc.append(sub.call)
+    return acc
+
+
+def test_auth_resolves_before_feature_gates():
+    """On an authenticated /api/* route nothing that can refuse the request
+    resolves before authentication, so an anonymous caller gets 401 and
+    never learns which features are switched off (TEAG-549). A feature gate
+    takes ``Depends(get_current_user)`` (or ``require_admin`` on an
+    admin-only surface), as ``require_artifacts_enabled`` does."""
+    from app.api.broker import require_broker_ticket
+    from app.api.kai import _require_session_credential
+    from app.api.otlp import require_otlp_principal
+    from app.auth.access import require_admin
+    from app.auth.dependencies import get_current_user, require_session_token
+
+    auth_calls = (
+        require_admin,
+        get_current_user,
+        require_session_token,
+        require_broker_ticket,
+        _require_session_credential,
+        require_otlp_principal,
+    )
+
+    offenders = []
+    for route in _live_api_routes():
+        if route.path in _EXEMPT or not _is_authenticated(route.dependant, auth_calls):
+            continue
+        for call in _resolution_order(route.dependant, []):
+            if call in auth_calls:
+                break
+            name = f"{call.__module__}.{getattr(call, '__qualname__', repr(call))}"
+            if name not in _RESOLVED_BEFORE_AUTH_OK:
+                offenders.append(f"{sorted(route.methods)} {route.path}: {name}")
+                break
+
+    assert not offenders, (
+        f"{len(offenders)} route(s) resolve a dependency before authentication:\n  "
+        + "\n  ".join(sorted(offenders))
+        + "\n\nGive the dependency a Depends(get_current_user) (or Depends(require_admin)) parameter."
     )
 
 

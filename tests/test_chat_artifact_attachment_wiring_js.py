@@ -86,6 +86,8 @@ let api = async () => [];
 function _stashDraftForSignIn() {}
 function handleExpiredSession() { return false; }
 const _bubble = () => new El('article');
+let _lookIsNext = false;
+const _lookNext = () => _lookIsNext;
 """
 
 _PICKER_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_artifact_picker.js"
@@ -322,8 +324,10 @@ def test_the_transcript_chips_are_text_only_and_a_split_row_keeps_its_original_t
         """
 const chips = _artifactChipsNode([{ ref: 'a', title: '<b>bold</b>', version: 1 }, { ref: 'shr_b', title: '', version: null }]);
 const disclosure = _originalTextDisclosure('Attached artifacts — raw block <script>');
+_lookIsNext = true;
+const nextSummary = _originalTextDisclosure('x').children[0].text();
 console.log(JSON.stringify({ chipClass: chips.className, labels: chips.children.map((c) => c.text()), icons: chips.children.map((c) => c.children[0].attrs.icon),
-  disclosure: { tag: disclosure.tagName, cls: disclosure.className, summary: disclosure.children[0].text(), body: disclosure.children[1].text() } }));
+  disclosure: { tag: disclosure.tagName, cls: disclosure.className, summary: disclosure.children[0].text(), body: disclosure.children[1].text() }, nextSummary }));
 """
     )
     assert out["chipClass"] == "msg-artifact-chips"
@@ -334,6 +338,7 @@ console.log(JSON.stringify({ chipClass: chips.className, labels: chips.children.
         "summary": "Show original text",
         "body": "Attached artifacts — raw block <script>",
     }
+    assert out["nextSummary"] == "Show the message as sent"
 
 
 def test_an_artifact_only_submit_survives_a_reload_as_not_sent_with_its_chips():
@@ -529,14 +534,16 @@ def _free_identifiers(src: str) -> list[str]:
 
 
 _SUBMIT_STUBS = r"""
+const _snapshots = { drop() {} };
 // Values the function reads as such (a no-op function would be truthy).
 let _composerHeld = false, _sessionEmptyConfirmed = false, _localSubmitPending = false, _reattachGuessedTurn = false;
 _sessionHasTurns = false; // the harness's own: an empty existing session, so the composer is cleared, not held
 let _historyRecheckInFlight = null, _historyPos = 0, _historyDraft = '', _historyBrowsing = false, lastUserText = '';
 const _promptHistory = [];
-const serverReadyPromise = Promise.resolve();
+let serverReadyPromise = Promise.resolve();
 let _ids = 0;
 function _newSubmitId() { return 's-' + (++_ids); }
+const _runCards = { currentReply: () => null, clearReply() {}, decorateEcho() {} };
 function _lastPersistedMessageId() { return null; }
 function _readComposerDraft() { return ''; }
 async function onboardingOnUserMessage() { return false; }

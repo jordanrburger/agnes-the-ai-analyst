@@ -67,4 +67,16 @@ describe('ChoiceList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(onChange).not.toHaveBeenCalled()
   })
+
+  it('offers a quick filter past six items that ignores case and accents', () => {
+    const items = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Zürich'].map((t) => ({
+      value: t,
+      title: t,
+    }))
+    render(<ChoiceList label="Places" items={items} value="Alpha" onChange={() => undefined} />)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Places' }), {
+      target: { value: 'zuri' },
+    })
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Zürich'])
+  })
 })

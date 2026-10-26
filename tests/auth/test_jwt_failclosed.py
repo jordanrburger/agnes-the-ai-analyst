@@ -11,6 +11,7 @@ def _fresh_jwt(monkeypatch, *, testing=None, jwt_key=None, local_dev=False):
     if jwt_key is not None:
         monkeypatch.setenv("JWT_SECRET_KEY", jwt_key)
     import app.auth.dependencies as deps
+
     monkeypatch.setattr(deps, "is_local_dev_mode", lambda: local_dev)
     jwtmod = importlib.import_module("app.auth.jwt")
     jwtmod._SECRET_KEY_CACHE = None
@@ -45,4 +46,9 @@ def test_local_dev_missing_key_allowed(monkeypatch, tmp_path):
     # (Devin Review on #483).
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     jwtmod = _fresh_jwt(monkeypatch, local_dev=True)
-    jwtmod.validate_jwt_secret_or_raise()  # auto-generate path, no raise
+    from app.secrets import _state_dir
+
+    assert jwtmod.validate_jwt_secret_or_raise() is None
+    generated = (_state_dir() / ".jwt_secret").read_text().strip()
+    assert len(generated) == 64
+    assert jwtmod._get_cached_secret_key() == generated

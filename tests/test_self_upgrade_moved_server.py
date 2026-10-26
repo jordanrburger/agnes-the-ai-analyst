@@ -179,11 +179,6 @@ class TestCheckOnlySaysSomething:
         assert result.exit_code == 0
         assert read_status() == {}
 
-    def test_the_help_text_admits_this_second_exit_1(self):
-        """It used to promise exit 1 meant `outdated`, and only that."""
-        result = runner.invoke(app, ["self-upgrade", "--help"])
-        assert "redirect" in result.output.lower(), "--check-only still documents exit 1 as 'outdated' alone"
-
 
 class TestTheQuietPathIsNotInvisibleForever:
     """The quiet path prints nothing — so the #478 counter is the only channel.

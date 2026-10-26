@@ -19,8 +19,8 @@ only fails at the first sandbox spawn, deep inside a user's chat.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 # Env-var names chat reads — the single source of truth for what it needs.
 ENV_ANTHROPIC = "ANTHROPIC_API_KEY"
@@ -124,7 +124,7 @@ def secret_status(chat_config: Any) -> dict:
 
 
 def classify_llm_failure(
-    status_code: Optional[int],
+    status_code: int | None,
     message: str = "",
     *,
     exc_name: str = "",
@@ -196,7 +196,7 @@ def _classify(exc: Exception) -> str:
 _LLM_DIAG_ATTR = "llm_runtime_diagnostic"
 
 
-def record_llm_runtime_failure(app_state: Any, status_code: Optional[int], message: str = "") -> dict:
+def record_llm_runtime_failure(app_state: Any, status_code: int | None, message: str = "") -> dict:
     """Classify and store the latest runtime LLM failure on ``app_state``.
 
     Returns the recorded diagnostic (``{reason, detail, status_code, at}``).
@@ -204,7 +204,7 @@ def record_llm_runtime_failure(app_state: Any, status_code: Optional[int], messa
     """
     diag = classify_llm_failure(status_code, message)
     diag["status_code"] = status_code
-    diag["at"] = datetime.now(timezone.utc).isoformat()
+    diag["at"] = datetime.now(UTC).isoformat()
     try:
         setattr(app_state, _LLM_DIAG_ATTR, diag)
     except Exception:  # noqa: BLE001 — best-effort signal, never fatal
@@ -221,12 +221,12 @@ def clear_llm_runtime_diagnostic(app_state: Any) -> None:
         pass
 
 
-def get_llm_runtime_diagnostic(app_state: Any) -> Optional[dict]:
+def get_llm_runtime_diagnostic(app_state: Any) -> dict | None:
     """Return the last recorded runtime LLM failure, or ``None`` if healthy."""
     return getattr(app_state, _LLM_DIAG_ATTR, None)
 
 
-async def test_docker_sandbox(image: Optional[str] = None, *, timeout: float = 8.0) -> dict:
+async def test_docker_sandbox(image: str | None = None, *, timeout: float = 8.0) -> dict:
     """Probe the docker chat-sandbox runner.
 
     One round trip to the apps-runner sidecar's ``/sandboxes/probe`` — the
@@ -281,7 +281,7 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
     return {"ok": True, "detail": "Anthropic API key valid"}
 
 
-async def test_anthropic_key(api_key: Optional[str] = None, *, timeout: float = 8.0) -> dict:
+async def test_anthropic_key(api_key: str | None = None, *, timeout: float = 8.0) -> dict:
     """Probe the Anthropic API key with a 1-token Haiku completion.
 
     Returns ``{ok, detail}``. Runs the blocking SDK call on a worker thread

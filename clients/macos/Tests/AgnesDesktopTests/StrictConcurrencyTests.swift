@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// The single slow test in this suite (~35-75 s, load-dependent): it compiles
@@ -28,52 +29,52 @@ final class StrictConcurrencyTests: XCTestCase {
   /// deliberately absent here: it lives in a different target that the
   /// `--target AgnesDesktop` build below never compiles.
   private static let strictFiles = [
-    "Models/JSONValue.swift",
-    "Models/ChatRecords.swift",
-    "Models/ChatLineFramer.swift",
-    "Models/NextActionsTrailer.swift",
-    "Models/ChatConversation.swift",
-    "Models/ChatUpload.swift",
-    "Models/ChatRendering.swift",
-    "Services/ChatSessionRunning.swift",
-    "Services/ChatSessionRunner.swift",
-    "Services/ChatSessionController.swift",
-    "ViewModels/ChatModel.swift",
-    "ViewModels/ChatModelDirectory.swift",
-    "ViewModels/TerminationCoordinator.swift",
-    "Views/ChatView.swift",
-    "Views/ChatTranscriptView.swift",
-    "Views/ChatComposerView.swift",
-    "Views/ChatInspectorView.swift",
-    "Views/InspectorComponents.swift",
-    "Generated/Vocabulary.swift",
-    "Models/VocabularyAliases.swift",
-    "Models/LibraryModels.swift",
-    "Models/AccountModels.swift",
-    "Models/SearchModels.swift",
-    "Models/AgentCardModels.swift",
-    "Models/ConversationCommandModels.swift",
-    "Models/ChatSuggestion.swift",
-    "Models/ConversationTimeFormatting.swift",
-    "Services/CLIRequirements.swift",
-    "Services/WebLinkOpener.swift",
-    "ViewModels/AccountModel.swift",
-    "ViewModels/LibraryBrowseModel.swift",
-    "ViewModels/AgentsBrowseModel.swift",
-    "ViewModels/ChatsBrowseModel.swift",
-    "ViewModels/ChatDashboardModel.swift",
-    "ViewModels/RefreshCoordinator.swift",
-    "Views/RailView.swift",
-    "Views/UserMenuView.swift",
-    "Views/SearchPopoverView.swift",
-    "Views/LibraryView.swift",
-    "Views/LibraryDetailSheet.swift",
-    "Views/AgentsView.swift",
-    "Views/ChatsView.swift",
-    "Views/ChatEmptyStateView.swift",
-    "Views/ChatFilesDrawerView.swift",
-    "Views/DesktopSettingsView.swift",
-    "Views/SignedOutView.swift",
+    "AgnesCore/Models/JSONValue.swift",
+    "AgnesDesktop/Models/ChatRecords.swift",
+    "AgnesDesktop/Models/ChatLineFramer.swift",
+    "AgnesCore/Models/NextActionsTrailer.swift",
+    "AgnesDesktop/Models/ChatConversation.swift",
+    "AgnesCore/Models/ChatUpload.swift",
+    "AgnesDesktop/Models/ChatRendering.swift",
+    "AgnesDesktop/Services/ChatSessionRunning.swift",
+    "AgnesDesktop/Services/ChatSessionRunner.swift",
+    "AgnesDesktop/Services/ChatSessionController.swift",
+    "AgnesDesktop/ViewModels/ChatModel.swift",
+    "AgnesDesktop/ViewModels/ChatModelDirectory.swift",
+    "AgnesDesktop/ViewModels/TerminationCoordinator.swift",
+    "AgnesDesktop/Views/ChatView.swift",
+    "AgnesDesktop/Views/ChatTranscriptView.swift",
+    "AgnesDesktop/Views/ChatComposerView.swift",
+    "AgnesDesktop/Views/ChatInspectorView.swift",
+    "AgnesDesktop/Views/InspectorComponents.swift",
+    "AgnesCore/Generated/Vocabulary.swift",
+    "AgnesCore/Models/VocabularyAliases.swift",
+    "AgnesDesktop/Models/LibraryModels.swift",
+    "AgnesDesktop/Models/AccountModels.swift",
+    "AgnesDesktop/Models/SearchModels.swift",
+    "AgnesDesktop/Models/AgentCardModels.swift",
+    "AgnesDesktop/Models/ConversationCommandModels.swift",
+    "AgnesDesktop/Models/ChatSuggestion.swift",
+    "AgnesCore/Models/ConversationTimeFormatting.swift",
+    "AgnesDesktop/Services/CLIRequirements.swift",
+    "AgnesDesktop/Services/WebLinkOpener.swift",
+    "AgnesDesktop/ViewModels/AccountModel.swift",
+    "AgnesDesktop/ViewModels/LibraryBrowseModel.swift",
+    "AgnesDesktop/ViewModels/AgentsBrowseModel.swift",
+    "AgnesDesktop/ViewModels/ChatsBrowseModel.swift",
+    "AgnesDesktop/ViewModels/ChatDashboardModel.swift",
+    "AgnesDesktop/ViewModels/RefreshCoordinator.swift",
+    "AgnesDesktop/Views/RailView.swift",
+    "AgnesDesktop/Views/UserMenuView.swift",
+    "AgnesDesktop/Views/SearchPopoverView.swift",
+    "AgnesDesktop/Views/LibraryView.swift",
+    "AgnesDesktop/Views/LibraryDetailSheet.swift",
+    "AgnesDesktop/Views/AgentsView.swift",
+    "AgnesDesktop/Views/ChatsView.swift",
+    "AgnesDesktop/Views/ChatEmptyStateView.swift",
+    "AgnesDesktop/Views/ChatFilesDrawerView.swift",
+    "AgnesDesktop/Views/DesktopSettingsView.swift",
+    "AgnesDesktop/Views/SignedOutView.swift",
   ]
 
   /// Every other file under `Sources/AgnesDesktop` as of this fix — i.e. the
@@ -91,13 +92,13 @@ final class StrictConcurrencyTests: XCTestCase {
   /// list) is covered by default rather than only once someone remembers to
   /// edit `strictFiles`.
   private static let allowedWarningFiles: Set<String> = [
-    "AgnesDesktopApp.swift",
-    "Models/AgentMarkdown.swift",
-    "Models/AgentRun.swift",
-    "Services/ExecutableLocator.swift",
-    "Services/SystemAgnesCLIProcessRunner.swift",
-    "Views/AgentMarkdownView.swift",
-    "Views/ChatWorkspaceView.swift",
+    "AgnesDesktop/AgnesDesktopApp.swift",
+    "AgnesCore/Models/AgentMarkdown.swift",
+    "AgnesDesktop/Models/AgentRun.swift",
+    "AgnesDesktop/Services/ExecutableLocator.swift",
+    "AgnesDesktop/Services/SystemAgnesCLIProcessRunner.swift",
+    "AgnesDesktop/Views/AgentMarkdownView.swift",
+    "AgnesDesktop/Views/ChatWorkspaceView.swift",
   ]
 
   /// The compiler flag `.enableExperimentalFeature("StrictConcurrency")` in
@@ -106,7 +107,7 @@ final class StrictConcurrencyTests: XCTestCase {
 
   private static var sourcesDirectory: URL {
     ChatFixture.repositoryRoot
-      .appendingPathComponent("clients/macos/Sources/AgnesDesktop")
+      .appendingPathComponent("clients/macos/Sources")
   }
 
   /// Guards against a `strictFiles` entry surviving a rename — without
@@ -215,12 +216,15 @@ final class StrictConcurrencyTests: XCTestCase {
       .map(String.init)
       .filter { $0.contains(": warning:") }
 
-    let sourcesMarker = "/Sources/AgnesDesktop/"
+    let sourcesMarker = "/Sources/"
+    let strictModules = ["AgnesDesktop/", "AgnesCore/"]
     var offendersByFile: [String: [String]] = [:]
     for warning in warnings {
       guard let range = warning.range(of: sourcesMarker) else { continue }
       let afterMarker = warning[range.upperBound...]
-      guard let colon = afterMarker.range(of: ":") else { continue }
+      guard strictModules.contains(where: { afterMarker.hasPrefix($0) }),
+        let colon = afterMarker.range(of: ":")
+      else { continue }
       let file = String(afterMarker[afterMarker.startIndex..<colon.lowerBound])
       guard !Self.allowedWarningFiles.contains(file) else { continue }
       offendersByFile[file, default: []].append(warning)
@@ -228,7 +232,7 @@ final class StrictConcurrencyTests: XCTestCase {
 
     XCTAssertTrue(
       offendersByFile.isEmpty,
-      "files under Sources/AgnesDesktop must compile warning-free under strict "
+      "files under Sources/AgnesDesktop and Sources/AgnesCore must compile warning-free under strict "
         + "concurrency unless listed in StrictConcurrencyTests.allowedWarningFiles:\n"
         + offendersByFile
         .sorted(by: { $0.key < $1.key })

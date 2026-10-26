@@ -26,8 +26,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _MUTES = "/api/admin/semantic-layer/mutes"
@@ -45,17 +43,10 @@ def _iso(delta: timedelta) -> str:
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.semantic_health_mutes_pg import SemanticHealthMutesPgRepository
 
-    return SemanticHealthMutesPgRepository(pg_engine)
+    return SemanticHealthMutesPgRepository(pg_engine_at_head)
 
 
 class TestTheScopeGrammar:

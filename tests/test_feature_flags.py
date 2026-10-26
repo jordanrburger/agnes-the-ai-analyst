@@ -352,7 +352,6 @@ def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monke
 
     overlay = tmp_path / "instance.yaml"
     overlay.write_text("chat:\n  enabled: true\n  approvals_enabled: false\n")
-    monkeypatch.setattr(admin_mod, "_state_dir", lambda: tmp_path, raising=False)
     monkeypatch.setattr("app.secrets._state_dir", lambda: tmp_path)
     monkeypatch.delenv("AGNES_CHAT_APPROVALS_ENABLED", raising=False)
 

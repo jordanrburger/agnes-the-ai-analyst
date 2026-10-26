@@ -13,6 +13,16 @@ import pytest
 import cli.commands.chat as chat_mod
 import cli.commands.chat_jsonl as j
 from cli.client import AgnesTransportError, RedirectHardStop
+from tests._wait import wait_until
+
+
+@pytest.fixture(autouse=True)
+def _skip_conversation_probe(monkeypatch):
+    def open_agent_session(slug, *, new=False):
+        session_id, err = chat_mod._open_session(slug)
+        return session_id, True, err
+
+    monkeypatch.setattr(chat_mod, "_open_agent_session", open_agent_session)
 
 
 class _IdleStdin:
@@ -650,6 +660,31 @@ class TestHistoryAndUpload:
         h.run_pool()
         r = h.records()[-1]
         assert r["code"] == "http_error" and r["status"] == 404
+
+    def test_paged_history_reads_backward_and_hands_back_the_older_cursor(self, monkeypatch):
+        h = _Harness()
+        seen: list = []
+        body = {
+            "state": "active",
+            "agent_id": "a1",
+            "agent_post_seq": 7,
+            "next_cursor": "older",
+            "messages": [{"id": "9", "role": "assistant", "content": "x", "tool_calls": None, "created_at": "t"}],
+        }
+
+        def fake_get(path, **kw):
+            seen.append(kw.get("params"))
+            return _FakeResp(200, body)
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        h.coord.handle(j.parse_command(b'{"op":"history","op_id":"h1","before":"c1","limit":20}', set()))
+        h.run_pool()
+        result = h.records()[-1]["result"]
+        assert seen == [{"direction": "backward", "limit": 20, "cursor": "c1"}]
+        assert result["agent_post_seq"] == 7
+        assert (result["has_more"], result["before"], result["history_truncated"]) == (True, "older", True)
+        refused = j.parse_command(b'{"op":"history","op_id":"h2","limit":0}', set())
+        assert isinstance(refused, j.Rejected) and refused.reason == "invalid_field"
 
     def test_upload_posts_multipart_and_returns_body(self, monkeypatch, tmp_path):
         f = tmp_path / "d.csv"
@@ -2056,15 +2091,17 @@ class TestUploadLane:
         pool = j._Pool()
         blocking = threading.Event()
         released = threading.Event()
+        upload_started = threading.Event()
 
         def slow_upload():
+            upload_started.set()
             blocking.wait(timeout=5)
 
         def quick_history():
             released.set()
 
         assert pool.submit_upload(slow_upload) is True
-        time.sleep(0.05)  # let the dedicated upload thread pick the job up and block
+        assert upload_started.wait(timeout=2) is True
         assert pool.submit(quick_history) is True
         assert released.wait(timeout=2) is True  # history finished without waiting on the blocked upload
         blocking.set()
@@ -2095,9 +2132,7 @@ class TestPoolAndControlWorkerRobustness:
             raise RuntimeError("bug")
 
         assert pool.submit(boom) is True
-        deadline = time.monotonic() + 2
-        while not exits and time.monotonic() < deadline:
-            time.sleep(0.01)
+        wait_until(lambda: exits, timeout=2)
         recs = _records(out)
         assert recs[-2]["type"] == "FATAL" and recs[-2]["code"] == "internal"
         assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "fatal"
@@ -2117,9 +2152,7 @@ class TestPoolAndControlWorkerRobustness:
             raise RuntimeError("bug")
 
         worker.submit(boom)
-        deadline = time.monotonic() + 2
-        while not calls and time.monotonic() < deadline:
-            time.sleep(0.01)
+        wait_until(lambda: calls, timeout=2)
         assert len(calls) == 1 and isinstance(calls[0], RuntimeError)
 
     def test_upload_null_byte_path_is_upload_failed_without_network(self, monkeypatch, tmp_path):

@@ -113,6 +113,7 @@ def test_valid_signature_accepted(webhook_client):
             },
         )
     assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "event": "jira:issue_updated", "issue": "TEST-1"}
 
 
 def test_empty_payload_400(webhook_client):
@@ -130,7 +131,7 @@ def test_empty_payload_400(webhook_client):
     assert resp.status_code == 400
 
 
-def test_unconfigured_secret_returns_503(tmp_path, monkeypatch):
+def test_unconfigured_secret_returns_503(tmp_path, monkeypatch, shared_app):
     """Issue #83: missing JIRA_WEBHOOK_SECRET must fail-closed (no fall-through to 200)."""
     data_dir = tmp_path / "data"
     data_dir.mkdir()
@@ -146,9 +147,7 @@ def test_unconfigured_secret_returns_503(tmp_path, monkeypatch):
     monkeypatch.setattr(svc.Config, "JIRA_DATA_DIR", data_dir)
     svc._jira_service = None
 
-    from app.main import create_app
-
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
 
     payload = json.dumps({"webhookEvent": "jira:issue_updated", "issue": {"key": "TEST-1"}}).encode()
     resp = client.post(
@@ -157,7 +156,7 @@ def test_unconfigured_secret_returns_503(tmp_path, monkeypatch):
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 503
-    assert "secret" in resp.json()["detail"].lower()
+    assert resp.json() == {"detail": "Webhook secret not configured"}
 
 
 def test_webhook_secret_from_the_vault_without_env(webhook_client, monkeypatch):
@@ -403,6 +402,8 @@ def test_duplicate_event_processed_twice(webhook_client):
     # Both requests succeed — deduplication is the service layer's job
     assert resp1.status_code == 200
     assert resp2.status_code == 200
+    assert resp2.json() == {"status": "ok", "event": "jira:issue_updated", "issue": "DUP-1"}
+    assert mock_svc.return_value.process_webhook_event.call_count == 2
 
 
 def test_signature_without_sha256_prefix(webhook_client):
@@ -433,6 +434,7 @@ def test_signature_without_sha256_prefix(webhook_client):
             },
         )
     assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "event": "jira:issue_updated", "issue": "PROJ-1"}
 
 
 def test_jira_service_not_configured_returns_503(webhook_client):
@@ -572,3 +574,4 @@ def test_issue_key_at_top_level_accepted(webhook_client):
             },
         )
     assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "event": "jira:issue_deleted", "issue": "PROJ-99"}

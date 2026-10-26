@@ -838,7 +838,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
     const alert = await screen.findByText(/OAuth client could not be created/)
     expect(alert.textContent).not.toContain('..')
     expect(alert.textContent).toContain('Remove and close to delete the incomplete source')
-    expect(screen.getByRole('link', { name: 'Open Server config' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open Instance settings' })).toHaveAttribute(
       'href',
       '/admin/server-config',
     )
@@ -848,7 +848,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
     await screen.findByText('Linear is set up')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Open Server config' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open Instance settings' })).toBeNull()
   })
 
   it('removes the unusable source when the failure is closed', async () => {

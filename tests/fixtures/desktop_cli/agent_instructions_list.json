@@ -1,0 +1,23 @@
+{
+  "source": "server",
+  "data": [
+    {
+      "id": "si_<hex>",
+      "text": "Answer in English.",
+      "revision_id": "sir_<hex>",
+      "source": "web",
+      "shared": false,
+      "shared_outdated": false,
+      "created_at": "<timestamp>",
+      "updated_at": "<timestamp>"
+    }
+  ],
+  "shared_with_you": [],
+  "limits": {
+    "max_count": 30,
+    "max_chars": 4000,
+    "count": 1,
+    "chars": 18
+  },
+  "is_agent_owner": true
+}

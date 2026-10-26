@@ -1,0 +1,85 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { TRANSCRIPT_EVENTS, TRANSCRIPT_TURN_COSTS } from './fixtures/transcript'
+import { buildTurns, toolRuns } from './transcript'
+import { TranscriptView } from './TranscriptView'
+
+describe('buildTurns', () => {
+  it('groups events into prompt turns and pairs each call with its result', () => {
+    const turns = buildTurns(TRANSCRIPT_EVENTS)
+    expect(turns.map((t) => [t.key, t.index])).toEqual([
+      ['_start', 0],
+      ['u1', 1],
+      ['u2', 2],
+    ])
+    const first = turns[1]!
+    expect(first.prompt).toBe('How many orders did we ship last week, by **region**?')
+    expect(first.toolCount).toBe(3)
+    expect(first.errorCount).toBe(1)
+    expect(first.tokens).toBe(1200 + 80 + 30000 + 1500 + 140 + 31000)
+    expect(first.wallMs).toBe(15000)
+    const runs = toolRuns(first.cards)
+    expect(runs.map((r) => r.type)).toEqual(['card', 'card', 'run', 'card'])
+    const run = runs[2]!
+    expect(
+      run.type === 'run' && run.cards.map((c) => [c.call?.tool_use_id, c.result?.text]),
+    ).toEqual([
+      ['call-1', 'order_id VARCHAR\nshipped_at TIMESTAMP\nregion VARCHAR'],
+      ['call-2', 'Catalog Error: Table with name order does not exist!'],
+      ['call-3', 'EMEA  412\nAMER  388\nAPAC  97'],
+    ])
+    const last = turns[2]!.cards[1]!
+    expect(last.group === 'tool' ? last.result : 'text').toBeNull()
+  })
+
+  it('keeps a result whose call is missing as its own card', () => {
+    const turns = buildTurns([
+      { kind: 'tool_result', tool_use_id: 'gone', is_error: false, text: 'orphan' },
+    ])
+    expect(turns).toHaveLength(1)
+    const card = turns[0]!.cards[0]!
+    expect(card.group === 'tool' ? card.call : 'text').toBeNull()
+  })
+})
+
+describe('TranscriptView', () => {
+  const openTurns = () => screen.queryAllByRole('button', { expanded: true })
+  const turnCount = buildTurns(TRANSCRIPT_EVENTS).length
+  const firstTool = TRANSCRIPT_EVENTS.find((ev) => ev.kind === 'tool_use')!.tool_name!
+  const earlier = TRANSCRIPT_EVENTS.slice(
+    0,
+    TRANSCRIPT_EVENTS.findIndex((ev) => ev.kind === 'text' && ev.uuid === 'u2'),
+  )
+
+  it('opens the last turn, expands all and hides tool calls on request', () => {
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    expect(openTurns()).toHaveLength(1)
+    expect(screen.queryByText('I will look up the orders table first.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(openTurns()).toHaveLength(turnCount)
+    expect(screen.getByText('I will look up the orders table first.')).toBeInTheDocument()
+    expect(screen.queryAllByText(new RegExp(firstTool))).not.toHaveLength(0)
+    fireEvent.click(screen.getByRole('switch', { name: 'Show tool calls' }))
+    expect(screen.queryAllByText(new RegExp(firstTool))).toHaveLength(0)
+  })
+
+  it('opens a turn that arrives on a later render', () => {
+    const { rerender } = render(<TranscriptView events={earlier} />)
+    expect(openTurns()[0]).not.toHaveTextContent('Thanks, and the week before?')
+    rerender(<TranscriptView events={TRANSCRIPT_EVENTS} />)
+    expect(openTurns()).toHaveLength(1)
+    expect(openTurns()[0]).toHaveTextContent('Thanks, and the week before?')
+  })
+
+  it('keeps a turn that arrives after Collapse all closed', () => {
+    const { rerender } = render(<TranscriptView events={earlier} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    rerender(<TranscriptView events={TRANSCRIPT_EVENTS} />)
+    expect(openTurns()).toHaveLength(0)
+  })
+
+  it('shows the empty state for a transcript with no events', () => {
+    render(<TranscriptView events={[]} emptyText="nothing here" />)
+    expect(screen.getByText('nothing here')).toBeInTheDocument()
+  })
+})

@@ -15,14 +15,13 @@ def test_sweep_returns_zero_when_no_data_dir(tmp_path: Path):
     assert sweep_stale_parquet_locks(tmp_path / "nonexistent") == 0
 
 
-def test_sweep_keeps_fresh_locks(tmp_path: Path, monkeypatch):
+def test_sweep_keeps_fresh_locks(tmp_path: Path):
     """A lock file mtime'd within the TTL stays put."""
     from connectors.bigquery.extractor import sweep_stale_parquet_locks
     extracts = tmp_path / "extracts" / "bigquery" / "data"
     extracts.mkdir(parents=True)
     lock = extracts / "t.parquet.lock"
     lock.touch()
-    monkeypatch.setenv("AGNES_INSTANCE_CONFIG", str(tmp_path / "no.yaml"))
     n = sweep_stale_parquet_locks(tmp_path / "extracts")
     assert n == 0
     assert lock.exists()

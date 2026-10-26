@@ -237,6 +237,9 @@ def apply_user_groups(
     The explicit refresh endpoint deliberately does not set it.
     """
     result = _apply_user_groups(user_id, email, conn, clear_on_denied=clear_on_denied)
+    from src.request_memo import clear as clear_request_memo
+
+    clear_request_memo()
     from app.auth.group_resync import record_attempt
 
     outcome = (

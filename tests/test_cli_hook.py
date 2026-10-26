@@ -77,10 +77,21 @@ def test_session_end_for_claude_code_runs_the_plain_push(monkeypatch, tmp_path):
     assert spawned == [["agnes", "push", "--quiet"]]
 
 
-def test_hook_commands_skip_the_version_probe():
-    from cli.main import _NO_PROBE_COMMANDS
+def test_hook_commands_skip_the_version_probe(monkeypatch):
+    from cli.main import _maybe_warn_outdated
 
-    assert "hook" in _NO_PROBE_COMMANDS
+    probed = []
+    monkeypatch.delenv("AGNES_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr("cli.config.get_server_url", lambda: "http://server.test")
+    monkeypatch.setattr("cli.update_check.check", lambda url: probed.append(url))
+
+    monkeypatch.setattr("sys.argv", ["agnes", "hook", "session-start", "--client", "claude-code"])
+    _maybe_warn_outdated()
+    assert probed == []
+
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog"])
+    _maybe_warn_outdated()
+    assert probed == ["http://server.test"]
 
 
 def test_unknown_client_is_rejected():

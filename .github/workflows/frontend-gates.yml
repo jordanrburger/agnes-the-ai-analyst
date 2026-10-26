@@ -1,9 +1,5 @@
 name: Frontend gates
 
-# Pixel parity + accessibility gates for the web UI (web/gates/). They run
-# against a plain dev-mode uvicorn (LOCAL_DEV_MODE=1 seeds an admin), so no
-# Docker, no secrets. Not yet in the required-checks set: a repository admin
-# adds "frontend-gates" to the ruleset once it has been green for a few days.
 on:
   pull_request:
     branches: [main, integration]
@@ -29,9 +25,96 @@ permissions:
   contents: read
 
 jobs:
-  frontend-gates:
-    runs-on: ubuntu-latest
+  decide:
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.final.outputs.mode }}
+      total: ${{ steps.final.outputs.total }}
+      shards: ${{ steps.final.outputs.shards }}
+      grep: ${{ steps.final.outputs.grep }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Choose the gates the diff can affect
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend-gates.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+            echo "the merge queue's run already passed on $GITHUB_SHA"
+            printf 'mode=none\ntotal=0\nshards=[]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
+          else
+            case "$EVENT" in
+              pull_request) range=("$PR_BASE" "$PR_HEAD") ;;
+              merge_group) range=("$MQ_BASE" "$MQ_HEAD") ;;
+              *) range=() ;;
+            esac
+            if ! python3 -m scripts.ci.frontend_gates_scope --event "$EVENT" "${range[@]}" > "$RUNNER_TEMP/scope.txt"; then
+              echo "::warning title=Frontend gates::could not choose the gates for this diff; running every gate"
+              printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
+            fi
+          fi
+          cat "$RUNNER_TEMP/scope.txt"
+          grep '^mode=' "$RUNNER_TEMP/scope.txt" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.scope.outputs.mode == 'selected'
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies
+        if: steps.scope.outputs.mode == 'selected'
+        id: install
+        continue-on-error: true
+        working-directory: web
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate && pnpm install --frozen-lockfile
+
+      - name: Every selected page has a per-page test the selection runs
+        id: final
+        env:
+          MODE: ${{ steps.scope.outputs.mode }}
+          INSTALLED: ${{ steps.install.outcome }}
+        run: |
+          scope="$RUNNER_TEMP/scope.txt"
+          if [ "$MODE" = selected ]; then
+            grep_value=$(sed -n 's/^grep=//p' "$scope")
+            pages=$(sed -n 's/^pages=//p' "$scope")
+            if [ "$INSTALLED" != success ] ||
+               ! (cd web && pnpm exec playwright test --list --grep "$grep_value") > "$RUNNER_TEMP/listing.txt" ||
+               ! python3 -m scripts.ci.frontend_gates_scope --event pull_request --verify-listing "$RUNNER_TEMP/listing.txt" --pages "$pages"; then
+              echo "::warning title=Frontend gates::the selection could not be proved to run a test for every selected page; running every gate"
+              printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\npages=[]\n# reason: the selection did not list a per-page test for every selected page\n' > "$scope"
+            fi
+          fi
+          grep -v '^#' "$scope" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Frontend gates"
+            sed -n 's/^mode=\(.*\)$/- Mode: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# page: \(.*\)$/- Page: \1/p' "$scope"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  gates:
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        shard: ${{ fromJSON(needs.decide.outputs.shards) }}
+    name: frontend-gates (${{ matrix.shard }}/${{ needs.decide.outputs.total }})
     defaults:
       run:
         shell: bash
@@ -104,7 +187,14 @@ jobs:
         working-directory: web
         env:
           CI: "1"
-        run: pnpm gates
+          GATES_GREP: ${{ needs.decide.outputs.grep }}
+          SHARD: ${{ matrix.shard }}/${{ needs.decide.outputs.total }}
+        run: |
+          if [ -n "$GATES_GREP" ]; then
+            pnpm gates --shard="$SHARD" --grep "$GATES_GREP"
+          else
+            pnpm gates --shard="$SHARD"
+          fi
 
       - name: Stop Agnes
         if: always()
@@ -116,7 +206,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-pixel-report
+          name: frontend-gates-pixel-report-${{ matrix.shard }}
           path: |
             web/gates/output/pixel-report.md
             web/gates/output/diffs
@@ -127,7 +217,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-output
+          name: frontend-gates-output-${{ matrix.shard }}
           path: |
             web/gates/output/diffs
             web/gates/output/structure
@@ -137,3 +227,29 @@ jobs:
             web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  frontend-gates:
+    needs: [decide, gates]
+    if: always()
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    steps:
+      - name: The gates the diff can affect passed
+        env:
+          DECIDE: ${{ needs.decide.result }}
+          MODE: ${{ needs.decide.outputs.mode }}
+          GATES: ${{ needs.gates.result }}
+        run: |
+          if [ "$DECIDE" != success ]; then
+            echo "::error::decide result was '$DECIDE'; the gates could not be chosen"
+            exit 1
+          fi
+          case "$MODE" in
+            none) want=skipped ;;
+            all|selected) want=success ;;
+            *) echo "::error::decide returned the unknown mode '$MODE'"; exit 1 ;;
+          esac
+          if [ "$GATES" != "$want" ]; then
+            echo "::error::gates result was '$GATES', expected '$want' for mode '$MODE'"
+            exit 1
+          fi
+          echo "mode $MODE: gates $GATES"

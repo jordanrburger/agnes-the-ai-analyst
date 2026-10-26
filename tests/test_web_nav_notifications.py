@@ -26,7 +26,7 @@ def test_the_rail_shows_the_bell_only_on_postgres(seeded_app, monkeypatch):
     assert on.status_code == 200
     assert 'id="nav-notifications"' in on.text and 'href="/inbox"' in on.text
     assert 'aria-label="Inbox — 12 need you, 2 new"' in on.text
-    assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true">12</span>' in on.text
+    assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true" title="12 items need you">12</span>' in on.text
 
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(0, 0, 0))
     quiet = client.get("/dashboard", headers=headers)
@@ -45,11 +45,11 @@ def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monk
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(99, 3, 0))
     at_cap = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'data-rail-badge="notifications" aria-hidden="true">99</span>' in at_cap
+    assert 'data-rail-badge="notifications" aria-hidden="true" title="99 items need you">99</span>' in at_cap
     assert 'aria-label="Inbox — 99 need you, 3 new"' in at_cap
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(250, 120, 0))
     over = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'data-rail-badge="notifications" aria-hidden="true">99+</span>' in over
+    assert 'data-rail-badge="notifications" aria-hidden="true" title="250 items need you">99+</span>' in over
     assert 'aria-label="Inbox — 99+ need you, 99+ new"' in over
     assert 'class="rail-i-attn is-wide" data-rail-badge' in over
     assert "is-wide" not in at_cap
@@ -116,3 +116,23 @@ def test_the_old_notifications_address_lands_in_the_inbox(seeded_app):
     assert plain.headers["location"] == "/inbox"
     kept = seeded_app["client"].get("/notifications?tab=updates", headers=headers, follow_redirects=False)
     assert kept.headers["location"] == "/inbox?tab=updates"
+
+
+def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+
+    headers = _auth(seeded_app["analyst_token"])
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 2)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
+
+    monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: False)
+    off = seeded_app["client"].get("/dashboard", headers=headers).text
+    assert 'aria-label="Inbox — 3 need you, 1 new"' in off
+    assert "data-agents-inbox-next" not in off
+
+    monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: True)
+    monkeypatch.setitem(router_mod.templates.env.globals, "agents_inbox_next_enabled", lambda: True)
+    on = seeded_app["client"].get("/dashboard", headers=headers).text
+    assert 'aria-label="Inbox — 5 need you, 1 new"' in on
+    assert "data-agents-inbox-next" in on

@@ -54,12 +54,7 @@ from scripts.bench_extraction.score import Scoreboard, score
 
 _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "models.yaml"
-# The eval fixture ontology and a real deployment's ontology.yaml declare the
-# same node/edge types (design doc: "the ontology is not a variable"), and
-# unlike the corpus and gold file it is not customer document content, so it
-# is safe to ship as the CLI's default rather than force every invocation to
-# repeat --ontology.
-_DEFAULT_ONTOLOGY = _HERE.parents[1] / "tests/fixtures/eval/ontology.yaml"
+_DEFAULT_ONTOLOGY = _HERE.parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 
 
 class ModelFailedEverywhere(BenchError):

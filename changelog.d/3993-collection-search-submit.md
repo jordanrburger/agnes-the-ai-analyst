@@ -1,2 +1,0 @@
-### Fixed
-- On a collection page, clicking **Search** in the Files section now runs the search, and **Save changes** in the collection edit form saves again. Both buttons had two `type` attributes, and the browser used the first one (`type="button"`), so a click did not submit the form. A design-system button now refuses `type` or `class` passed inside its extra attributes, so this mistake fails at render time.

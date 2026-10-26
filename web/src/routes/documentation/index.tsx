@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { IndexPage, IndexSection, type QueryLike } from '../../patterns'
+import { IndexPage, IndexSection, StateView, type QueryLike } from '../../patterns'
 import { documentationApi } from '../../features/documentation/api'
 import { SearchForm } from '../../features/documentation/SearchForm'
 import { docCard } from '../../features/documentation/columns'
@@ -32,15 +32,10 @@ function openPage(page: DocumentationEntry) {
 
 function NothingMatched({ brandShort }: { brandShort: string }) {
   return (
-    <div className="empty-state">
-      <p>
-        Nothing matched. Try fewer or different words, or{' '}
-        <a href="/documentation">browse every page</a>.
-      </p>
-      <p>
-        You can also just ask {brandShort} in <a href="/chat">chat</a> — it reads these same pages.
-      </p>
-    </div>
+    <>
+      Try fewer or different words, or <a href="/documentation">browse every page</a>. You can also
+      ask {brandShort} in <a href="/chat">chat</a>; it reads these same pages.
+    </>
   )
 }
 
@@ -57,7 +52,14 @@ function SearchResults({
     <IndexSection
       title={resultsTitle(query.data?.length ?? 0, term)}
       query={query}
-      empty={<NothingMatched brandShort={brandShort} />}
+      empty={
+        <StateView
+          state="nothing_found"
+          size="page"
+          title="Nothing matched"
+          message={<NothingMatched brandShort={brandShort} />}
+        />
+      }
       body={{
         columns: [],
         rowKey,
@@ -150,7 +152,11 @@ function DocumentationRoute() {
   const submit = () => {
     const normalized = normalizeQuery(term)
     setSubmitted(normalized)
-    void navigate({ search: normalized ? { q: normalized } : {}, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: normalized ? { q: normalized } : {},
+      replace: true,
+    })
   }
 
   return (

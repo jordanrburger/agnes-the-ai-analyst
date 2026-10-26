@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document" };
+  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document", decision: "Decision" };
 
   function fold(text) {
     return String(text || "").toLowerCase().replace(/[‘’'`]/g, "");
@@ -69,6 +69,7 @@
     if (hit.type === "glossary") return hit.term || "Term";
     if (hit.type === "knowledge") return hit.title || "Untitled";
     if (hit.type === "chunk") return hit.filename || "Document";
+    if (hit.type === "decision") return hit.title || "Decision";
     return "";
   }
 
@@ -100,8 +101,13 @@
     };
   }
 
+  function lookNext() {
+    return typeof document !== "undefined" && document.documentElement.dataset.look === "next";
+  }
+
   function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
+    const where = p.where === "Page" && lookNext() ? "Go to" : p.where;
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: where, href: p.href };
   }
 
   const SECTION_KEYWORDS = {
@@ -112,11 +118,24 @@
     files: "documents uploads",
   };
 
+  const PLUGIN_SECTIONS = { skill: "skills", plugin: "plugins", mcp_source: "connections" };
+
   function librarySectionPages(data) {
     const out = [];
     ((data && data.tabs) || []).forEach((tab) => {
       (tab.sections || []).forEach((sec) => {
-        if (!sec || !sec.key || !sec.label) return;
+        const pluginsOn = typeof document !== "undefined" && !!document.getElementById("nav-plugins");
+        if (!sec || !sec.key || !sec.label || (pluginsOn && sec.key === "data_app")) return;
+        if (pluginsOn && PLUGIN_SECTIONS[sec.key]) {
+          out.push({
+            label: "Plugins › " + sec.label,
+            href: "/plugins?view=" + PLUGIN_SECTIONS[sec.key],
+            where: "Page",
+            keywords: SECTION_KEYWORDS[sec.key] || "",
+            sub: "",
+          });
+          return;
+        }
         const anchor = sec.key === "recipe" ? "recipes" : "lib-sec-" + sec.key;
         out.push({
           label: "Library › " + sec.label,
@@ -172,7 +191,7 @@
     if (first === "chats") return "chats";
     if (first === "agents") return "agents";
     if (first === "artifacts") return "artifacts";
-    if (["library", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
+    if (["library", "plugins", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
     return "";
   }
 
@@ -206,15 +225,16 @@
         .map(pageRow),
       query
     ).slice(0, 6);
-    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    if (pageHits.length) groups.push({ label: lookNext() ? "Places" : "Pages", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
       (st.agents || [])
-        .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
+        .filter((a) => !a.is_default && matches((a.name || "") + " " + (a.description || ""), terms))
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",
+          avatar: a.id,
           title: a.name || a.slug || "Agent",
           sub: a.description || "",
           where: "Agent",
@@ -302,6 +322,7 @@
     library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
+  const SHARED_ICONS = { chat: "chat", agent: "agents", artifact: "artifacts", library: "library", data: "data" };
 
   let chats = [];
   let libraryPages = [];
@@ -420,7 +441,25 @@
     });
   }
 
-  function icon(name) {
+  function icon(row) {
+    const name = row.icon;
+    const next = document.documentElement.dataset.look === "next";
+    if (next && row.avatar) {
+      const avatar = document.createElement("span");
+      avatar.className = "agnes-search-row-ico agnes-search-row-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.dataset.agentAvatarSize = "16";
+      avatar.dataset.agentAvatar = row.avatar;
+      return avatar;
+    }
+    const shared = next && SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
+    if (shared) {
+      const holder = document.createElement("span");
+      holder.innerHTML = shared;
+      const svg = holder.firstElementChild;
+      svg.classList.add("agnes-search-row-ico");
+      return svg;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "agnes-search-row-ico");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -478,7 +517,7 @@
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", "false");
         el.tabIndex = -1;
-        el.appendChild(icon(row.icon));
+        el.appendChild(icon(row));
         const main = document.createElement("span");
         main.className = "agnes-search-row-main";
         if (row.kicker) {

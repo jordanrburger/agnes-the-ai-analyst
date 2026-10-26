@@ -154,6 +154,10 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+export const Disabled: Story = {
+  args: { disabled: true },
+}
+
 export const MenuOpen: Story = {
   play: async () => {
     const body = within(document.body)
@@ -177,6 +181,25 @@ export const CategorySearch: Story = {
   },
 }
 
+export const ServerCounts: Story = {
+  args: {
+    rows: DATASETS.slice(0, 2),
+    facets: [
+      {
+        ...DATASET_FACETS[0]!,
+        counts: { Sales: 120, Finance: 48, Marketing: 7, Operations: 0 },
+      },
+      ...DATASET_FACETS.slice(1),
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Domain/ }))
+    await expect(body.getByRole('checkbox', { name: /Marketing/ })).toBeVisible()
+  },
+}
+
 export const WithChips: Story = {
   render: (args) => (
     <FilterWithChips
@@ -194,6 +217,32 @@ export const ChipReopensCategory: Story = {
     const body = within(document.body)
     await userEvent.click(body.getByRole('button', { name: /Edit filter — Owner/ }))
     await expect(body.getByRole('checkbox', { name: 'jane.doe@example.com' })).toBeChecked()
+  },
+}
+
+const OWNER_NAMES: Record<string, string> = {
+  'jane.doe@example.com': 'Jane Doe',
+  'john.smith@example.com': 'John Smith',
+  'alex.taylor@example.com': 'Alex Taylor',
+  'sam.lee@example.com': 'Sam Lee',
+}
+
+export const ValuesShownByName: Story = {
+  args: {
+    facets: [
+      {
+        key: 'owner',
+        label: 'Owner',
+        values: (d: Dataset) => [d.owner],
+        display: (v: string) => OWNER_NAMES[v] ?? v,
+      },
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Owner/ }))
+    await expect(body.getByRole('checkbox', { name: 'Jane Doe' })).toBeVisible()
   },
 }
 

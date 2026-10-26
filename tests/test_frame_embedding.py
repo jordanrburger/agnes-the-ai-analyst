@@ -106,14 +106,14 @@ def test_embed_requested(query, expected):
     [
         ("/artifacts/abc", "/artifacts/abc?embedded=1"),
         ("/artifacts/abc#access-requests", "/artifacts/abc?embedded=1#access-requests"),
-        ("/admin/store/submissions?status=blocked_llm", "/admin/store/submissions?status=blocked_llm&embedded=1"),
-        ("/admin/corporate-memory?embedded=0", "/admin/corporate-memory?embedded=1"),
+        ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
-        ("/admin/store/submissions/s1", "/admin/store/submissions/s1?embedded=1"),
+        ("/admin/store/submissions/s1", None),
+        ("/chat?agent=a1", None),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
-        ("/admin/corporate-memory/", None),
+        ("/admin/store/submissions/", None),
         ("https://hub.example.com/p/x/review", None),
         ("//evil.example.com/artifacts/abc", None),
         ("/artifacts\\abc", None),
@@ -125,33 +125,15 @@ def test_frame_url_for(url, expected):
     assert frame_url_for(url) == expected
 
 
-def test_pane_patterns_keep_store_moderation_in_one_pane():
-    detail = page_for_path("/admin/store/submissions/s1")
-    patterns = [re.compile(p) for p in pane_patterns(detail)]
-    assert any(p.match("/admin/store/submissions") for p in patterns)
+def test_pane_patterns_stay_within_a_section():
+    entry = page_for_path("/marketplace/flea/e1")
+    patterns = [re.compile(p) for p in pane_patterns(entry)]
+    assert not any(p.match("/admin/store/submissions") for p in patterns)
     assert any(p.match("/marketplace/flea/x") for p in patterns)
     assert not any(p.match("/marketplace/flea/x/skill/y") for p in patterns)
-    assert not any(p.match("/admin/corporate-memory") for p in patterns)
+    assert not any(p.match("/admin/users") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
-
-
-def _submission_column_labels() -> list[str]:
-    template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
-    thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    labels = []
-    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.DOTALL):
-        sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
-        labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
-    return labels
-
-
-def test_hidden_submission_columns_are_the_reviewed_ones():
-    pane = (REPO / "app" / "web" / "templates" / "_embedded_pane.html").read_text(encoding="utf-8")
-    rule = next(line for line in pane.splitlines() if ".subs-table" in line and "display: none" in line)
-    hidden = [int(n) for n in re.findall(r"nth-child\((\d+)\)", rule)]
-    labels = _submission_column_labels()
-    assert [labels[n - 1] for n in hidden] == ["Hash", "Size", "Findings", "Model"]
 
 
 def _probe_app() -> FastAPI:
@@ -178,10 +160,8 @@ def _probe_app() -> FastAPI:
 
 _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
-    "/admin/store/submissions": "/admin/store/submissions",
-    "/admin/store/submissions/{submission_id}": "/admin/store/submissions/be0a1e53",
-    "/admin/corporate-memory": "/admin/corporate-memory",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
+    "/chat": "/chat",
 }
 
 
@@ -254,29 +234,6 @@ def test_a_route_that_sets_its_own_csp_keeps_it(probe):
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.mark.parametrize("path", ["/admin/corporate-memory", "/admin/store/submissions"])
-def test_real_page_renders_without_chrome_only_when_embedded(seeded_app, path):
-    client = seeded_app["client"]
-    headers = _auth(seeded_app["admin_token"])
-
-    embedded = client.get(path + "?embedded=1", headers=headers)
-    assert embedded.status_code == 200
-    assert embedded.headers["content-security-policy"] == SELF_CSP
-    assert "x-frame-options" not in embedded.headers
-    assert 'data-embedded="pane"' in embedded.text
-    assert 'id="agnes-embed-config"' in embedded.text
-    assert 'class="rail' not in embedded.text
-    assert "site-footer" not in embedded.text
-    assert "/app.js" in embedded.text
-
-    plain = client.get(path, headers=headers)
-    assert plain.status_code == 200
-    assert plain.headers["x-frame-options"] == "DENY"
-    assert "data-embedded" not in plain.text
-    assert "agnes-embed-config" not in plain.text
-    assert 'class="rail' in plain.text
 
 
 def test_real_page_outside_the_list_ignores_the_flag(seeded_app):

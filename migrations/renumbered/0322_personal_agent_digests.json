@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0319_session_probe_and_fit_mode",
+    "0320_session_facets_user_agent",
+    "0324_agents_memory_auto_default"
+  ],
+  "stamp": "0325_personal_agent_digests"
+}

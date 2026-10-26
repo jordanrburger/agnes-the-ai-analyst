@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/admin/sync'
 
@@ -20,15 +21,7 @@ function json(body: unknown, status = 200) {
   })
 }
 
-const appToast = vi.fn()
-
-function toastShown(msg: string) {
-  return waitFor(() => expect(appToast).toHaveBeenCalledWith(expect.objectContaining({ msg })))
-}
-
 beforeEach(() => {
-  appToast.mockClear()
-  window.appToast = appToast
   handlers.clear()
   calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -145,8 +138,8 @@ describe('AdminSyncPage', () => {
   it('renders one row per table with the legacy columns', async () => {
     mount()
     await screen.findByText('orders')
-    expect(screen.getByText('ok')).toBeInTheDocument()
-    expect(screen.getByText('error')).toBeInTheDocument()
+    expect(within(rowOf('orders')).getByText('Synced')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
     expect(screen.getByText('permission denied')).toBeInTheDocument()
     expect(within(rowOf('orders')).getByRole('button', { name: 'Download now' })).toBeEnabled()
     expect(within(rowOf('kpis_remote')).getAllByText('—').length).toBeGreaterThan(0)
@@ -156,11 +149,11 @@ describe('AdminSyncPage', () => {
     mount()
     await screen.findByText('orders')
     expect(screen.getByText('Total tables').nextElementSibling).toHaveTextContent('2')
-    expect(screen.getByText('Synced').nextElementSibling).toHaveTextContent('1')
+    expect(screen.getByText('Synced', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Never synced').nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Errors').nextElementSibling).toHaveTextContent('1')
     for (const label of ['Total tables', 'Synced', 'Never synced', 'Errors']) {
-      const term = screen.getByText(label)
+      const term = screen.getByText(label, { selector: 'dt' })
       expect(term.tagName).toBe('DT')
       expect(term.nextElementSibling?.tagName).toBe('DD')
       expect(term.closest('dl')).not.toBeNull()
@@ -263,16 +256,16 @@ describe('AdminSyncPage', () => {
   })
 
   it('shows the failed state instead of loading when the first registry read fails', async () => {
-    mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
+    const view = mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
     await toastShown('Failed to load tables: HTTP 500')
-    await screen.findByText('Failed to load tables: HTTP 500')
+    await within(view.container).findByText('Failed to load tables: HTTP 500')
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
   it('keeps the loaded rows visible when a later poll fails during a sync', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let registryCalls = 0
-    mount({
+    const view = mount({
       'GET /api/sync/status': () => json({ locked: true }),
       'GET /api/admin/registry': () => {
         registryCalls += 1
@@ -284,7 +277,7 @@ describe('AdminSyncPage', () => {
     await screen.findByText('orders')
     await vi.advanceTimersByTimeAsync(3000)
     await toastShown('Failed to load tables: HTTP 500')
-    expect(screen.queryByText('Failed to load tables: HTTP 500')).toBeNull()
+    expect(within(view.container).queryByText('Failed to load tables: HTTP 500')).toBeNull()
     expect(screen.getByText('orders')).toBeInTheDocument()
     expect(screen.getByText('kpis_remote')).toBeInTheDocument()
   })
@@ -347,7 +340,9 @@ describe('AdminSyncPage', () => {
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
     await waitFor(() => expect(registryCalls).toBe(2))
-    await waitFor(() => expect(screen.getAllByText('error')).toHaveLength(2))
+    await waitFor(() =>
+      expect(screen.getAllByText('Failed', { selector: '.status-mark__label' })).toHaveLength(2),
+    )
   })
 
   it('clears the previous failure banner when a new job succeeds', async () => {
@@ -383,11 +378,7 @@ describe('AdminSyncPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
     await waitFor(() => expect(release).toBeDefined())
     await userEvent.click(within(rowOf('orders')).getByRole('button', { name: 'Download now' }))
-    await waitFor(() =>
-      expect(appToast).toHaveBeenCalledWith(
-        expect.objectContaining({ msg: expect.stringMatching(/^Download failed: /) }),
-      ),
-    )
+    await toastShown(/^Download failed: /)
     release?.()
     await toastShown('Sync started (job job-8)')
     await waitFor(() =>

@@ -159,10 +159,9 @@ def test_joins_the_usage_package_on_pg_only(seeded_app_both, state_backend):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize("registry_id", ADMIN_ONLY_IDS)
 def test_non_admin_without_the_package_is_denied(seeded_app_both, state_backend, registry_id):
-    if state_backend != "pg":
-        pytest.skip("the DuckDB half lives in tests/test_agnes_extraction_usage_tables.py")
     _boot()
 
     resp = _query(seeded_app_both, seeded_app_both["analyst_token"], f"SELECT COUNT(*) FROM {registry_id}")
@@ -173,13 +172,12 @@ def test_non_admin_without_the_package_is_denied(seeded_app_both, state_backend,
     assert USAGE_PACKAGE_SLUG in detail, "the denial must name the package that would help"
 
 
+@pytest.mark.pg_only
 def test_non_admin_with_the_package_sees_zero_extraction_runs(seeded_app_both, state_backend):
     """The defining behaviour of this table pair: the grant makes the TABLE
     visible, but no ROW is ever "the analyst's own" — unlike every other
     internal table, a successful (200) query returns an EMPTY result, not a
     403 and not someone else's row."""
-    if state_backend != "pg":
-        pytest.skip("extraction_runs exists on Postgres only")
     _boot()
     _seed_extraction_run()
     _grant_usage_package(ANALYST_ID)
@@ -190,9 +188,8 @@ def test_non_admin_with_the_package_sees_zero_extraction_runs(seeded_app_both, s
     assert resp.json()["rows"][0][0] == 0
 
 
+@pytest.mark.pg_only
 def test_non_admin_with_the_package_sees_zero_ingest_runs(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("graph_ingest_runs exists on Postgres only")
     _boot()
     _seed_ingest_run()
     _grant_usage_package(ANALYST_ID)
@@ -203,12 +200,11 @@ def test_non_admin_with_the_package_sees_zero_ingest_runs(seeded_app_both, state
     assert resp.json()["rows"][0][0] == 0
 
 
+@pytest.mark.pg_only
 def test_admin_sees_every_extraction_run_unscoped_including_usage(seeded_app_both, state_backend):
     """The one admin-driven case: god-mode needs no package and the row
     filter stays empty — and the LLM-cost-ledger column this table exists
     to expose comes back readable."""
-    if state_backend != "pg":
-        pytest.skip("extraction_runs exists on Postgres only")
     _boot()
     _seed_extraction_run(usage={"model": "haiku", "calls": 1, "input_tokens": 3_200_000_000, "output_tokens": 10_000})
 
@@ -226,12 +222,11 @@ def test_admin_sees_every_extraction_run_unscoped_including_usage(seeded_app_bot
     assert "3200000000" in value
 
 
+@pytest.mark.pg_only
 def test_admin_sees_every_ingest_run_unscoped_including_llm_usage(seeded_app_both, state_backend):
     """The live-verified motivation for this whole table pair: the real LLM
     spend ledger, sitting in ``llm_usage``, must be queryable directly —
     nobody has to trust one dashboard's arithmetic."""
-    if state_backend != "pg":
-        pytest.skip("graph_ingest_runs exists on Postgres only")
     _boot()
     _seed_ingest_run(llm_usage={"models": ["haiku"], "input_tokens": 3_200_000_000, "output_tokens": 500_000})
 
@@ -246,9 +241,8 @@ def test_admin_sees_every_ingest_run_unscoped_including_llm_usage(seeded_app_bot
     assert "3200000000" in value
 
 
+@pytest.mark.pg_only
 def test_catalog_lists_both_for_a_grantee(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("both tables exist on Postgres only")
     _boot()
     _grant_usage_package(ANALYST_ID)
 
@@ -265,9 +259,8 @@ def test_catalog_lists_both_for_a_grantee(seeded_app_both, state_backend):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_non_admin_cannot_reach_extraction_runs_base_table(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("extraction_runs exists on Postgres only")
     from connectors.internal.access import InternalAccessError, execute_internal_query
 
     _boot()
@@ -290,9 +283,8 @@ def test_non_admin_cannot_reach_extraction_runs_base_table(seeded_app_both, stat
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_manifest_never_lists_either_table(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("the interesting case is the backend that DOES register + package them")
     _boot()
     pkg_id = _grant_usage_package(ANALYST_ID)
     assert {EXTRACTION_ID, INGEST_ID} <= _member_ids(pkg_id)

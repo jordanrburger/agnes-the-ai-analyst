@@ -30,17 +30,20 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.chat.agent_display import initials
-from src.agent_runs import asks_owner, fix_for, needs_attention
+from app.chat.agent_run_cards import run_fix
+from app.services.per_user_connections import connection_fix_href
+from src.agent_runs import ACTIVE_STATUSES, STUCK_AFTER, asks_owner, needs_attention
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
 )
+from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
 
 logger = logging.getLogger(__name__)
@@ -67,7 +70,9 @@ class OwnerSchedules:
     lapsed_connections: list[dict[str, Any]] = field(default_factory=list)
 
 
-def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
+def next_run_at(
+    schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime, timezone: str | None = None
+) -> datetime | None:
     """When this schedule fires next, or ``None`` when that has no answer.
 
     ``None`` for a DISABLED schedule by construction rather than by the
@@ -80,7 +85,7 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     if not enabled:
         return None
     anchor = last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at
-    return next_due_at(schedule, anchor, now=now)
+    return next_due_at(schedule, anchor, now=now, report_missed=True, tz=timezone)
 
 
 def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
@@ -113,23 +118,26 @@ def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def _successes(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "last_success": _run(runs[0] if runs else None),
+        "previous_success": _run(runs[1] if len(runs) > 1 else None),
+    }
+
+
 def owner_schedules(
     owner_user_id: str,
     *,
     now: datetime | None = None,
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
+    with_last_success: bool = False,
 ) -> OwnerSchedules:
-    """Assemble the activity view's rows for one owner.
-
-    One query for the schedules (joined to their agents in the repository) and
-    one per schedule for its newest run. That second read is per-row on
-    purpose: an owner's schedule count is small and bounded by a per-agent cap
-    of 20, and the alternative — a window function over ``agent_runs`` — has no
-    DuckDB-side meaning on an instance where the table does not exist at all.
-    """
+    """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
-    rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    rows = memoized(
+        ("agent_schedules_for_owner", owner_user_id), lambda: agent_schedules_repo().list_for_owner(owner_user_id)
+    )
     # One agent's rows only (the builder's schedule list): the per-row reads
     # below then cost that agent's schedules, not the owner's whole stack.
     # The owner-level counts are single grouped queries either way.
@@ -154,6 +162,7 @@ def owner_schedules(
     lapsed = [c for c in lapsed if c["affected"]]
 
     latest: dict[str, dict[str, Any]] = {}
+    succeeded: dict[str, list[dict[str, Any]]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.
     # The rail badge counts all of them, and a page that marked only rows
     # whose LAST run failed sent the reader here for a "1" they could not
@@ -173,13 +182,13 @@ def owner_schedules(
     # same unbounded predicate, so the Needs-you panel can say "since Monday"
     # about a first failure the capped list above no longer holds.
     spans: dict[str, tuple[Any, Any]] = {}
+    stuck: set[str] = set()
     runs_available = True
     try:
         repo = agent_runs_repo()
-        for row in rows:
-            found = repo.latest_for_trigger("schedule", row["id"])
-            if found is not None:
-                latest[row["id"]] = found
+        latest = repo.latest_for_triggers("schedule", [row["id"] for row in rows])
+        if with_last_success:
+            succeeded = repo.recent_succeeded_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
             # The repository already narrows to runs a row here can carry; the
             # membership check only guards against a schedule deleted between
@@ -190,6 +199,7 @@ def owner_schedules(
         counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
         totals = {ref: n for ref, n in repo.count_runs_by_schedule(owner_user_id).items() if ref in known}
         spans = {ref: v for ref, v in repo.attention_span_by_schedule(owner_user_id).items() if ref in known}
+        stuck = {ref for ref in repo.stuck_by_schedule(owner_user_id) if ref in known}
         # A schedule counted as asking but pushed out of the capped list by
         # another schedule's newer runs still gets its newest run, so its
         # summary has a message and a next step (Devin Review on #3066).
@@ -220,7 +230,9 @@ def owner_schedules(
                     attention_count=counts.get(r["id"], 0),
                     run_count=totals.get(r["id"], 0),
                     attention_span=spans.get(r["id"]),
+                    stuck=r["id"] in stuck,
                 )
+                | (_successes(succeeded.get(r["id"], [])) if with_last_success else {})
                 for r in rows
             ),
             key=_order,
@@ -228,9 +240,101 @@ def owner_schedules(
         runs_available=runs_available,
         # Schedules with something asking, not runs — the same number the rail
         # badge shows (`count_attention_for_owner`), from the same predicate.
-        attention_total=len(counts),
+        attention_total=len(set(counts) | stuck),
         lapsed_connections=lapsed,
     )
+
+
+@dataclass
+class RunStates:
+    running: set[str] = field(default_factory=set)
+    failed: set[str] = field(default_factory=set)
+    attention: dict[str, int] = field(default_factory=dict)
+    asking: dict[str, int] = field(default_factory=dict)
+
+
+def summary_asks(summary: dict[str, Any] | None) -> bool:
+    if not summary:
+        return False
+    return not summary.get("all_failed") and summary.get("last_status") != "failed"
+
+
+def _open_summary(row: dict[str, Any]) -> dict[str, Any] | None:
+    return row.get("attention_summary") if row.get("attention_count") else None
+
+
+def schedule_asks(row: dict[str, Any]) -> bool:
+    return summary_asks(_open_summary(row))
+
+
+def schedule_failed(row: dict[str, Any]) -> bool:
+    summary = _open_summary(row)
+    if summary and not summary_asks(summary):
+        return True
+    last_run = row.get("last_run") or {}
+    return (last_run.get("status") or "") in {"failed", "error"} and not last_run.get("acknowledged_at")
+
+
+def run_states_for_owner(owner_user_id: str, states: RunStates | None = None) -> RunStates:
+    states = states if states is not None else RunStates()
+    try:
+        rows = owner_schedules(owner_user_id, connections=[]).rows
+    except Exception:
+        logger.exception("agent activity: reading schedule runs for %s failed", owner_user_id)
+        return states
+    for r in rows:
+        agent_id = r["agent_id"]
+        status = (r.get("last_run") or {}).get("status") or ""
+        asks = schedule_asks(r)
+        if status in {"running", "queued"}:
+            states.running.add(agent_id)
+        if schedule_failed(r):
+            states.failed.add(agent_id)
+        if asks:
+            states.asking[agent_id] = states.asking.get(agent_id, 0) + 1
+        if r.get("attention_count") or r.get("stuck"):
+            states.attention[agent_id] = states.attention.get(agent_id, 0) + 1
+    return states
+
+
+def run_health_for_agents(agent_ids: list[str], *, now: datetime | None = None) -> dict[str, dict[str, Any]] | None:
+    if not agent_ids:
+        return {}
+    now = now or datetime.now(UTC)
+    try:
+        found = agent_runs_repo().schedule_health_for_agents(agent_ids, since=now - timedelta(days=7))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.exception("agent activity: reading agent run health failed")
+        return None
+    out: dict[str, dict[str, Any]] = {}
+    for agent_id, h in found.items():
+        last = _aware(h.get("last_run_at"))
+        active = _aware(h.get("oldest_active_at"))
+        if active is not None and now - active > STUCK_AFTER:
+            state = "stuck"
+        elif h.get("failed_unhandled"):
+            state = "failing"
+        elif active is not None or h.get("last_status") in ACTIVE_STATUSES:
+            state = "running"
+        else:
+            state = "ok"
+        out[agent_id] = {
+            "state": state,
+            "runs_7d": int(h.get("runs") or 0),
+            "failed_7d": int(h.get("failed") or 0),
+            "last_run_at": last.isoformat() if last else None,
+            "owner_notified": bool(h.get("owner_notified")),
+            "failed": bool(h.get("failed_unhandled")),
+        }
+    return out
+
+
+def _aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def attention_by_agent(owner_user_id: str) -> dict[str, int]:
@@ -245,12 +349,14 @@ def attention_by_agent(owner_user_id: str) -> dict[str, int]:
     that says nothing, the same rule the badge follows.
     """
     try:
-        counts = agent_runs_repo().count_attention_by_schedule(owner_user_id)
-        if not counts:
+        repo = agent_runs_repo()
+        counts = repo.count_attention_by_schedule(owner_user_id)
+        needing = {ref for ref, n in counts.items() if n} | set(repo.stuck_by_schedule(owner_user_id))
+        if not needing:
             return {}
         out: dict[str, int] = {}
         for row in agent_schedules_repo().list_for_owner(owner_user_id):
-            if counts.get(row["id"]):
+            if row["id"] in needing:
                 out[row["agent_id"]] = out.get(row["agent_id"], 0) + 1
         return out
     except RequiresPostgresBackend:
@@ -307,14 +413,18 @@ def _connection_issues(
     return out, lapsed
 
 
+def agent_connection_issues(agent_id: str, connections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    issues, _lapsed = _connection_issues([{"agent_id": agent_id}], connections)
+    return issues.get(agent_id, [])
+
+
 def _issue(connection: dict[str, Any], kind: str) -> dict[str, Any]:
     return {
         "id": connection["id"],
         "name": connection.get("name") or connection["id"],
         "auth_kind": connection.get("auth_kind"),
         "kind": kind,
-        # The fix, one click away: /me/connections opens on this source's card.
-        "href": f"/me/connections?source={connection['id']}",
+        "href": connection_fix_href(connection["id"]),
     }
 
 
@@ -414,6 +524,7 @@ _RUN_FIELDS = (
     "started_at",
     "finished_at",
     "acknowledged_at",
+    "stuck_dismissed_at",
 )
 
 
@@ -430,7 +541,7 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
-    out["fix"] = fix_for(run)
+    out["fix"] = run_fix(run)
     return out
 
 
@@ -466,7 +577,7 @@ def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) ->
         # every renderer, never interpreted.
         "last_message": newest.get("error_message") or newest.get("attention_reason") or newest.get("summary"),
         # What fixes the newest one — the panel's "Fix →" (`src.agent_runs.fix_for`).
-        "fix": fix_for(newest) if newest else None,
+        "fix": run_fix(newest) if newest else None,
     }
 
 
@@ -480,6 +591,7 @@ def _row(
     attention_count: int | None = None,
     run_count: int = 0,
     attention_span: tuple[Any, Any] | None = None,
+    stuck: bool = False,
 ) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
@@ -489,14 +601,21 @@ def _row(
     # than stored on the schedule: `status` is a toggle both ways, and a stored
     # copy would be stale the moment someone marks the agent Ready.
     is_draft = (row.get("agent_status") or "") == "draft"
-    upcoming = next_run_at(row.get("schedule"), last_run_at, enabled=enabled and not is_draft, now=now)
+    upcoming = next_run_at(
+        row.get("schedule"),
+        last_run_at,
+        enabled=enabled and not is_draft,
+        now=now,
+        timezone=row.get("timezone"),
+    )
     return {
         "id": row["id"],
         "name": row["name"],
         "schedule": row["schedule"],
         # The cadence as a person says it ("Weekdays at 06:00 UTC"); the raw
         # expression above stays the tooltip and the thing you edit.
-        "schedule_label": describe_schedule(row["schedule"]),
+        "schedule_label": describe_schedule(row["schedule"], row.get("timezone")),
+        "timezone": row.get("timezone"),
         "prompt": row["prompt"],
         "enabled": enabled,
         "agent_id": row["agent_id"],
@@ -539,6 +658,7 @@ def _row(
         # what it can see. A count above the ids means more is asking than the
         # page fetched — still a marked row, still one problem.
         "attention_count": attention_count if attention_count is not None else len(asking),
+        "stuck": stuck,
         "attention_run_ids": [r["id"] for r in asking],
         # One line's worth of "what is wrong" for the Needs-you panel — see
         # `_attention_summary`. None when nothing is asking.

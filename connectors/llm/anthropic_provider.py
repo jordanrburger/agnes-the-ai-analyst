@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.deadline import call_with_deadline
@@ -20,6 +21,7 @@ from .exceptions import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -159,6 +161,8 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -206,8 +210,12 @@ class AnthropicExtractor:
         # timeout_s, so `remaining` stays `None` on every attempt and
         # `_attempt_extraction` takes today's no-timeout path unchanged.
         deadline = time.monotonic() + timeout_s if timeout_s is not None else None
+        attempts = MAX_RETRIES if max_attempts is None else max(1, min(MAX_RETRIES, max_attempts))
+        truncation_limit = MAX_TRUNCATION_RETRIES if max_attempts is None else 0
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, attempts + 1):
+            if before_attempt is not None:
+                before_attempt()
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()
@@ -233,13 +241,13 @@ class AnthropicExtractor:
                 raise
             except LLMRefusalError:
                 raise
-            except LLMFormatError as e:
+            except LLMTruncatedError:
                 # Truncation is a special case: same prompt + schema,
                 # but the model didn't have room to finish. Retry with
                 # a doubled budget — capped — instead of giving up.
                 # Other format errors (bad JSON, schema mismatch) won't
                 # benefit from more tokens, so re-raise immediately.
-                if str(e).startswith("Response truncated") and truncation_retries < MAX_TRUNCATION_RETRIES:
+                if truncation_retries < truncation_limit:
                     truncation_retries += 1
                     current_max_tokens *= TRUNCATION_BUDGET_MULTIPLIER
                     logger.warning(
@@ -253,7 +261,7 @@ class AnthropicExtractor:
                 raise
             except (LLMRateLimitError, LLMTimeoutError) as e:
                 last_exception = e
-                if attempt < MAX_RETRIES:
+                if attempt < attempts:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()
@@ -348,6 +356,8 @@ class AnthropicExtractor:
                 else:
                     response = client.messages.create(**create_kwargs)
                 _trace.set_output_from_anthropic(response)
+                if response.stop_reason == "max_tokens":
+                    raise LLMTruncatedError(f"Response truncated (max_tokens) for schema {schema_name}")
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
         except anthropic.PermissionDeniedError as e:
@@ -388,10 +398,6 @@ class AnthropicExtractor:
 
         if response.stop_reason == "refusal":
             raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
-
-        # Check for truncation - raise and let outer retry loop handle it
-        if response.stop_reason == "max_tokens":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name}")
 
         # Check for refusal
         if response.stop_reason == "end_turn" and not response.content:

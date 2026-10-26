@@ -106,9 +106,7 @@ def test_list_keys_is_prefix_isolated_and_sorted(store):
     store.delete_object("artifacts-x/k")
 
 
-def test_two_prefixes_on_one_store_do_not_see_each_other(backend, tmp_path):
-    if backend.name != "local":
-        pytest.skip("prefix isolation across two stores is exercised on the local backend")
+def test_two_prefixes_on_one_store_do_not_see_each_other(tmp_path):
     from src.artifacts.store_local import LocalDiskObjectStore
 
     one = LocalDiskObjectStore(tmp_path / "shared", prefix="one")

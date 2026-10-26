@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0320_session_facets_user_agent",
+    "0321_personal_agents",
+    "0322_personal_agent_wake_starts",
+    "0323_pa_rule_proposals"
+  ],
+  "stamp": "0324_agents_memory_auto_default"
+}

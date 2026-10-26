@@ -1,0 +1,19 @@
+{
+  "path": "/admin/data-packages/{package_id}/edit",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Edit data package",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "data_package",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "data-package-edit"
+  }
+}

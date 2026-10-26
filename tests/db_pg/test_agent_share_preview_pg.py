@@ -118,3 +118,20 @@ def test_list_row_and_panel_agree_on_counts_severity_and_people(tmp_path, monkey
     assert pending["severity_reasons"] == preview["severity_reasons"]
     assert pending["why"] == preview["why"]
     assert pending["member_count"] == preview["summary"]["who"]["people"] == 1
+
+
+@pytest.mark.parametrize("backend", ["pg", "duckdb"])
+def test_reach_lists_an_attached_connection_the_owner_has_no_tools_on_yet(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import agents_repo, mcp_sources_repo
+
+    make = _pg_client if backend == "pg" else _duckdb_client
+    client, _admin_token = make(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    _, pkg = _world(client, env)
+    mcp_sources_repo().upsert(id="src_notion", name="Notion", transport="http", url="https://mcp.example.com/mcp")
+    agents_repo().set_scope("agent-pv", [("data_package", pkg), ("connection", "src_notion")])
+
+    r = client.get("/api/v1/agents/agent-pv/reach", headers=_auth(env["owner_token"]))
+    assert r.status_code == 200, r.text
+    shown = {(i["type"], i["id"]) for area in r.json()["areas"] for i in area["items"]}
+    assert shown == {("data_package", pkg), ("connection", "src_notion")}

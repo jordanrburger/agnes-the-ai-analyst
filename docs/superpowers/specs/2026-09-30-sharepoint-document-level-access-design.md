@@ -1,6 +1,6 @@
 # SharePoint document-level access and index freshness — design
 
-Status: draft v7, 2026-10-11. v4 (2026-09-30) was revised after two rounds of adversarial review (OpenAI gpt-6-astra,
+Status: draft v7.1, 2026-10-12 (N4 re-decided, §13). v4 (2026-09-30) was revised after two rounds of adversarial review (OpenAI gpt-6-astra,
 §11). v5 (2026-10-08) re-checked the code against `main` at `9bcc331e83` and folded in the decisions of 2026-10-01
 (§12). v6 folds in the measurements on the production-shaped test tenant and the code survey of `main` at
 `e9492a3dcf` (validation report: `2026-10-10-sharepoint-document-level-access-validation.md`), and records O1 as
@@ -45,7 +45,7 @@ Decisions taken by the product owner (2026-09-30):
 | D12 | The customer's instance has a public HTTPS URL, so the webhook fast path applies. An instance without one runs on the 3 h reconcile, and that is accepted. |
 | D13 | A user who cannot read any document in a collection or folder does not learn it exists: no name, no count. **v5: applies to Folder Reindex responses and notifications too (§4).** |
 | D14 | Digests and agent memories are served only to a caller who can read every source document. |
-| D15 | Conditional Access is not modelled; that is a documented residual. A site-level access restriction is modelled as an extra condition, not by hiding the site (§3.4). |
+| D15 | Conditional Access is not modelled; that is a documented residual. A site-level access restriction is modelled as an extra condition, not by hiding the site (§3.4). v7 addendum (product owner, 2026-10-12): a policy that cannot be read counts as not restricted; the admin is warned, and the customer's IT confirms before the switch that neither policy is used. |
 | D16 | A run with no human identity reads no SharePoint content. A run authenticated with a user's PAT, scheduled or not, acts as that user. An agent PAT acts as the user who issued it, narrowed by the agent's scope. **v7, refined by N3 (2026-10-11), as for tables:** scheduled runs, "run now" and inbound webhook triggers act as the agent owner (only the owner can create or start them, and only the owner sees their output); an artifact-watch run acts as the watching user. A system job with no user behind it reads no SharePoint content. |
 | D17 | An author may copy SharePoint content into a published artifact; the author is accountable. |
 | D18 | SharePoint content is hidden during the cut-over backfill, announced in advance. |
@@ -60,7 +60,7 @@ unknown (§9).
 | # | Decision | Why it is open | Options | Recommendation | Decided by |
 |---|---|---|---|---|---|
 | O1 | **Decided 2026-10-10: (b).** What a user without access to any of an entity's documents sees of that entity | The access model agreed with the customer on 2026-09-17 says: *everyone can see that a knowledge-graph entity exists and its metadata; only users with SharePoint access to the underlying document can see its findings and content.* TEAG-314 (Test what users without SharePoint access see), the done-when of TEAG-90, tests exactly that. D8, D13 and the §4 fact-graph row say the opposite: no readable claim means the entity does not exist for the caller, and today's code does the same (`src/repositories/graph_pg.py:1986 _subject_status`, a 404 identical to a missing id; `tests/db_pg/test_graph_read_pg.py:561`). An entity's name is itself text from a document (an alias), so "existence" is not free of content. | (a) **Existence tier:** a caller who can read no source document of an entity still gets the entity's id, its ontology type and its canonical name. No claims, attributes, quotes, edges, neighbours, document names, counts or aliases beyond the canonical name. (b) **Keep D8:** no readable source means no entity; TEAG-314's test is rewritten to "the entity is not found". (c) (a), but the name is shown only if it also appears in a document the caller can read; otherwise only the id and type. | v5 recommended (a). **The product owner chose (b) on 2026-10-10**: no readable source means no entity. Today's code already behaves so (validation §2.6). TEAG-314's negative test is reworded to "the entity is not found". | product owner (decided 2026-10-10; v7: no customer sign-off needed, product owner 2026-10-12) |
-| O2 | **Decided 2026-10-12: (c), read-only.** Consent: full control or read-only plus the change log | D20 asks for full-control `Sites.Selected`. PR #3319's tenant tests: with `Sites.Read.All` only, file-level permission changes arrive in delta (`sharedChanged`) and `/permissions` is fully readable, but folder, library and web permission changes end the delta cursor with `410 Gone`. With full control they don't. PR #3420 (Document pipeline redesign, draft) instead reads permission changes from the app-only `site/getchanges` feed, which needs no full control and never answers 410, but names no principal and misses SharePoint group membership. | (a) Full control (D20 as written). (b) Read-only plus `site/getchanges` as the permission feed, re-reading `/permissions` for every changed item. (c) Read-only, and accept a full re-enumeration on every folder-level permission change. | (a) for the first customer, since the customer's IT agreed to grant consent (D3), and (b) as the documented fallback for a tenant that refuses full control. v6: measured on the 1.16 M-item library, read-only consent turns each folder-level change into a 42-minute re-enumeration of the drive's `acl_cursor` (validation §2.2); with two cursors (§5.3) content freshness is not affected, so (c) is a workable fallback too. Either way the customer must also consent to SharePoint REST (§6), which (b) and (c) do not avoid. **v7: the product owner decided (c) on 2026-10-12: the customer will not grant full control. Consent is `Sites.Selected` with site role `read` on Graph and on SharePoint (one grant serves both, experiments E-H to E-K).** | spec owners (Tomáš Fejfar, Zdeněk Šrotýř), the customer's IT (Dylan) for what they will grant |
+| O2 | **Decided 2026-10-13: (b), read-only plus `site/getchanges`, with (c) as the fallback** (after the parity test, sharepoint-delta-perms REPORT §12.6; was (c), 2026-10-12). Consent: full control or read-only plus the change log | D20 asks for full-control `Sites.Selected`. PR #3319's tenant tests: with `Sites.Read.All` only, file-level permission changes arrive in delta (`sharedChanged`) and `/permissions` is fully readable, but folder, library and web permission changes end the delta cursor with `410 Gone`. With full control they don't. PR #3420 (Document pipeline redesign, draft) instead reads permission changes from the app-only `site/getchanges` feed, which needs no full control and never answers 410, but names no principal and misses SharePoint group membership. | (a) Full control (D20 as written). (b) Read-only plus `site/getchanges` as the permission feed, re-reading `/permissions` for every changed item. (c) Read-only, and accept a full re-enumeration on every folder-level permission change. | (a) for the first customer, since the customer's IT agreed to grant consent (D3), and (b) as the documented fallback for a tenant that refuses full control. v6: measured on the 1.16 M-item library, read-only consent turns each folder-level change into a 42-minute re-enumeration of the drive's `acl_cursor` (validation §2.2); with two cursors (§5.3) content freshness is not affected, so (c) is a workable fallback too. Either way the customer must also consent to SharePoint REST (§6), which (b) and (c) do not avoid. **v7: the product owner decided (c) on 2026-10-12: the customer will not grant full control. Consent is `Sites.Selected` with site role `read` on Graph and on SharePoint (one grant serves both, experiments E-H to E-K).** | spec owners (Tomáš Fejfar, Zdeněk Šrotýř), the customer's IT (Dylan) for what they will grant |
 | O3 | **Decided 2026-10-12: we ship first, then move.** Which document owns the SharePoint permission store | H8 decided to build SharePoint inside the source-native permissions model of PR #3150. That PR was closed on 2026-10-05 without merging; its BigQuery parts were split into #3427–#3430 (merged), and its design is `docs/superpowers/specs/2026-09-30-source-native-permissions-design.md` (merged through #3392). `principal_identities` and `mirrored_acl` exist only in that spec. PR #3420 says it uses "the same storage model" as this spec. Three documents now describe the same store. | (a) This spec owns the SharePoint store and the source-native spec references it. (b) The source-native spec owns the generic store and this spec only adds the SharePoint parts (H8a as decided). (c) #3420 absorbs this spec. | (b), as H8 decided, with #3420 limited to the crawl and change-queue layer. **v7: decided 2026-10-12 (Tomáš Fejfar with Zdeněk Šrotýř): this plan ships its own SharePoint tables now; when the source-native implementation is finished, the SharePoint store moves onto it.** | Petr, Zdeněk Šrotýř, Tomáš Fejfar |
 | O4 | **Decided 2026-10-12: (b).** Who may start a Folder Reindex once the document is the permission unit | Folder Reindex (#3622, PRs #3643, #3651, #3653) lets a reader of the **collection** reindex a folder, and its answer reveals `files_in_folder`, a size level, and per-run counts in the notification. Under D1 the collection no longer decides access, and D13 forbids counts of unreadable files. A pasted organization link resolves app-only, so a user who can't open the folder in SharePoint can still reindex it. | (a) Anyone who can read at least one document in the folder; every count and name in the answer, the page and the notification covers readable documents only. (b) Only callers whose principals are granted on the folder itself in SharePoint. (c) Admins only. | (a). It keeps the feature useful, reveals nothing beyond D13, and the reindexed files stay hidden until `sp-delta` verifies their bindings (§5.3). v6: the feature is merged, and (a) leaves three gaps the build must close. (1) A brand-new folder has no readable document yet, so nobody qualifies: accept a caller who reads at least one document under the folder's nearest indexed ancestor. (2) Reindexed files stay `unverified` until `sp-delta` checks them, so "new" counts would count files nobody can read yet: report them only as "waiting for a permission check", with no names. (3) A second caller can join the first caller's job through the idempotency key: every status answer and notification counts only what that caller can read. **v7: the product owner chose (b) on 2026-10-12, read through the ACL data: a caller may start a reindex only when they can open the folder in SharePoint, that is, when the ACL set of the folder's nearest ACL root is readable for them (§3.6). The same rule as reading a document, applied to the folder. A new folder that inherits is judged by its parent's root and is correct at once; a new folder with its own permissions is judged by its parent's root until `sp-delta` sees it (minutes). Gaps (2) and (3) above still apply; gap (1) is replaced by this rule. The folder name appears only to callers who can open the folder.** | product owner (decided) |
 
@@ -80,7 +80,7 @@ of a memory item's audience.
 | N1 | A person who **redeemed an organization link** is a lasting grantee in SharePoint (listed under the link's `grantedToIdentitiesV2`, opens the file by id). Do they read the file in Agnes? | validation §2.4; 32 of 301 organization links on the mirror list people; v7: 9.5 h after redemption SharePoint search still does not return the file to the redeemer (validation G2) | **No, with a count (option A).** D11 holds: a redeemed organization link grants nothing in Agnes, as SharePoint search does not surface it either. The connection page shows how many files have redeemed organization links and how many people redeemed them, like the N9 count; each such entry is logged with site id, drive id, item id, permission id, link scope and the redeemers' ids, so the count can be debugged and the customer can convert redeemers to real grants. | slice 2 |
 | N2 | **Site collection admins** appear as an `owner` entry on every item. Readers in Agnes? | validation §2.3 | **Yes (option A).** The entry counts as any user grant: SharePoint lets them open everything. Its shape cannot be told apart from a direct owner grant anyway. | slice 2 |
 | N3 | **Unattended agent runs** (schedules, inbound webhook triggers, "run now", artifact-watch runs) act as the agent owner today. | code map §2.8; v7: only the owner can create, change or start a schedule or trigger (`404` for anyone else, so "run now" is always clicked by the owner), and only the owner sees the output; a trigger's sender gets only a `run_id` | **As for tables (option C).** Schedules, "run now" and inbound webhook triggers act as the agent owner; an artifact-watch run acts as the watching user (today's behaviour). The prompt-injection risk of a trigger whose payload a third party writes is in #4063. | slice 6b |
-| N4 | **Slack channels bound to an agent** run as the owner today. | code map §2.9; `docs/table-access-policies.md` → *Shared agents* | **As for tables (option A).** A bound channel runs as the agent owner and posts publicly in the thread. H2's hold-and-ask flow stays for channels not bound to an agent (they run as the person who mentions the bot). The `/agents` builder warning that names policied tables in the agent's scope also names the SharePoint collections in scope. The risk that the whole channel reads the owner's data is in #4063. | slice 6b |
+| N4 | Which identity does a **Slack channel answer** use, and is a SharePoint answer held? v7.1: the first wording of N4 assumed a channel bound to an agent runs as the owner. It does not: on `main` every channel mention, bound or not, runs as the person who mentioned the bot (`services/slack_bot/events.py` creates the session with the mentioner's email; `src/access_policy.py::_resolve_identity` binds `AgentPrincipal.caller_user_id`), and the answer is posted in the thread. | `docs/table-access-policies.md` → *Shared agents*; code map §2.9 | **As for tables (option A, re-decided 2026-10-12).** Every channel, bound to an agent or not, runs as the person who mentioned the bot (narrowed by the agent's scope when bound) and posts the answer publicly in the thread. H2's hold-and-ask flow is dropped: tables have none. The thread notice a bound channel posts when the agent's scope has policied tables also names the SharePoint collections in scope. The risk that a channel answer shows the mentioner's data to the whole channel is in #4063, for both sources. | slice 6b |
 | N5 | The **admin SharePoint wizard** (tree, search, shard and split plans) shows folder and file names. Exception to D2? | code map §2.13; `docs/table-access-policies.md` → *The admin bypass* | **D2 is dropped (option A).** An Agnes admin reads SharePoint content as they read tables today: a `surface=all` credential bypasses the predicate, a `surface=stack` credential is filtered. Admin surfaces keep names, paths and content. The risk is in #4063. | slices 1, 3, 6a |
 | N6 | **Corporate memory** proposals can now apply automatically (`approval_policy: auto`). May one that depends on SharePoint content? | code map §2.6; `src/corporate_memory/policy.py::policy_decision` has no notion of source | **Yes, as for any proposal (option A),** on one condition: the item's dependency manifest is written before the item is applied. Reading is still gated by the manifest (H3, D14). | slice 6a |
 | N7 | **Continuing an old chat (D19) in a live sandbox** cannot drop earlier tool results from the model's own transcript. | code map §2.10 | **As for tables: no filtering (option B).** D19 is superseded; earlier turns stay on screen and in the model's context. The risk is in #4063. | slice 6b |
@@ -171,8 +171,9 @@ the implementation plan's appendix.
   separate repository calls (`app/api/collections.py:1345`, `src/ingest/runner.py:102`, `:124`).
 - **v6: unattended agent runs act as the agent owner** (schedules, inbound webhook triggers, "run now" even when
   someone else clicks it; `app/api/agent_schedules.py:461-470, 628-640`, `app/api/agent_triggers.py:781-850`), and so
-  do Slack channels bound to an agent (`services/slack_bot/events.py:656`). See N3, N4. v7: only the owner can
-  create or start a schedule or trigger, so "run now" is always the owner's click; N3 and N4 keep this behaviour.
+  v7.1: Slack channels bound to an agent do not; they run as the person who mentioned the bot (N4). See N3. v7:
+  only the owner can create or start a schedule or trigger, so "run now" is always the owner's click; N3 keeps this
+  behaviour.
 - **v6: corporate memory was rebuilt** (M2–M7). Next-action mining is deleted and `knowledge_items` dropped
   (migration `0263`). Proposals can apply without a person (`src/corporate_memory/policy.py:22-46`), the default
   audience is everyone, and nothing records which document an item came from. Delivery goes through one funnel,
@@ -235,7 +236,8 @@ the implementation plan's appendix.
    - A SharePoint document is readable only when its SharePoint permissions admit the caller AND every Agnes-side
      restriction admits the caller (the collection grant if set, audience classes).
    - No Agnes grant, correction, digest or package adds a reader. v7: the exceptions are the ones tables have
-     today, kept on purpose (§0.1): the admin bypass (N5) and runs that act as the agent owner (N3, N4).
+     today, kept on purpose (§0.1): the admin bypass (N5), runs that act as the agent owner (N3) and channel
+     answers that the whole channel reads (N4).
 2. **Unknown is hidden.** A document is hidden when any of these holds:
    - its binding to an ACL is unverified or older than the staleness limit (D5, default 24 h);
    - its ACL set is partial or older than the staleness limit;
@@ -275,8 +277,10 @@ the implementation plan's appendix.
   - An agent PAT counts as a credential of the user who issued it. It acts as that user, further narrowed by the
     agent's scope (`AgentPrincipal`).
   - An interactive call to a shared agent still acts as the **caller**, never the agent's owner.
-  - v7 (N3, N4), as for tables: scheduled runs, "run now" and inbound webhook triggers act as the **agent
-    owner**, and so does a Slack channel bound to the agent. An artifact-watch run acts as the watching user.
+  - v7 (N3), as for tables: scheduled runs, "run now" and inbound webhook triggers act as the **agent
+    owner**. An artifact-watch run acts as the watching user.
+  - v7.1 (N4), as for tables: a Slack channel mention, bound to an agent or not, acts as the **person who
+    mentioned the bot**, narrowed by the agent's scope when the channel is bound.
   - A system job with no user behind it sees **no SharePoint content**.
 
 ### 3.2 Principals
@@ -456,16 +460,26 @@ Rejected:
 - **Permission rows never go through content processing.** The `acl_cursor` handles bindings only; content comes
   from the `content_cursor`. (v6: permission-only rows carry `cTag` and `eTag` anyway, so #3599's tagless abort is not
   triggered by them; validation §2.1.)
-- **A `410 Gone` on the `acl_cursor`** (v6):
-  1. At once: re-read `/permissions` of every known ACL root and the drive root, and refresh the site's group
-     snapshots. Most `410` causes (web or library grants, site-group membership) change only these. On the
-     production-shaped library this is 471 reads, about 2 minutes at the small-tenant rate limit.
-  2. Re-seed the cursor with `token=latest`, so new changes are tracked again within minutes.
-  3. Re-enumerate the drive with the `Prefer` values in the background (42 min on 1.16 M items) to find roots that
-     appeared or disappeared in the gap. `delta_synced_at` is renewed when it finishes.
-  4. Until then, bindings stay as they are; content is hidden only if the re-enumeration has not finished within the
-     staleness limit since the last successful walk. A root created in the gap is applied when the re-enumeration
-     reaches it; that bounded delay is accepted (it is below the 3 h reconcile).
+- **A `410 Gone` on the `acl_cursor`** (v7, slice 5 e2e 2026-10-13, change log approved after the parity test):
+  1. Re-seed the cursor with `token=latest`, so new changes are tracked again within minutes, and queue a refresh of
+     the site's group snapshots.
+  2. Read the SharePoint change log (`POST _api/site/getchanges`, app-only, SharePoint-API `Sites.Selected` read)
+     from the last good cursor's ticks, permission rows only. Map the changed list items to drive items and re-read
+     `/permissions` only for them: a changed known root is refreshed, a folder or file that now has its own
+     permissions becomes a new root with its subtree re-bound, a root that now inherits is removed. Measured: 34-49 s
+     from the tenant change to the reader, independent of the library's size. Re-applying an overlapping row is
+     idempotent (the step re-reads current state).
+  3. A library- or web-level row cannot create a root below the library (a break below it is an item row), so it
+     falls back to the refresh of known sets only: phase 1 the sets on the path of served files, committed first,
+     then the rest. Other fallbacks (more than 120 items, an HTTP error, no token, an unmappable item, an unrecognised
+     row, a failed read) run the same refresh and also queue a walk. SP group membership is not in the app-only log;
+     the group snapshot refresh of step 1 covers it.
+  4. A walk runs only for the first baseline (admin-started), after one of those fallbacks, and once a day for any
+     drive with no completed walk in 24 h, as the safety net for whatever the log does not show. On a fallback, a
+     folder that newly narrowed its permissions stays readable through its old parent's set until the refresh's path
+     phase or the walk reaches it, so the fallback is a widening window, not only a delay; the fallback scenarios
+     check that it stays within the bound. Until a needed walk
+     finishes, bindings stay as they are; content is hidden only if data passes the staleness limit.
 
 **Ingest:** a file's chunks and its binding are written in one transaction, conditioned on the drive's
 `binding_version`. A mismatch leaves the file `unverified`. A write that hits the per-item database bound
@@ -514,8 +528,13 @@ shared with someone outside them**. So a file-level ACL alone would over-grant t
 - *Restricted content discovery* removes a site from organization-wide search and Copilot, while access stays
   unchanged. We model it as discovery: files on such a site are shown only to callers who hold a principal granted
   on the site root.
-- If the policy state cannot be read or is stale, the site's files are hidden. That is the fail-closed fallback,
-  not the normal case.
+- **v7 addendum (product owner, 2026-10-12): if the policy state cannot be read, the site counts as not
+  restricted.** With read-only consent (O2) restricted site access is never readable app-only, so the fail-closed
+  fallback this line used to describe would hide every SharePoint file on the first customer's tenant. Instead Agnes
+  warns where an admin adds a SharePoint connection or scope and next to the `read_model` switch, and the customer's
+  IT confirms before the switch that neither policy is used. A policy that is read (`status = 'ok'`) and restricts
+  the site is still applied as described above. Custom permission levels without "Open Items" get the same
+  treatment (product owner, 2026-10-13, plan §1): the site is not hidden, and Agnes warns.
 - On a tenant that does not use either policy, which is probably the customer's case, nothing changes.
 - Whether both policies are readable app-only is a precondition (§9).
 
@@ -648,7 +667,7 @@ readable_sp_files(user) :=
 | Fact graph (`graph_pg.py`) | Claims are filtered by `corpus_file_id`. Everything shown is **projected from readable claims only**: node labels, attribute values, edge evidence and counts. One readable claim does not unlock a subject's other claims. **O1 decided (b):** an entity with no readable claim answers `404`, identical to an unknown id (today's behaviour, `tests/db_pg/test_graph_read_pg.py:561`). |
 | Library entity facets and typeahead (`graph_pg.py:3950`, `:3982`; H7) | v5 row. Labels come from aliases with a readable file source only; facet membership and document counts use readable claims only, with audience tiers and `wrong`/`restricted` corrections applied. The typeahead matches readable labels only. Today they use `MIN(natural_key)` over all aliases and skip tiers and corrections. |
 | Folder Reindex (PRs #3643, #3651, #3653, merged; O4) | v5 row; v6: close O4's three gaps. Who may start it follows O4. The answer, the Library page ("Files up to date as of", size warning) and the notification count and name readable documents only (D13). A pasted link to a folder the caller cannot open is refused with the same answer as a folder that doesn't exist. Reindexed files land `unverified` (§3.3) and become visible only after `sp-delta` verifies them. Its Graph calls go through the per-tenant rate limiter (§5.2). |
-| Slack and Telegram channel answers (H2) | A turn that used SharePoint-bound content in a channel **not bound to an agent** is held, and the asker chooses privately: post anyway, post without details, or send only to them. v7 (N4): a channel **bound to an agent** runs as the agent owner and posts publicly, as for tables; the `/agents` builder warning names the SharePoint collections in the agent's scope next to the policied tables. |
+| Slack and Telegram channel answers | v7.1 (N4), as for tables: every channel mention runs as the person who mentioned the bot and the answer is posted in the thread, with no hold (H2's hold-and-ask flow is dropped). The thread notice a bound channel posts when the agent's scope has policied tables also names the SharePoint collections in scope. |
 | Corporate memory (H3; v6: rebuilt, next-action mining deleted) | Each item revision stores a dependency manifest of `(corpus_file_id, content sha256)`, collected from the signals and proposal evidence behind it. It is served only to a caller who can read every dependency at read time; the check sits in the delivery funnel (`src/corporate_memory/delivery.py`) and in the readers that bypass it (`domain_items.py`, the pull bundle). v7: approval follows the same rule as for any source, automatic included (N6), but the manifest is written before the item is applied. Items made before the release carry no manifest and are delivered as today (N8). |
 | Agent output file links (#3582) | v6 row. A link to a file an agent wrote from SharePoint content follows D17 (the agent's user produced it); the link carries no more than the run's caller could read. |
 | Collection-derived SQL tables | v6 row. Already safe (H6: the crawl stores every SharePoint file as Markdown, so none becomes a `table_registry` row); the build adds a test that keeps it so. |
@@ -658,7 +677,7 @@ readable_sp_files(user) :=
 | Maintained digests (`src/knowledge_digests.py`) | Each digest version keeps an immutable **dependency manifest** of `(corpus_file_id, content sha256)` for every file included. A version is served only to a caller who can read **every** dependency at use time; otherwise the route returns 404. Regeneration never feeds the previous output forward across a dependency that has been removed. When the source set shrinks, the digest is rebuilt from scratch. D7 applies for laptops (D14). |
 | Agent memory notebooks | A memory stores the same kind of dependency manifest and enters a new turn only if the caller can read every dependency (D14). |
 | Past chat transcripts | Kept and displayed, per D9. v7 (N7): continuing an old conversation re-feeds earlier turns into the model unfiltered, as for tables (D19 superseded). |
-| Chat agent, shared agents, delegation (`src/agent_scope_intersection.py`) | An interactive call, an agent PAT and a delegation use the **human caller's** principals, never the agent owner's (§3.1). v7 (N3, N4): schedules, "run now", inbound triggers and bound Slack channels act as the owner, as for tables. |
+| Chat agent, shared agents, delegation (`src/agent_scope_intersection.py`) | An interactive call, an agent PAT and a delegation use the **human caller's** principals, never the agent owner's (§3.1). v7 (N3): schedules, "run now" and inbound triggers act as the owner, as for tables; the `/agents` builder warning that names policied tables in the agent's scope also names the SharePoint collections in scope. v7.1 (N4): a Slack channel mention, bound or not, acts as the mentioner. |
 | `agnes pull` packages (`sync.py`, `knowledge_packaging.py`) | With `sharepoint.laptop_distribution=false` (the default): SharePoint-bound content, digests and embeddings are excluded, and every earlier package URL returns 403. With `true`: a per-user package carries a manifest of `(corpus_file_id, content sha256, binding_version, ACL set version)` plus the user's snapshot versions, the audience class and the collection grants. At **download time**, the manifest is re-checked against the predicate, and any mismatch rebuilds the package. The D7 residual is that an existing offline copy stays on disk until the next pull removes it, which the client test suite must prove. |
 | Admin UI and APIs (`admin_sharepoint.py`, coverage, health, ingest runs) | v7 (N5): no change. An admin reads names, paths, claims and content there, as for tables. The connection page adds the count of ignored permission entries (N9) and of files with redeemed organization links and their redeemers (N1). |
 | Logs, audit, telemetry | No document text. v7: names and paths may appear in operator logs, as for tables; the N9 log line carries ids only. |
@@ -797,8 +816,11 @@ them (H8b):
 | Graph unreachable, or consent revoked | — | — | hidden at 24 h |
 | Offline laptop copy (distribution on) | next pull | never, for the file on disk | never |
 
-Entra membership changes never notify (PR #3319 §5.1), so the membership rows are bounded by the 3 h refresh, not by
-webhooks. One revoke in PR #3319's tests produced no security notification; the 3 h reconcile is what bounds that case.
+Entra membership changes never notify a drive (PR #3319 §5.1), so the membership rows are bounded by the 3 h refresh,
+not by drive webhooks. One revoke in PR #3319's tests produced no security notification; the 3 h reconcile is what
+bounds that case. Update (#4639): Membership Change Tracking reads the tenant's `/groups/delta` and `/users/delta`
+every 5 minutes and marks the people affected due, so with `GroupMember.Read.All` an Entra group change or a disabled
+account is applied within about 5.5 minutes; see `docs/sharepoint-document-access.md` → *Freshness and latency*.
 
 ## 6. Consent and authentication
 
@@ -808,8 +830,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
   - `User.Read.All`, for transitive membership, ownership and `accountEnabled`. v7: alone it is enough (experiments
     E-L and E-M, 2026-10-12): `transitiveMemberOf` (M365, dynamic and nested security groups), `ownedObjects` (M365
     and security groups) and `accountEnabled` answer complete ids; only group names are empty, and the snapshot needs
-    ids only. `GroupMember.Read.All` alone answers `403` on all three; it is needed only to list a group's members,
-    which the design does not do.
+    ids only. `GroupMember.Read.All` alone answers `403` on all three.
+  - `GroupMember.Read.All` (#4639), for Membership Change Tracking: `/groups/delta` with `members` and `owners`, and
+    listing the members of a group that changed. Without it tracking is off and snapshots follow their schedule.
 - **SharePoint REST, app-only**, for site-group membership and the site access policy (v6: **required**, not
   optional: 455 of 467 roots on the production-shaped library name a site group, and a Graph-only app gets `401` on
   SharePoint REST; validation §2.3):
@@ -880,7 +903,11 @@ database statements, including binding writes.
      admins are told before it (D18).
 3. **Cut-over (v7; the implementation plan §2 and §6 are authoritative).** There is one release line and one
    instance setting, `sharepoint.read_model`, with no deny gate, no `sharepoint.read_gate` and no second release.
-   - `collection` (the default) is exactly today's rule, before the switch and after a rollback.
+   - `collection` (the default) is exactly today's rule, before the switch and after a rollback. After a rollback
+     the content stream and the notification subscription return to today's path (#3449 handler, subscription
+     without permission changes). A webhook secret that the switch moved into the vault stays there (it is never
+     copied back into connection config); rotating it then writes the vault, in either mode. A connection whose
+     secret never reached the vault keeps today's rotate route byte for byte.
    - The switch to `document` happens once, after every slice that converts a surface is deployed and the whole test
      plan passes, so no surface is left unconverted.
    - The one hard stop is that the origin classification has finished. Readiness (first walk, freshness, consents)
@@ -989,7 +1016,10 @@ Still open:
   v6 (validation E11): a level built from View Items, Open, View Pages and Browse User Information, without Open
   Items, is reported as `restrictedView`, and the user cannot download the file. Which other combinations Graph
   flattens to `read` is still open; the site's role definitions are readable app-only, so the build flags any site
-  that defines a level without Open Items (implementation plan §1).
+  that defines a level without Open Items (implementation plan §1). Decided 2026-10-13 (product owner): such a
+  site is not hidden. Agnes warns on the connection panel, in the wizard scope step and in the `read_model` help
+  text that Graph may report the level as `read` and its holders may then read the content; the customer's IT is
+  consulted before the switch (plan §6 step 6).
 - **Site groups with hidden membership** (v6: measured, E10): such a group appears as an ordinary `siteGroup` entry
   and its members answer `403` through SharePoint REST with read-only consent. Whether a SharePoint-API full-control
   app can read them is not tested (no such app exists on the tenant); under N9 such a group grants nobody.
@@ -1051,7 +1081,7 @@ cover them. Each needs a person to decide. Evidence is in `file:line` form at th
 | # | Decision | Why it is open | Options | Decided by |
 |---|---|---|---|---|
 | H1 | **Where the verified identity (§3.1) is stored** | Users sign in through `sso` with their Entra account. `sso` already writes `(tid, oid)` into the existing `user_external_identities` (migration `0079_sso_login`) and refuses a changed `oid` (`app/auth/providers/sso.py:309-420`). | **Decided (2026-10-01): reuse the existing table.** No new table; §3.1 reads the rows `sso` already writes, and its "at Microsoft sign-in" becomes "at Entra sign-in (`sso`)". The `microsoft` provider does not bind. PR #3150's `principal_identities` may generalise the table later (H8). | — |
-| H2 | **SharePoint-derived answers in Slack channel threads (and linked Telegram groups)** | A channel @mention gets a public reply in the thread (`services/slack_bot/events.py:452-456`). The building blocks exist: an ephemeral message only the asker sees (`sender.send_ephemeral_to_user`), Block Kit buttons, and the `/agnes` "Share to channel" flow that keeps the answer server-side until the asker shares it (`blocks.share_to_channel_blocks`, `interactivity._on_share`). | **Decided (2026-10-01): the asker decides,** as if they wrote the message themselves (like D17). When a turn used SharePoint-bound content, Agnes holds the answer and shows the asker, privately: "This answer uses documents some people here may not be able to open", with **Post anyway** / **Post without details (may miss some)** / **Send only to me** (by DM). The middle button is an LLM rewrite without SharePoint facts and quotes, and is best effort. ~~Channels bound to an agent run as the asker~~ (v7: superseded by N4: a bound channel runs as the agent owner and posts publicly, as for tables; the hold-and-ask flow applies to channels not bound to an agent). Engineering: mark SharePoint origin on a turn's tool results (`sp_origin`); a held answer posts once, not streamed; same flow for Telegram groups. | — |
+| H2 | **SharePoint-derived answers in Slack channel threads (and linked Telegram groups)** | A channel @mention gets a public reply in the thread (`services/slack_bot/events.py:452-456`). The building blocks exist: an ephemeral message only the asker sees (`sender.send_ephemeral_to_user`), Block Kit buttons, and the `/agnes` "Share to channel" flow that keeps the answer server-side until the asker shares it (`blocks.share_to_channel_blocks`, `interactivity._on_share`). | **Decided (2026-10-01): the asker decides,** as if they wrote the message themselves (like D17). When a turn used SharePoint-bound content, Agnes holds the answer and shows the asker, privately: "This answer uses documents some people here may not be able to open", with **Post anyway** / **Post without details (may miss some)** / **Send only to me** (by DM). The middle button is an LLM rewrite without SharePoint facts and quotes, and is best effort. v7.1: **superseded by N4**: tables have no hold, so channel answers are posted in the thread as for tables, and channels bound to an agent run as the asker, as they already do on `main`. Engineering (v7.1): none; the hold is not built. | — |
 | H3 | **Corporate memory, including next-action mining** | ✅ Re-verified 2026-10-01. When at least 3 distinct users accept the same suggested follow-up after an answer citing the same document, mining proposes a knowledge item titled "Follow-ups readers take after document `<ref>`", where `<ref>` is the name the answer cited, and whose content is those follow-up texts (`app/worker/kinds_next_action_mining.py:31`, `:195-212`). It is always `pending` until an admin approves it. An approved item with a NULL audience is served to everyone (`src/repositories/knowledge_pg.py:343`). ~ Session-transcript extraction (`services/session_processors/verification.py`, off by default) can also turn SharePoint-derived facts from analyst sessions into items. | **Decided (2026-10-01): a tip is shown only to a user who can open every file it came from.** D14 is extended to corporate memory: each item stores a dependency manifest, re-checked at read time. | — |
 | H4 | **How far D2 reaches into admin views** | **Decided (product owner, 2026-10-01): best effort.** An admin may *see* SharePoint content incidentally, in transcripts, session facets and debug views (`app/api/admin_chat.py:298`, `admin_sessions.py:546`, `admin_user_sessions.py:217`, `src/session_analysis/prompt.py:72-102`, `admin_extraction.py:2657-2690`). That is a documented residual, with no redaction. An admin must not *actively receive* SharePoint content from the graph, search or retrieval: on those surfaces D2 holds in full (no admin bypass, §3.6). v7: moot, D2 is superseded by N5 (admins bypass as for tables). | Nothing left to decide. Engineering: state the residual in the admin docs, and drop the admin-view rows from §4. H5 (export) stays open, because an export actively sends content out. | — |
 | H5 | **Conversation export and span content export** | When `observability.content_export` allows it, tool outputs and raw extraction prompts (document text) leave the instance (`src/conversation_export.py:217-227`, `src/observability/llm_tracing.py:263-271`, `connectors/sharepoint/facts_extraction.py:2779`). | **Decided (2026-10-01): the admin's choice, documented.** Export of SharePoint content stays under the admin's `content_export` setting. The docs and the setting's hint state plainly that SharePoint text leaves the instance when it is on. A documented residual, like H4. | — |
@@ -1072,6 +1102,18 @@ cover them. Each needs a person to decide. Evidence is in `file:line` form at th
 
 ## 13. Change log
 
+### v7.2, 2026-10-13
+
+| Change | Where | Why |
+|---|---|---|
+| O2 re-decided (b): read-only `Sites.Selected` on Graph and SharePoint plus the SharePoint change log (`POST _api/site/getchanges`) after a `410`, with (c) (known-set refresh and walk) as the fallback; a walk runs only for the first baseline, after a fallback, and daily | §0.1, §3.3, §6 | Parity test (REPORT §12.6): with Sites.Selected read, app-only getchanges shows folder breaks, grants and revokes with the item id within 0.35 s; slice 5's e2e applied folder changes 34-49 s after the change, independent of library size. SP group membership is not in the app-only log and stays on the snapshot refresh. |
+
+### v7.1, 2026-10-12
+
+| Change | Where | Why |
+|---|---|---|
+| N4 re-decided (A): every Slack channel answer runs as the person who mentioned the bot and is posted in the thread; H2's hold, the buffering and the residual mode check for it are dropped; the bound-channel thread notice names SharePoint collections | §0.1, §3.1, §4, H2 | `sp-acl-impl-lead` found during slice 1, and `main` confirms, that bound channels run as the mentioner, not the owner. Under "same as tables", H2 was stricter than tables. Product owner, 2026-10-12. |
+
 ### v7, 2026-10-11
 
 The product owner decided N1–N9. The common rule: SharePoint behaves the same as tables do today; where that is
@@ -1083,7 +1125,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | N1–N9 decided; the "same as tables" rule | §0.1 | Product owner, 2026-10-11. |
 | D2 superseded: admins bypass the predicate with a `surface=all` credential, as for table policies | D2, §1, §2, §3.6, §4, H4 | N5. |
 | D16 refined: schedules, "run now" and inbound triggers act as the owner; artifact watch as the watcher | D16, §3.1, §4 | N3; only the owner can create or start them and only the owner sees the output (code check of `main`). |
-| Bound Slack channels run as the owner and post publicly; the hold flow stays for unbound channels | §4, H2 | N4. |
+| Bound Slack channels run as the owner and post publicly; the hold flow stays for unbound channels (superseded in v7.1, see the N4 row at the end) | §4, H2 | N4. |
 | D19 superseded: a continued chat is not filtered | D19, §4 | N7. |
 | Corporate memory: same approval rule as any source, manifest written before apply; old items delivered as today | §4 | N6, N8. |
 | An unmapped or unexpandable entry grants nobody, counted and logged | §2, §3.2, §4 | N9; E10. |
@@ -1093,11 +1135,11 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | O1(b) needs no customer sign-off on the reworded TEAG-314 | §0.1 | Product owner, 2026-10-12. |
 | O4 decided (b): Folder Reindex needs the caller to be able to open the folder in SharePoint | §0.1, §4 | Product owner, 2026-10-12. Same rule as reading; it closes the pasted-link path and keeps the feature for users. Table source refresh is admin-only, but Folder Reindex is a shipped user feature. |
 | O3 decided: this plan ships its own SharePoint tables; they move onto the source-native store once that is implemented | §0.1 | Agreed with Zdeněk Šrotýř, 2026-10-12. |
-| Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. |
-| O2 decided (c): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint | §0.1, §6 | Product owner, 2026-10-12: the customer will not grant full control. Folder, library and web permission changes take the `410` path; hidden-membership groups grant nobody (N9). |
+| Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. Superseded in part by #4639: `GroupMember.Read.All` is needed for Membership Change Tracking, not for the snapshots. |
+| O2 decided (c), superseded by v7.2 (b): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint | §0.1, §6 | Product owner, 2026-10-12: the customer will not grant full control. Folder, library and web permission changes take the `410` path; hidden-membership groups grant nobody (N9). |
 | The dependency store keeps a SharePoint name (`sp_content_dependencies`) and maps onto the source-native `provenance` at the O3 move | §4, plan §2a | Product owner, 2026-10-12: a generic name now would compete with the source-native design's own `provenance` (§3.6 there). |
 | Plan review (Gemini, structural, 2026-10-12): no switch guard or process registry; one typed `sp_enforced` field and four named mode checks; the scope emits readable relations; `sp_origin` holds only the origin; one ancestry resolver with `parent_acl_set_id`; `sp-delta` verifies `unverified` bindings; existing subscriptions recreated with `includesecuritywebhooks`; generic dependency store with `legacy` records | §3.3, §7 | The guard protected availability, not security, once `collection` mode became today's rule; Folder Reindex files would otherwise stay hidden; the other changes delete duplicated state and helpers. |
-| H2 unchanged: in a channel not bound to an agent, the whole turn is buffered | §4, H2 | Gemini review 2026-10-12 proposed streaming until the first SharePoint mark and holding only the rest; the product owner rejected it on 2026-10-12 in favour of the simpler always-buffer flow. |
+| H2 unchanged: in a channel not bound to an agent, the whole turn is buffered (superseded in v7.1: no hold at all) | §4, H2 | Gemini review 2026-10-12 proposed streaming until the first SharePoint mark and holding only the rest; the product owner rejected it on 2026-10-12 in favour of the simpler always-buffer flow. |
 | A failed refresh attempt (membership snapshot or ACL set re-read) keeps the last complete version in use until the staleness limit; only a missing or too old complete version hides | §3.2, §3.5, §3.6 | Devin review on #4162: "any input snapshot is `failed`" contradicted the 24 h staleness window (§5), since one transient Graph error would hide everything at once. |
 | SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |

@@ -21,19 +21,6 @@ from src.db import get_system_db, SYSTEM_ADMIN_GROUP
 # Shared helpers
 # ---------------------------------------------------------------------------
 
-def _make_app_with_conn(conn):
-    """Build a TestClient wired to the same DuckDB connection that
-    was seeded by the test fixture."""
-    from app.main import create_app
-    from fastapi.testclient import TestClient
-    app = create_app()
-    # Inject the seeded DB connection into app state so the auth layer
-    # and chat repo see the same data.
-    from app.chat.persistence import ChatRepository
-    app.state.chat_repo = ChatRepository(conn)
-    return TestClient(app)
-
-
 def _setup_users_and_chat_grant(conn):
     """Seed owner (a@example.com) and invitee (b@example.com).
     Grant CHAT access to both users via the resource_grants path.

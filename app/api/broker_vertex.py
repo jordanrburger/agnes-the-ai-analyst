@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from connectors.llm.vertex_provider import to_vertex_model_id, vertex_api_base
 
@@ -162,6 +163,26 @@ def sanitize_beta_header(value: str) -> tuple[str, tuple[str, ...]]:
     return ", ".join(kept), tuple(dropped)
 
 
+def _hoist_message_output_config(body: dict[str, Any]) -> None:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    merged: dict[str, Any] = {}
+    kept: list[Any] = []
+    for message in messages:
+        if isinstance(message, dict) and "output_config" in message:
+            directive = message.pop("output_config")
+            if isinstance(directive, dict):
+                merged.update(directive)
+            if message.get("role") == "system" and not message.get("content"):
+                continue
+        kept.append(message)
+    body["messages"] = kept
+    if merged:
+        top = body.get("output_config")
+        body["output_config"] = {**top, **merged} if isinstance(top, dict) else merged
+
+
 def messages_to_vertex(raw_body: bytes, project_id: str, region: str) -> tuple[str, bytes, str]:
     """Rewrite a first-party ``POST /v1/messages`` body into Vertex shape.
 
@@ -190,6 +211,7 @@ def messages_to_vertex(raw_body: bytes, project_id: str, region: str) -> tuple[s
     if not _MODEL_ID_RE.match(vertex_model):
         raise ValueError("model contains characters not allowed in a Vertex model id")
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
+    _hoist_message_output_config(body)
     verb = "streamRawPredict" if body.get("stream") is True else "rawPredict"
     target = VertexTarget(project=project_id, location=(region or "").strip().lower(), model=vertex_model, verb=verb)
     return target.upstream_path, json.dumps(body).encode("utf-8"), model
@@ -213,6 +235,7 @@ def count_tokens_to_vertex(raw_body: bytes, project_id: str, region: str) -> tup
         raise ValueError("body has no model field")
     body["model"] = to_vertex_model_id(model)
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
+    _hoist_message_output_config(body)
     target = VertexTarget(
         project=project_id,
         location=(region or "").strip().lower(),

@@ -44,6 +44,13 @@ def _new_file(corpus_id: str, filename: str = "a.md") -> str:
     )
 
 
+LIBRARY_PAGE_API = "/api/library/page"
+
+
+def _library_rows(resp) -> list[dict]:
+    return [row for section in resp.json()["sections"] for row in section["rows"]]
+
+
 def _grant_collection(group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
@@ -80,9 +87,8 @@ def test_facts_section_absent_on_duckdb_even_with_flag_on(seeded_app_both, state
     assert ">Facts<" not in r.text
 
 
+@pytest.mark.pg_only
 def test_facts_section_absent_when_zero_facts_on_pg(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Zero Facts", "zero-facts")
@@ -123,69 +129,47 @@ def test_library_entity_facets_absent_on_duckdb_even_with_flag_on(seeded_app_bot
     s = seeded_app_both
     corpus_id = _new_corpus("Duck Facets", "duck-facets")
     _new_file(corpus_id)
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
-    assert 'data-cat="client"' not in r.text
-    assert "data-client=" not in r.text
+    rows = _library_rows(r)
+    assert rows
+    assert not any(row["page"]["entity_client"] for row in rows)
 
 
+@pytest.mark.pg_only
 def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_backend, monkeypatch):
     """The filter menu must not become the existence oracle the read path
     closes: a caller with no grant on the collection sees neither the value
     nor a row carrying it."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Secret Work", "secret-work", created_by="admin1")
     file_id = _new_file(corpus_id)
     _seed_entity(corpus_id, file_id, "client", "Undisclosed Bank")
 
-    r = s["client"].get("/library", headers=_headers(s["analyst_token"]))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(s["analyst_token"]))
     assert r.status_code == 200
     assert "Undisclosed Bank" not in r.text
 
 
+@pytest.mark.pg_only
 def test_a_label_containing_the_separator_stays_filterable(seeded_app_both, state_backend, monkeypatch):
     """`|` separates a `multi` facet's values on the row. A label carrying
     one would split into junk while the menu offered it whole — a filter
     that matches nothing, on data nobody controls. The row and the option
     must agree, whatever the label."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Piped", "piped")
     file_id = _new_file(corpus_id)
     _seed_entity(corpus_id, file_id, "client", "Smith | Sons")
 
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
-    row = _re.search(r'data-client="([^"]*)"', r.text)
-    assert row and "|" not in row.group(1), "a raw pipe on the row splits the value"
-    offered = _re.findall(r'data-facet="client" value="([^"]*)"', r.text)
-    assert offered == [row.group(1)], "the menu must offer exactly what the row carries"
-
-
-def test_the_type_map_is_on_the_ontology_admin_page(seeded_app_both, state_backend, monkeypatch):
-    """Where the counts are actionable: the reader configuring extraction, next
-    to the controls that fix a bad number."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    s = seeded_app_both
-    corpus_id = _new_corpus("Mapped", "mapped")
-    file_id = _new_file(corpus_id)
-    _seed_entity(corpus_id, file_id, "client", "Parts Authority")
-
-    r = s["client"].get("/admin/ontology", headers=_admin_headers(s))
-    assert r.status_code == 200
-    assert "What this ontology has extracted" in r.text
-    assert ">client<" in r.text
-    # Static: this page has no list for a type to narrow, so a chip that looked
-    # clickable would promise a filter that does not exist here.
-    assert "?type=client" not in r.text
-    assert "tmap-chip--static" in r.text
+    (row,) = [row for row in _library_rows(r) if row["id"] == corpus_id]
+    (value,) = row["page"]["entity_client"]
+    assert "|" not in value, "a raw pipe on the row splits the value"
+    assert value == "Smith   Sons"
 
 
 # ---------------------------------------------------------------------------
@@ -193,9 +177,8 @@ def test_the_type_map_is_on_the_ontology_admin_page(seeded_app_both, state_backe
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_facts_section_present_with_content_on_pg(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Has Facts", "has-facts")
@@ -220,12 +203,11 @@ def test_facts_section_present_with_content_on_pg(seeded_app_both, state_backend
     assert "1 claim" in r.text
 
 
+@pytest.mark.pg_only
 def test_facts_section_caller_scoped_two_users_different_grants(seeded_app_both, state_backend, monkeypatch):
     """Two non-admin users with different collection grants see a different
     facts section for the SAME collection — never the collection owner's
     view, always the actual caller's."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setenv("AGNES_GRAPH_VISIBILITY_MODE", "all_evidence")
     s = seeded_app_both
@@ -270,9 +252,8 @@ def _issue_token(user_id: str, email: str) -> str:
     return create_access_token(user_id, email)
 
 
+@pytest.mark.pg_only
 def test_facts_section_conflict_rendered_inline(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Conflicting", "conflicting")
@@ -310,9 +291,8 @@ def test_facts_section_conflict_rendered_inline(seeded_app_both, state_backend, 
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_single_valued_conflict_rendered_on_collection_detail(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Owned By", "owned-by")
@@ -351,12 +331,11 @@ def test_single_valued_conflict_rendered_on_collection_detail(seeded_app_both, s
     assert "Bob" in r.text
 
 
+@pytest.mark.pg_only
 def test_single_valued_conflict_hidden_when_second_edge_claim_unreadable(seeded_app_both, state_backend, monkeypatch):
     """Same visibility discipline `possible_duplicate_of` review items get
     (spec §7.3): a caller who cannot read the SECOND edge's claim must not
     see the conflict at all — never a one-sided hint of it."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
 
@@ -408,12 +387,11 @@ def test_single_valued_conflict_hidden_when_second_edge_claim_unreadable(seeded_
     assert "Bob Sv" not in r_ivan.text
 
 
+@pytest.mark.pg_only
 def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app_both, state_backend, monkeypatch):
     """Nothing is persisted (spec §7.3): once the second dst's claim is
     gone, the conflict disappears from the very next summary — no admin
     action needed to "resolve" it."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     corpus_id = _new_corpus("Clearing", "clearing-sv")
@@ -443,7 +421,7 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     # page regardless -- dst2's OWN fact claim keeps it in the ordinary fact
     # list even once its edge claim is gone) proves the conflict was live.
     assert 'conflicting "owned by" values' in r_before.text
-    assert '>Two<' in r_before.text
+    assert ">Two<" in r_before.text
 
     import sqlalchemy as sa
     from src.db_pg import get_engine
@@ -463,7 +441,7 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     assert 'conflicting "owned by" values' not in r_after.text
     # dst2 itself is untouched (still evidenced by its own claim) -- only
     # the review item clears, never the fact.
-    assert '>Two<' in r_after.text
+    assert ">Two<" in r_after.text
 
 
 # ---------------------------------------------------------------------------
@@ -471,24 +449,22 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_library_card_omits_fact_count_when_zero(seeded_app_both, state_backend, monkeypatch):
     """Zero facts on a collection -> today's rendering is unchanged: no
     " · N facts" suffix appended to the card's meta line at all."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     _new_corpus("No Facts Card", "no-facts-card")
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
     # "fact" alone is a substring of unrelated nav copy ("Artifacts") — the
     # meta-line suffix this surface adds always pairs a digit with the word.
     assert not _re.search(r"\d+\s+facts?\b", r.text)
 
 
+@pytest.mark.pg_only
 def test_library_card_shows_fact_count_caller_scoped(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
 
@@ -509,11 +485,12 @@ def test_library_card_shows_fact_count_caller_scoped(seeded_app_both, state_back
     carol_token = _issue_token("carol1", "carol1@test.com")
     _grant_collection("g-carol-card", corpus_id, "carol1")
 
-    r = s["client"].get("/library", headers=_headers(carol_token))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(carol_token))
     assert r.status_code == 200
     assert "1 fact" in r.text
 
 
+@pytest.mark.pg_only
 def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
     seeded_app_both, state_backend, monkeypatch
 ):
@@ -531,8 +508,6 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
     must never come back is a resolution per CARD, which this catches
     whatever the constant happens to be.
     """
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
 
@@ -547,9 +522,9 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
     calls = {"n": 0}
     real = access.accessible_collection_ids
 
-    def _counting(caller):
+    def _counting(caller, conn=None):
         calls["n"] += 1
-        return real(caller)
+        return real(caller, conn)
 
     monkeypatch.setattr(access, "accessible_collection_ids", _counting)
 
@@ -565,7 +540,7 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
 
     def _render():
         calls["n"] = 0
-        r = s["client"].get("/library", headers=_headers(erin_token))
+        r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(erin_token))
         assert r.status_code == 200
         return r, calls["n"]
 
@@ -583,13 +558,12 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
     )
 
 
+@pytest.mark.pg_only
 def test_library_card_fact_count_zero_for_ungranted_caller(seeded_app_both, state_backend, monkeypatch):
     """A caller who cannot reach a collection at all never sees its row —
     but the mechanism is still caller-scoped, not owner-scoped: proven by
     the granted-caller test above returning a DIFFERENT number than an
     admin god-mode view would if the fact spanned an unreadable corpus."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setenv("AGNES_GRAPH_VISIBILITY_MODE", "all_evidence")
     s = seeded_app_both

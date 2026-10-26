@@ -1,15 +1,11 @@
 import { Badge } from '@keboola/design'
-import { AppLink, type Column, type Facet } from '../../patterns'
-import {
-  ACTION_LABELS,
-  CheckBadge,
-  formatDay,
-  label,
-  narrowAudienceHint,
-  TARGET_LABELS,
-  WAITING_STATUSES,
-} from './format'
-import { proposalPath } from './paths'
+import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { DomainCell } from './DomainCell'
+import { checkState } from './check-state'
+import { CheckMark } from './CheckMark'
+import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
+import { NextStepCell } from './NextStepCell'
+import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 
 export type ProposalView = 'waiting' | 'applied' | 'rejected'
@@ -20,13 +16,12 @@ export const PROPOSAL_VIEWS: readonly { id: ProposalView; label: string }[] = [
   { id: 'rejected', label: 'Rejected' },
 ]
 
-export function inView(row: ProposalSummary, view: ProposalView): boolean {
-  if (view === 'waiting') return WAITING_STATUSES.includes(row.status)
-  return row.status === view
-}
-
 export function proposalTitle(row: ProposalSummary): string {
   return row.semantic ? row.semantic.address || row.title : row.title
+}
+
+export function proposalStatement(row: ProposalSummary): string {
+  return row.semantic ? row.semantic.new_text : row.statement
 }
 
 export function proposalSearchText(row: ProposalSummary): string[] {
@@ -34,7 +29,6 @@ export function proposalSearchText(row: ProposalSummary): string[] {
 }
 
 export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<ProposalSummary>[] {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
   const facets: Facet<ProposalSummary>[] = [
     {
       key: 'action',
@@ -42,10 +36,15 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
       values: (row) => [label(ACTION_LABELS, row.action)],
     },
     {
+      key: 'check',
+      label: 'Check',
+      values: (row) => [checkState(row).label],
+    },
+    {
       key: 'domain',
       label: 'Domain',
       multi: true,
-      values: (row) => row.domain_ids.map((id) => names.get(id) ?? id),
+      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
     },
   ]
   if (showTarget)
@@ -57,60 +56,63 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
-export function proposalColumns(showTarget: boolean): Column<ProposalSummary>[] {
+const TOPIC_COLUMN: Column<ProposalSummary> = {
+  id: 'topic',
+  header: 'Conversation Topic',
+  headTitle: 'The Conversation Topic most of the evidence conversations sit in',
+  compact: 'hide',
+  cell: (row) => row.topic?.topic_name ?? '–',
+}
+
+export function proposalColumns(
+  showTarget: boolean,
+  domains: Domain[],
+  linkFor: (row: ProposalSummary) => string,
+  showTopic = false,
+): Column<ProposalSummary>[] {
   const columns: Column<ProposalSummary>[] = [
     {
       id: 'title',
       header: 'Proposal',
-      cell: (row) => <AppLink href={proposalPath(row.id)}>{proposalTitle(row)}</AppLink>,
+      cell: (row) => (
+        <TitleCell
+          href={linkFor(row)}
+          title={proposalTitle(row)}
+          badge={
+            <Badge variant="pill" color="blue-inverse">
+              {proposalChange(row, showTarget)}
+            </Badge>
+          }
+          description={proposalStatement(row)}
+        />
+      ),
     },
-    { id: 'action', header: 'Action', cell: (row) => label(ACTION_LABELS, row.action) },
+    { id: 'why', header: 'Why', cell: (row) => whyText(row) },
     {
-      id: 'support',
-      header: 'People',
-      headTitle: 'Distinct people whose conversations support it',
-      cell: (row) => row.support_distinct_users,
+      id: 'reaches',
+      header: 'Reaches',
+      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} showReason={false} />,
     },
-    { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },
     {
-      id: 'flags',
-      header: 'Needs attention',
-      cell: (row) => <ProposalFlags row={row} />,
+      id: 'domain',
+      header: 'Domain',
+      compact: 'hide',
+      cell: (row) => (
+        <DomainCell
+          domainIds={row.domain_ids}
+          unsharedIds={row.shared_with.unshared_domains}
+          domains={domains}
+        />
+      ),
     },
-    { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
+    { id: 'check', header: 'Check', cell: (row) => <CheckMark proposal={row} withReason /> },
+    {
+      id: 'next',
+      header: 'Next step',
+      cell: (row) => <NextStepCell proposal={row} domains={domains} />,
+    },
+    { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
-  if (showTarget)
-    columns.splice(2, 0, {
-      id: 'target',
-      header: 'Target',
-      cell: (row) => label(TARGET_LABELS, row.target_kind),
-    })
+  if (showTopic) columns.splice(2, 0, TOPIC_COLUMN)
   return columns
-}
-
-function ProposalFlags({ row }: { row: ProposalSummary }) {
-  const hint = narrowAudienceHint(row)
-  return (
-    <>
-      {hint && (
-        <Badge variant="pill" color="orange-inverse" title="Suggested for a narrower audience">
-          Audience: {hint}
-        </Badge>
-      )}
-      {row.directive_findings.length > 0 && (
-        <Badge
-          variant="pill"
-          color="red"
-          title="The statement reads like an instruction to an agent"
-        >
-          Reads as an instruction
-        </Badge>
-      )}
-      {row.retargeted_from && (
-        <Badge variant="pill" color="gray-inverse">
-          From the semantic layer
-        </Badge>
-      )}
-    </>
-  )
 }

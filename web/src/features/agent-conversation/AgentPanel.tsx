@@ -1,0 +1,129 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { SidePanel } from '../../patterns'
+import type { AgentSchedulesApi } from '../agent-schedules/api'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentRun, AgentsListApi } from '../agents-list/api'
+import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { AboutTab } from './AboutTab'
+import { FilesTab } from './FilesTab'
+import type { PanelTab } from './model'
+import type { RunStopping } from '../agents-list/runStop'
+import { RunsTab, useRunHistory } from './RunsTab'
+
+export function AgentPanel({
+  agent,
+  brand,
+  schedules,
+  schedulesLoading,
+  client,
+  runStopping,
+  scheduleClient,
+  onSchedulesChanged,
+  sessionId = null,
+  onClose,
+  open = true,
+  placement = 'docked',
+  selectedRunId = null,
+  onSelectRun,
+  detailRunId = null,
+  onDetailRun,
+  onDuplicate,
+  duplicating = false,
+}: {
+  agent: AgentIndexRow
+  brand: string
+  schedules: ScheduleRow[]
+  schedulesLoading: boolean
+  client: AgentsListApi
+  runStopping: RunStopping
+  scheduleClient: AgentSchedulesApi
+  onSchedulesChanged: () => void
+  sessionId?: string | null
+  onClose: () => void
+  open?: boolean
+  placement?: 'docked' | 'overlay'
+  selectedRunId?: string | null
+  onSelectRun: (run: Pick<AgentRun, 'id'>) => void
+  detailRunId?: string | null
+  onDetailRun: (id: string | null) => void
+  onDuplicate?: () => void
+  duplicating?: boolean
+}) {
+  const recipient = isRecipient(agent)
+  const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
+  const [picked, setTab] = useState<PanelTab | null>(recipient ? null : 'runs')
+  const tab: PanelTab =
+    picked ??
+    (agent.slug && ownRuns.isPending
+      ? 'runs'
+      : (ownRuns.data?.pages[0]?.data.length ?? 0) > 0
+        ? 'runs'
+        : 'about')
+  const body = useRef<HTMLDivElement>(null)
+  const view = tab === 'runs' && detailRunId ? 'detail' : tab
+  const viewRef = useRef(view)
+  const scrolls = useRef<Record<string, number>>({})
+  useLayoutEffect(() => {
+    viewRef.current = view
+    if (body.current) body.current.scrollTop = scrolls.current[view] ?? 0
+  }, [view])
+  useEffect(() => {
+    if (detailRunId) setTab('runs')
+  }, [detailRunId])
+  const name = agentDisplayName(agent, brand)
+  return (
+    <SidePanel
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      docked={placement === 'docked'}
+      title={name}
+      closeLabel="Close agent panel"
+      bodyRef={body}
+      onBodyScroll={(e) => {
+        scrolls.current[viewRef.current] = e.currentTarget.scrollTop
+      }}
+      tabs={{
+        value: tab,
+        onChange: (next) => setTab(next as PanelTab),
+        items: [
+          { value: 'runs', label: 'Runs' },
+          { value: 'files', label: 'Files' },
+          { value: 'about', label: 'About' },
+        ],
+      }}
+    >
+      <div className="agent-panel">
+        <div hidden={tab !== 'runs'}>
+          <RunsTab
+            agent={agent}
+            slug={agent.slug ?? ''}
+            schedules={schedules}
+            schedulesLoading={schedulesLoading}
+            client={client}
+            runStop={runStopping}
+            scheduleClient={scheduleClient}
+            onSchedulesChanged={onSchedulesChanged}
+            selectedId={selectedRunId}
+            onSelect={onSelectRun}
+            detailId={detailRunId}
+            onDetail={onDetailRun}
+            onDuplicate={onDuplicate}
+            duplicating={duplicating}
+          />
+        </div>
+        {tab === 'files' ? (
+          <FilesTab agent={agent} sessionId={sessionId} />
+        ) : tab === 'about' ? (
+          <AboutTab
+            agent={agent}
+            client={client}
+            schedules={schedules}
+            onManageSchedules={() => setTab('runs')}
+          />
+        ) : null}
+      </div>
+    </SidePanel>
+  )
+}

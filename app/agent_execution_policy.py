@@ -57,6 +57,7 @@ MAX_EGRESS_HOSTS = 50
 ENGINE_MAX_TURNS = 1000
 ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
 ENGINE_MAX_TURN_BUDGET_USD = 1000.0
+ENGINE_TURN_SPEND_FUSE_USD = 15.0
 ENGINE_MAX_HOST_LENGTH = 253
 
 #: One hostname, lowercase, optionally with a leading ``*.`` wildcard label,
@@ -447,12 +448,13 @@ def runner_env_overrides(profile: dict[str, Any] | None) -> dict[str, str]:
     and a per-agent ``AGNES_PER_TOOL_CALL_SECONDS``. Empty without a profile,
     so the instance-wide ``chat.per_tool_call_seconds`` stays in force.
 
-    ``tool_timeout_s`` is NOT a per-tool-call limit on the native runner: the
-    Claude Agent SDK dispatches tools internally and exposes no per-call hook,
-    so the runner enforces it as a per-TURN wall-clock allowance —
-    ``tool_timeout_s × AGNES_TOOL_CALLS_PER_TURN`` — interrupting a turn that
-    runs past it. Only the kai engine (``engine_claim``'s ``tool_timeout_ms``)
-    times each tool call individually."""
+    ``tool_timeout_s`` reaches each runtime differently. The kai engine gets
+    it as ``engine_claim``'s ``tool_timeout_ms`` and times each tool call
+    itself. The native runner (docker provider) applies it as the Bash
+    execution deadline and the default MCP request timeout, stops a
+    foreground command the CLI moved to the background at that deadline, and
+    still keeps the per-TURN wall-clock allowance
+    (``tool_timeout_s × AGNES_TOOL_CALLS_PER_TURN``) as the outer bound."""
     if not profile:
         return {}
     env: dict[str, str] = {}

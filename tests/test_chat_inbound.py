@@ -109,7 +109,7 @@ def _make_manager(tmp_path: Path, repo: ChatRepository) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -312,10 +312,9 @@ class TestCrossGatewayRouting:
             await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
             assert _stdin_texts(handle_a) == ["hi-from-b"]
 
-            # Give the consumer a few more ticks to prove it doesn't
-            # redeliver the same already-consumed entry.
-            await asyncio.sleep(0.2)
-            assert _stdin_texts(handle_a) == ["hi-from-b"]
+            await mgr_b.send_user_message(chat_id, "second-from-b")
+            assert await _wait_until(lambda: "second-from-b" in _stdin_texts(handle_a))
+            assert _stdin_texts(handle_a) == ["hi-from-b", "second-from-b"]
 
             _as_gateway(monkeypatch, "gw-a")
             await mgr_a.kill(chat_id, reason="test_done")
@@ -429,6 +428,7 @@ class TestCrossGatewayRouting:
                 inbound.stream_key(chat_id),
                 {"seq": 1, "type": "user_message", "text": "legacy"},
                 maxlen=inbound.STREAM_MAXLEN,
+                ttl_s=3600,
             )
 
             await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
@@ -484,10 +484,12 @@ class TestCrossGatewayRouting:
                 inbound.stream_key(chat_id),
                 {"seq": 1, "text": "once-only"},
                 maxlen=inbound.STREAM_MAXLEN,
+                ttl_s=3600,
             )
-            await asyncio.sleep(0.3)  # a few consumer poll ticks
+            await mgr_b.send_user_message(chat_id, "after-the-redelivery")
+            assert await _wait_until(lambda: "after-the-redelivery" in _stdin_texts(handle_a))
 
-            assert _stdin_texts(handle_a) == ["once-only"]  # still exactly one delivery
+            assert _stdin_texts(handle_a) == ["once-only", "after-the-redelivery"]
 
             _as_gateway(monkeypatch, "gw-a")
             await mgr_a.kill(chat_id, reason="test_done")
@@ -552,6 +554,7 @@ class TestCrossGatewayRouting:
         async def _run():
             _as_gateway(monkeypatch, "gw-a")
             chat_id, handle_a = await _spawn_owned_session(mgr_a)
+            live_a = mgr_a._live[chat_id]
 
             kills: list[int] = []
             orig_kill = handle_a.kill
@@ -577,8 +580,7 @@ class TestCrossGatewayRouting:
             await _wait_until(lambda: mgr_a._live.get(chat_id) is None)
             # Owner's local kill released the routing lease.
             assert routing_mod.owner_of(chat_id) is None
-            # And it never redelivers: give the (now-cancelled) consumer time.
-            await asyncio.sleep(0.1)
+            assert await _wait_until(lambda: live_a.inbound_task is None or live_a.inbound_task.done())
             assert sum(kills) == 1
 
         asyncio.run(_run())
@@ -651,7 +653,7 @@ class TestCrossGatewayRouting:
             await inter._on_stop(app, it)
 
             _as_gateway(monkeypatch, "gw-a")
-            await _wait_until(lambda: _cancel_frames(handle_a) == 1)
+            assert await _wait_until(lambda: _cancel_frames(handle_a) == 1)
 
             await mgr_a.kill(chat_id, reason="test_done")
 

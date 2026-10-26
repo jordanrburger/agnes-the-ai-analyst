@@ -15,13 +15,13 @@ test that says so.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
@@ -30,15 +30,6 @@ COMMENTER = "pubreader-commenter"
 
 MARKDOWN = "# Quarterly report\n\nRevenue grew by eleven percent this quarter.\n"
 QUOTE = "Revenue grew by eleven percent this quarter."
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
 
 @pytest.fixture
@@ -54,7 +45,7 @@ def config() -> dict:
 
 
 @pytest.fixture
-def published(pg_engine, config, monkeypatch):
+def published(pg_engine_at_head, config, monkeypatch):
     """A real artifact, in Postgres, readable over the reader host."""
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
@@ -62,15 +53,14 @@ def published(pg_engine, config, monkeypatch):
     from src.repositories.artifacts_pg import ArtifactsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
             {"id": OWNER, "e": "owner@example.com"},
         )
 
-    repo = ArtifactsPgRepository(pg_engine)
-    comments = ArtifactCommentsPgRepository(pg_engine)
+    repo = ArtifactsPgRepository(pg_engine_at_head)
+    comments = ArtifactCommentsPgRepository(pg_engine_at_head)
     store = FakeObjectStore()
     svc = ArtifactsService(
         repo=repo,
@@ -78,7 +68,7 @@ def published(pg_engine, config, monkeypatch):
         store=store,
         limits=artifacts_limits(),
         config=config,
-        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+        design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
     artifact = svc.create(
         actor={"id": OWNER},
@@ -211,6 +201,8 @@ def test_meta_and_versions_report_the_real_rows(client, published):
     assert [row["number"] for row in versions["versions"]] == [2, 1]
     assert versions["versions"][0]["is_head"] is True
     assert versions["versions"][0]["note"] == "added a paragraph"
+    head = published["repo"].get_version(published["artifact"]["id"], 2)
+    assert datetime.fromisoformat(versions["versions"][0]["created_at"]) == head["finalized_at"]
 
 
 def test_meta_exposes_expires_at(client, published):

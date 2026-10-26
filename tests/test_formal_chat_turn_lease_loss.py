@@ -45,7 +45,7 @@ from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
-from app.coordination.factory import reset_coordination_for_tests
+from app.coordination.factory import coordination, reset_coordination_for_tests
 from src.db import _ensure_schema
 from tests.chat_fakes import FakeProvider
 
@@ -81,6 +81,14 @@ def _manager(tmp_path: Path) -> tuple[ChatManager, FakeProvider]:
         config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker", detach_linger_seconds=60),
     )
     return mgr, provider
+
+
+async def _until(predicate, timeout: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < deadline, "condition not met within timeout"
+        await asyncio.sleep(0.005)
 
 
 PRINCIPAL = SimpleNamespace(user={"id": "u1", "email": "u@x"}, session=SimpleNamespace(agent_id=None))
@@ -129,7 +137,9 @@ def test_a_provably_lost_lease_stops_the_turn_it_started(tmp_path, monkeypatch):
         # a cold process) is not inside A's timing window below.
         resp_w = await _post(agent_sessions, sid, "warm up")
         drain_w = asyncio.create_task(_drain(resp_w))
-        await asyncio.sleep(0.05)
+        await _until(
+            lambda: provider.spawned and [f["text"] for f in _stdin_frames(provider.spawned[0])] == ["warm up"]
+        )
         provider.spawned[0].emit({"type": "done"})
         await asyncio.wait_for(drain_w, timeout=10)
 
@@ -140,7 +150,8 @@ def test_a_provably_lost_lease_stops_the_turn_it_started(tmp_path, monkeypatch):
         drain_a = asyncio.create_task(_drain(resp_a))
 
         # A's lease lapses before its renewer's first tick; B is admitted.
-        await asyncio.sleep(0.45)
+        lock_key = f"{agent_sessions._TURN_LOCK_PREFIX}{sid}"
+        await _until(lambda: coordination().lease_owner(lock_key) is None)
         monkeypatch.setattr(agent_sessions, "_TURN_LOCK_TTL_S", 600)
         resp_b = await _post(agent_sessions, sid, "question B")
         drain_b = asyncio.create_task(_drain(resp_b))
@@ -323,10 +334,7 @@ def test_a_late_cancel_for_a_turn_that_already_finished_interrupts_nothing(monke
         queue: asyncio.Queue = asyncio.Queue()
         loop_task = asyncio.create_task(runner._real_agent_loop(queue, Path("/tmp")))
         await queue.put({"type": "user_msg", "text": "question 1", "turn_id": "t1"})
-        for _ in range(500):
-            if any(f.get("type") == "done" for f in emitted):
-                break
-            await asyncio.sleep(0.01)
+        await _until(lambda: any(f.get("type") == "done" for f in emitted), timeout=5)
         await queue.put({"type": "cancel", "turn_id": "t1"})
         await queue.put({"type": "_eof"})
         await asyncio.wait_for(loop_task, timeout=5)

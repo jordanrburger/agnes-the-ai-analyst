@@ -96,7 +96,7 @@ def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
 
 
 def test_a_cancelled_send_for_a_builder_that_is_gone_touches_nothing():
-    send = _block(PAGE, "function sendEngineTurn(text, file)", 1600)
+    send = _block(PAGE, "function sendEngineTurn(text, file)", 2600)
     assert "err.kind === 'cancelled'" in send and "current() !== a" in send
 
 
@@ -125,7 +125,7 @@ def test_the_opening_turn_is_told_what_the_conversation_is_for():
     assert "var directive = (startersApply() && !file) ? OPENING_DIRECTIVE : '';" in block, (
         "the directive rides on the opening turn only"
     )
-    assert "builderEngine.send(shown + (file ? attachedBlock(file) : '') + note + directive)" in block, (
+    assert "Promise.resolve(shown + (file ? attachedBlock(file) : '') + note + directive)" in block, (
         "it must reach the engine"
     )
     # ...and it is read before the push that ends the opening turn, or every

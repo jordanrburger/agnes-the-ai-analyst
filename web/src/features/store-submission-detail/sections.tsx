@@ -6,17 +6,19 @@ import {
   Note,
   RowActions,
   StateView,
+  StatusMark,
+  Timestamp,
   type Column,
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import { fmtUtc, relativeTime } from './format'
-import { useNow } from './hooks'
 import type {
   StoreSubmissionAdminItem,
   StoreSubmissionAuditRow,
   StoreSubmissionDetailResponse,
 } from './types'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { submissionStatus } from '../store-submissions/columns'
 
 interface ManifestCheck {
   status?: string
@@ -72,36 +74,49 @@ interface LlmFindingsShape {
   reused_from_submission_id?: string
 }
 
-type VerdictColor = 'green-inverse' | 'orange-inverse' | 'red' | 'blue-inverse' | 'gray-inverse'
-
-function verdictColor(value: string | null | undefined): VerdictColor {
-  if (!value) return 'gray-inverse'
+function verdictTone(value: string): StatusTone {
   const v = value.toLowerCase()
-  if (['pass', 'safe', 'low', 'approved'].includes(v)) return 'green-inverse'
-  if (['warn', 'medium', 'pending_inline', 'pending_llm'].includes(v)) return 'orange-inverse'
-  if (['fail', 'high', 'critical', 'blocked_inline', 'blocked_llm', 'review_error'].includes(v))
-    return 'red'
-  if (v === 'overridden') return 'blue-inverse'
-  return 'gray-inverse'
+  if (['pass', 'safe'].includes(v)) return 'ready'
+  if (v === 'warn') return 'needs-you'
+  if (v === 'fail') return 'failed'
+  return submissionStatus(v).tone
+}
+
+function verdictWord(value: string): string {
+  const v = value.toLowerCase()
+  return ['pass', 'safe', 'warn', 'fail'].includes(v) ? sentenceWord(v) : submissionStatus(v).label
 }
 
 function Verdict({ value, label }: { value: string; label?: string }) {
+  return <StatusMark tone={verdictTone(value)} label={label ?? verdictWord(value)} />
+}
+
+function Severity({ value }: { value: string }) {
+  const v = value.toLowerCase()
+  const color =
+    v === 'high' || v === 'critical'
+      ? 'orange-inverse'
+      : v === 'medium'
+        ? 'amber-inverse'
+        : 'gray-inverse'
   return (
-    <Badge variant="pill" color={verdictColor(value)}>
-      {label ?? value}
+    <Badge variant="pill" color={color}>
+      {sentenceWord(value)}
+    </Badge>
+  )
+}
+
+function Version({ label, current }: { label: string; current?: boolean }) {
+  return (
+    <Badge variant="pill" color={current ? 'blue-inverse' : 'gray-inverse'}>
+      {label}
     </Badge>
   )
 }
 
 function Vchip({ n }: { n?: number | null }) {
   if (!n) return null
-  return <Verdict value="approved" label={`v${n}`} />
-}
-
-function RelativeTime({ iso }: { iso: string | null | undefined }) {
-  const now = useNow(10000)
-  if (!iso) return null
-  return <span>{relativeTime(iso, now)}</span>
+  return <Version label={`v${n}`} />
 }
 
 function Records<T>({
@@ -159,8 +174,7 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
   {
     id: 'when',
     header: 'When',
-    cell: (row) =>
-      row.timestamp ? <time dateTime={row.timestamp}>{fmtUtc(row.timestamp)}</time> : null,
+    cell: (row) => (row.timestamp ? <Timestamp value={row.timestamp} /> : null),
   },
   {
     id: 'action',
@@ -171,14 +185,13 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
         <>
           <strong>{row.action}</strong>{' '}
           {typeof params.version_no !== 'undefined' && (
-            <Verdict value="approved" label={`v${String(params.version_no)}`} />
+            <Version label={`v${String(params.version_no)}`} />
           )}
         </>
       )
     },
   },
   { id: 'details', header: 'Details', cell: auditDetails },
-  { id: 'ago', header: 'Ago', cell: (row) => <RelativeTime iso={row.timestamp} /> },
 ]
 
 function Timeline({ rows }: { rows: StoreSubmissionAuditRow[] }) {
@@ -236,12 +249,11 @@ function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
   if (sub.bundle_purged_at) {
     return (
       <>
-        <Verdict value="blocked_inline" label="purged" /> on{' '}
-        <time dateTime={sub.bundle_purged_at}>{fmtUtc(sub.bundle_purged_at)}</time>
+        <StatusMark tone="stopped" label="Purged" /> on <Timestamp value={sub.bundle_purged_at} />
       </>
     )
   }
-  if (sub.entity_id) return <Verdict value="approved" label="on disk" />
+  if (sub.entity_id) return <StatusMark tone="ready" label="On disk" />
   return 'no bundle (legacy row)'
 }
 
@@ -262,19 +274,21 @@ function referenceFacts(d: StoreSubmissionDetailResponse): Fact[] {
     {
       label: 'Entity lifecycle',
       value: d.entity_visibility_status ? (
-        <>
+        <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
           <Verdict value={d.entity_visibility_status} />
-          {d.entity_visibility_status !== sub.status && ' live state — verdict immutable'}
-        </>
+          {d.entity_visibility_status !== sub.status && (
+            <span className="tw:text-muted-foreground">
+              Live state; the verdict stays as it was
+            </span>
+          )}
+        </span>
       ) : (
         'entity gone'
       ),
     },
     {
       label: 'Created',
-      value: sub.created_at ? (
-        <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>
-      ) : null,
+      value: sub.created_at ? <Timestamp value={sub.created_at} /> : null,
     },
   ]
 }
@@ -284,6 +298,7 @@ export function asideSections(d: StoreSubmissionDetailResponse): DetailSection[]
     {
       id: 'subdet-reference',
       title: 'Reference',
+      frame: true,
       body: <FactList facts={referenceFacts(d)} />,
     },
   ]
@@ -301,7 +316,7 @@ function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null
         <>
           {s.version_no ? <strong>v{s.version_no}</strong> : '—'}{' '}
           {s.version_no && s.version_no === d.entity_version_no && (
-            <Verdict value="approved" label="current" />
+            <Version label="Current" current />
           )}
         </>
       ),
@@ -316,8 +331,7 @@ function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null
     {
       id: 'created',
       header: 'Created',
-      cell: (s) =>
-        s.created_at ? <time dateTime={s.created_at}>{fmtUtc(s.created_at)}</time> : null,
+      cell: (s) => (s.created_at ? <Timestamp value={s.created_at} /> : null),
     },
   ]
   return {
@@ -357,7 +371,7 @@ function overrideHistorySection(d: StoreSubmissionDetailResponse): DetailSection
             ? [
                 {
                   label: 'On',
-                  value: <time dateTime={d.sub.updated_at}>{fmtUtc(d.sub.updated_at)}</time>,
+                  value: <Timestamp value={d.sub.updated_at} />,
                 },
               ]
             : []),
@@ -432,7 +446,7 @@ function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
 }
 
 const SECURITY_COLUMNS: Column<Indexed<SecurityFinding>>[] = [
-  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Severity value={item.severity} /> },
   { id: 'category', header: 'Category', cell: ({ item }) => item.category },
   {
     id: 'location',
@@ -509,7 +523,7 @@ function qualitySection(d: StoreSubmissionDetailResponse): DetailSection {
 }
 
 const LLM_FINDING_COLUMNS: Column<Indexed<LlmFinding>>[] = [
-  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Severity value={item.severity} /> },
   { id: 'category', header: 'Category', cell: ({ item }) => item.category },
   { id: 'file', header: 'File', cell: ({ item }) => <code>{item.file}</code> },
   { id: 'explanation', header: 'Explanation', cell: ({ item }) => item.explanation },
@@ -594,7 +608,7 @@ function llmReviewSections(d: StoreSubmissionDetailResponse): DetailSection[] {
       badges: (
         <>
           <Vchip n={d.submission_version_no} />
-          {llm?.risk_level && <Verdict value={llm.risk_level} />}
+          {llm?.risk_level && <Severity value={llm.risk_level} />}
         </>
       ),
       body: llmBody(d.sub),
@@ -621,12 +635,7 @@ function llmReviewSections(d: StoreSubmissionDetailResponse): DetailSection[] {
       id: 'subdet-llm-quality',
       title: 'Content quality issues',
       frame: false,
-      badges: (
-        <Verdict
-          value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
-          label={llm.content_quality?.verdict}
-        />
-      ),
+      badges: <Verdict value={llm.content_quality?.verdict ?? 'safe'} />,
       body: (
         <Records
           rows={qualityIssues}

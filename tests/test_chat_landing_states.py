@@ -142,6 +142,14 @@ class TestTheAgentState:
                 1, 1, [_item("no_tables")], [], "scope_empty", id="scope_of_packages_that_hold_nothing_is_scope_empty"
             ),
             pytest.param(
+                3,
+                1,
+                [_item("no_tables")],
+                [],
+                "scope_gone",
+                id="empty_package_beside_deleted_ones_says_the_data_is_gone",
+            ),
+            pytest.param(
                 1,
                 1,
                 [_item("source_unreadable")],
@@ -413,6 +421,9 @@ PKG = {
 }
 
 
+TABLE_SCOPE = {"a1": [{"item_type": "table", "item_id": "t1"}]}
+
+
 def _agent(**over):
     row = {
         "id": "a1",
@@ -501,6 +512,7 @@ class TestWhatAnAgentMayOffer:
                 "blocked",
                 "reach_more",
                 "skills_more",
+                "connection_issues",
             }
 
 
@@ -763,7 +775,7 @@ class TestAnAgentNarrowedToSomethingThisPageCannotName:
     """
 
     def test_a_table_scoped_agent_does_not_claim_to_reach_everything(self, reach):
-        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG])
+        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], scope=TABLE_SCOPE)
         block = out["revenue"]
         assert block["scoped"] is True, "it would inherit the default block's reach line"
         assert block["state"] == "scope_opaque"
@@ -771,8 +783,15 @@ class TestAnAgentNarrowedToSomethingThisPageCannotName:
     def test_and_is_offered_no_questions(self, reach):
         """The dangerous half: the questions belong to packages the agent was
         deliberately NOT given."""
-        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], status={"p1": "ready"})
+        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], status={"p1": "ready"}, scope=TABLE_SCOPE)
         assert out["revenue"]["starters"] == []
+
+    def test_an_agent_with_nothing_attached_says_nothing_is_missing(self, reach):
+        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], status={"p1": "ready"})
+        block = out["revenue"]
+        assert block["state"] == "nothing_attached"
+        assert block["scoped"] is True
+        assert block["starters"] == []
 
     def test_a_connection_scoped_agent_is_NOT_the_same_case(self, reach):
         """`connections_mode` narrows per-user MCP connections at a different
@@ -1253,3 +1272,54 @@ class TestAGrantIsNotQueryAccess:
             members={"p1": ["subscriptions"]},
         )
         assert out["starters"]
+
+
+class TestAConnectionSignInIsNamed:
+    @pytest.fixture
+    def statuses(self, monkeypatch):
+        import app.services.per_user_connections as conns
+
+        def run(rows):
+            monkeypatch.setattr(conns, "connection_statuses", lambda user, **k: rows)
+
+        return run
+
+    @pytest.mark.parametrize(
+        ("plugins", "href"),
+        [
+            (False, "/library?view=connections&sel=mcp_source%3Anotion"),
+            (True, "/plugins?sel=mcp_source%3Anotion"),
+        ],
+    )
+    def test_an_expired_sign_in_is_named_with_its_fix(self, reach, statuses, monkeypatch, plugins, href):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: plugins)
+        statuses([{"id": "notion", "name": "Notion", "has_secret": False, "stored": True}])
+        out = reach(
+            [_agent(connections_mode="selected")],
+            [PKG],
+            status={"p1": "ready"},
+            scope={"a1": [{"item_type": "connection", "item_id": "notion"}]},
+        )
+        assert out["revenue"]["connection_issues"] == [
+            {"name": "Notion", "state": "expired", "href": href}
+        ]
+
+    def test_a_working_connection_raises_nothing(self, reach, statuses):
+        statuses([{"id": "notion", "name": "Notion", "has_secret": True, "stored": True}])
+        out = reach(
+            [_agent(connections_mode="selected")],
+            [PKG],
+            status={"p1": "ready"},
+            scope={"a1": [{"item_type": "connection", "item_id": "notion"}]},
+        )
+        assert out["revenue"]["connection_issues"] == []
+
+    def test_a_never_connected_source_says_not_connected(self, reach, statuses):
+        statuses([{"id": "notion", "name": "Notion", "has_secret": False, "stored": False}])
+        out = reach(
+            [_agent(knowledge="[]", tables_mode="selected", connections_mode="selected")],
+            [PKG],
+            scope={"a1": [{"item_type": "connection", "item_id": "notion"}]},
+        )
+        assert out["revenue"]["connection_issues"][0]["state"] == "not_connected"
+        assert out["revenue"]["state"] == "nothing_attached"

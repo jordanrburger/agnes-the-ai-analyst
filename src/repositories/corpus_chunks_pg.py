@@ -7,12 +7,19 @@ by ``tests/db_pg/test_corpus_chunks_contract.py``.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
-from typing import Any
+import time
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.db_pg import exceeded_statement_bound
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 _EMBED_DIM = 384
 
@@ -30,6 +37,8 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 # ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
 # private constant.
 _STATEMENT_TIMEOUT_MS = 5_000
+_ALL_TERMS_TIMEOUT_MS = 35_000
+_ANY_TERM_TIMEOUT_MS = 10_000
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -65,6 +74,15 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+
+
+logger = logging.getLogger(__name__)
+
+
+def _without_stop_words(terms: list[str]) -> list[str]:
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+
+    return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
 def _fts_terms(query: str) -> list[str]:
@@ -276,7 +294,7 @@ class CorpusChunksPgRepository:
 
     def list_for_corpora(
         self,
-        corpus_ids: list[str],
+        scope: ReadScope,
         *,
         query_terms: list[str] | None = None,
         limit: int | None = None,
@@ -292,9 +310,8 @@ class CorpusChunksPgRepository:
         timeout primitive, so that guard is PG-only; the row cap (``limit``)
         is the shared, cross-backend bound both repos apply.
         """
-        if not corpus_ids:
-            return []
-        params: dict[str, Any] = {"corpus_ids": list(corpus_ids)}
+        readable = scope.readable_chunks("rc")
+        params: dict[str, Any] = dict(readable.params)
         where_extra = ""
         if query_terms:
             term_clauses = []
@@ -302,16 +319,14 @@ class CorpusChunksPgRepository:
                 key = f"term_{i}"
                 term_clauses.append(f"text ILIKE :{key}")
                 params[key] = f"%{term}%"
-            where_extra = " AND (" + " OR ".join(term_clauses) + ")"
+            where_extra = " WHERE (" + " OR ".join(term_clauses) + ")"
         limit_sql = ""
         if limit is not None:
             params["limit_n"] = int(limit)
             limit_sql = " LIMIT :limit_n"
         sql = sa.text(
-            f"SELECT {_SELECT_NO_EMBED} FROM corpus_chunks "
-            f"WHERE corpus_id IN :corpus_ids{where_extra} "
-            f"ORDER BY file_id, ordinal{limit_sql}"
-        ).bindparams(sa.bindparam("corpus_ids", expanding=True))
+            f"SELECT {_SELECT_NO_EMBED} FROM {readable.text}{where_extra} ORDER BY file_id, ordinal{limit_sql}"
+        )
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(sql, params).mappings().all()
@@ -322,42 +337,76 @@ class CorpusChunksPgRepository:
             out.append(d)
         return out
 
-    def count_for_corpora(self, corpus_ids: list[str]) -> int:
-        """Cheap ``COUNT(*)`` across several corpora (#2151). On the search
-        path this is consulted only when a stopword-only query filled the
-        candidate cap (the ``SearchQueryTooBroad`` message carries it) —
-        never on an ordinary search. Empty ``corpus_ids`` → 0."""
-        if not corpus_ids:
-            return 0
+    def count_for_corpora(self, scope: ReadScope) -> int:
+        """Cheap ``COUNT(*)`` over the chunks the scope can read (#2151). On
+        the search path this is consulted only when a stopword-only query
+        filled the candidate cap (the ``SearchQueryTooBroad`` message carries
+        it) — never on an ordinary search."""
+        readable = scope.readable_chunks("rc")
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            scope.tune_search_connection(conn)
+            row = conn.execute(sa.text(f"SELECT COUNT(*) FROM {readable.text}"), readable.params).first()
+        return int(row[0]) if row else 0
+
+    def count_for_corpus(self, corpus_id: str) -> int:
+        """Unscoped chunk count of one corpus, for the packaging job."""
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             row = conn.execute(
-                sa.text("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id IN :corpus_ids").bindparams(
-                    sa.bindparam("corpus_ids", expanding=True)
-                ),
-                {"corpus_ids": list(corpus_ids)},
+                sa.text("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id = :corpus_id"),
+                {"corpus_id": corpus_id},
             ).first()
         return int(row[0]) if row else 0
 
-    def list_embeddings_for_ids(self, ids: list[str]) -> dict[str, list[float]]:
+    def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
         """``{chunk_id: embedding}`` for the given ids that HAVE a stored
         vector (#2151) — phase 2 of the retrieval layer's two-phase hybrid
         fetch. An id with no stored embedding (or that does not exist) is
-        simply absent from the returned mapping. Empty ``ids`` → ``{}``."""
+        simply absent from the returned mapping, as is an id the scope cannot
+        read. Empty ``ids`` → ``{}``."""
         if not ids:
             return {}
+        readable = scope.readable_chunks("rc")
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
-                sa.text("SELECT id, embedding FROM corpus_chunks WHERE id IN :ids").bindparams(
+                sa.text(f"SELECT id, embedding FROM {readable.text} WHERE id IN :ids").bindparams(
                     sa.bindparam("ids", expanding=True)
                 ),
-                {"ids": list(ids)},
+                {**readable.params, "ids": list(ids)},
             ).all()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
 
+    def list_missing_embeddings(self, *, after_id: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, text FROM corpus_chunks "
+                    "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > :after "
+                    "ORDER BY id LIMIT :limit"
+                ),
+                {"after": after_id or "", "limit": limit},
+            ).all()
+        return [{"id": r[0], "text": r[1]} for r in rows]
+
+    def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        for embedding in vectors.values():
+            if len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        updated = 0
+        with self._engine.begin() as conn:
+            for chunk_id, embedding in vectors.items():
+                result = conn.execute(
+                    sa.text("UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id AND embedding IS NULL"),
+                    {"id": chunk_id, "embedding": list(embedding)},
+                )
+                updated += result.rowcount or 0
+        return updated
+
     def search_candidates(
-        self, corpus_ids: list[str], query: str, *, limit: int, path_prefix: str | None = None
+        self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded, server-ranked candidate set for retrieval (P0 OOM fix,
         2026-09).
@@ -403,12 +452,7 @@ class CorpusChunksPgRepository:
         ``0101_corpus_chunks_fts_index``) speeds this query up but is
         not required for correctness — it may be absent on an instance
         whose table was too large to build it in-place at migration time
-        (see that migration's docstring for the operator follow-up). That
-        is also why this query deliberately does NOT carry the
-        ``SET LOCAL statement_timeout`` the ILIKE-driven methods above do:
-        on exactly the instance this fix exists for (index not yet built),
-        a 5s budget would turn every search into a typed 503 rather than a
-        slow-but-correct answer.
+        (see that migration's docstring for the operator follow-up).
 
         The bound here is NOT the row ``LIMIT`` — a common single term (a
         production instance measured ~1.07M matches for ``contract`` out of
@@ -505,38 +549,39 @@ class CorpusChunksPgRepository:
         returned dicts carry the same column-pruned set as every other
         candidate fetch here — ``tsv`` and ``rank`` never leave the query.
 
-        Empty ``corpus_ids`` → ``[]`` without querying, matching
-        ``list_for_corpora``.
+        The scope's collection and SharePoint rules are applied inside the
+        ``matched`` window, before ``LIMIT :rank_cap``, so a row the caller
+        cannot read never takes a place in the window.
         """
-        if not corpus_ids:
-            return []
         rank_cap = max(limit * _RANK_CANDIDATE_MULTIPLIER, _RANK_CANDIDATE_FLOOR)
-        scope_sql, scope_params = self._path_prefix_clause(path_prefix, alias="")
+        readable = scope.readable_chunks("rc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
         params: dict[str, Any] = {
-            "corpus_ids": list(corpus_ids),
+            **readable.params,
             "query": query,
             "limit": limit,
             "rank_cap": rank_cap,
             **scope_params,
         }
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ALL_TERMS_TIMEOUT_MS}"))
             rows = (
                 conn.execute(
                     sa.text(
                         "WITH matched AS ("
-                        "  SELECT id, tsv, text FROM corpus_chunks "
-                        "  WHERE corpus_id = ANY(:corpus_ids) "
-                        f"    AND to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :query) "
+                        f"  SELECT id, tsv, text FROM {readable.text} "
+                        f"  WHERE to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :query) "
                         f"    {scope_sql} "
                         "  LIMIT :rank_cap"
                         "), ranked AS ("
                         f"  SELECT id, ts_rank_cd(COALESCE(tsv, to_tsvector('{_FTS_CONFIG}', text)), "
                         f"                        plainto_tsquery('{_FTS_CONFIG}', :query)) AS rank "
-                        "  FROM matched ORDER BY rank DESC LIMIT :limit"
+                        "  FROM matched ORDER BY rank DESC, id LIMIT :limit"
                         ") "
                         f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                         "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                        "ORDER BY ranked.rank DESC"
+                        "ORDER BY ranked.rank DESC, ranked.id"
                     ),
                     params,
                 )
@@ -552,10 +597,13 @@ class CorpusChunksPgRepository:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
                 return out
+            terms = _without_stop_words(terms)
+            if not terms:
+                return out
             out.extend(
-                self._any_term_candidates(
+                self._any_term_candidates_within_budget(
                     conn,
-                    corpus_ids,
+                    scope,
                     terms,
                     limit=limit - len(out),
                     rank_cap=rank_cap,
@@ -565,8 +613,42 @@ class CorpusChunksPgRepository:
             )
         return out
 
+    def _any_term_candidates_within_budget(
+        self,
+        conn: Any,
+        scope: ReadScope,
+        terms: list[str],
+        *,
+        limit: int,
+        rank_cap: int,
+        exclude_ids: list[str],
+        path_prefix: str | None,
+    ) -> list[dict[str, Any]]:
+        started = time.monotonic()
+        try:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
+            return self._any_term_candidates(
+                conn,
+                scope,
+                terms,
+                limit=limit,
+                rank_cap=rank_cap,
+                exclude_ids=exclude_ids,
+                path_prefix=path_prefix,
+            )
+        except sa.exc.OperationalError as exc:
+            if not exceeded_statement_bound(exc) or not exclude_ids:
+                raise
+            conn.rollback()
+            logger.warning(
+                "any-term top-up timed out after %.1fs (terms=%d); returning the all-terms rows",
+                time.monotonic() - started,
+                len(terms),
+            )
+            return []
+
     @staticmethod
-    def _path_prefix_clause(path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:
+    def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
 
@@ -592,16 +674,14 @@ class CorpusChunksPgRepository:
             return "", {}
         col = f"{alias}.file_id" if alias else "file_id"
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clause = (
-            f"AND {col} IN (SELECT id FROM corpus_files "
-            "WHERE corpus_id = ANY(:corpus_ids) AND path LIKE :path_prefix ESCAPE '\\')"
-        )
-        return clause, {"path_prefix": f"{escaped}%"}
+        files = scope.readable_files("pf")
+        clause = f"AND {col} IN (SELECT id FROM {files.text} WHERE path LIKE :path_prefix ESCAPE '\\')"
+        return clause, {**files.params, "path_prefix": f"{escaped}%"}
 
     def _any_term_candidates(
         self,
         conn: Any,
-        corpus_ids: list[str],
+        scope: ReadScope,
         terms: list[str],
         *,
         limit: int,
@@ -651,9 +731,10 @@ class CorpusChunksPgRepository:
         if limit <= 0 or not terms:
             return []
         per_term = max(1, rank_cap // len(terms))
-        scope_sql, scope_params = self._path_prefix_clause(path_prefix, alias="")
+        readable = scope.readable_chunks("rc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
         params: dict[str, Any] = {
-            "corpus_ids": list(corpus_ids),
+            **readable.params,
             "limit": limit,
             "per_term": per_term,
             **scope_params,
@@ -675,9 +756,8 @@ class CorpusChunksPgRepository:
         for i, term in enumerate(terms):
             params[f"t{i}"] = term
             legs.append(
-                "(SELECT id, tsv, text FROM corpus_chunks "
-                " WHERE corpus_id = ANY(:corpus_ids) "
-                f"  AND to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :t{i}) "
+                f"(SELECT id, tsv, text FROM {readable.text} "
+                f" WHERE to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :t{i}) "
                 f"  {scope_sql} {exclude_leg_sql} "
                 " LIMIT :per_term)"
             )
@@ -686,9 +766,8 @@ class CorpusChunksPgRepository:
         # `per_term`, because its whole job is to make the window fillable
         # when the per-term shares cannot fill it.
         legs.append(
-            "(SELECT id, tsv, text FROM corpus_chunks "
-            " WHERE corpus_id = ANY(:corpus_ids) "
-            f"  AND to_tsvector('{_FTS_CONFIG}', text) @@ ({or_query}) "
+            f"(SELECT id, tsv, text FROM {readable.text} "
+            f" WHERE to_tsvector('{_FTS_CONFIG}', text) @@ ({or_query}) "
             f"  {scope_sql} {exclude_leg_sql} "
             " LIMIT :limit)"
         )
@@ -706,11 +785,11 @@ class CorpusChunksPgRepository:
                     f"                              ({or_query}))) AS rank "
                     "  FROM matched u "
                     f"  {exclude_sql}"
-                    "   GROUP BY u.id ORDER BY rank DESC LIMIT :limit"
+                    "   GROUP BY u.id ORDER BY rank DESC, u.id LIMIT :limit"
                     ") "
                     f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                     "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                    "ORDER BY ranked.rank DESC"
+                    "ORDER BY ranked.rank DESC, ranked.id"
                 ),
                 params,
             )
@@ -720,7 +799,7 @@ class CorpusChunksPgRepository:
         return [dict(r, embedding=None) for r in rows]
 
     def search_by_filename(
-        self, corpus_ids: list[str], terms: list[str], *, limit: int, path_prefix: str | None = None
+        self, scope: ReadScope, terms: list[str], *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -736,7 +815,7 @@ class CorpusChunksPgRepository:
         backends instead of depending on how ``plainto_tsquery`` happens to
         tokenize punctuation-heavy filenames (``quarterly-report.md``).
         Column-pruned (``embedding`` always ``None``) like every candidate
-        fetch here. Empty ``corpus_ids``/``terms`` → ``[]``.
+        fetch here. Empty ``terms`` → ``[]``.
 
         Scoped on BOTH sides of the join (perf follow-up, 2026-09): the
         file row's ``corpus_id`` as well as the chunk's. Filtering
@@ -762,24 +841,26 @@ class CorpusChunksPgRepository:
         because a scoped search that still let a name from OUTSIDE the scope
         answer would not be scoped at all.
         """
-        if not corpus_ids or not terms:
+        if not terms:
             return []
-        params: dict[str, Any] = {"corpus_ids": list(corpus_ids), "limit": limit}
+        readable_files = scope.readable_files("cf")
+        readable_chunks = scope.chunks_in_readable_collections("cc")
+        params: dict[str, Any] = {**readable_files.params, **readable_chunks.params, "limit": limit}
         clauses = []
         for i, term in enumerate(terms):
             key = f"t{i}"
             clauses.append(f"cf.filename ILIKE :{key}")
             params[key] = f"%{term}%"
-        scope_sql, scope_params = self._path_prefix_clause(path_prefix, alias="cc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
         params.update(scope_params)
         sql = (
             f"SELECT {_SELECT_CC_NO_EMBED} "
-            "FROM corpus_files cf JOIN corpus_chunks cc ON cc.file_id = cf.id "
-            "WHERE cf.corpus_id = ANY(:corpus_ids) AND cc.corpus_id = ANY(:corpus_ids) "
-            "AND (" + " OR ".join(clauses) + ") "
+            f"FROM {readable_files.text} JOIN {readable_chunks.text} ON cc.file_id = cf.id "
+            "WHERE (" + " OR ".join(clauses) + ") "
             f"{scope_sql} "
             "ORDER BY cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]

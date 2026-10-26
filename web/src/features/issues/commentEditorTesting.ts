@@ -54,6 +54,17 @@ export function placeCaretAtEnd(box: HTMLElement) {
   })
 }
 
+export function selectAllText(box: HTMLElement) {
+  const range = document.createRange()
+  range.selectNodeContents(box)
+  act(() => {
+    const selection = document.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+}
+
 export interface Transfer {
   files?: File[]
   folders?: string[]

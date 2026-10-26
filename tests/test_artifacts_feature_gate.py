@@ -14,6 +14,12 @@ _OFF_GET_ROUTES = (
     "/api/artifacts/art_1/watches",
     "/api/me/artifact-watches",
     "/api/me/artifact-watch-channels",
+    "/api/me/artifact-follows",
+    "/api/me/artifact-events",
+    "/api/me/personal-agent/settings",
+    "/api/me/personal-agent",
+    "/api/me/personal-agent/rules",
+    "/api/me/personal-agent/digests",
     "/api/design-systems",
     "/api/design-systems/some-ref",
 )
@@ -86,3 +92,20 @@ def test_the_gate_reads_the_switch_on_every_request(seeded_app, monkeypatch):
     assert _error_code(client.get("/api/design-systems", headers=headers)) != "artifacts_disabled"
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
     assert _error_code(client.get("/api/design-systems", headers=headers)) == "artifacts_disabled"
+
+
+def test_the_design_system_resolve_route_follows_the_web_editor_switch(seeded_app, monkeypatch):
+    from app import switches
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    headers = _bearer(seeded_app["analyst_token"])
+    path = "/api/design-systems/resolve?ref=ds_missing@1"
+    real = switches.switch_value
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_web_editor" else real(name))
+    off = seeded_app["client"].get(path, headers=headers)
+    assert off.status_code == 404 and _error_code(off) == "not_found"
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
+    on = seeded_app["client"].get(path, headers=headers)
+    assert _error_code(on) != "not_found"

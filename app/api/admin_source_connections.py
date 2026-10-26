@@ -102,6 +102,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -110,10 +111,11 @@ import httpx
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -139,6 +141,7 @@ from src.repositories import (
     connection_secrets_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     source_connections_repo,
     table_registry_repo,
@@ -201,6 +204,7 @@ _TOOL_UPSERT_FIELDS = (
     "input_schema",
     "description",
     "mutating",
+    "read_only_hint",
     "pii_fields",
     "rate_limit_pm",
     "schedule",
@@ -258,6 +262,35 @@ class UpdateConnectionBody(BaseModel):
 class SecretBody(BaseModel):
     value: str
     kind: str = "storage"
+
+
+class SourceConnection(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    source_type: str
+    config: dict[str, Any] | str
+    token_env: str | None = None
+    is_default: bool = False
+    created_by: str | None = None
+    created_at: datetime | None = None
+    has_secret: bool = False
+    has_master_secret: bool = False
+    has_passphrase_secret: bool = False
+    passphrase_state: str | None = None
+    has_chat_tools: bool = False
+    chat_tools_source_id: str | None = None
+    enforcement_mode: str | None = None
+
+
+class SourceConnectionTestResult(BaseModel):
+    ok: bool
+    project_name: str | None = None
+    wait: bool | None = None
+    error: str | None = None
+    status: str | None = None
+    detail: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1144,7 +1177,7 @@ def _validate_stack_url(config: dict[str, Any] | None, *, required: bool, resolv
 # ---------------------------------------------------------------------------
 
 
-@router.get("")
+@router.get("", response_model=list[SourceConnection])
 def list_connections(
     source_type: str | None = None,
     _user: dict = Depends(require_admin),
@@ -1161,7 +1194,7 @@ def list_connections(
     return _with_secret_status_many(source_connections_repo().list(source_type=source_type))
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=SourceConnection)
 async def create_connection(
     body: CreateConnectionBody,
     background: BackgroundTasks,
@@ -1175,8 +1208,8 @@ async def create_connection(
     ``confirm_connection_change: true`` to apply. See
     :func:`_guard_default_repoint`.
     """
-    repo = source_connections_repo()
-    if repo.get_by_name(body.name) is not None:
+    repo = await run_in_threadpool(source_connections_repo)
+    if await run_in_threadpool(repo.get_by_name, body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
     _reject_disallowed_token_env(body.token_env)
     # The `required=False` branch of the SSRF guard exists for exactly this
@@ -1197,7 +1230,7 @@ async def create_connection(
         # whichever row currently answers `resolve_source_connection`, via
         # the repo's own unconditional demotion UPDATE — a repoint just as
         # real as a config change, so it needs the same guard.
-        current_default = repo.get_default(body.source_type)
+        current_default = await run_in_threadpool(repo.get_default, body.source_type)
         _guard_default_repoint(
             body.source_type,
             current_default["id"] if current_default else None,
@@ -1208,7 +1241,7 @@ async def create_connection(
         _create_connection_row, body, conn_id, config, _user.get("id")
     )
     await run_in_threadpool(_rebuild_bigquery_extract_after, background, projects_before)
-    row = _with_secret_status(repo.get(conn_id))
+    row = await run_in_threadpool(lambda: _with_secret_status(repo.get(conn_id)))
     if body.source_type == "keboola" and body.seed_from_instance_credentials and row is not None:
         row = await _seed_keboola_instance_credential(conn_id, row)
     log_safe(
@@ -1246,11 +1279,11 @@ def _create_connection_row(
     return mode_audit, projects_before
 
 
-@router.get("/{connection_id}")
-async def get_connection(
+@router.get("/{connection_id}", response_model=SourceConnection)
+def get_connection(
     connection_id: str,
     _user: dict = Depends(require_admin),
-):
+) -> dict[str, Any]:
     """Return a single source connection. 404 if not found."""
     row = source_connections_repo().get(connection_id)
     if row is None:
@@ -1258,7 +1291,7 @@ async def get_connection(
     return _with_secret_status(row)
 
 
-@router.put("/{connection_id}")
+@router.put("/{connection_id}", response_model=SourceConnection)
 def update_connection(
     connection_id: str,
     body: UpdateConnectionBody,
@@ -1772,6 +1805,10 @@ def delete_connection(
 
             mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
         _remove_chat_tools(connection_id)
+        if row.get("source_type") == "sharepoint":
+            from src.sharepoint_access.connection_removal import remove_connection_state
+
+            mode_audit.update(remove_connection_state(row))
         repo.delete(connection_id)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
@@ -2287,6 +2324,11 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
     _step("the derived MCP source", lambda: mcp_sources_repo().delete(source_id))
+    if "the derived MCP source" not in failed:
+        _step(
+            "the derived MCP source's group grants",
+            lambda: resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id),
+        )
     _step("the copied credential", lambda: shared_secrets_repo().delete(source_id))
     _step("per-user credentials", _drop_per_user_secrets)
     if failed:
@@ -2372,6 +2414,7 @@ async def _register_derived_tools(source: dict[str, Any], connection_id: str, co
             input_schema=tool.input_schema,
             description=tool.description,
             mutating=mutating,
+            read_only_hint=tool.read_only,
             **curated,
         )
     # Reconcile: a tool the upstream no longer offers must not stay callable.
@@ -2856,7 +2899,11 @@ def _classify_databricks_error(exc: DatabricksApiError) -> str:
     return f"connection test failed (HTTP {exc.status}) — see server log for detail"
 
 
-@router.post("/{connection_id}/test")
+@router.post(
+    "/{connection_id}/test",
+    response_model=SourceConnectionTestResult,
+    response_model_exclude_none=True,
+)
 async def test_connection(
     connection_id: str,
     _user: dict = Depends(require_admin),
@@ -2892,7 +2939,8 @@ async def test_connection(
     question the button asks, and it is what makes the project identity
     below readable at all.
     """
-    row = source_connections_repo().get(connection_id)
+    repo = await run_in_threadpool(source_connections_repo)
+    row = await run_in_threadpool(repo.get, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
 
@@ -3099,7 +3147,37 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
     return buckets, tables
 
 
-@router.get("/{connection_id}/tables")
+class ConnectionTable(BaseModel):
+    """One Keboola table a connection's token can read."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    rows: int | None = None
+    size_bytes: int | None = None
+
+
+class ConnectionBucket(BaseModel):
+    """One Keboola bucket with the tables a connection's token can read in it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    stage: str | None = None
+    description: str | None = None
+    tables: list[ConnectionTable]
+
+
+class ConnectionTablesListing(BaseModel):
+    """Buckets and tables reachable through one Keboola connection."""
+
+    buckets: list[ConnectionBucket]
+    scope: str
+
+
+@router.get("/{connection_id}/tables", response_model=ConnectionTablesListing)
 async def list_connection_tables(
     connection_id: str,
     _user: dict = Depends(require_admin),
@@ -3131,7 +3209,7 @@ async def list_connection_tables(
     {"id", "name", "rows", "size_bytes"}, ...]}, ...], "scope": "project" |
     "token_buckets"}``.
     """
-    row = source_connections_repo().get(connection_id)
+    row = await run_in_threadpool(lambda: source_connections_repo().get(connection_id))
     if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
     if row.get("source_type") != "keboola":
@@ -3142,7 +3220,7 @@ async def list_connection_tables(
     _validate_stack_url(config, required=True)
     stack_url = (config.get("stack_url") or "").rstrip("/")
 
-    token = _resolve_token(connection_id, row)
+    token = await run_in_threadpool(_resolve_token, connection_id, row)
     if not token:
         raise HTTPException(
             status_code=400,

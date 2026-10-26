@@ -157,14 +157,13 @@ def test_joins_the_usage_package_on_pg_only(seeded_app_both, state_backend):
     assert (TURNS_ID in members) is (state_backend == "pg")
 
 
+@pytest.mark.pg_only
 def test_upgrade_boot_adds_it_to_an_existing_package(seeded_app_both, state_backend, monkeypatch):
     """The realistic path: the package already exists from an earlier release
     (or from this instance's DuckDB past), and ``agnes_turns`` shows up for
     the first time on a Postgres boot. Task 7's add-once rule keys on the
     boot that first inserts the ``table_registry`` row, so it must join then
     — exactly once, without disturbing the existing members."""
-    if state_backend != "pg":
-        pytest.skip("the id is never registered on DuckDB, so there is no upgrade boot")
     from connectors.internal.access import INTERNAL_TABLES
 
     older_release = tuple(t for t in INTERNAL_TABLES if t.registry_id != TURNS_ID)
@@ -189,9 +188,8 @@ def test_upgrade_boot_adds_it_to_an_existing_package(seeded_app_both, state_back
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_non_admin_without_the_package_is_denied(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("the DuckDB half lives in tests/test_agnes_turns_internal_table.py")
     _boot()
     _seed_turns()
 
@@ -203,9 +201,8 @@ def test_non_admin_without_the_package_is_denied(seeded_app_both, state_backend)
     assert USAGE_PACKAGE_SLUG in detail, "the denial must name the package that would help"
 
 
+@pytest.mark.pg_only
 def test_non_admin_with_the_package_sees_own_turns_only(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("usage_turns exists on Postgres only")
     _boot()
     _seed_turns()
     _grant_usage_package(ANALYST_ID)
@@ -220,11 +217,10 @@ def test_non_admin_with_the_package_sees_own_turns_only(seeded_app_both, state_b
     assert [r[0] for r in resp.json()["rows"]] == ["t1", "t2"], "the colleague's turn must not leak"
 
 
+@pytest.mark.pg_only
 def test_package_grant_does_not_widen_the_token_totals(seeded_app_both, state_backend):
     """The numbers a grantee reads are their own: 11 input / 22 output, not
     the instance-wide 511 / 522."""
-    if state_backend != "pg":
-        pytest.skip("usage_turns exists on Postgres only")
     _boot()
     _seed_turns()
     _grant_usage_package(ANALYST_ID)
@@ -239,11 +235,10 @@ def test_package_grant_does_not_widen_the_token_totals(seeded_app_both, state_ba
     assert resp.json()["rows"][0][:3] == [11, 22, 30]
 
 
+@pytest.mark.pg_only
 def test_admin_sees_every_turn_unscoped(seeded_app_both, state_backend):
     """The one admin-driven case: god-mode needs no package and the row
     filter stays empty."""
-    if state_backend != "pg":
-        pytest.skip("usage_turns exists on Postgres only")
     _boot()
     _seed_turns()
 
@@ -253,9 +248,8 @@ def test_admin_sees_every_turn_unscoped(seeded_app_both, state_backend):
     assert resp.json()["rows"][0][0] == 3
 
 
+@pytest.mark.pg_only
 def test_catalog_lists_it_for_a_grantee(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("usage_turns exists on Postgres only")
     _boot()
     _grant_usage_package(ANALYST_ID)
 
@@ -270,13 +264,12 @@ def test_catalog_lists_it_for_a_grantee(seeded_app_both, state_backend):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_materializer_reads_usage_turns_through_the_pg_engine(seeded_app_both, state_backend):
     """``usage_turns`` exists ONLY in Postgres, so a non-admin query over it
     is proof that the source read runs on the PG engine — a DuckDB-only
     source-read branch would come back empty (or raise a Catalog error)
     rather than with the caller's two turns."""
-    if state_backend != "pg":
-        pytest.skip("the assertion is about the Postgres source read")
     from connectors.internal.access import execute_internal_query
 
     _seed_turns()
@@ -292,12 +285,11 @@ def test_materializer_reads_usage_turns_through_the_pg_engine(seeded_app_both, s
     assert rows[0][0] == 2
 
 
+@pytest.mark.pg_only
 def test_non_admin_cannot_reach_the_base_table(seeded_app_both, state_backend):
     """The alias is the only door: naming ``usage_turns`` directly is caught
     by the same denylist that protects the other internal tables — nothing
     about the new table opens a bypass."""
-    if state_backend != "pg":
-        pytest.skip("usage_turns exists on Postgres only")
     from connectors.internal.access import InternalAccessError, execute_internal_query
 
     _seed_turns()

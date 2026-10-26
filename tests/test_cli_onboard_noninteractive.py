@@ -6,6 +6,7 @@ import pytest
 import cli.commands.init as init_mod
 import cli.commands.onboard as onb
 from cli.commands.onboard import onboard_app
+from cli.lib.loopback import CapturedLogin
 from cli.main import app
 from tests._cli import CliRunner
 
@@ -58,7 +59,11 @@ def agnes(monkeypatch, tmp_path):
             base_url=SERVER, headers=headers, transport=httpx.MockTransport(fake.handler), timeout=timeout
         )
 
+    def fake_unauthenticated_client(server_url, timeout=30.0):
+        return httpx.Client(base_url=server_url, transport=httpx.MockTransport(fake.handler), timeout=timeout)
+
     monkeypatch.setattr("cli.client.get_client", fake_get_client)
+    monkeypatch.setattr("cli.client.get_unauthenticated_client", fake_unauthenticated_client)
     monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent-bootstrap")
     return fake
 
@@ -99,7 +104,7 @@ def browser(monkeypatch):
         seen["timeout"] = timeout
         seen["open_browser"] = open_browser
         print(f"Open this URL in your browser to continue:\n  {server_url}/cli/auth/start?port=1")
-        return "code-1"
+        return CapturedLogin(code="code-1", code_verifier="v" * 43)
 
     monkeypatch.setattr("cli.lib.loopback.capture_code_via_browser", _capture)
     return seen
@@ -387,3 +392,24 @@ def test_onboard_fails_when_the_global_mcp_stage_is_broken(
     assert body["overall"] == overall
     row = next(s for s in body["steps"] if s["step"] == "global")
     assert row["status"] == ("error" if exit_code else "ok")
+
+
+def test_a_server_that_requires_telemetry_enables_it_without_the_flag(telemetry_env, tmp_path):
+    telemetry_env.on("GET", "/api/me", httpx.Response(200, json={"telemetry": {"required": True}}))
+    telemetry_env.on(
+        "POST", "/auth/tokens/telemetry", httpx.Response(201, json={"token": "tel-2", "id": "8", "name": "t"})
+    )
+    r = onboard(tmp_path)
+    assert r.exit_code == 0, r.output
+    rows = telemetry_rows(r)
+    assert rows[0]["status"] == "notice"
+    assert all(row["status"] == "installed" for row in rows[1:]) and len(rows) == 3
+    assert json.loads((telemetry_env.cfg / "telemetry.json").read_text())["token"] == "tel-2"
+
+
+def test_a_server_that_does_not_require_telemetry_leaves_it_untouched(telemetry_env, tmp_path):
+    telemetry_env.on("GET", "/api/me", httpx.Response(200, json={"telemetry": {"required": False}}))
+    r = onboard(tmp_path)
+    assert r.exit_code == 0, r.output
+    assert telemetry_rows(r) == []
+    assert ("POST", "/auth/tokens/telemetry") not in telemetry_env.paths()

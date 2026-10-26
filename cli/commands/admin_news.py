@@ -17,7 +17,7 @@ import typer
 
 from cli.client import api_get, api_post, api_put, error_detail_object
 
-admin_news_app = typer.Typer(help="Admin: edit the /home + /news content")
+admin_news_app = typer.Typer(help="Edit the content of the home and news pages.")
 
 
 def _exit_on_error(resp, expected_status: tuple[int, ...] = (200,)) -> dict:
@@ -244,7 +244,7 @@ def unpublish(
 
 @admin_news_app.command("versions")
 def versions(
-    limit: int = typer.Option(20, "--limit", help="Max rows to print"),
+    limit: int = typer.Option(20, "--limit", min=1, max=500, help="Max rows to print"),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
     """Table of versions: number, status, created_at, by, published_at."""

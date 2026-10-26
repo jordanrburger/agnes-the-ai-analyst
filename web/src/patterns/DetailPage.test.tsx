@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { DetailPage, type DetailSection } from './DetailPage'
 import type { QueryLike } from './IndexPage'
@@ -67,5 +68,27 @@ describe('DetailPage — width', () => {
       />,
     )
     expect(container.querySelector('.detail-page__cols--single')).toBeNull()
+  })
+})
+
+describe('DetailPage — expand and collapse all', () => {
+  it('opens and closes every collapsible section at once', async () => {
+    const user = userEvent.setup()
+    render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        sectionsBar
+        sections={() => [
+          { id: 'a', title: 'Alpha', collapsible: 'closed', body: <p>Alpha body</p> },
+          { id: 'b', title: 'Beta', collapsible: 'closed', body: <p>Beta body</p> },
+        ]}
+      />,
+    )
+    expect(screen.getByText('Alpha body')).not.toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByText('Alpha body')).toBeVisible()
+    expect(screen.getByText('Beta body')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(screen.getByText('Beta body')).not.toBeVisible()
   })
 })

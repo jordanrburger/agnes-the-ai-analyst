@@ -7,23 +7,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
 
-    return AgentJobProtocolPgRepository(pg_engine)
+    return AgentJobProtocolPgRepository(pg_engine_at_head)
 
 
 def _seed(repo, destination_type="webhook", destination_id="wh_1", payload=None, attempts=0):

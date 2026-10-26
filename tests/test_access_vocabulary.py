@@ -37,7 +37,7 @@ def page(seeded_app):
     reached the boot blob — and the module is appended because that is where
     the same browser reads the rest of them from.
     """
-    r = seeded_app["client"].get("/admin/access", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     return f"{r.text}\n{access_js()}"
 
@@ -818,11 +818,6 @@ class TestATierControlIsDrawnOnlyWhereItCanAct:
     def _source(self) -> str:
 
         return access_page_source()
-
-    def _control_cell(self) -> str:
-        src = self._source()
-        start = src.index("const controlCell = (typeKey, tier, opts) => {")
-        return src[start : src.index("\n  };", start)]
 
     def test_both_row_renderers_pass_the_publisher_through(self):
         """The rule lives in one function, so both call sites must feed it.

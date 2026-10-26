@@ -1,8 +1,14 @@
+from types import SimpleNamespace
+
 import pytest
 
+from src.corporate_memory.conflict_owner import authored_by, signal_author
 from src.corporate_memory.policy import policy_decision
+from src.corporate_memory.signal_pass import credited_user, sole_author
+from src.session_analysis.record import Message
 
 AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
+TRUSTING_AUTO = {**AUTO, "trust_upstream_approval": True}
 
 
 def _proposal(**overrides):
@@ -36,6 +42,12 @@ def test_a_verified_well_supported_single_domain_create_is_auto():
 )
 def test_anything_short_of_every_condition_waits_for_a_person(overrides):
     assert policy_decision(_proposal(**overrides), AUTO) == "review"
+
+
+@pytest.mark.parametrize("config", [AUTO, TRUSTING_AUTO])
+def test_an_admin_only_proposal_always_waits_for_a_person(config):
+    payload = {"domain_ids": ["md_finance"], "conflict_item_ids": [], "admin_only": True, "approved_upstream": True}
+    assert policy_decision(_proposal(payload=payload), config) == "review"
 
 
 @pytest.mark.parametrize("config", [None, {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}])
@@ -141,3 +153,66 @@ def test_a_missing_key_means_review():
 )
 def test_an_agent_update_from_before_conflicts_were_separated_waits_for_a_person(proposal, config, expected):
     assert policy_decision(proposal, config) == expected
+
+
+def _conflict(**overrides):
+    return _proposal(**{"action": "resolve_conflict", "support_distinct_users": 1, **overrides})
+
+
+def test_a_contradiction_its_owner_taught_is_auto():
+    assert policy_decision(_conflict(), AUTO, conflict_owner="u_owner") == "auto"
+
+
+@pytest.mark.parametrize(
+    ("owner", "config"),
+    [(None, AUTO), ("u_owner", {**AUTO, "approval_policy": "review"})],
+)
+def test_a_contradiction_waits_for_a_person_without_its_owner_or_the_auto_policy(owner, config):
+    assert policy_decision(_conflict(), config, conflict_owner=owner) == "review"
+
+
+_TURNS = (
+    Message("user", "Book economy class on flights under 6 hours."),
+    Message("assistant", "The travel policy document says business class on any flight."),
+    Message("user", "Our CFO decided economy from now on.", by_other_person=True, author_user_id="u_other"),
+    Message("user", "Agreed.", by_other_person=True, author_user_id=None),
+)
+
+
+def _session_signal(turn_ids, **overrides):
+    record = SimpleNamespace(user_id="u_owner", messages=_TURNS)
+    return {
+        "origin": "session_analysis",
+        "user_id": credited_user(record, turn_ids),
+        "author_user_id": sole_author(record, turn_ids),
+        "confirmed_by_user": True,
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    ("turn_ids", "expected"),
+    [
+        ([0], "u_owner"),
+        ([0, 2], None),
+        ([1], None),
+        ([2], None),
+        ([3], None),
+    ],
+    ids=["own-turn", "several-authors", "assistant-turn", "another-person", "unresolved-author"],
+)
+def test_only_a_statement_its_owner_typed_names_an_author(turn_ids, expected):
+    assert signal_author(_session_signal(turn_ids)) == expected
+
+
+def test_a_withdrawn_or_unconfirmed_statement_names_no_author():
+    assert signal_author(_session_signal([0], withdrawn_at="2026-10-20")) is None
+    assert signal_author(_session_signal([0], confirmed_by_user=False)) is None
+    assert signal_author(_session_signal([0], confirmed_by_user=None)) is None
+
+
+def test_the_author_is_kept_only_for_the_words_they_typed():
+    typed = _session_signal([0], statement="Book economy class on flights under 6 hours.")
+
+    assert authored_by(typed, "book  economy class on flights under 6 hours.")["user_id"] == "u_owner"
+    assert authored_by(typed, "Book economy class on every flight.") is None

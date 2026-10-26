@@ -12,23 +12,23 @@ import pytest
 
 from cli.lib import loopback
 
+SERVER = "http://server.test"
+_STATE = object()
 
-def _make_fake_open(*, code="abc123", state_override=None, delay=0.1):
-    """Return a fake webbrowser.open that fires the loopback callback."""
 
+def _make_fake_open(*callbacks, delay=0.1):
     def fake_open(url):
         q = parse_qs(urlparse(url).query)
         port = int(q["port"][0])
-        state = state_override if state_override is not None else q["state"][0]
+        real_state = q["state"][0]
 
         def hit():
-            params = {"state": state}
-            if code is not None:
-                params["code"] = code
-            try:
-                httpx.get(f"http://127.0.0.1:{port}/callback", params=params, timeout=5)
-            except Exception:
-                pass
+            for params in callbacks:
+                resolved = [(k, real_state if v is _STATE else v) for k, v in params]
+                try:
+                    httpx.get(f"http://127.0.0.1:{port}/callback", params=resolved, timeout=5)
+                except Exception:
+                    pass
 
         threading.Timer(delay, hit).start()
         return True
@@ -36,26 +36,66 @@ def _make_fake_open(*, code="abc123", state_override=None, delay=0.1):
     return fake_open
 
 
-def test_captures_code_from_callback(monkeypatch):
-    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(code="abc123"))
-    code = loopback.capture_code_via_browser("http://server.test", timeout=5)
-    assert code == "abc123"
+def _callback(*, code="abc123", state=_STATE, iss=SERVER):
+    params = []
+    if state is not None:
+        params.append(("state", state))
+    if code is not None:
+        params.append(("code", code))
+    if iss is not None:
+        params.append(("iss", iss))
+    return params
 
 
-def test_state_mismatch_raises(monkeypatch):
+def test_captures_code_and_a_verifier_matching_the_challenge_in_the_start_url(monkeypatch):
+    seen = {}
+
+    def fake_open(url):
+        seen["query"] = parse_qs(urlparse(url).query)
+        return _make_fake_open(_callback())(url)
+
+    monkeypatch.setattr(loopback.webbrowser, "open", fake_open)
+    captured = loopback.capture_code_via_browser(SERVER, timeout=5)
+    assert captured.code == "abc123"
+    assert seen["query"]["code_challenge_method"] == ["S256"]
+    assert seen["query"]["code_challenge"] == [loopback.code_challenge_for(captured.code_verifier)]
+    assert "code_verifier" not in seen["query"]
+
+
+def test_issuer_is_compared_after_canonicalisation(monkeypatch):
+    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(_callback(iss="HTTP://Server.Test:80/")))
+    assert loopback.capture_code_via_browser(SERVER + "/", timeout=5).code == "abc123"
+
+
+@pytest.mark.parametrize("iss", [None, "", "http://evil.test", "https://server.test"])
+def test_missing_or_different_issuer_is_rejected_before_any_exchange(monkeypatch, iss):
+    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(_callback(iss=iss)))
+    with pytest.raises(RuntimeError, match="--server") as exc:
+        loopback.capture_code_via_browser(SERVER, timeout=5)
+    if iss:
+        assert iss not in str(exc.value)
+        assert "evil" not in str(exc.value).lower()
+
+
+def test_wrong_state_is_ignored_and_the_listener_keeps_waiting(monkeypatch):
     monkeypatch.setattr(
         loopback.webbrowser,
         "open",
-        _make_fake_open(code="abc123", state_override="WRONG-STATE"),
+        _make_fake_open(_callback(code="forged", state="WRONG-STATE"), _callback(code="genuine")),
     )
-    with pytest.raises(RuntimeError, match="state mismatch"):
-        loopback.capture_code_via_browser("http://server.test", timeout=5)
+    assert loopback.capture_code_via_browser(SERVER, timeout=5).code == "genuine"
+
+
+def test_duplicated_parameters_are_rejected_and_the_listener_keeps_waiting(monkeypatch):
+    duplicated = [*_callback(code="forged-1"), ("code", "forged-2")]
+    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(duplicated, _callback(code="genuine")))
+    assert loopback.capture_code_via_browser(SERVER, timeout=5).code == "genuine"
 
 
 def test_missing_code_raises(monkeypatch):
-    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(code=None))
+    monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(_callback(code=None)))
     with pytest.raises(RuntimeError):
-        loopback.capture_code_via_browser("http://server.test", timeout=5)
+        loopback.capture_code_via_browser(SERVER, timeout=5)
 
 
 def test_timeout_raises(monkeypatch):

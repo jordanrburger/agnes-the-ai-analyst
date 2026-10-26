@@ -35,6 +35,13 @@ means start it again. A WAIT with a deadline is watched until the deadline
 passes, when it escalates or moves on (`devin-settling` moves on); one without
 a deadline stops after 60 minutes in the same state and says so: do not start
 another watch, tell the human. Do not end your turn on a WAIT without it.
+In the merge queue every output shows the queue position, the queue length and
+the entry state, and the watch also wakes when the entry state changes, when
+the position gets worse (the queue was rebuilt) and when the PR reaches the
+front; moving forward one place at a time does not wake you. After the
+60-minute queue escalation, tell the human and start `--watch` again: it keeps
+waiting on the queue. `--watch` is the only waiting tool you need: never write
+your own loop over `gh pr view`, `gh pr checks` or `mergeQueueEntry`.
 The hooks run the script with the repository's `.venv` Python when there is
 one, since it needs Python 3.11 or newer.
 
@@ -55,7 +62,7 @@ The rules are ordered: the first state that matches wins, so a red check
 outranks a pending review, and anything that needs you outranks anything you
 could wait for.
 
-When auto-merge is armed and the next step is a fix (`conflicts`, `ci-failed`,
+When auto-merge is armed and the next step is a fix (`migration-parent-taken`, `conflicts`, `ci-failed`,
 `changes-requested`, `devin-findings-open`, `devin-verdict-unthreaded`), the
 step starts with `gh pr merge <N> --disable-auto`: disarm before you change
 anything, so nothing merges half-fixed. The classifier leads you back to
@@ -67,6 +74,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 |---|---|---|---|
 | `merged` | DONE | `state == MERGED` | Remove the worktree and the local branch. |
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
+| `migration-parent-taken` | ACT | the PR changes `migrations/HEAD` (it adds an Alembic revision) and conflicts with `main` or was ejected with `merge_conflict` | Another migration took its parent. Merge `origin/main` and, before resolving anything, list the conflicts (`git diff --name-only --diff-filter=U`). A conflict inside `migrations/versions/` means both PRs added the same revision id: `git merge --abort` and tell the human you work for (a database may already carry that id). Otherwise resolve conflicts outside `migrations/` by hand and run `python3 scripts/dev/renumber_migration.py`, review the staged diff, commit (with any `migrations/renumbered/*.json`), push, and arm it again: `gh pr merge <N> --merge --auto`. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
 | `release-cut-ejected` | ESCALATE | a `release-cut` PR the merge queue took out for any reason but a conflict | Read the merge-group run. A cut goes back in by a person's hand (`gh pr merge <N> --merge`), never armed auto-merge. Tell the human you work for. |
@@ -80,12 +88,14 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `devin-not-started` | WAIT 10 min | no `Devin Review` status on the head created after the last push | Wait. After 10 min the verdict turns ACT: ask once, `gh pr comment <N> --body '/devin review'` (the state then becomes `devin-retried`). |
 | `devin-analysing` | WAIT 15 min | `Devin Review` is `pending` ("Analyzing your changes") | Wait. Seen: 1–8 min. After 15 min: escalate. |
 | `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
+| `devin-skipped` | ESCALATE | `Devin Review` is success but Devin did not analyse the head (e.g. "Full review skipped: … no credits"), and the PR is not approved | The bridge will not approve it. Tell the human you work for: a person has to review and approve the PR. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply in the thread why no change is needed and then resolve it yourself. |
 | `devin-reply-unresolved` | ACT | an unresolved Devin thread ends with a reply | Devin does not answer a rebuttal. Where the reply is your reason why no change is needed, resolve the thread yourself; the step names each thread id. Where a teammate asked something, answer it first. |
 | `devin-thread-resolved-silently` | ACT | a Devin thread resolved by the PR author (or an unknown account) whose last comment is still Devin's finding | Reply in the thread why no change is needed, or which commit fixed it, so a reader sees why it was closed. |
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
 | `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
+| `auto-merge-off` | ACT | Devin done on the head, its threads settled, not a release cut, auto-merge not armed | `gh pr merge <N> --merge --auto`. It comes before the CI and approval waits: the queue takes an armed PR only once the required checks are green and it is approved, so arming it now loses nothing, and a session that ends during those waits leaves it armed instead of waiting overnight (#4239, slice 5: freshness). The Devin states before it keep an old approval from letting in a head Devin has not seen. |
 | `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
 | `approval-needs-human` | ESCALATE | not approved, and the author is a bot or not an organization member (GraphQL `author.__typename` is not `User`, or `authorAssociation` is not `MEMBER`/`OWNER`) | The bridge never approves such a PR, so do not wait for it. Ask a teammate to review and approve. A release cut never gets here: `release-cut-unapproved` comes first. |
 | `bridge-stalled` | ESCALATE | not approved and the bridge's newest *successful* scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped or every run fails. Tell the human you work for. |
@@ -97,8 +107,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `stacked` | WAIT | the PR's base is another open PR's head branch | CI does not run on it (`ci.yml` runs on PRs to `main` and `integration` only), so verify with the impacted lane locally. Follow the parent with this command; its verdict is this PR's deadline. When the parent merges, GitHub retargets this PR to `main`, CI runs, and the normal states apply. |
 | `base-without-parent` | ESCALATE | the base is not the default branch and no open PR has it as its head | Nothing will retarget it. Ask the human you work for whether it should land on that base or be retargeted to `main`. |
 | `release-cut-to-queue` | ESCALATE | the PR carries the `release-cut` label, is approved and green, and is neither armed nor queued | A person queues a cut (`gh pr merge <N> --merge`), never armed auto-merge, which a force-push would inherit. Tell the human you work for. |
-| `auto-merge-off` | ACT | approved, Devin done, required checks green, auto-merge not armed | `gh pr merge <N> --merge --auto`. |
-| `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate. |
+| `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate, then keep watching. |
 | `awaiting-queue` | WAIT 15 min | auto-merge armed, approved and green, not in the queue | The queue picks it up. After 15 min: escalate. |
 | `unrecognised` | ESCALATE | no rule matched | Do not wait. Hand the command's output to the human you work for. |
 
@@ -137,6 +146,24 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
   reviewThreads(first:100){nodes{isResolved resolvedBy{login} comments(first:1){nodes{author{login}}}}}}}}' \
   -F o=keboola -F r=agnes-the-ai-analyst -F n=<N>
 ```
+
+**Fixing a finding.** Most findings after Devin's first run are not things
+it missed: they are defects in the code written to fix an earlier finding, or
+the rest of a root cause the fix covered at only one site. Each one costs a
+push and another run. Before you push a fix:
+
+- fix the class, not the line: find every other occurrence of the same
+  mistake in the diff (other call sites, the other branch, the error path, the
+  DuckDB/Postgres sibling, the REST/CLI/MCP surfaces, both page heads) and fix
+  them in the same push;
+- check what the replaced code guaranteed (a guard, a deadline, a cap, a
+  cancellation, an invariant) and that the fix keeps it;
+- bring the PR description, docs, changelog fragment and glossary in line
+  with what the fix changed;
+- a test you add for the fix follows the test policy and the fix adds no code
+  comments, or Devin flags them next;
+- push all fixes of one run together, once, so Devin analyses them in one
+  run.
 
 **Devin's review and the approval bridge are two different things.** Devin
 (the app) analyses a push, posts findings and resolves its own threads. The

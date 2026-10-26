@@ -1,0 +1,26 @@
+2026-10-13T19:45:24.8488415Z   /home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/db_pg/test_alembic_roundtrip.py:204: SAWarning: Can't validate argument 'dialect_options'; can't locate any SQLAlchemy dialect named 'dialect'
+2026-10-13T19:45:24.8490796Z     diff = compare_metadata(mc, Base.metadata)
+2026-10-13T19:45:24.8491472Z
+2026-10-13T19:45:24.8492119Z -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2026-10-13T19:45:24.8493418Z ------------ generated xml file: /home/runner/work/_temp/junit.xml -------------
+2026-10-13T19:45:24.8494593Z =========================== short test summary info ============================
+2026-10-13T19:45:24.8496133Z FAILED tests/db_pg/test_alembic_roundtrip.py::test_no_model_migration_drift - AssertionError: model vs migration drift detected:
+2026-10-13T19:45:24.8499141Z     - ('remove_column', None, 'data_app_deployments', Column('approval_state', VARCHAR(), table=<data_app_deployments>, nullable=False, server_default=DefaultClause(<sqlalchemy.sql.elements.TextClause object at 0x7fcd3e021a90>, for_update=False)))
+2026-10-13T19:45:24.8501924Z   Fix: either run `alembic revision --autogenerate -m '...'` or update src/db_pg.py to match the migration.
+2026-10-13T19:45:24.8503205Z assert [('remove_col...date=False)))] == []
+2026-10-13T19:45:24.8504003Z
+2026-10-13T19:45:24.8506121Z   Left contains one more item: ('remove_column', None, 'data_app_deployments', Column('approval_state', VARCHAR(), table=<data_app_deployments>, null...=False, server_default=DefaultClause(<sqlalchemy.sql.elements.TextClause object at 0x7fcd3e021a90>, for_update=False)))
+2026-10-13T19:45:24.8508383Z
+2026-10-13T19:45:24.8509232Z   Full diff:
+2026-10-13T19:45:24.8509862Z   - []
+2026-10-13T19:45:24.8510458Z   + [
+2026-10-13T19:45:24.8511043Z   +     (
+2026-10-13T19:45:24.8511682Z   +         'remove_column',
+2026-10-13T19:45:24.8512402Z   +         None,
+2026-10-13T19:45:24.8513078Z   +         'data_app_deployments',
+2026-10-13T19:45:24.8514919Z   +         Column('approval_state', VARCHAR(), table=<data_app_deployments>, nullable=False, server_default=DefaultClause(<sqlalchemy.sql.elements.TextClause object at 0x7fcd3e021a90>, for_update=False)),
+2026-10-13T19:45:24.8516773Z   +     ),
+2026-10-13T19:45:24.8517769Z   + ]
+2026-10-13T19:45:24.8518532Z !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+2026-10-13T19:45:24.8520093Z !!!!!!!!!!!! xdist.dsession.Interrupted: stopping after 1 failures !!!!!!!!!!!!!
+2026-10-13T19:45:24.8521333Z ======= 1 failed, 99 passed, 14 skipped, 2 warnings in 172.99s (0:02:52) =======

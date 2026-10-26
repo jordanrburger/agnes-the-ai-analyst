@@ -262,15 +262,15 @@ class TestListCollections:
 
     def test_admin_sees_all_collections(self, seeded_app):
         c = seeded_app["client"]
-        c.post(
+        analysts = c.post(
             "/api/collections",
             json={"name": "Visible Col"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
+            headers=_auth(seeded_app["analyst_token"]),
+        ).json()["id"]
         resp = c.get("/api/collections", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         ids = [col["id"] for col in resp.json()["items"]]
-        assert len(ids) >= 1
+        assert analysts in ids
 
     def test_non_member_analyst_sees_empty_list(self, seeded_app):
         """Analyst with no grants sees zero collections (fail-closed)."""
@@ -352,6 +352,7 @@ class TestGetCollection:
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 200
+        assert resp.json()["id"] == corpus_id
 
     def test_missing_collection_returns_404(self, seeded_app):
         resp = seeded_app["client"].get(
@@ -737,6 +738,66 @@ class TestListFiles:
         assert resp.status_code == 403
 
 
+def _admin_stack_pat() -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id="admin1", email="admin@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id="admin1",
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
+class TestNarrowedAdminCredential:
+    def test_stack_surface_admin_cannot_read_another_persons_private_upload(self, seeded_app):
+        c = seeded_app["client"]
+        analyst = _auth(seeded_app["analyst_token"])
+        cid = c.post("/api/collections", json={"name": "Analyst Private"}, headers=analyst).json()["id"]
+        up = c.post(
+            f"/api/collections/{cid}/files",
+            files={"files": ("private.csv", io.BytesIO(b"id,secret\n1,analyst-private-value\n"), "text/csv")},
+            headers=analyst,
+        )
+        assert up.status_code == 201, up.text
+        fid = up.json()[0]["file_id"]
+
+        stack = _auth(_admin_stack_pat())
+        listed = c.get("/api/collections", headers=stack)
+        assert listed.status_code == 200
+        assert cid not in {x["id"] for x in listed.json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 403
+        assert c.get(f"/api/collections/{cid}/files", headers=stack).status_code == 403
+        preview = c.get(f"/api/collections/{cid}/files/{fid}/preview", headers=stack)
+        assert preview.status_code == 404
+        raw = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=stack)
+        assert raw.status_code == 404
+        assert b"analyst-private-value" not in raw.content
+
+        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 403
+        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 403
+
+        full = _auth(seeded_app["admin_token"])
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
+        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
+
+    def test_stack_surface_admin_keeps_own_upload(self, seeded_app):
+        c = seeded_app["client"]
+        stack = _auth(_admin_stack_pat())
+        cid = c.post("/api/collections", json={"name": "Admin Own Upload"}, headers=stack).json()["id"]
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=stack).json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 200
+
+
 class TestDeleteFile:
     def test_member_deletes_file(self, seeded_app):
         c = seeded_app["client"]
@@ -781,7 +842,6 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     ``user['id']`` (it is not subscriptable) and must be RBAC-filtered to its
     intersection — not see every collection.
     """
-    import asyncio
 
     from app.api.collections import list_collections
     from app.auth.session_principal import SessionPrincipal
@@ -797,7 +857,7 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
         ["analyst@test.com"],
         {"collection": frozenset({granted})},
     )
-    result = asyncio.run(list_collections(user=principal))
+    result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids
@@ -1314,6 +1374,23 @@ def test_create_collection_non_alphanumeric_name_gets_fallback_slug(seeded_app):
     r = c.post("/api/collections", json={"name": "!!!"}, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 201, r.text
     assert r.json()["slug"]  # non-empty (falls back to "collection")
+
+
+def test_collection_description_is_capped_at_2000_characters(seeded_app):
+    c = seeded_app["client"]
+    h = _auth(seeded_app["admin_token"])
+    too_long = "d" * 2001
+
+    r = c.post("/api/collections", json={"name": "Desc Cap", "description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+
+    cr = c.post("/api/collections", json={"name": "Desc Cap", "description": "d" * 2000}, headers=h)
+    assert cr.status_code == 201, cr.text
+    cid = cr.json()["id"]
+
+    r = c.patch(f"/api/collections/{cid}", json={"description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+    assert c.get(f"/api/collections/{cid}", headers=h).json()["description"] == "d" * 2000
 
 
 def test_delete_tabular_file_purges_table_registry_row(seeded_app):

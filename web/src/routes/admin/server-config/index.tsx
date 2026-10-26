@@ -12,7 +12,6 @@ import {
   searchIndex,
   setupSteps,
 } from '../../../features/admin-server-config/model'
-import { ClassicPageLink } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
@@ -41,7 +40,7 @@ function ServerConfigOverviewRoute() {
       query={settings}
       header={() => ({
         eyebrow: 'Admin',
-        title: 'Server config',
+        title: 'Instance settings',
         subtitle: 'How this Agnes instance is set up. Start with anything that needs attention.',
       })}
       nav={(data) => navFor(data, overview.data, 'overview')}
@@ -55,7 +54,6 @@ function ServerConfigOverviewRoute() {
       }}
       historyHref={HISTORY_HREF}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
-      actions={() => <ClassicPageLink />}
       loading="Loading settings…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />

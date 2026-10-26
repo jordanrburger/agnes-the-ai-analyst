@@ -20,6 +20,7 @@ report findings with exact commands + output. You never burn paid API credits
 | E2E docker stack | `AGNES_E2E=1 ANTHROPIC_API_KEY=dummy AGNES_E2E_FAKE_AGENT=1 .venv/bin/pytest tests/e2e/ -q --timeout=900` | docker compose v2 | free with fake agent |
 | Real-LLM E2E | add `AGNES_E2E_ANTHROPIC=1` + real key | Anthropic credits | $$ |
 | Real-sandbox E2E | add `AGNES_E2E_DOCKER=1` (apps-runner sidecar up, `APPS_RUNNER_TOKEN` set, `agnes-chat-sandbox` image built) | local Docker only | free — host resources, no per-minute billing |
+| Drive the real app locally | `verify-agnes-app` skill (`scripts/launch.sh`, `features/`) | Homebrew Postgres, pnpm | free, ~20 s to launch |
 | Manual acceptance | `tests/e2e/acceptance/MANUAL_RUNBOOK.md` | live instance | human, ~30 min |
 
 E2E gotchas learned the hard way:
@@ -51,7 +52,7 @@ E2E gotchas learned the hard way:
   (`test_docker_sandbox_smoke.py`); set it only with the sidecar up and
   the `agnes-chat-sandbox` image built.
 - `AGNES_E2E_PG=1` — layers `tests/e2e/docker-compose.e2e.pg.yml` on the
-  base stack: Postgres app-state (+ a one-shot `alembic upgrade head`), the
+  base stack: Postgres app-state (+ a one-shot `python -m app.db_migrate`), the
   `mock-mcp` service (`tests/e2e/mock_github_mcp.py`, published on
   `127.0.0.1:${AGNES_E2E_MOCK_MCP_PORT:-8765}`), agent profiles + inbound
   triggers on, a test-only `AGNES_VAULT_KEY`. Required by every suite that
@@ -106,8 +107,8 @@ Automated: `.venv/bin/pytest tests/ -k "slack" -q`, then the gated
 round-trip `tests/e2e/test_slack_roundtrip.py`.
 
 Live workspace, manual (needs the app installed from
-`services/slack_bot/manifest.yaml`; secrets via env or `/admin` →
-Slack secrets vault, resolution is env > vault):
+`services/slack_bot/manifest.yaml`; secrets only from the `/admin` →
+Slack secrets vault, there is no environment-variable path):
 - [ ] DM the bot → magic-link binding flow completes, Slack user bound to Agnes user.
 - [ ] @mention in a channel → reply lands in the thread, session visible in `/admin/chat`.
 - [ ] `/agnes` slash command responds within Slack's 3 s ACK window.

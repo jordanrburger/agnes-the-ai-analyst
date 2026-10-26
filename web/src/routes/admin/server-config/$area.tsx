@@ -20,6 +20,7 @@ import {
   searchIndex,
   toItems,
 } from '../../../features/admin-server-config/model'
+import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
 import { AreaConnections } from '../../../features/admin-server-config/connections'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
@@ -35,11 +36,16 @@ export const Route = createFileRoute('/admin/server-config/$area')({
 function ServerConfigAreaRoute() {
   const { area } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
-  const { client, settings, overview, save, importValues, restart } = useServerConfig(api)
+  const { client, settings, overview, canEdit, save, importValues, restart } = useServerConfig(api)
   const models = useQuery({
     queryKey: ['server-config', 'ai-models'],
-    queryFn: client.aiModels,
+    queryFn: () => client.aiModels('ai'),
     enabled: area === 'ai',
+  })
+  const chatModels = useQuery({
+    queryKey: ['server-config', 'chat-models'],
+    queryFn: () => client.aiModels('chat'),
+    enabled: area === 'server',
   })
   const items = useMemo(() => (settings.data ? toItems(settings.data) : []), [settings.data])
   const saved = (key: string) => items.find((i) => i.key === key)?.value ?? null
@@ -52,7 +58,7 @@ function ServerConfigAreaRoute() {
         const meta = data.areas.find((a) => a.id === area)
         const summary = overview.data?.areas[area]?.summary
         return {
-          eyebrow: 'Server config',
+          eyebrow: 'Instance settings',
           title: meta?.name ?? area,
           subtitle: summary ? `${meta?.about ?? ''} Now: ${summary}.` : meta?.about,
         }
@@ -70,7 +76,12 @@ function ServerConfigAreaRoute() {
                     models.data.models.map((m) => modelOption(m.id)),
                     i.value,
                   )
-                : i.options,
+                : i.key === 'personal_agent.model' && chatModels.data
+                  ? withCurrent(
+                      chatModels.data.models.map((m) => modelOption(m.id)),
+                      i.value,
+                    )
+                  : i.options,
             implicitValue:
               i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
           }))
@@ -86,7 +97,10 @@ function ServerConfigAreaRoute() {
           : undefined
       }
       notices={() => areaNotices(overview.data, area)}
-      connections={(data) => <AreaConnections data={data} area={area} client={client} api={api} />}
+      readOnly={canEdit ? undefined : READ_ONLY_REASON}
+      connections={(data) => (
+        <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
+      )}
       restart={restart}
       historyHref={`${HISTORY_HREF}?area=${area}`}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
@@ -98,6 +112,7 @@ function ServerConfigAreaRoute() {
           <TransferActions
             items={items}
             instanceName={bootstrap.instance.name ?? ''}
+            canImport={canEdit}
             onImport={importValues}
           />
         ) : undefined

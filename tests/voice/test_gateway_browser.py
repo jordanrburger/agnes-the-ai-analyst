@@ -23,6 +23,7 @@ from src.voice.provider import (
     ToolCall,
     TurnComplete,
 )
+from tests._wait import wait_until
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
     _pg_url,
@@ -45,6 +46,14 @@ class _Vault:
 
 async def _hold(session):
     await asyncio.Event().wait()
+
+
+def _holding(reached: threading.Event):
+    async def hold(session):
+        reached.set()
+        await asyncio.Event().wait()
+
+    return hold
 
 
 def pcm16k(seconds: float) -> bytes:
@@ -223,10 +232,14 @@ def test_hangup_during_barge_in_write_keeps_the_interrupted_turn(env, fake_provi
     real_append = session_module.append_transcript
     write_started = threading.Event()
 
-    def slow_append(*args, **kwargs):
+    def slow_append(call_id, *args, **kwargs):
         write_started.set()
-        time.sleep(0.5)
-        return real_append(*args, **kwargs)
+        wait_until(
+            lambda: any(
+                s.call_id == call_id and s.outcome is not None for s in session_module.voice_registry().active()
+            )
+        )
+        return real_append(call_id, *args, **kwargs)
 
     monkeypatch.setattr(session_module, "append_transcript", slow_append)
     fake_provider.script = [
@@ -574,6 +587,7 @@ def test_farewell_exchange_after_the_greeting_hangs_up(env, fake_provider):
 
 
 def test_greeting_turn_and_long_answers_never_count_as_farewell(env, fake_provider):
+    reached = threading.Event()
     fake_provider.script = [
         InputTranscript("Ahoj"),
         AudioOut(b"\x04\x00" * 240),
@@ -585,19 +599,20 @@ def test_greeting_turn_and_long_answers_never_count_as_farewell(env, fake_provid
             "a jak poznáme, že to funguje, takže si to sepiš a pak se k tomu vrátíme."
         ),
         TurnComplete(),
-        _hold,
+        _holding(reached),
     ]
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, _is_audio)
         ws.send_json({"type": "ack", "mark": 0})
-        time.sleep(0.5)
+        assert reached.wait(5)
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
     assert _call(t["call_id"])["end_reason"] == "hangup"
 
 
 def test_greeting_mid_conversation_is_not_a_farewell(env, fake_provider):
+    reached = threading.Event()
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript("Dobrý den, tady CEO."),
@@ -608,30 +623,31 @@ def test_greeting_mid_conversation_is_not_a_farewell(env, fake_provider):
         InputTranscript("Tak ahoj"),
         OutputTranscript("Ahoj, ještě něco?"),
         TurnComplete(),
-        _hold,
+        _holding(reached),
     ]
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, _is_audio)
         ws.send_json({"type": "ack", "mark": 0})
-        time.sleep(0.5)
+        assert reached.wait(5)
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
     assert _call(t["call_id"])["end_reason"] == "hangup"
 
 
 def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
+    reached = threading.Event()
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript("You can end call recording or keep the end_call option for later, what do you prefer?"),
         TurnComplete(),
-        _hold,
+        _holding(reached),
     ]
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, _is_audio)
         ws.send_json({"type": "ack", "mark": 0})
-        time.sleep(0.5)
+        assert reached.wait(5)
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
     call = _call(t["call_id"])
@@ -683,9 +699,7 @@ def test_unknown_tool_is_answered_with_an_error_and_the_call_continues(env, fake
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, _is_state("connected"))
-        deadline = time.monotonic() + 5
-        while not fake_provider.tool_responses and time.monotonic() < deadline:
-            time.sleep(0.02)
+        wait_until(lambda: fake_provider.tool_responses)
         assert _call(t["call_id"])["state"] == "connected"
         ws.send_json({"type": "hangup"})
         _until_closed(ws)

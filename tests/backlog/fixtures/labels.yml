@@ -10,6 +10,9 @@ definitions:
     existing: "Already in GitHub; color and description copied from it, a description added only where GitHub had none."
   note: "Optional. Context a reviewer needs, such as a workflow that already reads a new label."
   allowed: "A label is allowed when it is listed under labels or its name starts with one of the prefixes. Rule C12 rejects any other label."
+  name_pattern: "Optional, on a prefix. Every listed label with this prefix must match the regex."
+  label_description_pattern: "Optional, on a prefix. Every listed label with this prefix must have a description matching the regex. It keeps the description to a fixed shape, so it cannot name a person, a client or an instance. A named group present in both patterns (month, year) must agree between the name and the description."
+  predates_pattern: "Optional, on a prefix. Labels created before the patterns above, as a one-line JSON mapping of label name to the first 16 hex digits of the SHA-256 of its description. They are exempt, their description cannot change, and scripts/verify_syncmap.py lets the mapping only shrink."
   closed_families: "Label families whose every member is listed under labels, so they need no prefix. Any other family that rules.yml requires (such as feature:*) must be covered by a prefix."
   paths: "area:* labels only. Repository path globs: '*' matches within one path segment, '**' across segments. A changed file belongs to the area whose matching glob is the most specific (the most literal characters); rule S3 compares that area with the issue's area label."
 
@@ -20,6 +23,9 @@ closed_families:
 prefixes:
   - prefix: "feedback-"
     description: "Triage batch labels, one per feedback sweep (agnes-feedback-triage skill)"
+    name_pattern: "^feedback-(?P<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?P<year>[0-9]{2})$"
+    label_description_pattern: "^(Client|Pilot|User|Internal) feedback round-up, (?P<month>January|February|March|April|May|June|July|August|September|October|November|December) 20(?P<year>[0-9]{2})$"
+    predates_pattern: {"feedback-jun26": "266421db90f831f8", "feedback-jul24": "26b86a6186c4b24d", "feedback-sep26": "4c7bf67650a9d487"}
   - prefix: "sr:"
     description: "Security-review tracks; an SR issue carries security-review and one sr:* label"
   - prefix: "factory:"
@@ -483,10 +489,10 @@ labels:
     origin: new
     note: "Already read by stale-prs.yml (exempt-pr-labels) since #2893; the label itself did not exist."
   - name: "full-ci"
-    color: "fbca04"
-    description: "Run the full test suite on this PR instead of the smoke and impacted lanes"
-    origin: new
-    note: "Already read by ci.yml (FULL_CI_LABEL); the label itself did not exist."
+    color: "BFD4F2"
+    description: "Run the full test suite on this PR"
+    origin: existing
+    note: "Read by ci.yml (FULL_CI_LABEL); created in GitHub by hand on 2026-10-13, color and description taken from there."
   - name: "agent-approved:_default"
     color: "ededed"
     description: "Used by the agent pipeline (#2762)"

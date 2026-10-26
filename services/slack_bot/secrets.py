@@ -1,15 +1,6 @@
-"""Resolve Slack bot secrets: env > vault > None.
-
-Environment variables are authoritative (Terraform / secret-manager
-deployments stay in control); the ``system_secrets`` vault is the
-UI-managed fallback. Only the three known Slack secret names are
-resolvable via the vault — the allow-list prevents using the vault
-namespace to read arbitrary environment variables.
-"""
 from __future__ import annotations
 
 import logging
-import os
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -20,23 +11,35 @@ SLACK_SECRET_NAMES = (
     "SLACK_SIGNING_SECRET",
 )
 
+SLACK_SECRETS_CHANGED_CHANNEL = "slack-secrets-changed"
 
-def slack_secret(name: str) -> Optional[str]:
-    """Return the value for ``name`` resolving env > vault > None.
 
-    Raises ``ValueError`` for any name outside the Slack allow-list. A vault
-    lookup failure (DB unavailable, etc.) is swallowed and treated as unset
-    so signature verification fails closed (401) rather than 500-ing.
-    """
+def announce_slack_secrets_changed(name: str = "") -> None:
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().publish(SLACK_SECRETS_CHANGED_CHANNEL, name)
+    except Exception:
+        logger.warning("could not announce a Slack secret change; Socket Mode keeps its current tokens")
+
+
+def read_slack_secret(name: str) -> Optional[str]:
     if name not in SLACK_SECRET_NAMES:
         raise ValueError(f"{name!r} is not a Slack secret name")
-    env = os.environ.get(name)
-    if env:
-        return env
-    try:
-        from src.repositories import system_secrets_repo
+    from src.repositories import system_secrets_repo
 
-        return system_secrets_repo().get(name)
+    repo = system_secrets_repo()
+    value = repo.get(name)
+    if value is None and repo.has(name):
+        raise RuntimeError(f"vault row {name} exists but cannot be decrypted")
+    return value
+
+
+def slack_secret(name: str) -> Optional[str]:
+    if name not in SLACK_SECRET_NAMES:
+        raise ValueError(f"{name!r} is not a Slack secret name")
+    try:
+        return read_slack_secret(name)
     except Exception:
         logger.warning("vault lookup for %s failed; treating as unset", name)
         return None

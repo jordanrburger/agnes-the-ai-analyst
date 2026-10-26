@@ -11,6 +11,7 @@ from src.session_analysis.prompt import (
     facet_schema,
     render_marked_transcript,
     render_transcript,
+    system_prompt,
 )
 from src.session_analysis.record import (
     ConversationRecord,
@@ -157,3 +158,18 @@ def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
     text = json.dumps(facet_schema(knowledge_signals=True))
     for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
         assert keyword not in text
+
+
+def test_the_personal_kind_is_offered_only_to_a_run_that_captures_personal_notes():
+    from src.session_analysis.record import facets_prompt_version
+    from src.session_analysis.signals import PERSONAL_KIND
+
+    def offered(**flags):
+        kinds = facet_schema(**flags)["properties"]["knowledge_signals"]["items"]["properties"]["kind"]["enum"]
+        return PERSONAL_KIND in kinds, PERSONAL_KIND in system_prompt(**flags)
+
+    assert offered(knowledge_signals=True) == (False, False)
+    assert offered(knowledge_signals=True, personal_signals=True) == (True, True)
+    assert facets_prompt_version(knowledge_signals=True, personal_signals=True) > facets_prompt_version(
+        knowledge_signals=True
+    )

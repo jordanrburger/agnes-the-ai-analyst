@@ -232,8 +232,7 @@ NAME_FREE_DOCUMENTS = {
     "meeting agenda": "# Weekly Standup\n\n- Sprint Review\n- Open Questions\n- Next Steps\n",
     "plain log": "Server rebooted at 02:15. No further action.",
     "policy doc": (
-        "# Information Security Policy\n\nAll laptops must use Full Disk Encryption. "
-        "Contact the Service Desk.\n"
+        "# Information Security Policy\n\nAll laptops must use Full Disk Encryption. Contact the Service Desk.\n"
     ),
     "title-cased report": (
         "# Quarterly Report\n\n## Executive Summary\n\nRevenue grew in the Prague Office "
@@ -245,8 +244,11 @@ NAME_FREE_DOCUMENTS = {
 @pytest.mark.parametrize("label", sorted(NAME_FREE_DOCUMENTS))
 def test_a_name_free_document_is_never_dropped(label):
     """An honest `[]` on a document with no names must be believed."""
+    from src.anonymization import RegexDetector
+
+    document = NAME_FREE_DOCUMENTS[label]
     detect = _real_hybrid()
-    detect(NAME_FREE_DOCUMENTS[label])  # must not raise
+    assert [e.text for e in detect(document)] == [e.text for e in RegexDetector()(document)]
 
 
 def test_the_real_regex_tier_does_produce_hits_on_those_documents():
@@ -291,7 +293,7 @@ def test_every_chunk_answering_is_accepted():
 def test_a_name_free_chunk_beside_an_answered_one_is_fine():
     a, b = "Ing. Tomas Kovar led it.", "# Release Notes\n\n## Bug Fixes\nFixed the export."
     detect = _real_hybrid(by_chunk=[(a, [_Entity("Tomas Kovar")]), (b, [])])
-    detect(a + "\n\n" + b)  # must not raise
+    assert "Tomas Kovar" in [e.text for e in detect(a + "\n\n" + b)]
 
 
 @pytest.mark.parametrize("url", ["https://llm.internal:notaport", "https://llm.internal:99999"])

@@ -1,18 +1,32 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, Note } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
+import { CoverDialog } from '../../features/data-app-detail/CoverDialog'
+import { CoverMark } from '../../features/data-app-detail/CoverMark'
+import { DescriptionLine } from '../../features/data-app-detail/DescriptionLine'
+import { DescriptionDialog } from '../../features/data-app-detail/DescriptionDialog'
 import { useDataAppHeaderActions } from '../../features/data-app-detail/headerActions'
-import { DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
+import {
+  DEPLOYMENTS_QUERY_KEY,
+  DETAIL_QUERY_KEY,
+  READINESS_QUERY_KEY,
+} from '../../features/data-app-detail/keys'
 import { appFacts, appStatus } from '../../features/data-app-detail/present'
 import { asideSections, mainSections } from '../../features/data-app-detail/sections'
 import type { DataAppDetail } from '../../features/data-app-detail/types'
 
-const FALLBACK_BACK = { href: '/library?section=data_app', label: 'All data apps' }
+const FALLBACK_BACK = { href: '/apps', label: 'All apps' }
+
+function returnTo(): string | null {
+  const target = new URLSearchParams(window.location.search).get('return')
+  return target && /^\/artifacts(?:[?#]|$)/.test(target) ? target : null
+}
 
 export const Route = createFileRoute('/apps/detail/$slug')({
   component: DataAppDetailRoute,
@@ -28,42 +42,116 @@ function DataAppDetailRoute() {
     queryFn: () => client.get(slug),
   })
 
+  const queryClient = useQueryClient()
+  const deploying = query.data?.state === 'deploying'
+  const readiness = useQuery({
+    queryKey: READINESS_QUERY_KEY(slug),
+    queryFn: () => client.readiness(slug),
+    enabled: deploying,
+    refetchInterval: 4000,
+  })
+
+  useEffect(() => {
+    if (deploying && readiness.data && readiness.data.state !== 'deploying') {
+      void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) })
+      void queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(slug) })
+    }
+  }, [deploying, readiness.data, queryClient, slug])
+
+  const lookNext = useLookNext()
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Data apps — ${bootstrap.instance.name}`
+      document.title = lookNext
+        ? `${query.data.name} — ${bootstrap.instance.name}`
+        : `${query.data.name} — Apps — ${bootstrap.instance.name}`
     }
-  }, [query.data, bootstrap.instance.name])
+  }, [query.data, bootstrap.instance.name, lookNext])
 
   const canManage =
     query.data !== undefined &&
-    (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin)
+    (query.data.can_edit ??
+      (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
 
   const form = useFormSections()
+  const [editingDescription, setEditingDescription] = useState(false)
+  const [editingCover, setEditingCover] = useState(false)
   const actions = useDataAppHeaderActions(api, slug, query.data, canManage)
-  const back = detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK
+  const fromList = returnTo()
+  const back = fromList
+    ? { href: fromList, label: 'Artifacts' }
+    : (detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK)
 
   return (
     <DetailPage<DataAppDetail>
       query={query}
       header={(app) => ({
-        eyebrow: 'Data app',
+        eyebrow: 'App',
         title: app.name,
-        subtitle: app.effective_description || undefined,
+        subtitle:
+          canManage && app.kind === 'hosted' ? (
+            <DescriptionLine app={app} canEdit onEdit={() => setEditingDescription(true)} />
+          ) : (
+            app.effective_description || undefined
+          ),
         back,
         status: appStatus(app),
         facts: appFacts(app),
+        kind: 'app',
+        mark: (
+          <CoverMark
+            app={app}
+            canEdit={canManage && app.kind === 'hosted' && !app.is_draft}
+            onEdit={() => setEditingCover(true)}
+          />
+        ),
         primaryAction: actions?.primaryAction,
         secondaryAction: actions?.secondaryAction,
         menu: actions?.menu,
       })}
       notes={(app) => (app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null)}
-      sections={(app) => mainSections(app, { api, canManage, form })}
-      aside={asideSections}
-      loading="Loading data app…"
-      failed={<StateView state="failed" message="Failed to load this data app." />}
-      notFound={<StateView state="not_found" message="This data app no longer exists." />}
+      sections={(app) =>
+        mainSections(app, {
+          api,
+          canManage,
+          isAdmin: bootstrap.user.is_admin,
+          form,
+          canChat: bootstrap.user.can_chat === true,
+          openShare: actions?.openShare,
+        })
+      }
+      aside={(app) =>
+        asideSections(app, {
+          api,
+          canManage,
+          isAdmin: bootstrap.user.is_admin,
+          isOwner: app.owner_user_id === bootstrap.user.id,
+          instanceName: bootstrap.instance.name,
+          openShare: actions?.openShare,
+        })
+      }
+      stickyAside
+      sectionsBar
+      loading="Loading app…"
+      failed={<StateView state="failed" message="Failed to load this app." />}
+      notFound={<StateView state="not_found" message="This app no longer exists." />}
     >
       {form.guard}
+      {query.data && canManage && query.data.kind === 'hosted' && (
+        <CoverDialog
+          api={api}
+          app={query.data}
+          open={editingCover}
+          onClose={() => setEditingCover(false)}
+        />
+      )}
+      {query.data && canManage && query.data.kind === 'hosted' && (
+        <DescriptionDialog
+          api={api}
+          app={query.data}
+          open={editingDescription}
+          onClose={() => setEditingDescription(false)}
+        />
+      )}
       {actions?.dialog}
     </DetailPage>
   )

@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from scripts.ci.test_data import Source, open_source, window_start
+
+DEFAULT_WINDOW_DAYS = 14
+DEFAULT_TOP = 20
+DEFAULT_MIN_EVENTS = 2
+DEFAULT_MIN_SCORE = 0.03
+PRIOR_EVENTS = 0.5
+PRIOR_RUNS = 50.0
+FAILED = frozenset({"failed", "error"})
+ROSTER_SHARE = 0.5
+RERUN_PASS = "rerun_pass"
+SAME_COMMIT_MIXED = "same_commit_mixed"
+UNRELATED_THEN_PASS = "unrelated_failure_then_pass"
+EVENT_WEIGHTS = {RERUN_PASS: 1.0, SAME_COMMIT_MIXED: 1.0, UNRELATED_THEN_PASS: 0.5}
+QUARANTINE_DAYS = 14
+
+
+@dataclass(frozen=True)
+class Result:
+    run_id: str
+    run_attempt: str
+    event: str
+    head_sha: str
+    base_sha: str
+    job: str
+    shard: str
+    outcome: str
+    passed_on_rerun: bool
+    recorded_at: str
+
+    @property
+    def failed(self) -> bool:
+        return self.outcome in FAILED
+
+    @property
+    def attempt(self) -> tuple[str, str]:
+        return (self.run_id, self.run_attempt)
+
+
+@dataclass
+class Attempt:
+    run_id: str
+    run_attempt: str
+    event: str
+    head_sha: str
+    base_sha: str
+    recorded_at: str
+    jobs: set[tuple[str, str]] = field(default_factory=set)
+    has_empty_job: bool = False
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.run_id, self.run_attempt)
+
+
+def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]:
+    seen: dict[str, dict[tuple[str, str], int]] = defaultdict(lambda: defaultdict(int))
+    totals: dict[str, int] = defaultdict(int)
+    for attempt in attempts:
+        totals[attempt.event] += 1
+        for job in attempt.jobs:
+            seen[attempt.event][job] += 1
+    return {
+        event: {job for job, count in jobs.items() if count >= ROSTER_SHARE * totals[event]}
+        for event, jobs in seen.items()
+    }
+
+
+class RunIndex:
+    def __init__(self, attempts: Iterable[Attempt]) -> None:
+        listed = list(attempts)
+        self.attempts = {attempt.key: attempt for attempt in listed}
+        rosters = expected_rosters(listed)
+        self.complete = sorted(
+            (
+                attempt
+                for attempt in listed
+                if not attempt.has_empty_job and rosters.get(attempt.event, set()) <= attempt.jobs and attempt.jobs
+            ),
+            key=lambda attempt: attempt.recorded_at,
+        )
+
+    def time_of(self, key: tuple[str, str], default: str) -> str:
+        attempt = self.attempts.get(key)
+        return attempt.recorded_at if attempt else default
+
+    def complete_runs(self) -> int:
+        return len({attempt.run_id for attempt in self.complete})
+
+
+@dataclass
+class Evidence:
+    kind: str
+    run_id: str
+    head_sha: str
+    event: str
+
+
+@dataclass
+class TestScore:
+    test_id: str
+    score: float
+    runs: int
+    weighted_events: float
+    evidence: list[Evidence] = field(default_factory=list)
+
+    @property
+    def event_count(self) -> int:
+        return len({(item.kind, item.run_id) for item in self.evidence})
+
+
+def source_file(test_id: str) -> str:
+    return test_id.split("::", 1)[0]
+
+
+def posterior_score(weighted_events: float, runs: int) -> float:
+    return (weighted_events + PRIOR_EVENTS) / (max(runs, math.ceil(weighted_events)) + PRIOR_EVENTS + PRIOR_RUNS)
+
+
+def load_results(source: Source, since: datetime) -> dict[str, list[Result]]:
+    by_test: dict[str, list[Result]] = defaultdict(list)
+    for row in source.rows("test_results", since):
+        by_test[row["test_id"]].append(
+            Result(
+                run_id=row["run_id"],
+                run_attempt=row.get("run_attempt", ""),
+                event=row.get("event", ""),
+                head_sha=row.get("head_sha", ""),
+                base_sha=row.get("base_sha", ""),
+                job=row.get("job", ""),
+                shard=row.get("shard", ""),
+                outcome=row.get("outcome", ""),
+                passed_on_rerun=row.get("passed_on_rerun", "") == "true",
+                recorded_at=row.get("recorded_at", ""),
+            )
+        )
+    return by_test
+
+
+def load_runs(source: Source, since: datetime) -> RunIndex:
+    attempts: dict[tuple[str, str], Attempt] = {}
+    for row in source.rows("test_runs", since):
+        key = (row["run_id"], row.get("run_attempt", ""))
+        stamp = row.get("recorded_at", "")
+        attempt = attempts.get(key)
+        if attempt is None:
+            attempt = attempts[key] = Attempt(
+                key[0], key[1], row.get("event", ""), row.get("head_sha", ""), row.get("base_sha", ""), stamp
+            )
+        attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
+        attempt.jobs.add((row.get("job", ""), row.get("shard", "")))
+        ran = row.get("tests_run", "")
+        if not ran.isdigit() or int(ran) == 0:
+            attempt.has_empty_job = True
+    return RunIndex(attempts.values())
+
+
+def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
+    changed: dict[str, set[str]] = defaultdict(set)
+    for row in source.rows("changed_files", since):
+        changed[row["run_id"]].add(row["file_path"])
+    return changed
+
+
+def evidence_for(
+    test_id: str,
+    results: list[Result],
+    changed: dict[str, set[str]],
+    index: RunIndex,
+) -> list[Evidence]:
+    found: list[Evidence] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(kind: str, result: Result) -> None:
+        key = (kind, result.run_id)
+        if key not in seen:
+            seen.add(key)
+            found.append(Evidence(kind, result.run_id, result.head_sha, result.event))
+
+    failures = [result for result in results if result.failed and not result.passed_on_rerun]
+    failing_attempts = {result.attempt for result in failures}
+    for result in results:
+        if result.passed_on_rerun:
+            add(RERUN_PASS, result)
+
+    for result in failures:
+        if result.head_sha and any(
+            attempt.head_sha == result.head_sha and attempt.key not in failing_attempts for attempt in index.complete
+        ):
+            add(SAME_COMMIT_MIXED, result)
+
+    own_file = source_file(test_id)
+    for result in failures:
+        files = changed.get(result.run_id)
+        if not files or own_file in files:
+            continue
+        failed_at = index.time_of(result.attempt, result.recorded_at)
+        if any(attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.complete):
+            add(UNRELATED_THEN_PASS, result)
+    return found
+
+
+def score_tests(
+    results: dict[str, list[Result]],
+    changed: dict[str, set[str]],
+    index: RunIndex,
+) -> list[TestScore]:
+    scores = []
+    runs = index.complete_runs()
+    for test_id, rows in results.items():
+        evidence = evidence_for(test_id, rows, changed, index)
+        if not evidence:
+            continue
+        weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
+        scores.append(TestScore(test_id, posterior_score(weighted, runs), runs, weighted, evidence))
+    return sorted(scores, key=lambda item: (-item.score, item.test_id))
+
+
+def candidates(scores: Iterable[TestScore], min_events: int, min_score: float) -> list[TestScore]:
+    return [item for item in scores if item.event_count >= min_events and item.score >= min_score]
+
+
+def quarantined_prefixes(path: Path) -> list[str]:
+    try:
+        return [entry["test"] for entry in json.loads(path.read_text(encoding="utf-8"))["entries"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def is_quarantined(test_id: str, prefixes: Iterable[str]) -> bool:
+    return any(test_id == prefix or test_id.startswith((prefix + "::", prefix + "[")) for prefix in prefixes)
+
+
+def suggested_entry(item: TestScore, today: date) -> dict[str, str]:
+    kinds = sorted({evidence.kind for evidence in item.evidence})
+    return {
+        "test": item.test_id,
+        "reason": f"flakiness score {item.score:.3f}: {item.event_count} flaky events in {item.runs} runs ({', '.join(kinds)})",
+        "added": today.isoformat(),
+        "expires": (today + timedelta(days=QUARANTINE_DAYS)).isoformat(),
+        "issue": "",
+    }
+
+
+def build_report(
+    scores: list[TestScore],
+    quarantine: list[str],
+    window_days: int,
+    min_events: int,
+    min_score: float,
+    top: int,
+    today: date,
+) -> dict:
+    flaky = candidates(scores, min_events, min_score)
+    fresh = [item for item in flaky if not is_quarantined(item.test_id, quarantine)]
+    return {
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "window_days": window_days,
+        "thresholds": {"min_events": min_events, "min_score": min_score},
+        "tests_with_evidence": len(scores),
+        "flaky_candidates": len(flaky),
+        "already_quarantined": [item.test_id for item in flaky if is_quarantined(item.test_id, quarantine)],
+        "top": [
+            {
+                "test_id": item.test_id,
+                "score": round(item.score, 4),
+                "runs": item.runs,
+                "weighted_events": item.weighted_events,
+                "evidence": [vars(evidence) for evidence in item.evidence],
+            }
+            for item in fresh[:top]
+        ],
+        "flaky_test_ids": [item.test_id for item in flaky],
+        "suggested_quarantine": [suggested_entry(item, today) for item in fresh[:top]],
+    }
+
+
+def render_markdown(report: dict) -> str:
+    lines = [
+        f"### Flaky test candidates, last {report['window_days']} days",
+        "",
+        (
+            f"{report['flaky_candidates']} candidates ({report['tests_with_evidence']} tests with any flaky "
+            f"evidence); thresholds: at least {report['thresholds']['min_events']} events and a score of "
+            f"{report['thresholds']['min_score']}."
+        ),
+        "",
+    ]
+    if report["top"]:
+        lines += ["| Score | Test | Runs | Evidence (kind: run ids) |", "| --- | --- | --- | --- |"]
+        for item in report["top"]:
+            grouped: dict[str, list[str]] = defaultdict(list)
+            for evidence in item["evidence"]:
+                grouped[evidence["kind"]].append(evidence["run_id"])
+            shown = "; ".join(f"{kind}: {', '.join(ids[:5])}" for kind, ids in sorted(grouped.items()))
+            lines.append(f"| {item['score']:.3f} | `{item['test_id']}` | {item['runs']} | {shown} |")
+    else:
+        lines.append("No test passes the thresholds.")
+    if report["already_quarantined"]:
+        lines += ["", f"Already quarantined: {len(report['already_quarantined'])}."]
+    if report["suggested_quarantine"]:
+        lines += [
+            "",
+            "Suggested `tests/quarantine.json` entries (open an issue first and fill in `issue`; this report never edits the file):",
+            "",
+            "```json",
+            json.dumps(report["suggested_quarantine"], indent=2),
+            "```",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Score tests by how likely their failures are flaky.")
+    parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
+    parser.add_argument("--top", type=int, default=DEFAULT_TOP)
+    parser.add_argument("--min-events", type=int, default=DEFAULT_MIN_EVENTS)
+    parser.add_argument("--min-score", type=float, default=DEFAULT_MIN_SCORE)
+    parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
+    parser.add_argument("--from-dir", type=Path, help="read <table>.csv exports from this directory instead of Keboola")
+    parser.add_argument("--json", type=Path, default=Path("flakiness-report.json"))
+    parser.add_argument("--markdown", type=Path, default=Path("flakiness-report.md"))
+    parser.add_argument("--timeout", type=int, default=900)
+    args = parser.parse_args(argv)
+    source = open_source(args.from_dir, args.timeout)
+    if source is None:
+        return 0
+    since = window_start(args.days)
+    results = load_results(source, since)
+    scores = score_tests(results, load_changed(source, since), load_runs(source, since))
+    report = build_report(
+        scores,
+        quarantined_prefixes(args.quarantine),
+        args.days,
+        args.min_events,
+        args.min_score,
+        args.top,
+        datetime.now(UTC).date(),
+    )
+    args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    args.markdown.write_text(render_markdown(report), encoding="utf-8")
+    print(f"{len(results)} tests read, {report['flaky_candidates']} flaky candidates, report in {args.json}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

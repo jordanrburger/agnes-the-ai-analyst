@@ -99,7 +99,10 @@ test.describe('structure: React page matches its Jinja mirror', () => {
       const react = await extractStructure(page, contentRoot, masks)
 
       await gotoSettled(page, `/_legacy${path}`, entry!)
-      const legacy = await extractStructure(page, contentRoot, masks)
+      const legacyRoot = (await page.locator(contentRoot).count())
+        ? contentRoot
+        : contentRootFor('app')
+      const legacy = await extractStructure(page, legacyRoot, masks)
 
       const slug = slugForPath(route.path)
       writeFileSync(

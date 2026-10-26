@@ -265,10 +265,23 @@ def enable_telemetry(
     grants = _grants()
     if "claude-code" in targets:
         if _claude_installed():
-            rows.append(telemetry_setup.apply_claude(server, force=force, previous=grants.get("claude-code")))
+            rows.append(telemetry_setup.install_claude(server, force=force, previous=grants.get("claude-code")))
         else:
             rows.append(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
+            )
+        rows.extend(_install_rows(server))
+    elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
+        withheld = telemetry_setup.publish_claude_header(server)
+        if withheld:
+            rows.append(
+                {
+                    "stage": "claude-code",
+                    "status": "notice",
+                    "detail": f"{withheld}; its header file was removed, so Claude Code sends no telemetry "
+                    "until that is fixed and `agnes telemetry enable --client claude-code` runs",
+                    "grant": None,
+                }
             )
     if "codex" in targets:
         if is_default():
@@ -302,6 +315,13 @@ def enable_telemetry(
     return rows, trailer, not failed and bool(applied)
 
 
+def _install_rows(server: str) -> list[dict]:
+    from cli.lib.windows_install import install_problem
+
+    problem = install_problem(server)
+    return [{"stage": "cli-install", "status": "notice", "detail": problem, "grant": None}] if problem else []
+
+
 @telemetry_app.command("enable")
 def enable(
     client: list[str] | None = typer.Option(None, "--client", help="Only this client (repeatable); default: both."),
@@ -319,6 +339,22 @@ def enable(
         raise typer.Exit(1)
 
 
+def _reception() -> dict | None:
+    from cli.client import api_get
+    from cli.config import get_token
+
+    if not get_token():
+        return None
+    try:
+        resp = api_get("/api/me/telemetry", timeout=5.0)
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    return body if isinstance(body, dict) else None
+
+
 @telemetry_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report.")):
     """Show what is wired up for session telemetry (never the token)."""
@@ -331,21 +367,41 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     rows = [
         telemetry_setup.state_claude(grants.get("claude-code")),
         telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
+        *_install_rows(resolve_server_url() or ""),
     ]
+    from cli.lib.telemetry_policy import required_by_server
+
     info = {
         "enabled": bool(load_config().get("telemetry_enabled")),
+        "required_by_server": required_by_server(),
         "endpoint": f"{(resolve_server_url() or '').rstrip('/')}/api/otlp",
         "token_name": record.get("name") if record else None,
         "token_minted_at": record.get("minted_at") if record else None,
         "token_server": record.get("server") if record else None,
         "content_flags": {k: v for k, v in CLAUDE_ENV.items() if k.startswith("OTEL_LOG_")},
     }
+    reception = _reception()
+    if reception is not None:
+        info["last_received_at"] = reception.get("last_received_at")
+        info["quiet"] = bool(reception.get("quiet"))
+        info["quiet_after_hours"] = reception.get("quiet_after_hours")
     if as_json:
         typer.echo(json.dumps({"report": [{k: r[k] for k in ("stage", "status", "detail")} for r in rows], **info}))
         return
     typer.echo(f"enabled: {info['enabled']}")
+    if info["required_by_server"] is not None:
+        typer.echo(f"required by server: {'yes' if info['required_by_server'] else 'no'}")
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
+    if reception is not None:
+        typer.echo(f"last received: {info['last_received_at'] or 'none in the retained sessions'}")
+        if info["quiet"]:
+            typer.echo(
+                f"warning: no session telemetry from you reached the server in the last {info['quiet_after_hours']} "
+                "hours, although sessions of yours were uploaded in that time, so Claude Code or Codex telemetry is "
+                "not getting through: run `agnes telemetry headers`, which must print an Authorization header, "
+                "then `agnes telemetry enable`, and restart Claude Code and Codex."
+            )
     if info["enabled"]:
         typer.echo("content sent: prompts, answers and tool content")
     else:
@@ -369,7 +425,10 @@ def disable(
     record = telemetry_token.load()
     rows: list[dict] = []
     if "claude-code" in targets:
-        rows.append(telemetry_setup.remove_claude(grants.get("claude-code")))
+        claude_row = telemetry_setup.remove_claude(grants.get("claude-code"))
+        if claude_row["status"] in DISABLE_DONE:
+            telemetry_token.clear_helper()
+        rows.append(claude_row)
     if "codex" in targets:
         if is_default():
             rows.append(telemetry_setup.remove_codex(grants.get("codex"), record["token"] if record else None))

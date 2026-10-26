@@ -503,17 +503,16 @@ auth:
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
 #   clustering:               # leaf topics over facet embeddings (increment 2)
-#     enabled: false          # REQUIRES the agnes[embeddings] extra (the -rich
-#                             # image): bge-small + scikit-learn. On an image
-#                             # without it the feature reports exactly that and
-#                             # the page shows an empty state.
-#     target_topic_size: 200  # k = clamp(round(n / this), 2, max_topics)
+#     enabled: true
+#     target_topic_size: 20
 #     min_topic_size: 5       # smaller clusters collapse into a Miscellaneous bucket
 #     min_conversations: 100  # below this, no fit runs at all
 #     max_topics: 500
 #     refit_interval_days: 7
 #     refit_drift_threshold: 0.20   # refit once this fraction of the corpus was
 #                                   # placed by nearest-centroid rather than fitted
+#     cold_refit_interval_days: 30  # refits start from the current topics; every
+#                                   # this many days one starts from scratch
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
 #
@@ -544,6 +543,7 @@ auth:
 
 # corporate_memory_v2:
 #   enabled: false
+#   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
 #   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
@@ -553,6 +553,11 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
+
+# company_decisions:
+#   enabled: false
+#   bundle_token_budget: 4000   # tokens, 500-50000; size cap of the decisions file delivered to agents
+#   request_file_per_minute: 6  # 1-120; decision requests one person (or their agents) may file a minute
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
@@ -598,6 +603,29 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#
+#   home_dashboard_enabled: true     # Home at /dashboard: what needs you, your
+#                                    # agents' results, recent chats and a calendar
+#                                    # card, with a Home rail item. Off (default),
+#                                    # /dashboard redirects to Chat as before.
+#
+#   agent_glass_avatars_enabled: true  # Glass-bot looks for named agents, chosen
+#                                    # by Agnes and changeable by the owner.
+#                                    # Off (default): agents keep today's avatar.
+#
+#   library_knowledge_map: true      # "What Agnes knows" map at the top of the
+#                                    # Library's All view. Needs graph on.
+#                                    # Off (default): no map.
+#
+#   new_look: "off"                  # The new look: "off" (default) for nobody,
+#                                    # "preview" lets a person opt in per browser
+#                                    # with ?look=next, "on" for everyone.
+#   artifacts_apps_merged_enabled: true  # Apps listed inside Artifacts; /apps opens
+#                                    # that list. Off (default): Apps keeps its page.
+#   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
+#                                    # connections. Off (default): they stay in Library.
+#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
+#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -1311,6 +1339,7 @@ chat:
   sidecar_max_parts: 40
   sidecar_continuation_streak_cap: 40
   sidecar_progress_ttl_hours: 24
+  replay_stream_ttl_hours: 24
   tool_calls_per_turn_budget: 50
   # How long the in-runner approval gate waits for the user to answer an
   # approval card (workspace-hook "ask" verdicts) before denying the
@@ -1460,6 +1489,8 @@ data_apps:
   # clones, installs and builds, ~90 s) it answers 202 `deploying` and the
   # app becomes `running` once /readiness sees it healthy.
   deploy_wait_seconds: 30
+  credential_refresh_days: 30
+  credential_expiry_warning_days: 14
   # App-owned tables (data-apps write-back path) — flat integer caps read by
   # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
   # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route
@@ -1473,6 +1504,15 @@ data_apps:
   tables_max_parts_per_table: 4096     # hard cap even after inline compaction
   tables_compact_after_hours: 6        # nightly sweep: merge parts older than this
   tables_compact_max_bytes: 4294967296 # 4 GiB — nightly sweep candidate-set cap
+  object_store:
+    bucket: ""
+    prefix: ""
+    endpoint_url: ""
+    region: ""
+  files_max_file_bytes: 10485760
+  files_max_files_per_app: 1000
+  files_max_total_bytes_per_app: 1073741824
+  deployments_keep: 50
 
 
 # --- Collections search (hybrid lexical+vector chunk search) ---
@@ -1510,6 +1550,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  library_read_timeout_s: 20
 
 
 # --- Knowledge search over Collections (src/ingest/retrieval.py) ---
@@ -1527,6 +1568,8 @@ graph:
 knowledge:
   retrieval:
     # max_candidate_chunks: 5000
+    min_lexical: 0.3
+    min_cosine: 0.58
   packaging:
     # max_chunks: 300000
 
@@ -1547,6 +1590,12 @@ knowledge:
 # here, or via AGNES_SHAREPOINT_ENABLED (see docs/feature-flags.md).
 sharepoint:
   enabled: false
+  # access:
+  #   rate_limit_ru_per_minute: 1000  # Graph resource units per minute per app registration (60-100000)
+  #   refresh_interval_hours: 2       # hours between permission refreshes (1-24), below max_age_hours
+  #   membership_refresh_interval_hours: 2  # hours between scheduled group-membership refreshes per person (1-24), below max_age_hours
+  #   reconcile_interval_hours: 3     # hours between full permission reconciliations (1-24)
+  #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
 
 
 # --- Document extraction worker lane (optional, gated by sharepoint.enabled above) ---
@@ -2475,6 +2524,10 @@ studio:
 #     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
 #     rerun_window_seconds: 86400
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   editor_assistant:
+#     # Both keys are also editable in /admin/server-config and read per call.
+#     # model: claude-haiku-4-5         # overrides the `ai:` block's model for the assistant only
+#     daily_limit_usd: 2.0            # per person per UTC day; a request is held at its worst-case cost until it settles
 #   status_bars:
 #     # The reader-host status bars (design 2026-09-25 §2). Both keys are
 #     # also editable in /admin/server-config, read per request (no restart).
@@ -2529,6 +2582,8 @@ studio:
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
 #     diff_max_bytes: 2097152
+#     max_working_copies_per_user: 100
+#     max_working_copy_bytes: 31457280
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20
@@ -2680,3 +2735,11 @@ studio:
 #   switchboard_number: ""
 #   connect_timeout_s: 5
 #   drain_timeout_s: 120
+
+# Session telemetry required by group: members of these groups must send their
+# Claude Code and Codex sessions. `agnes onboard` turns it on for them with a
+# personal token and `agnes update` turns it back on when it was switched off.
+# Group names, case-insensitive; absent = nobody. Editable in
+# /admin/server-config, read on every call.
+# session_telemetry:
+#   required_for_groups: ["Contractors"]

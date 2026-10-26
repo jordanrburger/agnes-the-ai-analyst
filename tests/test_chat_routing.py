@@ -11,12 +11,11 @@ same CoordinationBackend contract (tests/test_coordination_contract.py).
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from app.chat import routing
 from app.coordination.factory import reset_coordination_for_tests
+from app.coordination.memory import MemoryCoordinationBackend
 
 
 @pytest.fixture(autouse=True)
@@ -68,10 +67,12 @@ def test_owner_of_returns_current_holder():
     assert routing.owner_of(chat_id) == gw_a
 
 
-def test_owner_death_lease_expires_then_other_gateway_claims():
+def test_owner_death_lease_expires_then_other_gateway_claims(monkeypatch):
     """A holder that stops renewing (simulated: claim once, then never
     renew again) loses the lease on TTL expiry — a different gateway can
     then claim it."""
+    clock = [1000.0]
+    monkeypatch.setattr(MemoryCoordinationBackend, "_now", staticmethod(lambda: clock[0]))
     chat_id = "chat-4"
     gw_a, gw_b = "host-a:100", "host-b:200"
     assert routing.claim_session(chat_id, gw_a, ttl_s=1) is True
@@ -80,7 +81,9 @@ def test_owner_death_lease_expires_then_other_gateway_claims():
     # Before expiry, the other gateway still can't take over.
     assert routing.claim_session(chat_id, gw_b, ttl_s=60) is False
 
-    time.sleep(1.3)  # gw_a never renewed — lease has expired
+    clock[0] += 0.9
+    assert routing.claim_session(chat_id, gw_b, ttl_s=60) is False
+    clock[0] += 0.2
 
     assert routing.claim_session(chat_id, gw_b, ttl_s=60) is True
     assert routing.owner_of(chat_id) == gw_b

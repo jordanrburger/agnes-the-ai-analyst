@@ -2066,24 +2066,28 @@ def test_responses_catastrophic_pattern_leaves_the_event_loop_turning(
 ):
     """The synchronous branch of `/responses` validates the answer inside an
     `async def`. While `re` chews on a near-match the whole process makes no
-    progress, so every other request waits. A heartbeat on the SAME loop shows
-    whether the loop kept turning; the caller still gets its structured 422."""
+    progress, so every other request waits."""
     import asyncio
 
     import httpx
 
     _patch_run_one_shot(monkeypatch, chat_id="chat-redos", answer=_NEAR_MATCH)
+    validating = threading.Event()
+    loop_turned = threading.Event()
+    seen: dict[str, bool] = {}
+    real_job = schema_evaluation.run_subprocess_job
+
+    def _gated_job(*args, **kwargs):
+        validating.set()
+        seen.setdefault("loop_turned", loop_turned.wait(5))
+        return real_job(*args, **kwargs)
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _gated_job)
 
     async def _drive():
-        gaps: list[float] = []
-
-        async def _heartbeat():
-            last = time.monotonic()
-            while True:
-                await asyncio.sleep(0.02)
-                now = time.monotonic()
-                gaps.append(now - last)
-                last = now
+        async def _probe():
+            await asyncio.to_thread(validating.wait, 10)
+            loop_turned.set()
 
         transport = httpx.ASGITransport(app=shared_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -2094,7 +2098,7 @@ def test_responses_catastrophic_pattern_leaves_the_event_loop_turning(
                 json={"input": "warm up"},
                 headers=_auth(env["owner_token"]),
             )
-            beat = asyncio.create_task(_heartbeat())
+            probe = asyncio.create_task(_probe())
             try:
                 response = await client.post(
                     "/api/v1/agents/support-bot/responses",
@@ -2102,17 +2106,17 @@ def test_responses_catastrophic_pattern_leaves_the_event_loop_turning(
                     headers=_auth(env["owner_token"]),
                 )
             finally:
-                beat.cancel()
-        return response, max(gaps)
+                probe.cancel()
+        return response
 
-    response, longest_silence = asyncio.run(_drive())
+    response = asyncio.run(_drive())
 
     assert response.status_code == 422
     body = response.json()
     assert body["code"] == "schema_validation_failed"
     assert "could not be evaluated" in body["message"]
     assert body["raw_answer"] == _NEAR_MATCH
-    assert longest_silence < 1.5
+    assert seen == {"loop_turned": True}
 
 
 def test_background_job_catastrophic_pattern_fails_the_job_inside_the_bound(env, short_evaluation_bound, monkeypatch):
@@ -2272,7 +2276,10 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     import asyncio
     import threading
 
+    from tests._wait import wait_until
+
     lock = threading.Lock()
+    release = threading.Event()
     running = peak = 0
 
     def _child(*args, **kwargs):
@@ -2280,7 +2287,7 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
         with lock:
             running += 1
             peak = max(peak, running)
-        time.sleep(0.2)
+        release.wait(10)
         with lock:
             running -= 1
         return {"verdict": "ok", "message": ""}
@@ -2288,12 +2295,22 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
 
     async def _drive():
-        return await asyncio.gather(
-            *(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT) for _ in range(6))
-        )
+        held = [
+            asyncio.ensure_future(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT))
+            for _ in range(6)
+        ]
+        try:
+            await asyncio.to_thread(
+                wait_until,
+                lambda: schema_evaluation._evaluations_held == 6 and peak == schema_evaluation._EVALUATION_WORKERS,
+            )
+        finally:
+            release.set()
+        return await asyncio.gather(*held)
 
     results = asyncio.run(_drive())
     assert all(ok for ok, _, _ in results)
+    assert peak == schema_evaluation._EVALUATION_WORKERS
     # Two by design. The bounds let it be tuned, and keep the pool from quietly becoming
     # unbounded (or serial: 1 would mean the pool never overlaps a thing).
     assert 2 <= peak <= 4
@@ -2417,6 +2434,8 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
     import asyncio
     import threading
 
+    from tests._wait import wait_until
+
     monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 3)
     release = threading.Event()
 
@@ -2430,7 +2449,7 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
     async def _drive():
         held = [asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT)) for _ in range(3)]
         try:
-            await asyncio.sleep(0.2)  # two running, one waiting
+            await asyncio.to_thread(wait_until, lambda: schema_evaluation._evaluations_held == 3)
             with pytest.raises(structured_output.EvaluatorUnavailable):
                 await structured_output.validate_async(answer, _RESPONSE_FORMAT)
         finally:
@@ -2449,6 +2468,8 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
     import asyncio
     import threading
 
+    from tests._wait import wait_until
+
     release = threading.Event()
     started = threading.Event()
 
@@ -2461,14 +2482,13 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
 
     async def _drive():
         task = asyncio.ensure_future(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT))
-        await asyncio.sleep(0.2)
-        assert started.is_set()
+        assert await asyncio.to_thread(started.wait, 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         held_while_running = schema_evaluation._evaluations_held
         release.set()
-        await asyncio.sleep(0.3)
+        await asyncio.to_thread(wait_until, lambda: schema_evaluation._evaluations_held == 0)
         return held_while_running
 
     held_while_running = asyncio.run(_drive())
@@ -2481,6 +2501,8 @@ def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(
     child, and its slot is freed at once rather than leaking for the life of the process."""
     import asyncio
     import threading
+
+    from tests._wait import wait_until
 
     release = threading.Event()
     started: list[int] = []
@@ -2498,9 +2520,11 @@ def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(
             asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
             for _ in range(schema_evaluation._EVALUATION_WORKERS)
         ]
-        await asyncio.sleep(0.2)
+        await asyncio.to_thread(wait_until, lambda: len(started) == schema_evaluation._EVALUATION_WORKERS)
         queued = asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
-        await asyncio.sleep(0.1)
+        await asyncio.to_thread(
+            wait_until, lambda: schema_evaluation._evaluations_held == schema_evaluation._EVALUATION_WORKERS + 1
+        )
         held_before = schema_evaluation._evaluations_held
         queued.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -2599,7 +2623,7 @@ def test_responses_a_request_cancelled_while_its_answer_is_validated_still_recor
 
         async def _hangs(answer, response_format):
             validating.set()
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
 
         monkeypatch.setattr(runtime, "validate_async", _hangs)
         transport = httpx.ASGITransport(app=shared_app)

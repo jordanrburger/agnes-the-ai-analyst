@@ -194,7 +194,7 @@ def test_state_signed_with_one_secret_rejected_with_another(monkeypatch):
 
 def test_authorize_redirects_friendly_for_unknown_source(seeded_app):
     """authorize is a browser navigation — every human-reachable failure
-    lands back on /me/connections with a fixed banner code, never a raw
+    lands back on /settings/connections with a fixed banner code, never a raw
     JSON error page (Devin Review on #1130)."""
     r = seeded_app["client"].get(
         "/api/mcp/sources/does-not-exist/oauth/authorize",
@@ -202,7 +202,7 @@ def test_authorize_redirects_friendly_for_unknown_source(seeded_app):
         follow_redirects=False,
     )
     assert r.status_code == 303
-    assert "/me/connections?connect_error=source_missing" in r.headers["location"]
+    assert "/settings/connections?connect_error=source_missing" in r.headers["location"]
 
 
 def test_authorize_redirects_friendly_for_non_oauth_source(seeded_app):
@@ -344,7 +344,7 @@ def test_callback_happy_path_persists_tokens_and_redirects(seeded_app, monkeypat
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
-    assert r.headers["location"] == f"/me/connections?connected={source_id}"
+    assert r.headers["location"] == f"/settings/connections?connected={source_id}"
     # Mix-up defense: token endpoint + client identity came from the STORED
     # client row, not from request data.
     assert captured["token_endpoint"] == "https://as.example.com/token"
@@ -392,6 +392,41 @@ def test_callback_admin_origin_error_redirects_to_the_source_detail_page(seeded_
     assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connect_error=as_denied"
 
 
+def test_callback_library_origin_returns_to_the_library_panel(seeded_app, monkeypatch):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_library_ok")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="library")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == (
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connected={source_id}"
+    )
+
+
+def test_callback_library_origin_error_returns_to_the_library_panel(seeded_app):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_library_err")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="library")
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == (
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connect_error=as_denied&retry={source_id}"
+    )
+
+
 def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
     source_id = _seed_oauth_source(source_id="src_oauth_cb_default_err")
     hdr = _analyst_hdr(seeded_app)
@@ -404,7 +439,7 @@ def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
-    assert r.headers["location"] == "/me/connections?connect_error=as_denied"
+    assert r.headers["location"] == "/settings/connections?connect_error=as_denied"
 
 
 def test_authorize_clamps_admin_origin_for_a_non_admin_caller(seeded_app, monkeypatch):
@@ -420,14 +455,14 @@ def test_authorize_clamps_admin_origin_for_a_non_admin_caller(seeded_app, monkey
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
-    assert r.headers["location"] == f"/me/connections?connected={source_id}"
+    assert r.headers["location"] == f"/settings/connections?connected={source_id}"
 
 
 @pytest.mark.parametrize(
     ("params", "expected"),
     [
-        ({"code": "auth-code-123"}, "/me/connections?connected={sid}"),
-        ({"error": "access_denied"}, "/me/connections?connect_error=as_denied"),
+        ({"code": "auth-code-123"}, "/settings/connections?connected={sid}"),
+        ({"error": "access_denied"}, "/settings/connections?connect_error=as_denied"),
     ],
 )
 def test_callback_drops_the_admin_return_target_when_admin_is_lost_mid_flow(seeded_app, monkeypatch, params, expected):
@@ -738,7 +773,7 @@ def test_authorize_asks_google_for_offline_access(seeded_app, monkeypatch):
 
 
 def test_callback_missing_public_url_redirects_instead_of_409(seeded_app, monkeypatch):
-    """Every callback failure mode lands back on /me/connections — including
+    """Every callback failure mode lands back on /settings/connections — including
     the 409 from an unset public server URL (Devin Review on #1130)."""
     source_id = _seed_oauth_source(source_id="src_oauth_nopub")
     hdr = _analyst_hdr(seeded_app)
@@ -754,7 +789,7 @@ def test_callback_missing_public_url_redirects_instead_of_409(seeded_app, monkey
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
-    assert "/me/connections?connect_error=" in r.headers["location"]
+    assert "/settings/connections?connect_error=" in r.headers["location"]
 
 
 def test_callback_error_param_is_never_echoed(seeded_app):
@@ -807,18 +842,33 @@ def test_callback_expired_session_returns_an_admin_to_the_source_page(seeded_app
     assert r.headers["location"] == "/login?next=/admin/mcp-sources/src_admin_ret"
 
 
+def test_callback_expired_session_returns_a_library_user_to_the_panel(seeded_app):
+    from app.auth.oauth_connect_state import sign_connect_state
+
+    state = sign_connect_state("src_lib_ret", "user_1", "nonce_1", origin="library")
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "c", "state": state},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == (
+        "/login?next=/library%3Fview%3Dconnections%26sel%3Dmcp_source%253Asrc_lib_ret"
+    )
+
+
 def test_callback_expired_session_with_a_bad_state_returns_to_connections(seeded_app):
     r = seeded_app["client"].get(
         "/api/mcp/oauth-client/callback",
         params={"code": "c", "state": "whatever"},
         follow_redirects=False,
     )
-    assert r.headers["location"] == "/login?next=/me/connections"
+    assert r.headers["location"] == "/login?next=/settings/connections"
 
 
 def test_callback_ssrf_rejected_exchange_redirects_friendly(seeded_app, monkeypatch):
     """A blocked/unresolvable token endpoint must land back on
-    /me/connections, not a raw 500 (Devin Review on #1130)."""
+    /settings/connections, not a raw 500 (Devin Review on #1130)."""
     import connectors.mcp.oauth_client as oc
     from src.net.ssrf_safe_client import SSRFRejected
 
@@ -838,7 +888,7 @@ def test_callback_ssrf_rejected_exchange_redirects_friendly(seeded_app, monkeypa
     )
     assert r.status_code == 303
     location = r.headers["location"]
-    assert "/me/connections?connect_error=" in location
+    assert "/settings/connections?connect_error=" in location
     assert "10.0.0.5" not in location
 
 

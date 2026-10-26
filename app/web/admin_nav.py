@@ -93,9 +93,7 @@ exist for that reason and carry constraints worth knowing before editing:
     on `can_contribute_skill`, Store moderation on `can_store_moderation`.
     The rows STAY in this inventory on purpose:
     it is what `tests/test_web_admin_nav.py` walks to prove every admin page
-    has a home in the column, and the pages are hidden, not deleted. Add a new
-    flag in BOTH places — here and `_nav_flags` in `_admin_nav.html`, which
-    fails closed on a name it does not know.
+    has a home in the column, and the pages are hidden, not deleted.
   - `/admin/chat` — genuinely `require_admin`, but registered from
     `app/api/admin_chat.py` (a router with `prefix="/admin/chat"`), not
     `app/web/router.py`. `tests/test_web_admin_nav.py` reads BOTH modules for
@@ -139,6 +137,7 @@ from urllib.parse import parse_qs
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
 IMPROVEMENT_PATH = "/admin/improvement"
+ADMIN_NAV_RIGHT_FLAGS: tuple[str, ...] = ("can_read_transcripts", "can_read_audit_log")
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -272,19 +271,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
-        # DESTINATION. NO tabs. It had two — "Groups" and "Simulate a
-        # person" — and both stopped being true. "Groups" named one of the
-        # ways the page now groups its list (the other is by bundle), so a
-        # tab with that label promised a page rather than a grouping. And
-        # Simulate is the THIRD way of reading the same grants, by person,
-        # which makes it a third position in the page's own switch and not
-        # a second destination: `?by=group | bundle | person`.
-        #
-        # `?lens=simulate` still works and still lands on the person view —
-        # every existing link, bookmark and the per-group "See it as a
-        # person" keep working — it is just no longer a tab.
-        #
-        # `/admin/groups` and `/admin/groups/{id}` still 308 onto this page.
         "key": "access",
         "label": "Access",
         "icon": "shield-check",
@@ -294,6 +280,69 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # `/admin/access` resolve to no section at all: the page's own path
         # was only ever matched by a tab of its own section.
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+        "tabs": [
+            {
+                "label": "By group",
+                "href": "/admin/access",
+                "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+            },
+            {
+                "label": "By resource",
+                "href": "/admin/access/resources",
+                "match": ["/admin/access/resources"],
+            },
+        ],
+    },
+    {
+        "key": "improvement",
+        "label": "Improvement",
+        "icon": "memory",
+        "href": IMPROVEMENT_PATH,
+        "when": "can_corporate_memory",
+        "tabs": [
+            {
+                "label": "Review",
+                "href": IMPROVEMENT_PATH,
+                "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+            },
+            {
+                "label": "Corporate memory",
+                "href": f"{IMPROVEMENT_PATH}/items",
+                "match": [f"{IMPROVEMENT_PATH}/items"],
+            },
+            {
+                "label": "Conflicts",
+                "href": f"{IMPROVEMENT_PATH}/conflicts",
+                "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+            },
+            {
+                "label": "Source gaps",
+                "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+            },
+            {
+                "label": "Open questions",
+                "href": f"{IMPROVEMENT_PATH}/questions",
+                "match": [f"{IMPROVEMENT_PATH}/questions"],
+                "when": "can_read_transcripts",
+                "admin_only": True,
+            },
+            {
+                "label": "Loop health",
+                "href": f"{IMPROVEMENT_PATH}/health",
+                "match": [f"{IMPROVEMENT_PATH}/health"],
+            },
+            {
+                "label": "Impact",
+                "href": f"{IMPROVEMENT_PATH}/impact",
+                "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+            {
+                "label": "Topic Findings",
+                "href": f"{IMPROVEMENT_PATH}/findings",
+                "match": [f"{IMPROVEMENT_PATH}/findings"],
+            },
+        ],
     },
     {
         # Key stays `library` (it is the localStorage collapse key and the
@@ -376,6 +425,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 ],
             },
             {
+                "label": "Apps",
+                "href": "/admin/apps",
+                "gloss": "Every app on the instance: transfer, delete, clean up idle ones",
+                "match": ["/admin/apps"],
+                "when": "can_data_apps",
+            },
+            {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
                 "gloss": "Plugins, skills and agent templates awaiting review",
@@ -403,56 +459,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Proposals submitted by non-admins",
                 "match": ["/admin/studio/suggestions"],
                 "when": "can_studio",
-            },
-            {
-                "label": "Corporate memory",
-                "href": "/admin/corporate-memory",
-                "gloss": "Create and share memory domains",
-                "match": ["/admin/corporate-memory"],
-            },
-            {
-                "label": "Improvement",
-                "href": IMPROVEMENT_PATH,
-                "gloss": "Review what Agnes learned and what it changed",
-                "match": [IMPROVEMENT_PATH],
-                "when": "can_corporate_memory",
-                "tabs": [
-                    {
-                        "label": "Review",
-                        "href": IMPROVEMENT_PATH,
-                        "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
-                    },
-                    {
-                        "label": "Memory items",
-                        "href": f"{IMPROVEMENT_PATH}/items",
-                        "match": [f"{IMPROVEMENT_PATH}/items"],
-                    },
-                    {
-                        "label": "Conflicts",
-                        "href": f"{IMPROVEMENT_PATH}/conflicts",
-                        "match": [f"{IMPROVEMENT_PATH}/conflicts"],
-                    },
-                    {
-                        "label": "Source gaps",
-                        "href": f"{IMPROVEMENT_PATH}/source-gaps",
-                        "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
-                    },
-                    {
-                        "label": "Open questions",
-                        "href": f"{IMPROVEMENT_PATH}/questions",
-                        "match": [f"{IMPROVEMENT_PATH}/questions"],
-                    },
-                    {
-                        "label": "Loop health",
-                        "href": f"{IMPROVEMENT_PATH}/health",
-                        "match": [f"{IMPROVEMENT_PATH}/health"],
-                    },
-                    {
-                        "label": "Impact",
-                        "href": f"{IMPROVEMENT_PATH}/impact",
-                        "match": [f"{IMPROVEMENT_PATH}/impact"],
-                    },
-                ],
             },
             {
                 "label": "Knowledge digests",
@@ -508,9 +514,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # the set an admin touches to change the INSTANCE, never to change
             # what a colleague can find.
             {
-                "label": "Server config",
+                "label": "Instance settings",
                 "href": "/admin/server-config",
-                "gloss": "Edit instance.yaml from the browser",
+                "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
             },
             # ONE row for what were two: the managed prompts and the template
@@ -558,6 +564,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/activity",
                 "gloss": "Every admin and user-mutating action",
                 "match": ["/admin/activity"],
+                "when": "can_read_audit_log",
             },
             {
                 "label": "Telemetry",
@@ -570,12 +577,14 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",
                 "match": ["/admin/sessions"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Session analysis",
                 "href": "/admin/session-analysis",
                 "gloss": "Task categories, failures and sentiment across conversations",
                 "match": ["/admin/session-analysis"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Chat runners",
@@ -880,6 +889,16 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
     return counts
 
 
+def attention_hints(signals: Iterable[tuple[str, str]]) -> dict[str, str]:
+    parts: dict[str, list[str]] = {}
+    for path, phrase in signals:
+        for key in (resolve_active_href(path), resolve_active_section_key(path)):
+            if key:
+                slot = key if key.startswith("/") else "section:" + key
+                parts.setdefault(slot, []).append(phrase)
+    return {key: ", ".join(phrases) + " waiting" for key, phrases in parts.items()}
+
+
 def resolve_home_active(path: str) -> bool:
     """Whether the sidebar's first row (``ADMIN_NAV_HOME``) is the active one.
 
@@ -890,13 +909,31 @@ def resolve_home_active(path: str) -> bool:
     return path.rstrip("/") == "/admin"
 
 
-def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+def holder_entries(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
     for section in ADMIN_NAV_SECTIONS:
-        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
-        if key is None:
-            out.append(section)
+        for entry in _section_entries(section):
+            if entry.get("admin_only"):
+                continue
+            if entry.get("when") in ADMIN_NAV_RIGHT_FLAGS and is_enabled(entry["when"]):
+                out.append({"label": entry["label"], "href": entry["href"], "icon": section["icon"]})
+    return out
+
+
+def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+    out: list[dict] = []
+    pending_divider: str | None = None
+    for section in ADMIN_NAV_SECTIONS:
+        if section.get("when") and not is_enabled(section["when"]):
+            pending_divider = pending_divider or section.get("divider_before")
             continue
-        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
-        out.append({**section, key: entries})
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        shown = section
+        if key is not None:
+            entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+            shown = {**section, key: entries}
+        if pending_divider and not shown.get("divider_before"):
+            shown = {**shown, "divider_before": pending_divider}
+        pending_divider = None
+        out.append(shown)
     return out

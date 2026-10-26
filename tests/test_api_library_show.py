@@ -168,7 +168,7 @@ def _seed_full_library(user_id: str) -> dict[str, str]:
         )
         ids["data_app"] = "show-fixture-app"
 
-        for etype, name in (("skill", "Show Fixture Skill"), ("agent", "Show Fixture Agent")):
+        for etype, name in (("skill", "Show Fixture Skill"),):
             entity_id = f"show-fixture-{etype}"
             store_entities_repo().create(
                 id=entity_id,
@@ -313,9 +313,9 @@ def test_curated_plugin_still_dispatches_to_the_curated_builder(client):
     assert "version" in detail and "tagline" in detail
 
 
-def test_skill_and_agent_template_detail_from_the_store(client):
+def test_skill_detail_from_the_store(client):
     ids = _seed_full_library("analyst1")
-    for kind, field_id in (("skill", ids["skill"]), ("agent_template", ids["agent"])):
+    for kind, field_id in (("skill", ids["skill"]),):
         r = client["client"].get(
             f"/api/library/{kind}/{field_id}",
             headers={"Authorization": f"Bearer {client['analyst_token']}"},
@@ -323,7 +323,7 @@ def test_skill_and_agent_template_detail_from_the_store(client):
         assert r.status_code == 200, r.text
         detail = r.json()["detail"]
         assert detail["id"] == field_id
-        assert detail["type"] in ("skill", "agent")
+        assert detail["type"] == "skill"
 
 
 def test_data_package_detail_has_tables_with_synced_state(client):
@@ -336,6 +336,7 @@ def test_data_package_detail_has_tables_with_synced_state(client):
 
     ids = _seed_full_library("analyst1")
     table_id = "show_fixture_table"
+    upload_id = "collection_col_fixture_quarterly_sales_ab12cd34"
     table_registry_repo().register(
         id=table_id,
         name=table_id,
@@ -343,12 +344,21 @@ def test_data_package_detail_has_tables_with_synced_state(client):
         bucket="fixture",
         source_table="fixture",
     )
+    table_registry_repo().register(
+        id=upload_id,
+        name=upload_id,
+        source_type="collection",
+        bucket="col_fixture",
+        source_table=upload_id,
+        description="Uploaded file quarterly_sales in collection col_fixture",
+    )
     conn = get_system_db()
     try:
-        conn.execute(
-            "INSERT INTO data_package_tables (package_id, table_id) VALUES (?, ?)",
-            [ids["data_package"], table_id],
-        )
+        for member in (table_id, upload_id):
+            conn.execute(
+                "INSERT INTO data_package_tables (package_id, table_id) VALUES (?, ?)",
+                [ids["data_package"], member],
+            )
     finally:
         conn.close()
     sync_state_repo().update_sync(table_id, rows=1, file_size_bytes=1, hash="fixturehash", status="ok")
@@ -362,6 +372,10 @@ def test_data_package_detail_has_tables_with_synced_state(client):
     tables = {t["id"]: t for t in detail["tables"]}
     assert table_id in tables
     assert tables[table_id]["last_synced_at"] is not None, "last_synced_at must read sync_state.last_sync"
+    assert [(t["id"], t["display_name"]) for t in detail["tables"]] == [
+        (upload_id, "quarterly_sales"),
+        (table_id, table_id),
+    ]
 
 
 def test_memory_domain_detail_has_items_key(client):
@@ -371,7 +385,13 @@ def test_memory_domain_detail_has_items_key(client):
         headers={"Authorization": f"Bearer {client['analyst_token']}"},
     )
     assert r.status_code == 200, r.text
-    assert "items" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert (detail["slug"], detail["requirement"], detail["in_stack"], detail["items"]) == (
+        "show-fixture-domain",
+        "required",
+        True,
+        [],
+    )
 
 
 def test_data_app_detail_has_state_and_url(client):
@@ -382,8 +402,12 @@ def test_data_app_detail_has_state_and_url(client):
     )
     assert r.status_code == 200, r.text
     detail = r.json()["detail"]
-    assert "state" in detail
-    assert "url" in detail
+    assert (detail["slug"], detail["state"], detail["state_label"], detail["url"]) == (
+        "show-fixture-app",
+        "created",
+        "not deployed",
+        "/apps/show-fixture-app/",
+    )
 
 
 def test_data_app_hidden_id_is_not_found_never_403(client):
@@ -613,7 +637,7 @@ def test_a_single_row_lookup_does_not_sweep_the_other_sections(client, monkeypat
     calls.clear()
     listing = client["client"].get("/api/library", headers=auth)
     assert listing.status_code == 200
-    assert calls == ["skill", "plugin", "agent"], "a LISTING still sweeps everything (counts are whole-Library)"
+    assert calls == ["skill", "plugin"], "a LISTING still sweeps everything (counts are whole-Library)"
 
 
 def _seed_private_entity_granted_to(user_id: str, *, entity_id: str, owner: str = "viewer1") -> None:

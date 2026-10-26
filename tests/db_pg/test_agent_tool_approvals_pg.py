@@ -83,8 +83,6 @@ def _scope_connection(client, token, agent_id: str, source_id: str) -> None:
 
 @pytest.fixture
 def pg(seeded_app_both):
-    if seeded_app_both["backend"] != "pg":
-        pytest.skip("agent_tool_approvals is Postgres-only")
     return seeded_app_both
 
 
@@ -110,6 +108,7 @@ class TestDuckDbFailsClean:
 
 
 class TestRoundTrip:
+    @pytest.mark.pg_only
     def test_an_agent_starts_with_no_approvals_and_offers_approvable_agnes_tools(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
@@ -131,6 +130,7 @@ class TestRoundTrip:
             "kind": "agnes",
         }
 
+    @pytest.mark.pg_only
     def test_put_replaces_the_set_and_is_audited_without_content(self, pg):
         from src.repositories import audit_repo
 
@@ -155,12 +155,14 @@ class TestRoundTrip:
         assert params["agent_id"] == agent_id
         assert params["removed"] == ["agnes:report_issue"]
 
+    @pytest.mark.pg_only
     def test_duplicates_collapse(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
         r = c.put(_url(agent_id), json={"approvals": ["agnes:report_issue"] * 3}, headers=_h(token))
         assert r.json()["approvals"] == ["agnes:report_issue"]
 
+    @pytest.mark.pg_only
     def test_an_empty_put_clears_the_set(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
@@ -170,6 +172,7 @@ class TestRoundTrip:
 
 
 class TestValidation:
+    @pytest.mark.pg_only
     @pytest.mark.parametrize(
         "key",
         [
@@ -193,6 +196,7 @@ class TestValidation:
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["code"] == "invalid_grant_key"
 
+    @pytest.mark.pg_only
     def test_a_reachable_passthrough_tool_is_offered_and_approvable(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         _seed_passthrough_tool(granted_to_user="analyst1")
@@ -212,6 +216,7 @@ class TestValidation:
         assert r.status_code == 200, r.text
         assert r.json()["approvals"] == ["source:src_gh", "tool:t_gh_pr"]
 
+    @pytest.mark.pg_only
     def test_a_tool_outside_the_agents_scope_is_refused(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         _seed_passthrough_tool(granted_to_user="analyst1")
@@ -221,6 +226,7 @@ class TestValidation:
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_pr"]}, headers=_h(token))
         assert r.status_code == 400, r.text
 
+    @pytest.mark.pg_only
     def test_a_tool_the_owner_holds_no_grant_for_is_refused(self, pg):
         """The source is in the agent's scope, but this one tool on it was
         never granted to any group the owner is in."""
@@ -234,6 +240,7 @@ class TestValidation:
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_ungranted"]}, headers=_h(token))
         assert r.status_code == 400, r.text
 
+    @pytest.mark.pg_only
     def test_a_held_key_that_no_longer_validates_is_kept_not_blocking(self, pg):
         """The tool left the agent's reach after it was approved. Saving any
         other change must still work; the stale key is inert (an approval
@@ -250,6 +257,7 @@ class TestValidation:
 
 
 class TestAuthorization:
+    @pytest.mark.pg_only
     def test_an_admin_may_read_but_not_write_someone_elses_agent(self, pg):
         c = pg["client"]
         agent_id = _create_agent(c, pg["analyst_token"])
@@ -257,6 +265,7 @@ class TestAuthorization:
         r = c.put(_url(agent_id), json={"approvals": ["agnes:report_issue"]}, headers=_h(pg["admin_token"]))
         assert r.status_code == 403, r.text
 
+    @pytest.mark.pg_only
     def test_another_user_sees_nothing(self, pg):
         from app.auth.jwt import create_access_token
         from src.repositories import users_repo
@@ -268,6 +277,7 @@ class TestAuthorization:
         assert c.get(_url(agent_id), headers=_h(other)).status_code == 404
         assert c.put(_url(agent_id), json={"approvals": []}, headers=_h(other)).status_code == 404
 
+    @pytest.mark.pg_only
     def test_a_pat_cannot_write_approvals(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
@@ -280,6 +290,7 @@ class TestAuthorization:
 
 
 class TestLifecycle:
+    @pytest.mark.pg_only
     def test_approvals_die_with_the_agent(self, pg):
         from src.repositories import agent_tool_approvals_repo
 
@@ -289,6 +300,7 @@ class TestLifecycle:
         assert c.delete(f"/api/v1/agents/{agent_id}", headers=_h(token)).status_code == 204
         assert agent_tool_approvals_repo().list_keys(agent_id) == []
 
+    @pytest.mark.pg_only
     def test_replace_keeps_who_approved_a_key_that_stays(self, pg):
         from src.repositories import agent_tool_approvals_repo
 

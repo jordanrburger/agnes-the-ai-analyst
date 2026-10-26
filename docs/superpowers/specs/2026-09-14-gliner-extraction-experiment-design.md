@@ -83,8 +83,8 @@ Against that, three predicted weaknesses, each of which the scoring in §6 is
 built to isolate rather than average away:
 
 - **No cross-document entity resolution.** GLiNER emits the span
-  `AI Value Backlog`; the ontology requires
-  `engagement:vantable-systems-ai-value-backlog`. A deterministic slugger
+  `Ops Value Review`; the ontology requires
+  `engagement:vantable-systems-ops-value-review`. A deterministic slugger
   is applied post-hoc, and exact-vs-relaxed node scoring measures how much
   of any deficit is "missed it" versus "found it, mis-IDed it".
 - **Typed attributes.** `sow_date`, `price_usd`, `status` (an enum) are

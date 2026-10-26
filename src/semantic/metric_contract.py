@@ -24,8 +24,18 @@ MAX_IDENTIFIER_CHARS = 128
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _CONTRACT_KEYS = frozenset(
-    {"table", "aggregate", "required_predicates", "time_column", "timezone", "dimensions", "grains"}
+    {
+        "table",
+        "aggregate",
+        "required_predicates",
+        "time_column",
+        "time_column_cast",
+        "timezone",
+        "dimensions",
+        "grains",
+    }
 )
+TIME_COLUMN_CASTS: tuple[str, ...] = ("DATE", "TIMESTAMP")
 
 _AGGREGATES: tuple[type[exp.Expression], ...] = (exp.Sum, exp.Count, exp.Avg, exp.Min, exp.Max)
 
@@ -316,6 +326,12 @@ def normalize_contract(raw: Any) -> dict[str, Any]:
     time_column = raw.get("time_column")
     findings.extend(_identifier_findings(time_column, "time_column"))
 
+    time_column_cast = raw.get("time_column_cast")
+    if time_column_cast is not None and time_column_cast not in TIME_COLUMN_CASTS:
+        findings.append(
+            Finding("time_column_cast", "invalid_time_column_cast", f"must be one of {list(TIME_COLUMN_CASTS)}")
+        )
+
     aggregate = ""
     try:
         aggregate = canonical_aggregate(raw.get("aggregate") or "", "aggregate")
@@ -363,7 +379,7 @@ def normalize_contract(raw: Any) -> dict[str, Any]:
 
     if findings:
         raise ContractInvalid(findings)
-    return {
+    normalized: dict[str, Any] = {
         "table": str(table).strip(),
         "aggregate": aggregate,
         "required_predicates": sorted(set(predicates)),
@@ -372,6 +388,9 @@ def normalize_contract(raw: Any) -> dict[str, Any]:
         "dimensions": sorted(dimensions, key=str.lower),
         "grains": grains,
     }
+    if time_column_cast is not None:
+        normalized["time_column_cast"] = time_column_cast
+    return normalized
 
 
 _HASHED_METRIC_FIELDS: tuple[str, ...] = (
@@ -421,9 +440,11 @@ def definition_hash(metric: dict[str, Any], contract: dict[str, Any] | None) -> 
     return hash_snapshot(definition_snapshot(metric, contract))
 
 
-def prefill_contract(metric: dict[str, Any], table_id: str | None) -> dict[str, Any]:
+def prefill_contract(
+    metric: dict[str, Any], table_id: str | None, time_column_cast: str | None = None
+) -> dict[str, Any]:
     time_column = metric.get("time_column")
-    return {
+    prefilled: dict[str, Any] = {
         "table": table_id or "",
         "aggregate": metric.get("expression") or "",
         "required_predicates": list(metric.get("filters") or []),
@@ -432,3 +453,6 @@ def prefill_contract(metric: dict[str, Any], table_id: str | None) -> dict[str, 
         "dimensions": list(metric.get("dimensions") or []),
         "grains": [],
     }
+    if time_column_cast is not None:
+        prefilled["time_column_cast"] = time_column_cast
+    return prefilled

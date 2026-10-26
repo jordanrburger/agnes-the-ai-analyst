@@ -1,2 +1,0 @@
-### Changed
-- The submission examples page (`/store/examples`) now runs on the new frontend. It shows the same limits table, review note and rejected/passing examples for skills, agents, plugins and commands. The limits are read live from `GET /api/store/guardrails`, and the `#skill`, `#agent`, `#plugin` and `#command` links from guardrail findings still jump to their sections. The rejected and passing examples are now stacked instead of side by side.

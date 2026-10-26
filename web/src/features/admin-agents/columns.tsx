@@ -1,5 +1,25 @@
 import { Badge, ButtonInline } from '@keboola/design'
-import { RowActions, type Column, type Facet, type RowAction } from '../../patterns'
+import {
+  OverflowMenu,
+  RowActions,
+  StatusMark,
+  type ActionsColumn,
+  type Column,
+  type Facet,
+  type OverflowMenuItem,
+  type RowAction,
+} from '../../patterns'
+import {
+  SHARING_FIELD,
+  SHARING_LABEL,
+  SHARING_PENDING,
+  type SharingLevel,
+} from '../../patterns/sharing'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { glassEnabled } from '../../patterns/glass/glassLooks'
+import { adminAvatarState } from './avatarState'
+import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { statusFromFacts, statusWordsFor } from '../agents-list/model'
 import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
@@ -15,6 +35,14 @@ export const LEAVER_FACET_VALUE = 'Left behind only'
 export const WAITING_FACET_KEY = 'waiting'
 export const WAITING_FACET_VALUE = 'Only these'
 
+const SHARING_UNKNOWN = 'Unknown'
+
+export function agentSharingLevel(row: AdminAgentRow): SharingLevel | null {
+  if (!row.shares_known) return null
+  if (row.shares.some((s) => s.is_everyone)) return 'everyone'
+  return row.shares.length > 0 ? 'groups' : 'private'
+}
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -24,19 +52,70 @@ export function isLeftBehind(row: AdminAgentRow): boolean {
   return departed && (!row.is_default || row.live_tokens > 0)
 }
 
-export function agentSearchText(row: AdminAgentRow): string[] {
-  return [row.name, row.role, row.owner_name ?? '', row.owner_email ?? '', row.slug ?? '']
+export function agentName(row: AdminAgentRow, brand: string): string {
+  return row.is_default ? brand : row.name
 }
+
+const isUnpublished = (row: AdminAgentRow) => !row.is_default && row.status !== 'ready'
+
+export function adminAgentStatus(row: AdminAgentRow): { tone: StatusTone; label: string } | null {
+  if (!row.run_health_known)
+    return isUnpublished(row) ? { tone: 'draft', label: STATUS_WORDS.draft } : null
+  const status = statusFromFacts({
+    asking: row.asking,
+    failed: row.failed,
+    stuck: row.stuck,
+    running: row.running,
+    unavailable: row.owner_state === 'deactivated' || row.owner_state === 'missing',
+    published: !isUnpublished(row),
+  })
+  if (status.tone === 'needs-you') return { tone: status.tone, label: NEEDS_OWNER_WORD }
+  return { tone: status.tone, label: statusWordsFor(status, row.asking) }
+}
+
+function adminRunStatus(row: AdminAgentRow): { tone: StatusTone; label: string } | null {
+  const status = adminAgentStatus(row)
+  return status && status.tone !== 'draft' ? status : null
+}
+
+export function agentSearchText(row: AdminAgentRow, brand = ''): string[] {
+  return [
+    row.is_default ? brand : '',
+    row.name,
+    row.role,
+    row.owner_name ?? '',
+    row.owner_email ?? '',
+    row.slug ?? '',
+  ]
+}
+
+const STATE_OPTIONS = [
+  NEEDS_OWNER_WORD,
+  STATUS_WORDS.failed,
+  STATUS_WORDS.stuck,
+  STATUS_WORDS.running,
+  STATUS_WORDS.unavailable,
+  STATUS_WORDS.ready,
+  STATUS_WORDS.draft,
+]
 
 export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
   { key: 'owner', label: 'Owner', multi: true, values: (r) => [OWNER_FACET[r.owner_state]] },
-  { key: 'status', label: 'State', values: (r) => [r.status === 'ready' ? 'Ready' : 'Draft'] },
+  {
+    key: 'status',
+    label: 'State',
+    options: STATE_OPTIONS,
+    order: STATE_OPTIONS,
+    values: (r) => [adminAgentStatus(r)?.label ?? 'Unknown'],
+  },
   {
     key: 'shared',
-    label: 'Who can use it',
-    values: (r) => [
-      !r.shares_known ? 'Unknown' : r.shares.length > 0 ? 'Shared with a group' : 'Owner only',
-    ],
+    label: SHARING_FIELD,
+    order: [SHARING_LABEL.private, SHARING_LABEL.groups, SHARING_LABEL.everyone, SHARING_UNKNOWN],
+    values: (r) => {
+      const level = agentSharingLevel(r)
+      return [level ? SHARING_LABEL[level] : SHARING_UNKNOWN]
+    },
   },
   {
     key: 'tokens',
@@ -48,7 +127,7 @@ export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
   {
     key: 'reach',
     label: 'Reach',
-    values: (r) => [r.reach.kind === 'narrowed' ? 'Narrowed' : 'Everything the owner has'],
+    values: (r) => [reachFacet(r)],
   },
   {
     key: LEAVER_FACET_KEY,
@@ -57,73 +136,68 @@ export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
   },
   {
     key: WAITING_FACET_KEY,
-    label: 'Waiting for approval',
+    label: SHARING_PENDING,
     values: (r) => (r.pending_shares.length > 0 ? [WAITING_FACET_VALUE] : []),
   },
 ]
 
-function StatusPill({ row }: { row: AdminAgentRow }) {
-  if (row.is_default) {
-    if (row.name.toLowerCase() === 'default') return null
-    return (
-      <Badge
-        variant="pill"
-        color="gray-inverse"
-        title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted"
-      >
-        Default
-      </Badge>
-    )
-  }
-  if (row.status === 'ready')
-    return (
-      <Badge variant="pill" color="green-inverse">
-        Ready
-      </Badge>
-    )
-  return (
-    <Badge variant="pill" color="gray-inverse">
-      Draft
-    </Badge>
-  )
-}
-
 function RoleLine({ row }: { row: AdminAgentRow }) {
-  if (row.role)
-    return (
-      <div>
-        <small title={row.role}>{row.role}</small>
-      </div>
-    )
-  if (row.is_default)
-    return (
-      <div>
-        <small>The plain chat, as this person</small>
-      </div>
-    )
+  const role = row.role || (row.is_default ? 'Built in · every chat starts here' : 'No role yet')
+  const text = !isUnpublished(row)
+    ? role
+    : row.role
+      ? `${STATUS_WORDS.draft} · ${role}`
+      : STATUS_WORDS.draft
   return (
     <div>
-      <small>No role yet</small>
+      <small title={row.role || undefined}>{text}</small>
     </div>
   )
 }
 
-function AgentCell({ row, onOpen }: { row: AdminAgentRow; onOpen: (row: AdminAgentRow) => void }) {
+function AgentCell({
+  row,
+  brand,
+  onOpen,
+}: {
+  row: AdminAgentRow
+  brand: string
+  onOpen: (row: AdminAgentRow) => void
+}) {
+  const name = agentName(row, brand)
+  const status = adminRunStatus(row)
   return (
-    <>
-      <div>
-        <ButtonInline
-          type="button"
-          className="tw:font-semibold"
-          aria-label={`Open “${row.name}”`}
-          onClick={() => onOpen(row)}
-        >
-          {row.name}
-        </ButtonInline>{' '}
-        <StatusPill row={row} />
+    <div className="tw:flex tw:items-center tw:gap-3">
+      <AgentAvatar
+        seed={row.id}
+        kind={
+          row.is_default
+            ? 'default'
+            : glassEnabled() && row.owner_state === 'deactivated'
+              ? 'gone'
+              : 'named'
+        }
+        size={28}
+        state={glassEnabled() ? adminAvatarState(row) : undefined}
+        look={row.avatar}
+      />
+      <div className="tw:min-w-0">
+        <div>
+          <ButtonInline
+            type="button"
+            variant="link-reverse"
+            color="dark"
+            className="tw:text-left tw:font-semibold"
+            aria-label={`Open “${name}”`}
+            onClick={() => onOpen(row)}
+          >
+            {name}
+          </ButtonInline>{' '}
+          {status && <StatusMark tone={status.tone} label={status.label} quiet />}
+        </div>
+        <RoleLine row={row} />
       </div>
-      <RoleLine row={row} />
-    </>
+    </div>
   )
 }
 
@@ -131,13 +205,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'unknown') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="gray-inverse"
-          title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
-        >
-          Owner unknown
-        </Badge>
+        <span title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">
+          <StatusMark tone="unavailable" label="Owner unknown" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -147,14 +217,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'missing') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="red"
-          className="tw:bg-error-100 tw:text-error-700"
-          title="The owner's account no longer exists; nothing can authenticate as it"
-        >
-          Account gone
-        </Badge>
+        <span title="The owner's account no longer exists; nothing can authenticate as it">
+          <StatusMark tone="failed" label="Account gone" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -165,13 +230,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
     <>
       <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
       {row.owner_state === 'deactivated' && (
-        <Badge
-          variant="pill"
-          color="orange-inverse"
-          title="Deactivated account — its agents, tokens and shares stay until an admin acts"
-        >
-          Deactivated
-        </Badge>
+        <span title="Deactivated account — its agents, tokens and shares stay until an admin acts">
+          <StatusMark tone="stopped" label="Deactivated" />
+        </span>
       )}
       {row.owner_state === 'system' && (
         <Badge
@@ -191,40 +252,86 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   )
 }
 
-function ReachCell({ row }: { row: AdminAgentRow }) {
-  if (row.reach.kind === 'all') {
-    return (
-      <span title="No knowledge or capability attached and every scope mode is open — the agent reaches exactly what the owner does">
-        Everything the owner has
-      </span>
-    )
+function reachOwner(row: AdminAgentRow): string {
+  const name = row.owner_name ?? ''
+  if (!name) return 'the owner'
+  return row.owner_state === 'system' ? name : (name.split(' ')[0] ?? name)
+}
+
+const OPEN_AREA_WORDS: [keyof AdminAgentRow['reach'], string][] = [
+  ['tables_mode', 'data'],
+  ['plugins_mode', 'skills'],
+  ['connections_mode', 'connections'],
+  ['memory_mode', 'memory'],
+]
+
+function listWords(parts: string[]): string {
+  if (parts.length <= 1) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function attachedParts(reach: AdminAgentRow['reach']): string[] {
+  const data = (reach.packages ?? 0) + (reach.collections ?? 0)
+  const typed = [
+    data ? plural(data, 'data source', 'data sources') : '',
+    reach.memory_domains ? plural(reach.memory_domains, 'memory domain', 'memory domains') : '',
+    reach.skills ? plural(reach.skills, 'skill', 'skills') : '',
+    reach.connections ? plural(reach.connections, 'connection', 'connections') : '',
+  ].filter(Boolean)
+  if (typed.length) return typed
+  const total = reach.knowledge + reach.plugins
+  return total ? [plural(total, 'item', 'items')] : []
+}
+
+type ReachBranch = 'all' | 'attached' | 'areas' | 'none'
+
+function reachShape(row: AdminAgentRow): {
+  branch: ReachBranch
+  open: string[]
+  attached: string[]
+} {
+  const open = OPEN_AREA_WORDS.filter(([mode]) => row.reach[mode] === 'all').map(([, w]) => w)
+  const attached = attachedParts(row.reach)
+  if (row.reach.kind === 'all') return { branch: 'all', open, attached }
+  if (attached.length) return { branch: 'attached', open, attached }
+  return { branch: open.length ? 'areas' : 'none', open, attached }
+}
+
+export function reachWords(row: AdminAgentRow): { text: string; extra: string | null } {
+  const owner = reachOwner(row)
+  const { branch, open, attached } = reachShape(row)
+  const areas = open.length ? `${owner} can reach in ${listWords(open)}` : ''
+  if (branch === 'all') return { text: `Everything ${owner} can reach`, extra: null }
+  if (branch === 'attached') {
+    return {
+      text: `Only what ${owner} attached: ${attached.join(', ')}`,
+      extra: areas ? `Plus everything ${areas}` : null,
+    }
   }
-  const { knowledge, plugins } = row.reach
-  const open = [
-    row.reach.tables_mode,
-    row.reach.plugins_mode,
-    row.reach.connections_mode,
-    row.reach.memory_mode,
-  ].filter((m) => m === 'all').length
+  if (branch === 'areas') return { text: `Everything ${areas}, nothing else`, extra: null }
+  return { text: 'Nothing attached yet', extra: null }
+}
+
+const REACH_FACET: Record<ReachBranch, string> = {
+  all: 'Everything the owner can reach',
+  attached: 'Only what was attached',
+  areas: 'Everything in some areas',
+  none: 'Nothing attached yet',
+}
+
+function reachFacet(row: AdminAgentRow): string {
+  return REACH_FACET[reachShape(row).branch]
+}
+
+function ReachCell({ row }: { row: AdminAgentRow }) {
+  const { text, extra } = reachWords(row)
   return (
     <>
-      <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">
-        Narrowed
-      </span>{' '}
-      {knowledge || plugins ? (
-        <small>
-          {' · '}
-          {plural(knowledge, 'source', 'sources')},{' '}
-          {plural(plugins, 'skill or connection', 'skills and connections')}
-        </small>
-      ) : open > 0 ? (
-        <small title="Some areas use everything the owner can reach; nothing is attached in the others">
-          {' · open areas, nothing attached'}
-        </small>
-      ) : (
-        <small title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing">
-          {' · pinned scope, nothing selected'}
-        </small>
+      <span>{text}</span>
+      {extra && (
+        <div>
+          <small>{extra}</small>
+        </div>
       )}
     </>
   )
@@ -240,11 +347,9 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
     <div className="tw:mt-1">
       <a
         href={`/admin/agents/requests#request-${first.request_id}`}
-        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
+        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
       >
-        <Badge variant="pill" color="orange-inverse">
-          Share pending
-        </Badge>
+        <StatusMark tone="needs-you" label={SHARING_PENDING} />
       </a>
     </div>
   )
@@ -252,18 +357,19 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
 
 function WhoCell({ row }: { row: AdminAgentRow }) {
   const blocks = <SharePendingChip row={row} />
-  if (!row.shares_known) {
+  const level = agentSharingLevel(row)
+  if (!level) {
     return (
       <>
-        <small title="The grants table could not be read">Unknown</small>
+        <small title="The grants table could not be read">{SHARING_UNKNOWN}</small>
         {blocks}
       </>
     )
   }
-  if (row.shares.length === 0)
+  if (level === 'private')
     return (
       <>
-        <small>Owner only</small>
+        <small>{SHARING_LABEL.private}</small>
         {blocks}
       </>
     )
@@ -271,7 +377,11 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
   return (
     <>
       <a href="/admin/access" title={names.join(', ')}>
-        {row.shares.length === 1 ? names[0] : `${row.shares.length} groups`}
+        {level === 'everyone'
+          ? SHARING_LABEL.everyone
+          : row.shares.length === 1
+            ? names[0]
+            : `${row.shares.length} groups`}
       </a>{' '}
       {row.owner_state === 'deactivated' && (
         <small title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
@@ -303,6 +413,7 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
 
 export interface AgentColumnHandlers {
   onOpen: (row: AdminAgentRow) => void
+  brand: string
 }
 
 export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
@@ -310,7 +421,7 @@ export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
     {
       id: 'agent',
       header: 'Agent',
-      cell: (r) => <AgentCell row={r} onOpen={h.onOpen} />,
+      cell: (r) => <AgentCell row={r} brand={h.brand} onOpen={h.onOpen} />,
     },
     {
       id: 'owner',
@@ -326,7 +437,7 @@ export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
     },
     {
       id: 'who',
-      header: 'Who can use it',
+      header: SHARING_FIELD,
       headTitle:
         "Groups granted this agent — each member uses it with their own access, limited to the agent's",
       cell: (r) => <WhoCell row={r} />,
@@ -342,8 +453,10 @@ export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
 
 export interface AgentActionHandlers {
   onRevoke: (row: AdminAgentRow) => void
+  onTransfer: (row: AdminAgentRow) => void
   onDelete: (row: AdminAgentRow) => void
   busy: (row: AdminAgentRow) => boolean
+  brand: string
 }
 
 export function agentRowActions(row: AdminAgentRow, h: AgentActionHandlers) {
@@ -357,30 +470,44 @@ export function agentRowActions(row: AdminAgentRow, h: AgentActionHandlers) {
       onClick: () => h.onRevoke(row),
     })
   }
-  if (!row.is_default && row.owner_state !== 'system') {
-    actions.push({
-      label: 'Delete',
-      disabled: busy,
-      title: 'Soft-delete the agent, revoke its tokens, drop its sharing grants',
-      onClick: () => h.onDelete(row),
-    })
-  }
+  const menu: OverflowMenuItem[] =
+    !row.is_default && row.owner_state !== 'system'
+      ? [
+          { label: 'Transfer ownership…', disabled: busy, onSelect: () => h.onTransfer(row) },
+          { label: 'Delete', danger: true, disabled: busy, onSelect: () => h.onDelete(row) },
+        ]
+      : []
   return (
-    <>
-      <RowActions actions={actions} />
+    <div className="tw:flex tw:items-center tw:gap-2">
       {row.is_default && (
-        <small title="The seeded default agent is the plain chat's identity; it lives and dies with the account">
-          Default · stays with the account
+        <small
+          className="tw:whitespace-nowrap"
+          title="The built-in agent is the plain chat's identity; it lives and dies with the account"
+        >
+          Built in · stays with the account
         </small>
       )}
       {!row.is_default && row.owner_state === 'system' && (
-        <small title="A platform component running as an agent — not a person's to delete">
+        <small
+          className="tw:whitespace-nowrap"
+          title="A platform component running as an agent — not a person's to delete"
+        >
           Part of the platform
         </small>
       )}
-    </>
+      <span className="tw:ml-auto tw:flex tw:items-center tw:gap-2">
+        <RowActions actions={actions} />
+        <OverflowMenu
+          label={`More actions for “${agentName(row, h.brand)}”`}
+          variant="invisible"
+          items={menu}
+        />
+      </span>
+    </div>
   )
 }
+
+export const AGENT_ACTIONS_COLUMN: ActionsColumn = { className: '', headClassName: '' }
 
 export function agentRowClassName(row: AdminAgentRow, targetId: string): string | undefined {
   return row.id === targetId ? 'is-target' : undefined
@@ -394,7 +521,8 @@ export function leaverText(count: number, tokens: number) {
   return (
     <>
       <strong>{plural(count, 'agent belongs', 'agents belong')} to people who have left</strong> —
-      deactivating an account does not touch its agents.{' '}
+      deactivating an account does not touch its agents. Transfer each one to someone else or delete
+      it from its row menu.{' '}
       {tokens > 0
         ? `${plural(tokens, 'agent token', 'agent tokens')} minted for them ${tokens === 1 ? 'is' : 'are'} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.`
         : 'None of them holds a live token.'}

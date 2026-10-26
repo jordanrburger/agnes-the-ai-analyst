@@ -55,6 +55,9 @@ DESTINATION_WATCH_RELAY = "watch_relay"
 
 NOT_DISPATCHED_ERROR = "agent job ended before its prompt was sent"
 UNKNOWN_OUTCOME_ERROR = "agent turn outcome unknown: the prompt may or may not have run"
+SERVER_RESTART_ERROR = "Interrupted by a server restart before it finished. Run it again."
+UNKNOWN_OUTCOME_ERRORS = frozenset({UNKNOWN_OUTCOME_ERROR, SERVER_RESTART_ERROR})
+SERVER_RESTART_INTERRUPTIONS = frozenset({"server_shutdown", "gateway_handover"})
 
 _RUN_STATUS_FOR_JOB_STATUS = {"done": "succeeded", "failed": "failed"}
 _CREATE_ATTEMPTS = 4
@@ -254,6 +257,8 @@ class AgentJobProtocolPgRepository:
         require_sql: str | None = None,
         require_params: dict | None = None,
         lock_key: str | None = None,
+        lock_shared: bool = False,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
         bind: bool = True,
     ) -> dict[str, Any] | None:
         if job_kind == DURABLE_AGENT_JOB_KIND and run is None and run_id is None:
@@ -266,7 +271,8 @@ class AgentJobProtocolPgRepository:
         now = _now()
         with self._engine.begin() as conn:
             if lock_key is not None:
-                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+                lock_fn = "pg_advisory_xact_lock_shared" if lock_shared else "pg_advisory_xact_lock"
+                conn.execute(sa.text(f"SELECT {lock_fn}(hashtext(:k))"), {"k": lock_key})
             row = None
             deduped = False
             for _ in range(_CREATE_ATTEMPTS):
@@ -320,6 +326,8 @@ class AgentJobProtocolPgRepository:
                         ),
                         {"job_id": job["id"], "run_id": bound_run_id, "now": now},
                     )
+                if in_txn is not None:
+                    in_txn(conn, {**job, "run_id": bound_run_id})
         if not deduped:
             notify_job_waiters(self._engine)
         job["deduped"] = deduped
@@ -945,7 +953,9 @@ class AgentJobProtocolPgRepository:
             kind = row["error_kind"] or "turn_failed"
             message = row["error_message"] or kind
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
-        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
+        restarted = row is None or row["error_kind"] is None or row["error_kind"] in SERVER_RESTART_INTERRUPTIONS
+        error = SERVER_RESTART_ERROR if restarted else UNKNOWN_OUTCOME_ERROR
+        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": error}
 
     def reconcile_terminal(
         self, job_id: str, *, deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   KindGlyph,
+  StatusMark,
   type ActionsColumn,
   type Column,
   type Facet,
@@ -8,62 +9,6 @@ import {
   type FlatOrdering,
 } from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
-
-function WarnGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 4.5 21 19.5H3L12 4.5Z"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 10v3.5M12 16.4v.2"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
-
-function DataGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <ellipse cx={12} cy={6} rx={7.5} ry={3} stroke="currentColor" strokeWidth={1.7} />
-      <path
-        d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"
-        stroke="currentColor"
-        strokeWidth={1.7}
-      />
-      <path
-        d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"
-        stroke="currentColor"
-        strokeWidth={1.7}
-      />
-    </svg>
-  )
-}
-
-function MemoryGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <path
-        d="M12 4c-2 0-3.5 1.4-3.5 3.2 0 .3 0 .6.1.9C7.2 8.6 6.3 9.8 6.3 11.3c0 1 .4 1.9 1.1 2.5-.2.4-.3.9-.3 1.4 0 1.8 1.5 3.2 3.4 3.2.6 0 1.1-.1 1.5-.4V4Z"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 4c2 0 3.5 1.4 3.5 3.2 0 .3 0 .6-.1.9 1.4.5 2.3 1.7 2.3 3.2 0 1-.4 1.9-1.1 2.5.2.4.3.9.3 1.4 0 1.8-1.5 3.2-3.4 3.2-.6 0-1.1-.1-1.5-.4"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
 
 function NameCell({
   href,
@@ -79,7 +24,7 @@ function NameCell({
   return (
     <a className="adp-row__name" href={href}>
       <span className={`adp-row__glyph adp-row__glyph--${glyph}`} aria-hidden="true">
-        {glyph === 'data' ? <DataGlyph /> : <MemoryGlyph />}
+        <KindGlyph kind={glyph} />
       </span>
       <span className="adp-row__text">
         <b>{name}</b>
@@ -101,11 +46,10 @@ export function shareReadout(shares: OverviewShare[]): ReactNode {
   if (shares.length === 0) {
     return (
       <span
-        className="fbar-card__access fbar-card__access--fixed adp-share--none"
+        className="fbar-card__access fbar-card__access--fixed"
         title="No group has been granted this — it appears in nobody's Library"
       >
-        <WarnGlyph />
-        <span>Not shared</span>
+        <StatusMark tone="needs-you" label="Not shared" />
       </span>
     )
   }
@@ -141,12 +85,10 @@ export const PACKAGE_COLUMNS: Column<OverviewPackage>[] = [
     cell: (p) =>
       p.table_count === 0 ? (
         <a
-          className="adp-chip adp-chip--warn"
           href={`/admin/tables?assign_to=${encodeURIComponent(p.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
+          <StatusMark tone="needs-you" label="None" />
         </a>
       ) : (
         <span className="adp-num">{p.table_count}</span>
@@ -209,8 +151,8 @@ export const DOMAIN_COLUMNS: Column<OverviewDomain>[] = [
     col: { width: '14%' },
     cell: (d) =>
       d.items_count === 0 ? (
-        <span className="adp-chip adp-chip--warn" title="This domain holds no memory items yet">
-          <span>None</span>
+        <span title="This domain holds no memory items yet">
+          <StatusMark tone="needs-you" label="None" />
         </span>
       ) : (
         <span className="adp-num">{d.items_count}</span>
@@ -279,17 +221,13 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
     cell: (e) =>
       e.contents === 0 && e.package ? (
         <a
-          className="adp-chip adp-chip--warn"
           href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
+          <StatusMark tone="needs-you" label="None" />
         </a>
       ) : e.contents === 0 ? (
-        <span className="adp-chip adp-chip--warn">
-          <span>None</span>
-        </span>
+        <StatusMark tone="needs-you" label="None" />
       ) : (
         <span className="adp-num">
           {e.contents}{' '}

@@ -18,10 +18,120 @@ USED to work, which is the case worth warning about unprompted.
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.services.connection_popularity import InstancePopularity
+
+_CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 
 
-def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list[dict[str, Any]]:
+def _caller_access(user: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    from app.api.mcp_passthrough import visible_passthrough_sources
+    from src.mcp_catalog import readable_source_name
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    enabled: dict[str, dict[str, str]] = {}
+    for tool in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True):
+        enabled.setdefault(tool["source_id"], {})[tool["exposed_name"]] = tool["original_name"]
+    access: dict[str, dict[str, Any]] = {}
+    for source in visible_passthrough_sources(user):
+        callable_tools = [tool for tool in source["tools"] if tool["allowed"]]
+        if not callable_tools:
+            continue
+        names = enabled.get(source["id"], {})
+        callable_names = {tool["name"] for tool in callable_tools}
+        access[source["id"]] = {
+            "level": "change" if any(tool["mutating"] for tool in callable_tools) else "view",
+            "full": callable_names >= set(names),
+            "tools": [readable_source_name(names.get(tool["name"], tool["name"])) for tool in callable_tools],
+        }
+    return access
+
+
+def _offered_source_ids() -> set[str]:
+    from app.resource_types import ResourceType
+    from app.services.mcp_member_access import sources_with_member_access
+    from src.repositories import resource_grants_repo, tool_registry_repo, user_groups_repo
+
+    group_ids = [group["id"] for group in user_groups_repo().list_all()]
+    offered = {tool["source_id"] for tool in tool_registry_repo().list_passthrough_for_groups(group_ids)}
+    member_access = sources_with_member_access()
+    if member_access:
+        granted = {
+            row["resource_id"] for row in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
+        }
+        offered |= member_access & granted
+    return offered
+
+
+def _attention(*, stored: bool, has_secret: bool, can_act: bool, access_level: str | None) -> str | None:
+    if stored and not can_act:
+        return "no_longer_available"
+    if stored and not has_secret:
+        return "sign_in_again"
+    if has_secret and access_level is None:
+        return "setup_incomplete"
+    return None
+
+
+def _catalog_fields(
+    src: dict[str, Any],
+    status: dict[str, Any],
+    *,
+    access: dict[str, Any] | None,
+    popularity: InstancePopularity,
+    offered: bool,
+) -> dict[str, Any]:
+    from app.services.connection_popularity import source_catalog_entry, source_key
+    from src.mcp_catalog import catalog_family, family_member_label, readable_source_name
+
+    entry = source_catalog_entry(src)
+    slug = entry["slug"] if entry else None
+    family = catalog_family(entry)
+    can_do: list[str] = []
+    cannot_do = ""
+    example_question = ""
+    access_level = access["level"] if access else None
+    if access and entry and access["full"]:
+        can_do = list(entry.get("can_do_read") or [])
+        if access_level == "change":
+            can_do += list(entry.get("can_do_write") or [])
+        else:
+            cannot_do = entry.get("cannot_do_read") or ""
+        example_question = entry.get("example_question") or ""
+    elif access:
+        can_do = list(access["tools"])
+    key = source_key(src)
+    return {
+        "display_name": entry["name"] if entry else readable_source_name(src["name"]),
+        "summary": (entry.get("summary") or entry["description"]) if entry else "",
+        "category": entry["category"] if entry else "Other",
+        "catalog_slug": slug,
+        "has_icon": bool(slug) and (_CATALOG_ICON_DIR / f"{slug}.svg").is_file(),
+        "can_do": can_do,
+        "cannot_do": cannot_do,
+        "example_question": example_question,
+        "access_level": access_level,
+        "attention": _attention(
+            stored=status["stored"],
+            has_secret=status["has_secret"],
+            can_act=status["can_act"],
+            access_level=access_level,
+        ),
+        "family": family,
+        "family_label": family_member_label(entry) if entry and family else None,
+        "user_count": popularity.user_count(key),
+        "popular": popularity.is_popular(key),
+        "offered": offered,
+    }
+
+
+def connection_statuses(
+    user: dict[str, Any], *, is_admin: bool = False, popularity: InstancePopularity | None = None
+) -> list[dict[str, Any]]:
     """The caller's per-user MCP sources with their connection state.
 
     Each entry: ``id``, ``name``, ``transport``, ``hint_html``, ``auth_kind``
@@ -49,6 +159,8 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
 
     enabled_for_caller = member_access_source_ids_for(user.get("id"))
     caller_is_admin = bool(is_admin)
+    caller_access = _caller_access(user) if popularity is not None else {}
+    offered_ids = _offered_source_ids() if popularity is not None and caller_is_admin else None
     sources: list[dict] = []
     from src.wallet.access_classify import without_purchased
 
@@ -101,6 +213,16 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
                 "expires_at": expires_at,
             }
         )
+        if popularity is not None:
+            sources[-1].update(
+                _catalog_fields(
+                    src,
+                    sources[-1],
+                    access=caller_access.get(src["id"]),
+                    popularity=popularity,
+                    offered=offered_ids is None or src["id"] in offered_ids,
+                )
+            )
     return sources
 
 
@@ -146,3 +268,18 @@ def connection_state_by_source(user: Any) -> dict[str, str]:
         else:
             states[status["id"]] = "sign_in_needed"
     return states
+
+
+def connection_fix_href(source_id: str) -> str:
+    return library_connection_href(source_id)
+
+
+def library_connection_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    from app.instance_config import get_plugins_destination_enabled
+
+    selected = quote(f"mcp_source:{source_id}", safe="")
+    if get_plugins_destination_enabled():
+        return f"/plugins?sel={selected}"
+    return f"/library?view=connections&sel={selected}"

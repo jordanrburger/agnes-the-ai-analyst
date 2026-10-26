@@ -10,11 +10,15 @@ import {
   type RefObject,
 } from 'react'
 import { AppLink } from './AppLink'
+import { GooPill } from './Segmented'
+import { useLookNext } from './look'
+import { useNarrow } from './useNarrow'
 
 export interface ViewTab {
   id: string
   label: string
   count?: number
+  countTone?: 'info'
   href: string
   changed?: boolean
   saved?: boolean
@@ -23,6 +27,7 @@ export interface ViewTab {
 export interface ViewPlace {
   id: string
   label: string
+  hint?: string
   icon: ReactNode
   href: string
 }
@@ -33,6 +38,7 @@ export interface ViewTabsProps {
   places?: readonly ViewPlace[]
   activePlaceId?: string | null
   onNew?: () => void
+  newDisabled?: boolean
   onEdit?: (id: string) => void
   onSelect?: (id: string, kind: 'view' | 'place') => void
   compact?: boolean
@@ -67,7 +73,11 @@ function ViewLabel({ view }: { view: ViewTab }) {
       <span className="tw:max-w-40 tw:truncate" title={view.label}>
         {view.label}
       </span>
-      {view.count !== undefined && <span className="tab-strip__count">{view.count}</span>}
+      {view.count !== undefined && (
+        <span className="tab-strip__n" data-tone={view.countTone}>
+          {view.count}
+        </span>
+      )}
       {view.changed && <ChangedDot name={view.label} />}
     </>
   )
@@ -78,6 +88,8 @@ function Tab({
   active,
   icon,
   label,
+  hint,
+  place = false,
   children,
   onOpen,
 }: {
@@ -85,29 +97,33 @@ function Tab({
   active: boolean
   icon?: ReactNode
   label?: string
+  hint?: string
+  place?: boolean
   children?: ReactNode
   onOpen?: () => void
 }) {
-  const className = active ? 'tab-strip__item is-active' : 'tab-strip__item'
+  const className = ['tab-strip__item', place ? 'tab-strip__place' : '', active ? 'is-active' : '']
+    .filter(Boolean)
+    .join(' ')
   const current = active ? ('page' as const) : undefined
-  if (!onOpen)
-    return (
-      <AppLink
-        href={href}
-        className={className}
-        aria-label={label}
-        title={label}
-        aria-current={current}
-      >
-        {icon}
-        {children}
-      </AppLink>
-    )
-  return (
+  const tip = place ? (label ?? hint) : undefined
+  const title = tip ? undefined : (label ?? hint)
+  const link = !onOpen ? (
+    <AppLink
+      href={href}
+      className={className}
+      aria-label={label}
+      title={title}
+      aria-current={current}
+    >
+      {icon}
+      {children}
+    </AppLink>
+  ) : (
     <a
       href={href}
       aria-label={label}
-      title={label}
+      title={title}
       className={className}
       aria-current={current}
       onClick={(event) => {
@@ -120,6 +136,12 @@ function Tab({
       {children}
     </a>
   )
+  if (!tip) return link
+  return (
+    <Tooltip tooltip={tip} triggerAsChild>
+      {link}
+    </Tooltip>
+  )
 }
 
 function useFit(
@@ -127,16 +149,25 @@ function useFit(
   measure: RefObject<HTMLElement | null>,
   builtinCount: number,
   key: string,
-): { builtins: number; views: number } {
-  const [fit, setFit] = useState({ builtins: builtinCount, views: 0 })
+): { builtins: number; views: number; full: number } {
+  const [fit, setFit] = useState({ builtins: builtinCount, views: 0, full: 0 })
   useLayoutEffect(() => {
     const box = container.current
     const ruler = measure.current
     if (!box || !ruler) return
     const compute = () => {
       const widths = Array.from(ruler.children).map((el) => (el as HTMLElement).offsetWidth)
+      const full = widths.slice(0, builtinCount).reduce((sum, w) => sum + w + 2, 8)
+      if (getComputedStyle(box).flexShrink === '0') {
+        setFit((prev) =>
+          prev.builtins === builtinCount && prev.views === 0 && prev.full === full
+            ? prev
+            : { builtins: builtinCount, views: 0, full },
+        )
+        return
+      }
       if (box.clientWidth === 0) {
-        setFit({ builtins: builtinCount, views: widths.length - builtinCount })
+        setFit({ builtins: builtinCount, views: widths.length - builtinCount, full })
         return
       }
       let room = box.clientWidth - 4
@@ -149,7 +180,9 @@ function useFit(
         else views += 1
       }
       setFit((prev) =>
-        prev.builtins === builtins && prev.views === views ? prev : { builtins, views },
+        prev.builtins === builtins && prev.views === views && prev.full === full
+          ? prev
+          : { builtins, views, full },
       )
     }
     compute()
@@ -167,11 +200,15 @@ function ViewTabsBody({
   places = [],
   activePlaceId = null,
   onNew,
+  newDisabled = false,
   onEdit,
   onSelect,
   compact = false,
-  narrow = false,
+  narrow: narrowProp,
 }: ViewTabsProps) {
+  const lookNext = useLookNext()
+  const phone = useNarrow()
+  const narrow = narrowProp ?? (lookNext ? phone : false)
   const router = useRouter({ warn: false })
   const boxRef = useRef<HTMLDivElement | null>(null)
   const rulerRef = useRef<HTMLDivElement | null>(null)
@@ -187,12 +224,12 @@ function ViewTabsBody({
   )
   const open = (view: ViewTab) => {
     if (onSelect) onSelect(view.id, 'view')
-    else if (router) router.history.push(view.href)
+    else if (router) void router.navigate({ href: view.href, resetScroll: false })
     else window.location.assign(view.href)
   }
   const openPlace = (place: ViewPlace) => {
     if (onSelect) onSelect(place.id, 'place')
-    else if (router) router.history.push(place.href)
+    else if (router) void router.navigate({ href: place.href, resetScroll: false })
     else window.location.assign(place.href)
   }
   const tabOpener = (view: ViewTab) => (onSelect ? () => onSelect(view.id, 'view') : undefined)
@@ -251,6 +288,15 @@ function ViewTabsBody({
                 {mark(activeId === null && place.id === activePlaceId)}
               </DropdownMenu.Item>
             ))}
+            {onNew && lookNext && (
+              <>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item disabled={newDisabled} onSelect={onNew}>
+                  <Plus aria-hidden size={14} />
+                  New view
+                </DropdownMenu.Item>
+              </>
+            )}
           </DropdownMenu.Content>
         </DropdownMenu>
         {activeSaved && onEdit && (
@@ -264,7 +310,7 @@ function ViewTabsBody({
             <Pencil aria-hidden size={14} />
           </Button>
         )}
-        {onNew && (
+        {onNew && !lookNext && (
           <Button type="button" variant="invisible" size="small" onClick={onNew}>
             <Plus aria-hidden size={14} />
             New view
@@ -280,7 +326,22 @@ function ViewTabsBody({
       className="tab-strip tw:relative tw:items-center"
       style={{ flexWrap: 'nowrap' }}
     >
-      <div ref={boxRef} className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:overflow-hidden">
+      <div
+        ref={boxRef}
+        className="view-slices tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:overflow-hidden"
+        style={lookNext && fit.full ? { flexBasis: fit.full } : undefined}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+          const links = [...event.currentTarget.querySelectorAll<HTMLElement>('.tab-strip__item')]
+          const at = links.indexOf(document.activeElement as HTMLElement)
+          if (at < 0) return
+          event.preventDefault()
+          const next =
+            links[(at + (event.key === 'ArrowRight' ? 1 : -1) + links.length) % links.length]
+          next?.focus()
+        }}
+      >
+        <GooPill selector='[aria-current="page"]' attribute="aria-current" />
         {shownBuiltins.map((view) => (
           <span key={view.id} className="tw:flex tw:shrink-0">
             <Tab href={view.href} active={activeId === view.id} onOpen={tabOpener(view)}>
@@ -380,6 +441,11 @@ function ViewTabsBody({
             </Button>
           </Tooltip>
         )}
+        {!onNew && newDisabled && (
+          <Button type="button" variant="invisible" size="small" aria-label="New view" disabled>
+            <Plus aria-hidden size={16} />
+          </Button>
+        )}
         {places.length > 0 && (
           <span
             aria-hidden
@@ -394,6 +460,8 @@ function ViewTabsBody({
             active={activeId === null && place.id === activePlaceId}
             icon={place.icon}
             label={compact ? place.label : undefined}
+            hint={place.hint}
+            place={lookNext}
             onOpen={placeOpener(place)}
           >
             {compact ? null : place.label}

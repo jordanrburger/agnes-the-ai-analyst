@@ -1,7 +1,14 @@
 {
   "path": "/store/new",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Upload to Store",
+    "chrome": "app",
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

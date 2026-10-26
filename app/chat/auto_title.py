@@ -62,7 +62,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +197,7 @@ def _warn_no_credential(exc: Exception) -> None:
     )
 
 
-def _strip_title(raw: str) -> Optional[str]:
+def _strip_title(raw: str) -> str | None:
     """Normalize Haiku's reply into a stored title.
 
     Trims whitespace, strips wrapping quotes / brackets, drops trailing
@@ -270,7 +269,7 @@ _COMPOSED_ATTACHMENT_LINE = re.compile(
 )
 
 
-def attachment_only_title(user_message: str) -> Optional[str]:
+def attachment_only_title(user_message: str) -> str | None:
     user_message = _COMPOSED_ATTACHMENT_LINE.sub(r"\1", user_message or "")
     references = _UPLOAD_REFERENCE.findall(user_message)
     if not references:
@@ -286,7 +285,7 @@ def attachment_only_title(user_message: str) -> Optional[str]:
     return title
 
 
-def fallback_title(user_message: str) -> Optional[str]:
+def fallback_title(user_message: str) -> str | None:
     """Deterministic title cut from the user's own first message.
 
     Used by the manager when :func:`generate_title` produced nothing (no
@@ -354,26 +353,19 @@ def _generate_title_sync(
     ``src/observability/llm_context.py``.
     """
     try:
-        import anthropic  # local import keeps test envs without the SDK clean
+        import anthropic  # noqa: F401
     except ImportError:  # pragma: no cover - SDK is a hard dep for chat
         logger.debug("anthropic SDK missing; skipping auto-title")
         return None
     model = _TITLE_MODEL
     try:
-        if vertex is not None:
-            from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+        from src.llm_client_select import LlmCredentials, build_messages_client
 
-            region = vertex_region_for_model(_TITLE_MODEL, vertex[1])
-            client = anthropic.AnthropicVertex(project_id=vertex[0], region=region, timeout=8.0)
-            model = to_vertex_model_id(_TITLE_MODEL)
-        elif auth_token:
-            client = anthropic.Anthropic(
-                auth_token=auth_token,
-                default_headers={"anthropic-beta": "oauth-2025-04-20"},
-                timeout=8.0,
-            )
-        else:
-            client = anthropic.Anthropic(api_key=api_key, timeout=8.0)
+        client, model = build_messages_client(
+            _TITLE_MODEL,
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
+            timeout=8.0,
+        )
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 

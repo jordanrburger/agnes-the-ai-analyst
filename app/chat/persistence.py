@@ -28,6 +28,7 @@ from app.chat.types import (
     RELAY_PROTOCOL_VERSION,
     ChatMessage,
     ChatSession,
+    ConversationHead,
     SessionParticipant,
     Surface,
     UserWorkdir,
@@ -291,6 +292,12 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_runtime_migration_sessions()
+        rows = self._conn.execute(_SESSION_SELECT + _SESSION_GROUP + " ORDER BY s.id").fetchall()
+        return [_row_to_session(row) for row in rows]
+
     def list_sessions(
         self,
         user_email: str,
@@ -300,6 +307,7 @@ class ChatRepository:
         after: tuple | None = None,
         limit: int | None = None,
         include_profiled: bool = False,
+        hide_agent_threads: tuple[str, ...] = (),
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -331,6 +339,7 @@ class ChatRepository:
             return self._sessions_pg.list_sessions(
                 user_email,
                 include_profiled=include_profiled,
+                hide_agent_threads=hide_agent_threads,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -549,6 +558,8 @@ class ChatRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
+        refused_origins: list[str] | None = None,
+        mark_repository: bool = False,
     ) -> list[str] | None:
         if self._sessions_pg is None:
             from src.repository_errors import RequiresPostgresBackend
@@ -560,6 +571,38 @@ class ChatRepository:
             allowed_origins=allowed_origins,
             legacy_surfaces=legacy_surfaces,
             legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
+            mark_repository=mark_repository,
+        )
+
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.mark_repository_touched(chat_ids)
+
+    def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.repository_touched_ids(chat_ids)
+
+    def may_claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+        refused_origins: list[str],
+    ) -> bool:
+        if self._sessions_pg is None:
+            return False
+        return self._sessions_pg.may_claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
         )
 
     def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
@@ -1121,7 +1164,7 @@ class ChatRepository:
             return self._messages_pg.latest_turn_id(session_id, since=since, until=until, among=among)
         return None
 
-    def has_message(self, session_id: str, message_id: str) -> bool:
+    def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id``.
 
         The paged messages route's cursor check: a cursor naming a message
@@ -1132,13 +1175,15 @@ class ChatRepository:
         ``session_id`` are columns the frozen DuckDB schema has too.
         """
         if self._messages_pg is not None:
-            return self._messages_pg.has_message(session_id, message_id)
+            return self._messages_pg.has_message(session_id, message_id, sender_email=sender_email)
         if not session_id or not message_id:
             return False
-        row = self._conn.execute(
-            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
-            [message_id, session_id],
-        ).fetchone()
+        sql = "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?"
+        params = [message_id, session_id]
+        if sender_email is not None:
+            sql += " AND lower(sender_email) = lower(?)"
+            params.append(sender_email)
+        row = self._conn.execute(sql, params).fetchone()
         return row is not None
 
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
@@ -1175,6 +1220,42 @@ class ChatRepository:
         if self._messages_pg is not None:
             return self._messages_pg.turn_has_message(session_id, turn_id, message_id)
         return False
+
+    def latest_message_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, str]:
+        if self._messages_pg is not None:
+            return self._messages_pg.latest_message_heads(session_ids, chars=chars)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "SELECT session_id, substr(content, 1, ?) FROM chat_messages "
+            "WHERE session_id = ANY(?) AND role IN ('user', 'assistant') "
+            "AND trim(coalesce(content, '')) <> '' "
+            "QUALIFY row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) = 1",
+            [int(chars), list(session_ids)],
+        ).fetchall()
+        return {r[0]: r[1] or "" for r in rows}
+
+    def conversation_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, ConversationHead]:
+        if self._messages_pg is not None:
+            return self._messages_pg.conversation_heads(session_ids, chars=chars)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "WITH m AS (SELECT session_id, role, content, "
+            "row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) AS from_end, "
+            "row_number() OVER (PARTITION BY session_id, role ORDER BY created_at, id) AS nth "
+            "FROM chat_messages WHERE session_id = ANY(?) AND role IN ('user', 'assistant') "
+            "AND trim(coalesce(content, '')) <> '') "
+            "SELECT session_id, "
+            "max(substr(content, 1, ?)) FILTER (WHERE role = 'user' AND nth = 1), "
+            "count(*) FILTER (WHERE role = 'user' AND nth <= 2), "
+            "max(role) FILTER (WHERE from_end = 1) "
+            "FROM m GROUP BY session_id",
+            [list(session_ids), int(chars)],
+        ).fetchall()
+        return {
+            r[0]: ConversationHead(first_question=r[1] or "", questions=int(r[2] or 0), last_speaker=r[3]) for r in rows
+        }
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
@@ -1370,6 +1451,28 @@ class ChatRepository:
                 artifact_bound=artifact_bound,
             )
         return None
+
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.recently_active_session_ids(user_email, since)
+        rows = self._conn.execute(
+            "SELECT s.id, s.agent_id, s.is_co_session FROM chat_sessions s WHERE s.user_email = ? "
+            "AND (s.started_at >= ? OR EXISTS (SELECT 1 FROM chat_messages m "
+            "WHERE m.session_id = s.id AND m.created_at >= ?))",
+            [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
+        ).fetchall()
+        return [(r[0], r[1], bool(r[2])) for r in rows]
+
+    def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
+        """Every conversation (archived or not) the user has had with ``agent_id``, newest first."""
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_sessions(user_email, agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.user_email = ? AND s.agent_id = ?" + _SESSION_GROUP
+            + " ORDER BY s.started_at DESC, s.id DESC",
+            [user_email, agent_id],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
 
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         if self._sessions_pg is not None:

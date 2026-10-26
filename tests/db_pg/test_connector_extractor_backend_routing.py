@@ -19,20 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _migrate_pg(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _migrate_pg(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -44,10 +35,10 @@ def _migrate_pg(pg_engine, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_bigquery_rebuild_from_registry_reads_pg_table_registry(pg_engine, monkeypatch, e2e_env):
+def test_bigquery_rebuild_from_registry_reads_pg_table_registry(pg_engine_at_head, monkeypatch, e2e_env):
     from unittest.mock import MagicMock
 
-    engine = _migrate_pg(pg_engine, monkeypatch)
+    engine = _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from src.repositories.table_registry_pg import TableRegistryPgRepository
 
@@ -76,7 +67,7 @@ def test_bigquery_rebuild_from_registry_reads_pg_table_registry(pg_engine, monke
     assert "orders" in names
 
 
-def test_bigquery_rebuild_from_registry_ignores_stale_duckdb_conn_on_pg(pg_engine, monkeypatch, e2e_env):
+def test_bigquery_rebuild_from_registry_ignores_stale_duckdb_conn_on_pg(pg_engine_at_head, monkeypatch, e2e_env):
     """Even when a caller (e.g. app/api/admin.py) passes a DuckDB conn, PG
     must win once the active backend is Postgres."""
     from unittest.mock import MagicMock
@@ -84,7 +75,7 @@ def test_bigquery_rebuild_from_registry_ignores_stale_duckdb_conn_on_pg(pg_engin
     from src.db import _ensure_schema
     from src.duckdb_conn import _open_duckdb
 
-    engine = _migrate_pg(pg_engine, monkeypatch)
+    engine = _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from src.repositories.table_registry_pg import TableRegistryPgRepository
 
@@ -125,8 +116,8 @@ def test_bigquery_rebuild_from_registry_ignores_stale_duckdb_conn_on_pg(pg_engin
 # ---------------------------------------------------------------------------
 
 
-def test_keboola_registered_tables_reads_pg_table_registry(pg_engine, monkeypatch, e2e_env):
-    engine = _migrate_pg(pg_engine, monkeypatch)
+def test_keboola_registered_tables_reads_pg_table_registry(pg_engine_at_head, monkeypatch, e2e_env):
+    engine = _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from src.repositories.table_registry_pg import TableRegistryPgRepository
 
@@ -152,8 +143,8 @@ def test_keboola_registered_tables_reads_pg_table_registry(pg_engine, monkeypatc
 # ---------------------------------------------------------------------------
 
 
-def test_keboola_read_last_sync_reads_pg_sync_state(pg_engine, monkeypatch, e2e_env):
-    engine = _migrate_pg(pg_engine, monkeypatch)
+def test_keboola_read_last_sync_reads_pg_sync_state(pg_engine_at_head, monkeypatch, e2e_env):
+    engine = _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from src.repositories.sync_state_pg import SyncStatePgRepository
 
@@ -175,11 +166,11 @@ def test_keboola_read_last_sync_reads_pg_sync_state(pg_engine, monkeypatch, e2e_
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_extract_source_ignores_stray_duckdb_conn_on_pg(pg_engine, monkeypatch, e2e_env):
+def test_mcp_extract_source_ignores_stray_duckdb_conn_on_pg(pg_engine_at_head, monkeypatch, e2e_env):
     """``extract_source`` takes a caller-supplied ``system_conn``; on a
     Postgres-backed instance it must resolve the source/tools from Postgres
     regardless of what (empty) DuckDB connection the caller passed in."""
-    engine = _migrate_pg(pg_engine, monkeypatch)
+    engine = _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from src.repositories.mcp_sources_pg import MCPSourcePgRepository
     from src.repositories.tool_registry_pg import ToolRegistryPgRepository

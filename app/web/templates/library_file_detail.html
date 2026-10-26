@@ -151,7 +151,8 @@
      is to see the file. It opens the same modal a row click opens on the
      collection page (file_preview.js), so the file looks the same either way. #}
   {{ ds.button('Preview', variant='primary', id='lfd-preview-btn') }}
-  {% if file.storage_path %}{{ ds.button('Download', variant='secondary', id='lfd-download-btn', href='/api/collections/' ~ (collection.id | urlencode) ~ '/files/' ~ (file.id | urlencode) ~ '/raw?download=true') }}{% endif %}
+  {% if file.storage_path %}{{ ds.button('Download Markdown copy' if file.sp_origin == 'sharepoint' else 'Download', variant='secondary', id='lfd-download-btn', href='/api/collections/' ~ (collection.id | urlencode) ~ '/files/' ~ (file.id | urlencode) ~ '/raw?download=true') }}{% endif %}
+  {% if file_source_url %}{{ ds.button('Open in source', variant='secondary', id='lfd-source-btn', href=file_source_url, attrs='target="_blank" rel="noopener noreferrer"') }}{% endif %}
   {% if _publishable %}{{ ds.button('Publish', variant='secondary', id='lfd-publish-btn') }}{% endif %}
   {{ detail.ask_agnes('Tell me what is in ' ~ file.filename ~ ' from the ' ~ _collection_name ~ ' collection.') }}
 {% endcall %}
@@ -180,6 +181,9 @@
     {% elif _status == 'rejected' %}
       This file was rejected during processing, so it is not searchable. Re-ingest it
       from the collection page once the cause is fixed.
+    {% elif _status == 'needs_review' and (file.processing_detail or {}).get('reingest_will_not_help') %}
+      {{ instance_brand_short or 'Agnes' }} saved the table but cannot query it. Re-ingesting
+      will not help, contact your {{ instance_brand_short or 'Agnes' }} operator.
     {% elif _status == 'needs_review' %}
       This file needs review before it is searchable. An admin can re-ingest it from
       the collection page.
@@ -291,7 +295,7 @@
   {{ detail.side_rows([
        {'key': 'Format', 'val': _type or 'Unknown'},
        {'key': 'Size', 'val': file_size_display},
-       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
+       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'indexed': 'ready', 'rejected': 'failed', 'needs_review': 'needs-you'}.get(_status, 'running'))|trim},
        {'key': 'Added', 'html': True,
         'val': ('<time datetime="' ~ file.created_at.isoformat() ~ '">' ~ file.created_at.isoformat()[:10] ~ '</time>') if file.created_at else ''},
      ]) }}

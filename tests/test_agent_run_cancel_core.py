@@ -187,7 +187,9 @@ def test_an_unverified_done_an_answer_alone_and_a_teardown_confirm_nothing(tmp_p
         mgr.expect_run(session.id, "t2", "run_2")
         await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
         await mgr.kill(session.id, reason="session_paused")
-        await asyncio.sleep(0.05)
+        assert await _wait_until(
+            lambda: all(t.done() for t in [*live.tasks, live.inbound_task, live.current_wait] if t is not None)
+        )
         for handle in provider.spawned:
             handle.emit_eof()
         return [f for f in ws.sent if f.get("type") == "done"]
@@ -360,7 +362,7 @@ def test_a_crashed_runner_of_a_cancelled_session_is_not_respawned(tmp_path, evid
         live.handle.emit_eof()
         live.handle.killed = True
         await _wait_until(lambda: live.state == SessionState.DEAD)
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: live.current_wait is not None and live.current_wait.done())
         out = (len(provider.spawned), session.id in mgr._live, live.state)
         for handle in provider.spawned:
             handle.emit_eof()
@@ -1032,7 +1034,7 @@ def test_the_shutdown_drain_finalizes_a_legacy_run_through_the_cancel_core(monke
                 lease_token=lease,
                 retry_in_seconds=None,
                 handler_future=future,
-                hb_task=asyncio.create_task(asyncio.sleep(3600)),
+                hb_task=asyncio.create_task(asyncio.Event().wait()),
                 lane="light",
                 started_at=time.monotonic(),
             )
@@ -1115,7 +1117,7 @@ def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_r
 
     class HangingProvider(VerifyingProvider):
         async def destroy(self, *, sandbox_id) -> None:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
 
     provider = HangingProvider()
     mgr = _manager(tmp_path, provider)
@@ -1147,6 +1149,7 @@ def test_a_failed_confirmation_keeps_the_sandbox_reference_for_a_retry(tmp_path,
 
 def test_a_claim_acquired_after_the_caller_was_cancelled_is_released(tmp_path, evidence, monkeypatch):
     released: list[bool] = []
+    entered = threading.Event()
     gate = threading.Event()
 
     class _Late:
@@ -1154,6 +1157,7 @@ def test_a_claim_acquired_after_the_caller_was_cancelled_is_released(tmp_path, e
             released.append(True)
 
     def slow(run_id, session_id, turn_id):
+        entered.set()
         gate.wait(5)
         return _Late()
 
@@ -1164,12 +1168,12 @@ def test_a_claim_acquired_after_the_caller_was_cancelled_is_released(tmp_path, e
 
     async def run():
         task = asyncio.ensure_future(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1"))
-        await asyncio.sleep(0.2)
+        assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
         gate.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.sleep(0.3)
+        await _wait_until(lambda: released == [True])
 
     asyncio.run(run())
     assert released == [True]

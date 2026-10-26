@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -22,15 +20,8 @@ def _make_duckdb_repo(tmp_path):
     return LlmUsageRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -42,13 +33,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
@@ -157,7 +149,8 @@ def test_usage_breakdown_for_month_out_of_range_period_excludes_rows(repo):
 
 
 def test_empty_batch_noop(repo):
-    repo.insert_batch([])
+    assert repo.insert_batch([]) is None
+    assert repo.list_for_agent("a1") == []
 
 
 def test_list_for_agent_limit(repo):
@@ -283,8 +276,8 @@ def test_insert_batch_accepts_caller_user_id_kwarg_on_both_backends(repo):
     assert len(repo.list_for_agent("a1")) == 1
 
 
-def test_caller_user_id_persists_on_postgres(pg_engine, monkeypatch):
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+def test_caller_user_id_persists_on_postgres(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     repo.insert_batch(
         [
             {
@@ -366,12 +359,12 @@ def _insert_two_callers(repo, ym_ok: bool = True) -> None:
     )
 
 
-def test_usage_breakdown_by_caller_distinguishes_callers_on_postgres(pg_engine, monkeypatch):
+def test_usage_breakdown_by_caller_distinguishes_callers_on_postgres(pg_engine_at_head, monkeypatch):
     """Two DIFFERENT callers running one shared agent produce
     DISTINGUISHABLE per-caller breakdown rows on Postgres."""
     from datetime import datetime, timezone
 
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     _insert_two_callers(repo)
     ym = datetime.now(timezone.utc).strftime("%Y-%m")
 

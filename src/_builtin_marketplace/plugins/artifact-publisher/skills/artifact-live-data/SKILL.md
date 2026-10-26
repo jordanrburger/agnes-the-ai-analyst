@@ -27,12 +27,31 @@ a warehouse query per refresh and only runs catalog SQL.
 | Use for | a dashboard everyone sees the same numbers on | "your own numbers" — each rep sees their region |
 | Anonymous public-link readers | only if the author opts in to publishing the stored snapshot (below) | never |
 
+**Recommended: `viewer`.** Use it by default, and for every decision report:
+it runs as the reader, so each person sees the numbers their own access
+allows and nobody is shown data beyond it. Choose `shared` when every reader
+must see the same numbers, and only with a service account the user picked;
+never pick one yourself and never run a report under the owner's identity.
+The mode starts as `none` — a report published with queries shows nothing
+until you set `viewer` (or `shared`) with `artifact_data_settings`.
+
 **`shared`** needs a service account an admin has created and given an
-artifact audience (the groups it may serve). Ask the user which account to
-use; an admin can check one's coverage with `admin_artifacts_audience`.
+artifact audience (the groups it may serve). `data_mode="shared"` without
+`data_identity_user_id` is refused ("shared data needs a backing account").
+You cannot list the eligible accounts yourself, and the user rarely knows an
+account id, so do not ask for one. Send the user to the Data panel instead
+(next section): its *Technical account* list shows exactly the accounts this
+artifact may use, and marks any that cannot read the tables the queries use.
+If the list is empty, an admin has to create or enable one (the *Service accounts*
+section of `/admin/users`, then set its *Artifact audience*); an admin can check an account's coverage
+with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
 audience_exceeded`, never silently narrowed.
+The account must also be able to read every table the queries use: switching
+to `shared`, or publishing a version of a `shared` artifact whose queries read
+a table the account cannot, is refused with `409 identity_cannot_read` naming
+the tables.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:
@@ -56,6 +75,32 @@ public_snapshot_allowed=True)` they receive the stored shared snapshot
 the instance allows public links, and the service account's audience still
 covers the artifact. Turn it on only when the user means to publish those
 rows to anyone with the link.
+
+**BigQuery read as each person.** On an instance where BigQuery tables are
+read under each person's own Google account, `shared` cannot read them yet:
+the refusal is `passthrough_path_unsupported` with a hint to switch to
+per-viewer data. Use `viewer` for those tables; do not offer `shared`.
+
+## Guide the user through the Data panel
+
+The artifact's detail page in Agnes (`/artifacts/<id>`) has a **Data**
+section. When the user sets live data up by hand, or asks what it means,
+walk them through it in these terms:
+
+| What the user sees | What it means and what to do |
+|---|---|
+| *No live data* | The document shows only what is written in it. |
+| *Same data for everyone* | `shared`. Pick an account in *Technical account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
+| *Each reader sees their own* | `viewer`. Greyed out with "Only members of the "Artifact live-data authors" group and Admins can choose this" when the user is not approved: an admin adds them to that group. |
+| *Open account* (next to the account) | Admin-only link to the account's settings. Authors do not need it. |
+| *Refresh at most* | The cadence: readers opening the page more often reuse the last result. |
+| *Allow queries on warehouse tables that are queried live* (Advanced) | `remote_allowed`. Needed when a query reads a remote (warehouse) table; each refresh may then run a billed warehouse query. |
+| "this artifact's current version publishes no queries" | The settings are saved but there is nothing to run: publish a version with `queries` first. |
+| Header "Each reader sees their own · data held" | `viewer` is on and readers' data waits for the version's security check (see Verify below). |
+| **Refresh now** | `shared` only: runs the queries immediately instead of waiting for a reader. |
+
+Settings only take effect after **Save data settings**; choosing a radio
+button alone changes nothing.
 
 ## Bind what you render (Ask Agnes: Pick and Region)
 
@@ -92,9 +137,10 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   renders.
 - `description` — optional, up to 500 characters, shown to whoever
   maintains it.
-- `max_rows` — optional, default 5000, at most 50000 — but every query is
-  also capped by the instance's per-query row limit (default 5000). Set it
-  to what the page shows.
+- `max_rows` — optional, at most 50000. Leave it out and the query returns
+  up to the instance's per-query row limit (default 5000), following it when
+  an admin raises it; a value you set is still capped by that limit. Set it
+  only to ask for fewer rows than that, e.g. what the page shows.
 
 How to send them differs by surface:
 
@@ -125,6 +171,16 @@ Checked when you publish and again at every refresh:
 2. `artifact_data_settings(id, data_mode="shared", data_identity_user_id="<service account id>",
    refresh_min_interval_s=3600)` — or `data_mode="viewer"`.
    CLI: `agnes artifact data-settings ID --mode shared --identity SA_ID --cadence 3600`.
+   For `shared` without an account id from the user, stop here and send
+   them to the Data panel to pick the account and save.
+
+In `viewer` mode nothing runs until a reader opens the report: the helper
+asks for each query, and a query that has not run for that reader yet runs
+then. Until the version's security check finishes the data is held, and the
+page loads it by itself once the hold lifts. In `shared` mode the first run
+is queued automatically when queries and settings are valid. A new version
+whose queries are unchanged keeps its numbers; changed queries run again on
+the next read (viewer) or are queued on publish (shared).
 
 **Remote (warehouse) tables** — creation always validates with remote
 access off, so a remote query in `artifact_create` is refused:
@@ -242,7 +298,13 @@ async function renderDashboard() {
   document.querySelector("#freshness").textContent = f.refreshed_at
     ? `Data as of ${new Date(f.refreshed_at).toLocaleString()}`
     : "No data yet";
-  document.querySelector("#refresh-btn").disabled = !f.can_refresh;
+  const refreshBtn = document.querySelector("#refresh-btn");
+  const nextAt = !f.can_refresh && f.next_allowed_at
+    ? new Date(f.next_allowed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "";
+  refreshBtn.disabled = !f.can_refresh;
+  refreshBtn.title = nextAt ? `Next refresh available at ${nextAt}` : "";
+  document.querySelector("#refresh-hint").textContent = nextAt ? `Next refresh available at ${nextAt}` : "";
   for (const [name, selector] of [["revenue_by_region", "#revenue"], ["orders_by_week", "#orders"]]) {
     let result;
     try {
@@ -299,8 +361,13 @@ document.addEventListener("DOMContentLoaded", () => {
 - Put `data-live-loading` on each "Loading…" placeholder (not on a panel
   holding static content) so only those get the fallback message.
 - Always show a "Data as of …" line and a Refresh control disabled while
-  `can_refresh` is false. To pick up refreshes made by others, use
-  `Agnes.live()`, not your own `setInterval`.
+  `can_refresh` is false, with a visible line next to it (`#refresh-hint`
+  in the example; the page needs that element) saying when the next
+  refresh is available (`next_allowed_at`, in the reader's local time):
+  a greyed-out button with no reason reads as broken. The helper re-reads
+  the manifest when `next_allowed_at` passes and calls `onData` again, so
+  the control re-enables on its own. To pick up refreshes made by others,
+  use `Agnes.live()`, not your own `setInterval`.
 - On re-render, update the chart in place (Chart.js: `chart.data = …;
   chart.update()`) rather than recreating it. Chart and table recipes:
   the `artifact-publisher` skill's `references/visualizations.md`.

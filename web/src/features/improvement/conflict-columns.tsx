@@ -1,5 +1,6 @@
-import { AppLink, type Column } from '../../patterns'
-import { formatDay, label, STATUS_LABELS, WAITING_STATUSES } from './format'
+import { AppLink, Timestamp, type Column } from '../../patterns'
+import { CheckMark } from './CheckMark'
+import { label, STATUS_LABELS, WAITING_STATUSES } from './format'
 import { proposalPath } from './paths'
 import type { ProposalSummary } from './types'
 
@@ -32,7 +33,16 @@ export function conflictColumns(titles: ReadonlyMap<string, string>): Column<Pro
           .join(' · '),
     },
     { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
-    { id: 'status', header: 'Status', cell: (row) => label(STATUS_LABELS, row.status) },
-    { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (row) => (
+        <span className="tw:inline-flex tw:items-center tw:gap-2">
+          {label(STATUS_LABELS, row.status)}
+          <CheckMark proposal={row} />
+        </span>
+      ),
+    },
+    { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
 }

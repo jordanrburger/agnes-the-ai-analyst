@@ -11,7 +11,6 @@ import sqlalchemy as sa
 
 from src.wallet.limits import ReservationSettings
 from src.wallet.refusals import Refusal, WalletRefused
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
@@ -23,14 +22,7 @@ CANCEL_SQL = "UPDATE agent_runs SET cancel_requested_at = now(), cancel_requeste
 
 
 @pytest.fixture
-def env(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def env(pg_engine_at_head):
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
@@ -38,12 +30,12 @@ def env(pg_engine):
     from src.repositories.wallet_pg import WalletPgRepository
 
     class Env:
-        engine = pg_engine
-        wallet_repo = WalletPgRepository(pg_engine)
-        runs = AgentRunsPgRepository(pg_engine)
-        chats = ChatSessionPgRepository(pg_engine)
-        protocol = AgentJobProtocolPgRepository(pg_engine)
-        jobs = JobsPgRepository(pg_engine)
+        engine = pg_engine_at_head
+        wallet_repo = WalletPgRepository(pg_engine_at_head)
+        runs = AgentRunsPgRepository(pg_engine_at_head)
+        chats = ChatSessionPgRepository(pg_engine_at_head)
+        protocol = AgentJobProtocolPgRepository(pg_engine_at_head)
+        jobs = JobsPgRepository(pg_engine_at_head)
 
     e = Env()
     e.wallet = e.wallet_repo.create_wallet(ADDR, "base-sepolia", ASSET)

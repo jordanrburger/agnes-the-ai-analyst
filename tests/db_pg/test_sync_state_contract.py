@@ -13,8 +13,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 def _make_duckdb_repo(tmp_path):
     from src.db import _ensure_schema
@@ -26,17 +24,8 @@ def _make_duckdb_repo(tmp_path):
     return SyncStateRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -48,7 +37,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def sync_repo(request, tmp_path, pg_engine, monkeypatch):
+def sync_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -57,7 +46,8 @@ def sync_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo, None, backend
 
 
@@ -674,7 +664,7 @@ def test_a_reassigning_sync_keeps_only_its_own_history_event(sync_repo):
         assert "key_kind" not in state
 
 
-def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monkeypatch):
+def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine_at_head, monkeypatch):
     """`FOR UPDATE` locks a row that EXISTS. On a key neither writer has
     created yet it locks nothing, so a resolved `'id'` writer and a fallback
     `'name'` writer both passed the verdict, and Postgres then serialized
@@ -687,7 +677,7 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monke
     """
     import threading
 
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
 
     start = threading.Barrier(2)

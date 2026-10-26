@@ -344,8 +344,11 @@ def test_helper_skips_remote_mapping_tables(e2e_env):
     finally:
         conn.close()
 
-    raise_if_policy_mapping_empty(
-        "SELECT * FROM orders WHERE unit IN (SELECT unit FROM remote_map WHERE email = $user_email)"
+    assert (
+        raise_if_policy_mapping_empty(
+            "SELECT * FROM orders WHERE unit IN (SELECT unit FROM remote_map WHERE email = $user_email)"
+        )
+        is None
     )
 
 
@@ -465,8 +468,11 @@ def test_helper_treats_combined_corrupt_parts_and_uncounted_as_unknown(e2e_env):
     finally:
         conn.close()
 
-    raise_if_policy_mapping_empty(
-        "SELECT * FROM orders WHERE unit IN (SELECT unit FROM frozen_map WHERE email = $user_email)"
+    assert (
+        raise_if_policy_mapping_empty(
+            "SELECT * FROM orders WHERE unit IN (SELECT unit FROM frozen_map WHERE email = $user_email)"
+        )
+        is None
     )
 
 
@@ -657,17 +663,23 @@ class TestHelperSelfReferenceExclusion:
     def test_self_reference_is_excluded(self, two_empty_mapping_tables):
         from src.access_policy import raise_if_policy_mapping_empty
 
-        raise_if_policy_mapping_empty("SELECT * FROM ledger WHERE owner = $user_email", table_name="ledger")
+        assert (
+            raise_if_policy_mapping_empty("SELECT * FROM ledger WHERE owner = $user_email", table_name="ledger") is None
+        )
 
     def test_self_reference_exclusion_is_case_insensitive(self, two_empty_mapping_tables):
         from src.access_policy import raise_if_policy_mapping_empty
 
-        raise_if_policy_mapping_empty("SELECT * FROM Ledger WHERE owner = $user_email", table_name="LEDGER")
+        assert (
+            raise_if_policy_mapping_empty("SELECT * FROM Ledger WHERE owner = $user_email", table_name="LEDGER") is None
+        )
 
     def test_self_reference_can_be_named_by_table_id(self, two_empty_mapping_tables):
         from src.access_policy import raise_if_policy_mapping_empty
 
-        raise_if_policy_mapping_empty("SELECT * FROM ledger WHERE owner = $user_email", table_id="ledger")
+        assert (
+            raise_if_policy_mapping_empty("SELECT * FROM ledger WHERE owner = $user_email", table_id="ledger") is None
+        )
 
     def test_another_empty_mapping_table_still_raises(self, two_empty_mapping_tables):
         from src.access_policy import PolicyMappingEmpty, raise_if_policy_mapping_empty
@@ -729,8 +741,11 @@ class TestHelperNameKeyedSyncState:
             conn.close()
 
         # No exception -- a populated name-keyed mapping table is not empty.
-        raise_if_policy_mapping_empty(
-            "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_a_name WHERE email = $user_email)"
+        assert (
+            raise_if_policy_mapping_empty(
+                "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_a_name WHERE email = $user_email)"
+            )
+            is None
         )
 
     def test_name_keyed_row_with_zero_rows_raises_with_its_last_sync(self, e2e_env):
@@ -769,8 +784,11 @@ class TestHelperNameKeyedSyncState:
         finally:
             conn.close()
 
-        raise_if_policy_mapping_empty(
-            "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_c_name WHERE email = $user_email)"
+        assert (
+            raise_if_policy_mapping_empty(
+                "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_c_name WHERE email = $user_email)"
+            )
+            is None
         )
 
     def test_duplicate_rows_prefer_the_populated_id_keyed_row(self, e2e_env):
@@ -790,8 +808,11 @@ class TestHelperNameKeyedSyncState:
         finally:
             conn.close()
 
-        raise_if_policy_mapping_empty(
-            "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_d_name WHERE email = $user_email)"
+        assert (
+            raise_if_policy_mapping_empty(
+                "SELECT * FROM orders WHERE unit IN (SELECT unit FROM mapping_d_name WHERE email = $user_email)"
+            )
+            is None
         )
 
     def test_duplicate_rows_report_the_id_keyed_rows_last_sync(self, e2e_env):
@@ -959,10 +980,13 @@ class TestSourceTableExclusionIsNarrow:
     def test_the_self_reference_by_name_is_still_excluded(self, collision):
         from src.access_policy import raise_if_policy_mapping_empty
 
-        raise_if_policy_mapping_empty(
-            "SELECT * FROM ledger WHERE owner = $user_email",
-            table_name="ledger",
-            table_id="tbl_ledger",
+        assert (
+            raise_if_policy_mapping_empty(
+                "SELECT * FROM ledger WHERE owner = $user_email",
+                table_name="ledger",
+                table_id="tbl_ledger",
+            )
+            is None
         )
 
     def test_source_table_is_still_excluded_when_no_mapping_row_claims_it(self, e2e_env):
@@ -989,10 +1013,13 @@ class TestSourceTableExclusionIsNarrow:
         finally:
             conn.close()
 
-        raise_if_policy_mapping_empty(
-            'SELECT * FROM "in.c-fin".raw_ledger WHERE owner = $user_email',
-            table_name="ledger2",
-            table_id="tbl_ledger2",
+        assert (
+            raise_if_policy_mapping_empty(
+                'SELECT * FROM "in.c-fin".raw_ledger WHERE owner = $user_email',
+                table_name="ledger2",
+                table_id="tbl_ledger2",
+            )
+            is None
         )
 
 
@@ -1140,9 +1167,7 @@ class TestMcpPerTableSurfaceGetsTheSameRefusal:
                 note="mapping filter",
                 updated_by="admin",
             )
-            registry.register(
-                id="access_mcp_never", name="access_mcp_never", source_type="keboola", query_mode="local"
-            )
+            registry.register(id="access_mcp_never", name="access_mcp_never", source_type="keboola", query_mode="local")
             registry.set_policy_mapping("access_mcp_never", True)
 
             registry.register(
@@ -1241,7 +1266,11 @@ class TestAdminRegistryMappingStatusField:
         assert r.status_code == 200, r.text
         entry = self._entry(r.json()["tables"], "tbl_invoices")
         assert entry["policy_mapping_status"] == [
-            {"mapping_table": "user_access2", "state": "ok", "last_sync": entry["policy_mapping_status"][0]["last_sync"]}
+            {
+                "mapping_table": "user_access2",
+                "state": "ok",
+                "last_sync": entry["policy_mapping_status"][0]["last_sync"],
+            }
         ]
         assert entry["policy_mapping_status"][0]["last_sync"] is not None
 
@@ -1331,9 +1360,7 @@ class TestPolicyMappingStatusesUnit:
         finally:
             conn.close()
 
-        assert (
-            policy_mapping_statuses("SELECT * FROM ledger9 WHERE owner = $user_email", table_name="ledger9") == []
-        )
+        assert policy_mapping_statuses("SELECT * FROM ledger9 WHERE owner = $user_email", table_name="ledger9") == []
 
     def test_count_unavailable_reads_as_ok_not_empty(self, e2e_env):
         from src.access_policy import policy_mapping_statuses

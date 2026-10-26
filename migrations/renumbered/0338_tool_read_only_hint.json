@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0337_agent_conversations"
+  ],
+  "stamp": "0339_tool_read_only_hint"
+}

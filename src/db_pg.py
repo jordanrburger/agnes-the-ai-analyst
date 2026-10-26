@@ -28,7 +28,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Iterator, Optional, TypedDict
+from typing import Iterator, NamedTuple, Optional, TypedDict
 
 import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -333,60 +333,53 @@ def _script_directory():
         return _build_script_directory()
 
 
-def _pg_revisions() -> tuple[Optional[str], Optional[str], bool]:
-    """Return ``(db_current, script_head, db_ahead)``.
+class _PgRevisions(NamedTuple):
+    current: frozenset[str]
+    heads: frozenset[str]
+    unknown: frozenset[str]
+    at_head: bool
 
-    ``db_current`` is the revision stamped in ``alembic_version`` (None
-    when never stamped); ``script_head`` is the head of the migration
-    scripts shipped in this image. ``db_ahead`` is True when the DB's
-    revision is unknown to this image's scripts — either a genuine
-    app-rollback (a newer image already migrated past this one) or a
-    database stranded by a since-renumbered/deleted revision id (issue
-    #2086). This function does not distinguish the two; ``assert_pg_at_head``
-    does, using the repo's strict ``NNNN_name`` numbering (see
-    ``_unknown_revision_is_stranded`` below) — the remedies are opposite
-    (roll the image forward vs. apply the registered repair), so conflating
-    them would send an operator the wrong way.
-    """
+    @property
+    def db_ahead(self) -> bool:
+        return bool(self.unknown)
+
+
+def _revision_closure(script, revisions) -> frozenset[str]:
+    closure: set[str] = set()
+    for revision in revisions:
+        closure.update(rev.revision for rev in script.iterate_revisions(revision, "base"))
+    return frozenset(closure)
+
+
+def _revisions_label(revisions) -> str:
+    return ", ".join(repr(r) for r in sorted(revisions))
+
+
+def _pg_revisions() -> _PgRevisions:
     import sqlalchemy as sa
 
-    # Read the stamped revision with a plain SELECT rather than
-    # MigrationContext.configure(): the latter logs two INFO lines on the
-    # ``alembic.runtime.migration`` logger ("Context impl …" / "… transactional
-    # DDL") every call, and the 30s ``/api/health`` probe calls this
-    # continuously — thousands of noise lines/day drowning real app logs. A
-    # never-stamped DB (``alembic_version`` table absent) reads as None,
-    # matching ``get_current_revision()``'s old contract.
-    #
-    # ``scalar_one_or_none()`` (not ``scalar()``) keeps the old fail-closed
-    # behavior on a divergent DB: an ``alembic_version`` with >1 row (multiple
-    # heads / a botched manual stamp) raises rather than silently taking the
-    # first row. And only SQLSTATE 42P01 (UndefinedTable) is swallowed to None —
-    # psycopg maps 42501 (InsufficientPrivilege) onto the same ``ProgrammingError``
-    # class, so a permission failure must re-raise and surface as "unreachable"
-    # rather than a masked "never stamped" (which would read as false drift).
     engine = get_engine()
     with engine.connect() as conn:
         try:
-            current = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
+            rows = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars().all()
         except sa.exc.ProgrammingError as exc:
             if getattr(exc.orig, "sqlstate", None) != "42P01":
                 raise
-            current = None
+            rows = []
 
+    current = frozenset(rows)
     script = _script_directory()
-    head = script.get_current_head()
+    heads = frozenset(script.get_heads())
 
-    # A revision this image's migration scripts don't know means the DB is
-    # AHEAD, not behind — the operator rolled the app back after a newer
-    # image already migrated. The remedies differ, so say so.
-    db_ahead = False
-    if current is not None and current != head:
+    unknown = set()
+    for revision in current:
         try:
-            script.get_revision(current)
+            script.get_revision(revision)
         except Exception:
-            db_ahead = True
-    return current, head, db_ahead
+            unknown.add(revision)
+
+    at_head = bool(current) and not unknown and _revision_closure(script, current) == _revision_closure(script, heads)
+    return _PgRevisions(current, heads, frozenset(unknown), at_head)
 
 
 def _revision_number_prefix(revision_id: str) -> Optional[int]:
@@ -539,12 +532,12 @@ def assert_pg_at_head() -> None:
     column (issue #636). This converts that silent drift into an
     operator-visible boot refusal.
 
-    Reads the DB's current revision (a plain ``SELECT`` from
-    ``alembic_version`` via ``_pg_revisions()``) and the script head via
-    ``ScriptDirectory.get_current_head()``. Raises
-    ``RuntimeError`` when they disagree (including the never-stamped
-    ``current is None`` case) naming both revisions and the manual
-    remediation. A no-op when they match.
+    Reads the DB's revision rows (a plain ``SELECT`` from
+    ``alembic_version`` via ``_pg_revisions()``) and the script heads, and
+    decides "at head" by revision closure so a database on several parallel
+    heads passes (#4441). Raises ``RuntimeError`` when it is not at head
+    (including the never-stamped case) naming both sides and the manual
+    remediation. A no-op when it is.
 
     A revision unknown to this image's scripts (``_pg_revisions()``'s
     ``db_ahead``) is further split by ``_unknown_revision_is_stranded``:
@@ -568,32 +561,31 @@ def assert_pg_at_head() -> None:
         logger.warning(
             "%s=1 — skipping the Postgres Alembic revision check. "
             "The DB may be behind the app's expected schema; writes to "
-            "newer columns/tables may 500. Apply `alembic upgrade head` "
+            "newer columns/tables may 500. Apply `python -m app.db_migrate` "
             "(or the compose `migrate` one-shot) and unset this flag.",
             _SKIP_REVISION_CHECK_ENV,
         )
         return
 
-    current, head, db_ahead = _pg_revisions()
+    revisions = _pg_revisions()
 
-    if current == head:
+    if revisions.at_head:
         return
 
-    if db_ahead:
-        # _pg_revisions() only sets db_ahead=True when current is a real,
-        # non-None stamped value; head is None only for an empty script
-        # directory, which never happens in a real checkout. Asserting here
-        # (rather than widening the helper to Optional[str]) keeps the
-        # narrowing local to the one call site that needs it.
-        assert current is not None and head is not None
-        stranded = _unknown_revision_is_stranded(current, head)
+    heads = revisions.heads
+    head = _revisions_label(heads)
+
+    if revisions.db_ahead:
+        current = sorted(revisions.unknown)[0]
+        head_ref = max(heads, key=lambda h: (_revision_number_prefix(h) or -1, h))
+        stranded = _unknown_revision_is_stranded(current, head_ref)
 
         if stranded:
             raise RuntimeError(
                 f"Postgres schema is stamped at Alembic revision {current!r}, "
                 "which this image's migration scripts do not contain — but "
                 f"its numbering ({current[:4]!r} <= this image's head "
-                f"{head[:4]!r}) rules out an app rollback, since no newer "
+                f"{head_ref[:4]!r}) rules out an app rollback, since no newer "
                 "image could ship a lower-numbered head. This id existed in "
                 "an earlier release's migration chain and was renumbered or "
                 "removed since it shipped (issue #2086): the database is "
@@ -621,7 +613,7 @@ def assert_pg_at_head() -> None:
         raise RuntimeError(
             "Postgres schema is AHEAD of the application: the DB is at "
             f"Alembic revision {current!r}, which this image's migration "
-            f"scripts do not contain (its head is {head!r}) — typically an "
+            f"scripts do not contain (its head is {head}) — typically an "
             "app rollback after a newer image already migrated (issue "
             f"#636){stranded_hint}. Roll the app image forward to one that "
             "knows this revision (preferred), or restore the DB backup "
@@ -629,13 +621,13 @@ def assert_pg_at_head() -> None:
             "boot anyway (emergency only)."
         )
 
-    current_label = current if current is not None else "<none — never stamped>"
+    current_label = _revisions_label(revisions.current) if revisions.current else "'<none — never stamped>'"
     raise RuntimeError(
         "Postgres schema is behind the application: the DB is at Alembic "
-        f"revision {current_label!r} but this image expects head {head!r}. "
+        f"revision {current_label} but this image expects head {head}. "
         "Writes touching columns/tables added after the DB's revision will "
         "fail (issue #636). Apply the pending migrations before serving:\n"
-        "  - one-shot:  alembic upgrade head\n"
+        "  - one-shot:  python -m app.db_migrate\n"
         "  - compose:   docker compose -f docker-compose.postgres.yml run --rm migrate\n"
         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway (emergency only)."
     )
@@ -799,8 +791,11 @@ def ensure_pg_at_head() -> None:
         assert_pg_at_head()
         return
 
-    current, head, db_ahead = _pg_revisions()
-    if current not in RENUMBERED_REVISION_REPAIRS and (current == head or db_ahead):
+    revisions = _pg_revisions()
+    if revisions.unknown - RENUMBERED_REVISION_REPAIRS.keys():
+        assert_pg_at_head()
+        return
+    if not (revisions.current & RENUMBERED_REVISION_REPAIRS.keys()) and (revisions.at_head or revisions.db_ahead):
         assert_pg_at_head()  # no-op, or the AHEAD/STRANDED refusal
         return
 
@@ -813,8 +808,12 @@ def ensure_pg_at_head() -> None:
         try:
             # Re-check under the lock — a sibling replica may have finished
             # the repair and/or upgrade while this one waited.
-            current, head, db_ahead = _pg_revisions()
-            if current in RENUMBERED_REVISION_REPAIRS:
+            revisions = _pg_revisions()
+            if revisions.unknown - RENUMBERED_REVISION_REPAIRS.keys():
+                assert_pg_at_head()
+                return
+            repairable = sorted(revisions.current & RENUMBERED_REVISION_REPAIRS.keys())
+            for current in repairable:
                 try:
                     _apply_renumbered_revision_repair(engine, current)
                 except Exception as exc:
@@ -827,18 +826,19 @@ def ensure_pg_at_head() -> None:
                         "recipe. Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot "
                         "anyway (emergency only)."
                     ) from exc
+            if repairable:
                 # The repair re-stamped alembic_version to a real, known
                 # id (the map's "stamp") — recompute so the ordinary
                 # behind-head branch below picks up from there.
-                current, head, db_ahead = _pg_revisions()
+                revisions = _pg_revisions()
 
-            if current != head and not db_ahead:
+            if not revisions.at_head and not revisions.db_ahead:
                 logger.warning(
                     "Postgres schema is behind the application (%s -> %s) — "
                     "auto-applying pending Alembic migrations (set %s=0 to "
                     "disable and fail closed instead; issue #636).",
-                    current if current is not None else "<never stamped>",
-                    head,
+                    _revisions_label(revisions.current) if revisions.current else "<never stamped>",
+                    _revisions_label(revisions.heads),
                     _AUTO_MIGRATE_ENV,
                 )
                 from alembic import command
@@ -852,20 +852,20 @@ def ensure_pg_at_head() -> None:
                 cfg.attributes["sqlalchemy.url"] = _resolve_url()
                 cfg.attributes["configure_logger"] = False
                 try:
-                    command.upgrade(cfg, "head")
+                    command.upgrade(cfg, "heads")
                 except Exception as exc:
                     raise RuntimeError(
                         "Automatic Alembic upgrade to head failed "
                         f"({exc}); refusing to serve on a half-migrated "
                         "schema (issue #636). Apply the migrations "
                         "manually:\n"
-                        "  - one-shot:  alembic upgrade head\n"
+                        "  - one-shot:  python -m app.db_migrate\n"
                         "  - compose:   docker compose -f "
                         "docker-compose.postgres.yml run --rm migrate\n"
                         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway "
                         "(emergency only)."
                     ) from exc
-                logger.warning("Postgres schema auto-migrated to head %s.", head)
+                logger.warning("Postgres schema auto-migrated to head %s.", _revisions_label(revisions.heads))
         finally:
             lock_conn.execute(
                 sa.text("SELECT pg_advisory_unlock(:key)"),
@@ -1151,6 +1151,111 @@ def conversation_export_lease() -> Iterator[bool]:
             if acquired:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _CONVERSATION_EXPORT_LEASE_ID})
                 conn.commit()
+
+
+_SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
+
+_semantic_model_apply_local_locks: dict[str, list] = {}
+
+_semantic_model_apply_local_locks_guard = threading.Lock()
+
+
+_semantic_model_apply_connection_slots: threading.BoundedSemaphore | None = None
+
+
+class SemanticModelApplyLeaseBusy(TimeoutError):
+    pass
+
+
+class SemanticModelApplyLeaseUnavailable(ConnectionError):
+    pass
+
+
+def _semantic_model_apply_slots() -> threading.BoundedSemaphore:
+    global _semantic_model_apply_connection_slots
+    with _semantic_model_apply_local_locks_guard:
+        if _semantic_model_apply_connection_slots is None:
+            pool_size, max_overflow, _ = _resolve_pool_settings()
+            _semantic_model_apply_connection_slots = threading.BoundedSemaphore(max(pool_size + max_overflow, 1))
+        return _semantic_model_apply_connection_slots
+
+
+def _remaining_seconds(deadline: float) -> float:
+    return max(deadline - time.monotonic(), 0)
+
+
+@contextlib.contextmanager
+def _semantic_model_apply_local_lock(slug: str, wait_seconds: float) -> Iterator[None]:
+    with _semantic_model_apply_local_locks_guard:
+        entry = _semantic_model_apply_local_locks.setdefault(slug, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        if not entry[0].acquire(timeout=max(wait_seconds, 0)):
+            raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
+        try:
+            yield
+        finally:
+            entry[0].release()
+    finally:
+        with _semantic_model_apply_local_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del _semantic_model_apply_local_locks[slug]
+
+
+@contextlib.contextmanager
+def semantic_model_apply_lease(slug: str) -> Iterator[None]:
+    wait_seconds = _resolve_pool_settings()[2]
+    deadline = time.monotonic() + wait_seconds
+    with _semantic_model_apply_local_lock(slug, wait_seconds):
+        if not _lease_use_pg():
+            yield
+            return
+        slots = _semantic_model_apply_slots()
+        if not slots.acquire(timeout=_remaining_seconds(deadline)):
+            raise SemanticModelApplyLeaseUnavailable(
+                f"no lease connection is free for semantic model '{slug}'; too many applies are running"
+            )
+        try:
+            lease_engine = sa.create_engine(
+                get_engine().url,
+                poolclass=sa.pool.NullPool,
+                connect_args={"connect_timeout": max(int(_remaining_seconds(deadline)), 1)},
+            )
+            try:
+                yield from _hold_semantic_model_apply_lease(lease_engine, slug, deadline, wait_seconds)
+            finally:
+                lease_engine.dispose()
+        finally:
+            slots.release()
+
+
+def _hold_semantic_model_apply_lease(
+    lease_engine: sa.Engine, slug: str, deadline: float, wait_seconds: float
+) -> Iterator[None]:
+    try:
+        conn = lease_engine.connect()
+    except sa.exc.DBAPIError as exc:
+        raise SemanticModelApplyLeaseUnavailable(
+            f"could not open a lease connection for semantic model '{slug}'"
+        ) from exc
+    with conn:
+        if wait_seconds > 0 and _remaining_seconds(deadline) == 0:
+            raise SemanticModelApplyLeaseUnavailable(
+                f"opening a lease connection for semantic model '{slug}' used up the wait budget"
+            )
+        try:
+            conn.exec_driver_sql(f"SET lock_timeout = {max(int(_remaining_seconds(deadline) * 1000), 1)}")
+            conn.execute(
+                sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
+                {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
+            )
+            conn.commit()
+        except sa.exc.DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease") from None
+            raise SemanticModelApplyLeaseUnavailable(f"could not take the lease for semantic model '{slug}'") from exc
+        yield
 
 
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57

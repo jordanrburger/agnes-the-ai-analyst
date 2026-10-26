@@ -35,6 +35,7 @@ from app.web.admin_signals import (
 )
 from app.web.page_registry import routes_document
 
+LIST_SEARCH_PARAMS = ("q", "f")
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
 
@@ -48,7 +49,7 @@ def _declared_hrefs() -> list[str]:
     exactly when the guard matters most.
     """
     src = Path("app/web/admin_signals.py").read_text(encoding="utf-8")
-    return re.findall(r'"(/admin[^"]*)"', src)
+    return re.findall(r'"(/(?:admin|metric-catalog)[^"]*)"', src)
 
 
 def _handler_source(path: str, span: int = 40) -> str:
@@ -86,7 +87,7 @@ def _known_admin_paths() -> set[str]:
     paths |= {
         r["path"].split("{")[0].rstrip("/")
         for r in spa_routes["routes"]
-        if r.get("spa") and r["path"].startswith("/admin")
+        if r.get("spa") and (r["path"].startswith("/admin") or r.get("admin"))
     }
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
@@ -163,7 +164,8 @@ class TestRuleThreeDestinationsAreReal:
                 # arguments, so the name appears followed by ':' or '='. A
                 # React route reads them in `validateSearch` as `raw.<param>`.
                 pattern = rf"\braw\.{re.escape(param)}\b" if spa else rf"\b{re.escape(param)}\s*[:=]"
-                if not re.search(pattern, handler):
+                reads_list_search = spa and param in LIST_SEARCH_PARAMS and "listSearch(raw)" in handler
+                if not reads_list_search and not re.search(pattern, handler):
                     unread.append((href, param))
         assert not unread, f"signal href(s) passing a filter the destination ignores: {unread}"
 

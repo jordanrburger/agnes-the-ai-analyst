@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -9,6 +10,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 from src.repositories.agents_pg import scope_without_caller
+from src.repository_errors import RequiresPostgresBackend
+
+_DEFAULT_SEED_LOCK = threading.Lock()
 
 _UPDATABLE = frozenset(
     {
@@ -22,6 +26,7 @@ _UPDATABLE = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -44,6 +49,11 @@ _UPDATABLE = frozenset(
         "slug",
     }
 )
+
+
+def _refuse_graph_mode(graph_mode: str) -> None:
+    if graph_mode != "all":
+        raise RequiresPostgresBackend("agents.graph_mode")
 
 
 class AgentsRepository:
@@ -78,6 +88,7 @@ class AgentsRepository:
         memory_mode: str = "all",
         memory_write_mode: str = "propose",
         is_default: bool = False,
+        graph_mode: str = "all",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -89,6 +100,7 @@ class AgentsRepository:
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
     ) -> None:
+        _refuse_graph_mode(graph_mode)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -132,6 +144,14 @@ class AgentsRepository:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
         row = self.conn.execute("SELECT * FROM agents WHERE id = ?", [agent_id]).fetchone()
         return self._row_to_dict(row)
+
+    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        rows = self.conn.execute(f"SELECT * FROM agents WHERE id IN ({marks})", ids).fetchall()
+        return {d["id"]: d for d in (self._row_to_dict(r) for r in rows)}
 
     def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
@@ -252,6 +272,8 @@ class AgentsRepository:
         return self._rows_to_dicts(rows)
 
     def update(self, agent_id: str, **fields: Any) -> None:
+        if "graph_mode" in fields:
+            _refuse_graph_mode(fields.pop("graph_mode"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -267,11 +289,22 @@ class AgentsRepository:
             params,
         )
 
+    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        row = self.conn.execute(
+            "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
+            "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
+            [to_user_id, slug, datetime.now(timezone.utc), agent_id, from_user_id],
+        ).fetchone()
+        return row is not None
+
     def soft_delete(self, agent_id: str) -> None:
         self.conn.execute(
             "UPDATE agents SET deleted_at = ? WHERE id = ?",
             [datetime.now(timezone.utc), agent_id],
         )
+
+    def clear_memory_auto_notice(self, agent_id: str) -> None:
+        return None
 
     def _free_default_slug(self, owner_user_id: str) -> str:
         """First unused slug in ``default``, ``default-2``, ``default-3``, …
@@ -349,6 +382,10 @@ class AgentsRepository:
         was always meant to be ``'ready'``, and touching the timestamp would
         reshuffle a recency-ordered list for an edit the owner never made.
         """
+        with _DEFAULT_SEED_LOCK:
+            return self._get_or_create_default_unlocked(owner_user_id)
+
+    def _get_or_create_default_unlocked(self, owner_user_id: str) -> Dict[str, Any]:
         row = self.conn.execute(
             "SELECT * FROM agents WHERE owner_user_id = ? AND is_default AND deleted_at IS NULL",
             [owner_user_id],
@@ -383,7 +420,7 @@ class AgentsRepository:
             connections_mode="all",
             tables_mode="all",
             memory_mode="all",
-            memory_write_mode="propose",
+            memory_write_mode="auto",
             is_default=True,
             status="ready",
         )

@@ -3,9 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
-import { FactList, StateView, type Fact } from '../../../patterns'
+import { OutcomeView, StateView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { relativeTime } from '../format'
+import { InboxMark } from '../InboxMark'
 import { artifactPanelApi } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
@@ -21,6 +21,12 @@ export interface SharePanelProps {
 }
 
 const WRAP_STYLE = { padding: '20px 24px' } as const
+
+const ROLE_ABILITY: Record<string, string> = {
+  reader: 'read',
+  commenter: 'comment',
+  editor: 'edit',
+}
 
 export function SharePanel({
   api,
@@ -62,50 +68,58 @@ export function SharePanel({
     )
   }
   const data = artifact.data
-  const updated = data.updated_at
-  const facts: Fact[] = [
-    ...(sharer ? [{ label: 'Shared by', value: sharer }] : []),
-    ...(role ? [{ label: 'Your role', value: role }] : []),
-    ...(updated
-      ? [
-          {
-            label: 'Updated',
-            value: (
-              <time dateTime={updated} title={new Date(updated).toLocaleString()}>
-                {relativeTime(updated, now)}
-              </time>
-            ),
-          },
-        ]
-      : []),
-  ]
+  const title = data.title || item.title
+  const ability = role ? ROLE_ABILITY[role.toLowerCase()] : undefined
+  const cover =
+    data.cover_url && (data.cover_source === 'author' || data.cover_source === 'extracted')
+      ? data.cover_url
+      : null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4" style={WRAP_STYLE}>
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {data.title || item.title}
-        </h2>
-        <p className="tw:text-sm tw:text-muted-foreground">
-          {sharer ? `${sharer} shared this with you` : 'Shared with you'}
-        </p>
-      </div>
-      {data.head_summary && <p className="tw:text-sm tw:text-foreground">{data.head_summary}</p>}
-      {facts.length > 0 && <FactList facts={facts} />}
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        {openUrl && (
-          <Button asChild variant="primary" size="small">
-            <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
-              Open
-            </a>
+    <OutcomeView
+      markShape={cover ? 'thumb' : 'icon'}
+      mark={
+        cover ? (
+          <img className="outcome-view__thumb" src={cover} alt="" data-artifact-cover="" />
+        ) : (
+          <InboxMark
+            kind={item.kind}
+            targetType={item.target_type}
+            size={44}
+            classic={{ size: 64, glyph: 28, radius: 16 }}
+          />
+        )
+      }
+      title={sharer ? `${sharer} shared ${title} with you` : `${title} is shared with you`}
+      description={
+        ability || data.updated_at ? (
+          <>
+            {ability ? `You can ${ability}` : null}
+            {ability && data.updated_at ? ' · ' : null}
+            {data.updated_at ? (
+              <>
+                {ability ? 'updated ' : 'Updated '}
+                <Timestamp value={data.updated_at} now={now} />
+              </>
+            ) : null}
+          </>
+        ) : null
+      }
+      actions={
+        <>
+          {openUrl && (
+            <Button asChild variant="primary" size="small">
+              <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
+                Open
+              </a>
+            </Button>
+          )}
+          <Button variant={openUrl ? 'secondary' : 'primary'} size="small" onClick={onViewDetails}>
+            View details
           </Button>
-        )}
-        <Button variant={openUrl ? 'secondary' : 'primary'} size="small" onClick={onViewDetails}>
-          View details
-        </Button>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {data.head_summary ? <p className="outcome-view__summary">{data.head_summary}</p> : null}
+    </OutcomeView>
   )
 }

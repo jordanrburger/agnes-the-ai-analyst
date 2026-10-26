@@ -38,10 +38,6 @@ class TestSupportDoctorAuth:
         resp = seeded_app["client"].get("/api/admin/doctor/support", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 403
 
-    def test_admin_can_run(self, seeded_app):
-        report = _run(seeded_app["client"], seeded_app["admin_token"])
-        assert "generated_at" in report
-
 
 class TestSupportDoctorShape:
     def test_all_sections_present(self, seeded_app):
@@ -399,22 +395,22 @@ class TestSupportMirrorSection:
         assert (card_row["source"], card_row["usable"]) == ("vault", False)
 
     def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
-        """The Slack tokens resolve env > vault as well, and read the same
-        way: a token only the vault holds is not absent."""
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
         from src.repositories import system_secrets_repo
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-" + "e" * 30)
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:
+            system_secrets_repo().delete("SLACK_APP_TOKEN")
             system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
             report = _run(seeded_app["client"], seeded_app["admin_token"])
         finally:
             _reset_ephemeral_key_for_tests()
         assert report["secrets"]["SLACK_BOT_TOKEN"] is True
+        assert report["secrets"]["SLACK_APP_TOKEN"] is False
         assert "xoxb-" + "t" * 30 not in str(report)
 
     def test_an_undecryptable_vault_row_is_not_present(self, seeded_app, monkeypatch):

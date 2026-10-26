@@ -1,0 +1,277 @@
+.artifact-cover {
+  filter: hue-rotate(var(--ac-shift, 0deg));
+  --ac-glint: color-mix(in srgb, var(--ds-surface) 78%, transparent);
+  --ac-depth: color-mix(in srgb, var(--ac-tone) 26%, transparent);
+  --ac-pane: color-mix(in srgb, var(--ds-surface) 46%, transparent);
+  --ac-pane-line: color-mix(in srgb, var(--ac-tone) 22%, transparent);
+  --ac-ink: color-mix(in srgb, var(--ac-mark) 72%, var(--ds-text-primary));
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background:
+    radial-gradient(120% 90% at 12% 0%, var(--ac-glint), transparent 58%),
+    radial-gradient(90% 80% at 100% 100%, var(--ac-depth), transparent 62%),
+    linear-gradient(150deg, var(--ac-soft), color-mix(in srgb, var(--ac-tone) 14%, var(--ac-soft)));
+  color: var(--ac-mark);
+}
+
+.artifact-cover[data-variant='1'] {
+  background:
+    radial-gradient(100% 90% at 100% 0%, var(--ac-glint), transparent 56%),
+    radial-gradient(80% 90% at 0% 100%, var(--ac-depth), transparent 64%),
+    linear-gradient(210deg, var(--ac-soft), color-mix(in srgb, var(--ac-tone) 16%, var(--ac-soft)));
+}
+
+.artifact-cover[data-variant='2'] {
+  background:
+    radial-gradient(70% 70% at 50% 18%, var(--ac-glint), transparent 60%),
+    radial-gradient(60% 60% at 88% 78%, var(--ac-depth), transparent 70%),
+    radial-gradient(
+      50% 60% at 6% 70%,
+      color-mix(in srgb, var(--ac-tone) 12%, transparent),
+      transparent 70%
+    ),
+    linear-gradient(180deg, var(--ac-soft), color-mix(in srgb, var(--ac-tone) 12%, var(--ac-soft)));
+}
+
+:root[data-theme='dark'] .artifact-cover {
+  --ac-glint: color-mix(in srgb, var(--ac-tone) 30%, transparent);
+  --ac-depth: color-mix(in srgb, var(--ac-tone) 40%, transparent);
+  --ac-pane: color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+  --ac-pane-line: color-mix(in srgb, var(--ac-tone) 30%, transparent);
+  --ac-ink: color-mix(in srgb, var(--ac-mark) 80%, var(--ds-text-primary));
+}
+
+.artifact-cover__art {
+  position: absolute;
+  top: 14%;
+  right: 8%;
+  width: 40%;
+  opacity: 0.9;
+  transform: rotate(-4deg);
+}
+
+.artifact-cover[data-artifact-cover='page'] .artifact-cover__art {
+  width: 30%;
+}
+
+.artifact-cover[data-variant='1'] .artifact-cover__art {
+  top: 8%;
+  right: 14%;
+  transform: rotate(3deg);
+}
+
+.artifact-cover[data-variant='2'] .artifact-cover__art {
+  top: -6%;
+  right: -4%;
+  width: 52%;
+  opacity: 0.7;
+  transform: rotate(-9deg);
+}
+
+.artifact-cover[data-variant='2'][data-artifact-cover='page'] .artifact-cover__art {
+  width: 40%;
+}
+
+.artifact-cover__glyph {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--ac-tone) 16%, transparent));
+}
+
+.artifact-cover__pane {
+  fill: var(--ac-pane);
+  stroke: var(--ac-pane-line);
+  stroke-width: 1.2;
+}
+
+.artifact-cover__rule {
+  stroke: var(--ac-pane-line);
+  stroke-width: 1.2;
+}
+
+.artifact-cover__dot,
+.artifact-cover__line {
+  fill: color-mix(in srgb, var(--ac-tone) 22%, transparent);
+}
+
+.artifact-cover__bar {
+  fill: color-mix(in srgb, var(--ac-tone) 34%, transparent);
+}
+
+.artifact-cover__trend {
+  stroke: color-mix(in srgb, var(--ac-tone) 42%, transparent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.artifact-cover__title {
+  position: absolute;
+  right: 18%;
+  bottom: 14px;
+  left: 16px;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ac-ink);
+  font-family: 'Manrope', var(--ds-font);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+:root .artifact-cards.index-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 20px;
+}
+
+:root .artifact-cards.index-cards > .index-card {
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--ds-border-light);
+  border-radius: 16px;
+  box-shadow: none;
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease;
+}
+
+:root .artifact-cards.index-cards > .index-card--activatable:hover {
+  border-color: color-mix(in srgb, var(--ds-primary) 32%, var(--ds-border));
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+
+:root .artifact-cards.index-cards > .index-card--activatable.is-selected {
+  border-color: var(--ds-primary);
+}
+
+.artifact-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.artifact-card__media {
+  position: relative;
+  overflow: hidden;
+  background: var(--ds-surface-dim);
+}
+
+.artifact-card__media > a {
+  display: block;
+}
+
+.artifact-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px 14px;
+}
+
+.artifact-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.artifact-card__part {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.artifact-card__part:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.artifact-card__owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.artifact-card__owner > :first-child {
+  flex-shrink: 0;
+}
+
+.artifact-card__owner > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-card__warn {
+  color: var(--ds-warn-ink);
+}
+
+.artifact-card__select,
+.artifact-card__actions {
+  position: absolute;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--ds-surface) 92%, transparent);
+  box-shadow: 0 0 0 1px var(--ds-border-light);
+  opacity: 0;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.12s ease;
+}
+
+.artifact-card__select {
+  left: 8px;
+  padding: 4px;
+}
+
+.artifact-card__actions {
+  right: 8px;
+  gap: 2px;
+  padding: 2px;
+}
+
+.index-card:hover .artifact-card__select,
+.index-card:hover .artifact-card__actions,
+.artifact-card:focus-within .artifact-card__select,
+.artifact-card:focus-within .artifact-card__actions,
+.artifact-card__actions:has([data-state='open']),
+.artifact-card[data-selecting] .artifact-card__select {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .artifact-card__select,
+  .artifact-card__actions {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root .artifact-cards.index-cards > .index-card,
+  .artifact-card__select,
+  .artifact-card__actions {
+    transition: none;
+  }
+
+  :root .artifact-cards.index-cards > .index-card--activatable:hover {
+    transform: none;
+  }
+}

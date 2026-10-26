@@ -20,8 +20,9 @@ def _resp(status: int, *, json_body=None, text: str = "") -> httpx.Response:
     return httpx.Response(status, text=text, request=req)
 
 
-def test_success_status_does_not_raise():
-    _raise_for_status_with_detail(_resp(201, json_body={"id": "x"}))
+@pytest.mark.parametrize("status", [201, 399])
+def test_success_status_does_not_raise(status):
+    assert _raise_for_status_with_detail(_resp(status, json_body={"detail": "x"})) is None
 
 
 def test_dict_detail_lands_in_the_message():

@@ -206,7 +206,7 @@ def close_agent_run_for_job(
             from app.services.agent_attention_notify import notify_for_job
 
             notify_for_job(job["id"])
-        elif closed and run_status == "succeeded":
+        if closed:
             from app.services.agent_attention_notify import resolve_after_success
 
             resolve_after_success(job["id"])
@@ -237,7 +237,7 @@ def run_close_terms(
     if run_status is None:
         return None
     from app.chat.agent_start_deadline import START_DEADLINE_ERROR_CODE, parse_start_deadline_error
-    from src.agent_runs import summarize_answer
+    from src.agent_runs import report_for, summarize_answer
 
     result = result or {}
     error_code = "job_failed" if run_status == "failed" else None
@@ -300,8 +300,19 @@ def run_close_terms(
 
     cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
     private = session_audience.is_private(session_id)
+    from app.chat.sources import extract_run_report, strip_run_report_block
+
+    answer = result.get("answer")
+    answer_text = answer if isinstance(answer, str) else None
+    unredacted_summary = summarize_answer(strip_run_report_block(answer_text) if answer_text else answer)
+    summary = None if private else unredacted_summary
+    report_kind, headline = report_for(
+        run_status, unredacted_summary, extract_run_report(answer_text) if run_status == "succeeded" else None
+    )
     return run_status, {
-        "summary": None if private else summarize_answer(result.get("answer")),
+        "summary": summary,
+        "report_kind": report_kind,
+        "headline": None if private else headline,
         "session_id": session_id,
         "outcome": None if private else outcome,
         "attention_reason": attention_reason,

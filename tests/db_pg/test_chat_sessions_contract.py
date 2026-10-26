@@ -36,7 +36,6 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,22 +50,17 @@ def _make_duckdb_repo(tmp_path):
     return ChatRepository(conn)
 
 
-def _make_pg_repo(pg_engine):
-    from alembic.config import Config
+def _make_pg_repo(pg_engine_at_head):
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return ChatSessionPgRepository(pg_engine)
+    return ChatSessionPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
 def repo(request, tmp_path):
     if request.param == "duckdb":
         return _make_duckdb_repo(tmp_path)
-    return _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
 
 
 def test_set_title_overwrites(repo):
@@ -133,6 +127,15 @@ def test_a_slack_thread_holds_one_session_per_person(repo):
     assert repo.get_slack_thread_session("C1", "100.1", "b@x.com").id == second.id
     assert repo.get_slack_thread_session("C1", "100.1", "c@x.com") is None
     assert repo.get_slack_thread_session("C1", "100.1").id == first.id
+
+
+def test_recently_active_session_ids_returns_only_the_users_recent_sessions(repo):
+    mine = repo.create_session(user_email="a@x.com", surface=Surface.WEB)
+    repo.create_session(user_email="b@x.com", surface=Surface.WEB)
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+
+    assert [r[0] for r in repo.recently_active_session_ids("a@x.com", hour_ago)] == [mine.id]
+    assert repo.recently_active_session_ids("a@x.com", datetime.now(UTC) + timedelta(hours=1)) == []
 
 
 # ── archive / restore ─────────────────────────────────────────────────────
@@ -210,9 +213,7 @@ def test_empty_session_gc_spares_every_excluded_id(repo):
     open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions(
-        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
-    )
+    n = repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id})
     assert n == 1
     assert repo.get_session(created.id).archived is False
     assert repo.get_session(open_elsewhere.id).archived is False
@@ -231,7 +232,7 @@ def test_empty_session_gc_with_no_exclusions_archives_every_empty(repo):
     assert repo.get_session(b.id).archived is True
 
 
-def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request):
+def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request, monkeypatch):
     """Devin #2529 round 11: the conditional delete must be all-or-nothing.
 
     The dangerous interleaving is a restore landing between the archived
@@ -247,7 +248,9 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
     deletes and its parent delete — precisely the gap the old code left open.
     """
     import threading
-    import time
+
+    from app.chat import persistence
+    from tests._wait import wait_until
 
     on_postgres = request.node.callspec.params["repo"] == "pg"
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
@@ -272,6 +275,22 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
         # `execute` is read-only.
         real_conn = repo._shared_conn  # noqa: SLF001 - test-only instrumentation
 
+        class _CountingLock:
+            def __init__(self):
+                self._inner = threading.RLock()
+                self.contenders: list[int] = []
+
+            def __enter__(self):
+                self.contenders.append(threading.get_ident())
+                self._inner.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                self._inner.release()
+
+        lifecycle_lock = _CountingLock()
+        monkeypatch.setattr(persistence, "_SESSION_LIFECYCLE_LOCK", lifecycle_lock)
+
         class _PausingConn:
             def __init__(self, inner):
                 self._inner = inner
@@ -291,7 +310,7 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
                 # between the probe and the first child delete.)
                 if "SELECT 1 FROM chat_sessions" in str(sql):
                     t.start()
-                    time.sleep(0.3)
+                    wait_until(lambda: t.ident in lifecycle_lock.contenders or restored.is_set(), timeout=5)
                 return out
 
         repo._conn = _PausingConn(real_conn)  # noqa: SLF001
@@ -686,7 +705,7 @@ def fork_repo(request, tmp_path):
         return repo, repo
     from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
 
-    sessions = _make_pg_repo(request.getfixturevalue("pg_engine"))
+    sessions = _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
     return sessions, ChatSessionParticipantPgRepository(sessions._engine)
 
 
@@ -781,3 +800,23 @@ def test_openable_session_ids_is_owner_or_live_participant(repo):
     assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
     assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
     assert repo.openable_session_ids([], "me@x.com") == set()
+
+
+def test_runtime_migration_inventory_includes_archived_and_ownerless_user_rows(repo):
+    first = repo.create_session(user_email="former-owner@example.test", surface=Surface.WEB)
+    second = repo.create_session(user_email="channel-seat@example.test", surface=Surface.WEB)
+    repo.archive_session(first.id)
+    rows = {row.id: row for row in repo.list_runtime_migration_sessions()}
+    assert rows[first.id].archived is True
+    assert rows[second.id].user_email == "channel-seat@example.test"
+
+
+def test_list_agent_sessions_is_scoped_and_newest_first(repo):
+    first = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    second = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a2")
+    repo.create_session(user_email="other@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.archive_session(first.id)
+    ids = [s.id for s in repo.list_agent_sessions("u@x.com", "a1")]
+    assert ids == [second.id, first.id]
+    assert repo.list_agent_sessions("u@x.com", "missing") == []

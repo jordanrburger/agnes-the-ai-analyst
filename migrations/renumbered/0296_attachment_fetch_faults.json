@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type"
+  ],
+  "stamp": "0298_attachment_fetch_faults"
+}

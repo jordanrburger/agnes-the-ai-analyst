@@ -216,18 +216,6 @@ class TestCatalogParity:
 class TestDevinRoundOne:
     """Regressions from the first review round on #2773."""
 
-    def test_wizard_whole_table_payload_carries_the_refresh_choice(self):
-        """Whole table (the default Keboola mode) registers `materialized`; its
-        payload must carry `sync_schedule` like the other two branches, or the
-        chosen `manual`/`on_change` silently became the hourly fallback."""
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        whole = js.index(
-            "query_mode: 'materialized', bucket: row.bucket, source_table: row.sourceTable,\n          server_only: s.serverOnly,\n        });"
-        )
-        assert "base.sync_schedule = s.syncSchedule;" in js[:whole], (
-            "set on `base` before the Whole table branch returns it"
-        )
-
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [("", 15), ("900", 15), ("60", 1), ("15m", 15), ("0", 15), ("-5", 15), ("30", 1), ("7200", 120)],
@@ -237,16 +225,6 @@ class TestDevinRoundOne:
 
         monkeypatch.setenv("SCHEDULER_DATA_REFRESH_INTERVAL", raw)
         assert _sync_cycle_minutes_for_display() == expected
-
-    def test_nudge_survives_a_partial_bulk_failure(self):
-        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
-        apply_block = html[html.index("applyBtn.onclick = async function()") :]
-        apply_block = apply_block[: apply_block.index("var dismissBtn")]
-        # The dismiss marker is written only after the `failed` early return.
-        assert apply_block.index("applyBtn.disabled = false;") < apply_block.index(
-            "sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY"
-        )
-        assert "return;" in apply_block[: apply_block.index("sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY")]
 
 
 class TestDevinRoundTwo:
@@ -301,6 +279,7 @@ class TestDevinRoundTwo:
             src = Path(path).read_text(encoding="utf-8")
             assert "keboola_freshness_fields(" in src, path
 
+
 class TestDevinRoundThree:
     """Regressions from the third review round on #2773."""
 
@@ -352,23 +331,6 @@ class TestDevinRoundThree:
         }
         assert cat["kbc_whole"]["refresh_mode"] == "scheduled"
 
-    def test_nudge_is_keyed_on_the_stored_schedule_and_covers_materialized_rows(self):
-        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
-        block = html[html.index("function _renderRefreshModeNudge") :]
-        block = block[: block.index("if (!stale.length)")]
-        assert "t.query_mode === 'materialized'" in block
-        assert "!((t.sync_schedule || '').trim())" in block
-        assert "refresh_mode" not in block.split("var stale")[1], "eligibility must not use the display classification"
-
-    def test_scheduled_without_an_expression_is_refused_in_both_save_paths(self):
-        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
-        fn = html[html.index("function _getEditKbSyncScheduleValue()") :]
-        fn = fn[: fn.index("function _getEditKbStrategy")]
-        assert "mode === 'scheduled' && !expr" in fn and "throw new Error(" in fn
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        submit = js[js.index("async function submit()") :]
-        assert "refreshMode === 'scheduled' && !settings.syncSchedule" in submit
-        assert submit.index("refreshMode === 'scheduled'") < submit.index("buildPayload(row, state.mode, settings)")
 
 class TestDevinRoundFour:
     def test_legacy_keboola_row_with_empty_source_type_keeps_its_freshness(self):

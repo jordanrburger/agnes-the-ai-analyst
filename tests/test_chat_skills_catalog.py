@@ -401,17 +401,6 @@ class TestMarketplaceCommands:
 
         assert out == [{"name": "kbl:kbl-ship", "description": "Ship it.", "source": "marketplace"}]
 
-    def test_flattened_delivery_leaves_the_command_bare(self, db_conn, tmp_path, monkeypatch):
-        """kai-agent gets loose project files, where a command has no plugin
-        namespace to be reached through."""
-        from app.chat.skills_catalog import DELIVERY_PROJECT
-
-        self._seed(db_conn, tmp_path, monkeypatch)
-
-        out = list_marketplace_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
-
-        assert [c["name"] for c in out] == ["kbl-ship"]
-
     def test_delivery_none_offers_no_commands(self, db_conn, tmp_path, monkeypatch):
         from app.chat.skills_catalog import DELIVERY_NONE
 
@@ -437,6 +426,17 @@ class TestMarketplaceCommands:
 
         assert merged_commands(db_conn, {"id": "u1"}) == []
 
+    def test_flattened_delivery_leaves_the_command_bare(self, db_conn, tmp_path, monkeypatch):
+        """kai-agent gets loose project files, where a command has no plugin
+        namespace to be reached through."""
+        from app.chat.skills_catalog import DELIVERY_PROJECT
+
+        self._seed(db_conn, tmp_path, monkeypatch)
+
+        out = list_marketplace_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
+
+        assert [c["name"] for c in out] == ["kbl-ship"]
+
 
 # ---------------------------------------------------------------------------
 # Delivery gate + naming contract (#1552)
@@ -444,9 +444,10 @@ class TestMarketplaceCommands:
 
 
 class _Cfg:
-    def __init__(self, bootstrap_marketplace: bool, provider: str = "docker"):
+    def __init__(self, bootstrap_marketplace: bool, provider: str = "docker", harness: str = "claude-code"):
         self.bootstrap_marketplace = bootstrap_marketplace
         self.provider = provider
+        self.harness = harness
 
 
 class TestMarketplaceDelivery:

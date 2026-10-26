@@ -49,7 +49,7 @@ FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765
 # `.docx` an agent authored with `python-docx` could not be converted for a
 # visual check the same way a `.pptx` can. An image still reporting "6" or
 # earlier has no Writer/Calc component and such a check silently fails.
-LABEL agnes.chat-sandbox.contract="8"
+LABEL agnes.chat-sandbox.contract="9"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
@@ -90,11 +90,11 @@ LABEL agnes.chat-sandbox.contract="8"
 # document at all.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress libreoffice-writer libreoffice-calc poppler-utils fonts-liberation \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @anthropic-ai/claude-code
+RUN npm install -g @anthropic-ai/claude-code@2.1.286
 
 # claude-agent-sdk + the agnes CLI's *runtime dependency closure* — NOT the
 # agnes package itself (staged per spawn, see above). cli/main.py imports every
@@ -126,7 +126,7 @@ RUN npm install -g @anthropic-ai/claude-code
 # unreviewed, in every OTHER user's sandbox on their next spawn — a supply-
 # chain lever this image must not hand a plugin author.
 RUN pip install --no-cache-dir \
-    "claude-agent-sdk>=0.2.140,<0.3.0" \
+    "claude-agent-sdk>=0.2.163,<0.3.0" \
     "mcp>=2.3.0,<3" \
     "duckdb>=1.5.2" \
     "httpx>=0.27.0" \

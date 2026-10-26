@@ -5,10 +5,17 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
 import { useState } from 'react'
 import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
-import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  stateAction,
+  type IndexBodyProps,
+  type IndexGroup,
+  type IndexResultsProps,
+} from './IndexBody'
 import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
-import type { ViewState } from './StateView'
+import { StateView, type ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
   sectionId?: string
@@ -16,13 +23,14 @@ export interface IndexSectionProps<T> {
       (e.g. `adp-section`). */
   className?: string
   title: ReactNode
+  headless?: boolean
   /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
   /** Links or buttons in the section head (`.apg-sechead__end`). */
   actions?: ReactNode
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  filter?: { control: ReactNode; active: boolean }
+  filter?: { control: ReactNode; active: boolean; clear?: () => void }
   facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
   count?: { noun: string } | { text: ReactNode }
@@ -30,16 +38,19 @@ export interface IndexSectionProps<T> {
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
-  /** When search or facets match nothing: the header row stays and this
-      renders under the table, as the legacy `.adp-noresults`. Without it the
-      body's `messages.nothingFound` fills a row inside the table. */
-  nothingFound?: ReactNode
+  nothingFound?: string
+  nothingFoundActions?: ReactNode
   /** Controls beside Filter in the toolbar (a Display menu). */
   toolbarExtra?: ReactNode
+  folded?: boolean
+  onFoldedChange?: (folded: boolean) => void
+  anchorId?: string
   /** `groups` may be a function of the rows left after search and filters. */
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
-    groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
-  }
+  body: IndexSectionBody<T> | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
+}
+
+type IndexSectionBody<T> = Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
+  groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
 }
 
 function sectionState<T>(
@@ -64,6 +75,7 @@ export function IndexSection<T>({
   sectionId,
   className,
   title,
+  headless = false,
   meta,
   actions,
   query,
@@ -74,11 +86,20 @@ export function IndexSection<T>({
   toolbarLabel,
   empty,
   nothingFound,
+  nothingFoundActions,
   toolbarExtra,
+  folded: foldedProp,
+  onFoldedChange,
+  anchorId,
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
-  const [folded, setFolded] = useState(false)
+  const [foldedState, setFoldedState] = useState(false)
+  const folded = foldedProp ?? foldedState
+  const setFolded = (next: boolean) => {
+    if (foldedProp === undefined) setFoldedState(next)
+    onFoldedChange?.(next)
+  }
   const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
@@ -100,6 +121,19 @@ export function IndexSection<T>({
   const loading = state === 'loading'
   const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
+  const clearable =
+    !shared &&
+    !(filter?.active === true && filter.clear === undefined) &&
+    (term !== '' ||
+      (facets ? appliedCount(facets.selection) > 0 : false) ||
+      filter?.active === true)
+  const onClear = clearable
+    ? () => {
+        if (search && term !== '') search.onChange('')
+        if (facets && appliedCount(facets.selection) > 0) facets.onChange({})
+        if (filter?.active) filter.clear?.()
+      }
+    : undefined
 
   const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
   const groupHead: GroupHeadProps | undefined = shared
@@ -109,15 +143,34 @@ export function IndexSection<T>({
         countLabel: loading ? '' : headMeta,
         open: !folded,
         onToggle: () => setFolded(!folded),
+        end: actions,
       }
     : undefined
+  const footerNode = belowTable ? (
+    <StateView
+      state="nothing_found"
+      message={nothingFound}
+      action={
+        onClear || nothingFoundActions ? (
+          <>
+            {stateAction('nothing_found', undefined, onClear)}
+            {nothingFoundActions}
+          </>
+        ) : undefined
+      }
+    />
+  ) : (
+    body.footer
+  )
   return (
     <section
+      id={anchorId}
       className={['index-section', shared && 'index-section--grouped', className]
         .filter(Boolean)
         .join(' ')}
+      aria-label={headless && typeof title === 'string' ? title : undefined}
     >
-      {shared ? null : (
+      {shared || headless ? null : (
         <div className="apg-sechead">
           <h2 className="apg-sechead__title">{title}</h2>
           {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
@@ -169,14 +222,26 @@ export function IndexSection<T>({
               {facets && <FacetChipRow facets={facets} menu={menu} />}
             </>
           )}
-          <IndexBody
-            {...body}
-            groupHead={groupHead}
-            groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
-            rows={rows}
-            state={belowTable ? 'ready' : state}
-            footer={belowTable ? nothingFound : body.footer}
-          />
+          {body.results ? (
+            <>
+              {groupHead && <GroupHeadTable {...groupHead} />}
+              {belowTable ? (
+                footerNode
+              ) : (
+                <IndexResults {...body} rows={rows} state={state} onClear={onClear} />
+              )}
+            </>
+          ) : (
+            <IndexBody
+              {...body}
+              groupHead={groupHead}
+              groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
+              rows={rows}
+              state={belowTable ? 'ready' : state}
+              onClear={onClear}
+              footer={footerNode}
+            />
+          )}
         </>
       )}
     </section>

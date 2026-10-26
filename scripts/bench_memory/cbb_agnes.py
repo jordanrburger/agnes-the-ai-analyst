@@ -134,6 +134,9 @@ class Driver:
         self.add_member(curators, REVIEWER)
         for domain_id in domain_ids.values():
             self.grant(curators, "memory_domain_curation", domain_id)
+        for slug, owners in (tier.company.get("decision_rights") or {}).items():
+            for name in owners:
+                self.grant(group_ids[name], "decision_domain", domain_ids[slug])
         packages, tables = self.provision_data(tier, group_ids)
         return {
             "people": sorted(people),
@@ -155,7 +158,12 @@ class Driver:
     def _collection_tables(self, collection_id: str) -> dict[str, str]:
         body = self.call("GET", "/api/admin/registry")
         rows = body.get("tables", []) if isinstance(body, dict) else body
-        return {str(r["name"]): str(r["id"]) for r in rows if r.get("bucket") == collection_id}
+        prefix = f"collection_{collection_id}_"
+        return {
+            str(r["id"])[len(prefix) :].rsplit("_", 1)[0]: str(r["id"])
+            for r in rows
+            if r.get("bucket") == collection_id and str(r["id"]).startswith(prefix)
+        }
 
     def provision_data(
         self, tier: Tier, group_ids: dict[str, str], timeout_s: float = 300.0
@@ -272,9 +280,15 @@ class Driver:
             for job in self.call("GET", "/api/jobs", params={"kind": CHECK_JOB, "status": status})["jobs"]
         ]
 
+    def _job_status(self, job_id: str) -> str | None:
+        try:
+            return str(self.call("GET", f"/api/jobs/{job_id}")["job"]["status"])
+        except httpx.TransportError:
+            return None
+
     def _wait_job(self, job_id: str, deadline: float) -> None:
         while time.monotonic() < deadline:
-            if self.call("GET", f"/api/jobs/{job_id}")["job"]["status"] in JOB_TERMINAL:
+            if self._job_status(job_id) in JOB_TERMINAL:
                 return
             time.sleep(10)
 
@@ -325,7 +339,7 @@ class Driver:
         return {str(g.get("key")): float(g.get("cost_usd") or 0) for g in body.get("groups", [])}
 
 
-def capture_status(thread_id: str) -> str | None:
+def capture_status(thread_id: str, *, source: str = "analyst") -> str | None:
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
@@ -334,7 +348,7 @@ def capture_status(thread_id: str) -> str | None:
 
     table = MemorySignalCapture.__table__
     stmt = sa.select(table.c.status).where(
-        table.c.source == "analyst",
+        table.c.source == source,
         table.c.thread_id == thread_id,
         table.c.prompt_version == SIGNALS_PROMPT_VERSION,
     )

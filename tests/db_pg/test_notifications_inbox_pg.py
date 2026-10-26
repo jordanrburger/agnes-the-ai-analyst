@@ -7,20 +7,12 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    with pg_engine.begin() as conn:
+def repo(pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
         for uid in ("u1", "u2"):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, name) VALUES (:id, :email, :name)"),
@@ -29,7 +21,7 @@ def repo(pg_engine):
 
     from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
 
-    return NotificationsInboxPgRepository(pg_engine)
+    return NotificationsInboxPgRepository(pg_engine_at_head)
 
 
 def _add(repo, user_id="u1", key="k1", **kw):
@@ -38,8 +30,8 @@ def _add(repo, user_id="u1", key="k1", **kw):
     )
 
 
-def _set_created(pg_engine, notification_id, when):
-    with pg_engine.begin() as conn:
+def _set_created(pg_engine_at_head, notification_id, when):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("UPDATE notifications SET created_at = :t WHERE id = :id"), {"t": when, "id": notification_id}
         )
@@ -76,13 +68,13 @@ def test_the_same_event_key_for_two_users_is_two_rows(repo):
     assert len(repo.list_for_user("u2")) == 1
 
 
-def test_list_is_newest_first_and_paginates_by_cursor(repo, pg_engine):
+def test_list_is_newest_first_and_paginates_by_cursor(repo, pg_engine_at_head):
     base = datetime(2026, 10, 1, tzinfo=UTC)
     for i in range(5):
         _add(repo, key=f"k{i}")
     ids = [r["id"] for r in repo.list_for_user("u1", limit=10)]
     for offset, nid in enumerate(sorted(ids)):
-        _set_created(pg_engine, nid, base + timedelta(minutes=offset // 2))
+        _set_created(pg_engine_at_head, nid, base + timedelta(minutes=offset // 2))
     full = repo.list_for_user("u1", limit=10)
     assert [(r["created_at"], r["id"]) for r in full] == sorted(
         [(r["created_at"], r["id"]) for r in full], reverse=True
@@ -123,12 +115,12 @@ def test_mark_read_never_touches_another_users_row(repo):
     assert repo.mark_read("u1", "missing") is False
 
 
-def test_mark_all_read_uses_the_database_clock(repo, pg_engine):
+def test_mark_all_read_uses_the_database_clock(repo, pg_engine_at_head):
     _add(repo, key="now")
     _add(repo, key="later")
     _add(repo, user_id="u2", key="other")
     rows = {r["event_key"]: r["id"] for r in repo.list_for_user("u1")}
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("UPDATE notifications SET created_at = now() + interval '5 seconds' WHERE id = :id"),
             {"id": rows["later"]},
@@ -147,7 +139,7 @@ def test_mark_all_read_leaves_a_row_inserted_afterwards_unread(repo):
     assert state["before"] is not None and state["after"] is None
 
 
-def test_concurrent_duplicate_adds_store_exactly_one_row(repo, pg_engine):
+def test_concurrent_duplicate_adds_store_exactly_one_row(repo, pg_engine_at_head):
     from concurrent.futures import ThreadPoolExecutor
 
     barrier = threading.Barrier(8)
@@ -159,30 +151,30 @@ def test_concurrent_duplicate_adds_store_exactly_one_row(repo, pg_engine):
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(add_once, range(8)))
     assert results.count(True) == 1
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM notifications")).scalar() == 1
 
 
-def test_a_deactivated_user_can_still_receive_an_item_harmlessly(repo, pg_engine):
-    with pg_engine.begin() as conn:
+def test_a_deactivated_user_can_still_receive_an_item_harmlessly(repo, pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = 'u1'"))
     assert _add(repo) is True
     assert repo.unread_count("u1") == 1
 
 
-def test_prune_deletes_rows_older_than_the_window(repo, pg_engine):
+def test_prune_deletes_rows_older_than_the_window(repo, pg_engine_at_head):
     _add(repo, key="old")
     _add(repo, key="fresh")
     old_id = next(r["id"] for r in repo.list_for_user("u1"))
-    _set_created(pg_engine, old_id, datetime.now(UTC) - timedelta(days=91))
+    _set_created(pg_engine_at_head, old_id, datetime.now(UTC) - timedelta(days=91))
     assert repo.prune_older_than(90) == 1
     assert old_id not in [r["id"] for r in repo.list_for_user("u1")]
     assert len(repo.list_for_user("u1")) == 1
 
 
-def test_deleting_the_user_removes_their_notifications(repo, pg_engine):
+def test_deleting_the_user_removes_their_notifications(repo, pg_engine_at_head):
     _add(repo)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
         assert conn.execute(sa.text("SELECT count(*) FROM notifications")).scalar() == 0
 
@@ -257,10 +249,10 @@ def test_a_quiet_update_keeps_read_and_handled_state(repo):
     assert again["read_at"] is not None and again["created_at"] == row["created_at"]
 
 
-def test_rearming_makes_the_item_unread_unhandled_and_newest(repo, pg_engine):
+def test_rearming_makes_the_item_unread_unhandled_and_newest(repo, pg_engine_at_head):
     _roll(repo, rearm=True)
     [row] = repo.list_for_user("u1")
-    _set_created(pg_engine, row["id"], datetime.now(UTC) - timedelta(days=2))
+    _set_created(pg_engine_at_head, row["id"], datetime.now(UTC) - timedelta(days=2))
     repo.mark_read("u1", row["id"])
     repo.resolve("admin_queue:q")
     _roll(repo, rearm=True, title="5 waiting")
@@ -306,10 +298,19 @@ def test_resolve_target_closes_every_open_item_about_one_object_and_says_how(rep
 
 
 def test_resolve_target_can_be_limited_to_one_person(repo):
-    _add(repo, key="s1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
-    _add(repo, user_id="u2", key="s2", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_2")
-    assert repo.resolve_target("agent_schedule_attention", "agent_schedule", None, "Dismissed", "u1") == 1
+    _add(repo, key="s1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, user_id="u2", key="s2", kind="artifact_expiry", target_type="artifact", target_id="a2")
+    assert repo.resolve_target("artifact_expiry", "artifact", None, "Dismissed", "u1") == 1
     assert repo.unread_count("u2") == 1
+
+
+def test_agent_run_alerts_stay_out_of_the_inbox_list_and_counts(repo):
+    _add(repo, key="a1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
+    _add(repo, key="m1", kind="artifact_mention")
+    assert [r["kind"] for r in repo.list_for_user("u1")] == ["artifact_mention"]
+    assert repo.unread_count("u1") == 1
+    counts = repo.counts("u1", ["agent_schedule_attention"])
+    assert counts["unread"] == 1 and counts["needs_you"] == 0
 
 
 def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):
@@ -320,14 +321,14 @@ def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):
     assert row["resolved_at"] is None and row["resolution"] is None
 
 
-def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine):
+def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine_at_head):
     base = datetime(2026, 10, 1, tzinfo=UTC)
     _add(repo, key="old")
     _add(repo, key="new")
     rows = {r["event_key"]: r["id"] for r in repo.list_for_user("u1")}
-    _set_created(pg_engine, rows["old"], base)
-    _set_created(pg_engine, rows["new"], base + timedelta(days=2))
-    with pg_engine.begin() as conn:
+    _set_created(pg_engine_at_head, rows["old"], base)
+    _set_created(pg_engine_at_head, rows["new"], base + timedelta(days=2))
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("UPDATE notifications SET resolved_at = :t WHERE id = :id"),
             {"t": base + timedelta(days=3), "id": rows["old"]},

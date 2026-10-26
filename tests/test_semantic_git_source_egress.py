@@ -93,19 +93,26 @@ class TestTheTransportRefusesBeforeAnyEgress:
     def test_an_allowlisted_host_and_credential_pass(self, monkeypatch):
         monkeypatch.setenv(HOST_ALLOWLIST_ENV, "github.com")
         monkeypatch.setenv(TOKEN_ENVS_ENV, "GITHUB_TOKEN")
-        validate_git_config({"repo_url": "https://github.com/org/models.git", "token_env": "GITHUB_TOKEN"})
+        assert (
+            validate_git_config({"repo_url": "https://github.com/org/models.git", "token_env": "GITHUB_TOKEN"}) is None
+        )
 
     def test_a_deployment_specific_name_works_through_the_override(self, monkeypatch):
         monkeypatch.setenv(TOKEN_ENVS_ENV, "MY_DEPLOYMENT_GIT_PAT")
-        validate_git_config({"repo_url": "https://git.example/org/models.git", "token_env": "MY_DEPLOYMENT_GIT_PAT"})
+        assert (
+            validate_git_config(
+                {"repo_url": "https://git.example/org/models.git", "token_env": "MY_DEPLOYMENT_GIT_PAT"}
+            )
+            is None
+        )
 
     def test_a_credential_free_public_clone_still_works_unconfigured(self):
         """The common case — a public repo of documents, nothing configured —
         must not need an operator to touch env vars first."""
-        validate_git_config({"repo_url": "https://github.com/org/public-models.git"})
+        assert validate_git_config({"repo_url": "https://github.com/org/public-models.git"}) is None
 
     def test_scp_style_ssh_remotes_are_still_accepted(self):
-        validate_git_config({"repo_url": "git@github.com:org/models.git"})
+        assert validate_git_config({"repo_url": "git@github.com:org/models.git"}) is None
 
 
 class TestSyncRefusesWithoutCallingGit:

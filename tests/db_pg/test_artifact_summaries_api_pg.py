@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
 
 
 @pytest.fixture(autouse=True)
@@ -37,8 +37,8 @@ def _ids(resp) -> set[str]:
     return {row["id"] for row in resp.json()["data"]}
 
 
+@pytest.mark.pg_only
 def test_create_with_summary_is_shown_on_get_and_in_the_list(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Q3", summary="Revenue by region for the board.", keywords=["Revenue", "Q3"])
 
@@ -53,8 +53,8 @@ def test_create_with_summary_is_shown_on_get_and_in_the_list(state_backend, seed
     assert v1["summary"] == "Revenue by region for the board."
 
 
+@pytest.mark.pg_only
 def test_a_new_version_without_a_summary_clears_the_head_summary(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Q3", summary="Old.")
     r = c.post(f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Q3\n\nv2", "base_version": 1}, headers=me)
@@ -70,8 +70,8 @@ def test_a_new_version_without_a_summary_clears_the_head_summary(state_backend, 
     assert c.get(f"/api/artifacts/{pub['id']}", headers=me).json()["head_keywords"] == ["three"]
 
 
+@pytest.mark.pg_only
 def test_search_matches_summary_and_keywords_and_keyword_filters(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     churn = _create(c, me, "Alpha", summary="Churn by cohort.", keywords=["retention"])
     sales = _create(c, me, "Bravo", summary="Pipeline coverage.", keywords=["sales"])
@@ -83,8 +83,8 @@ def test_search_matches_summary_and_keywords_and_keyword_filters(state_backend, 
     assert bad.status_code == 400 and bad.json()["detail"]["error"] == "invalid_content"
 
 
+@pytest.mark.pg_only
 def test_over_long_summary_on_create_is_a_400(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     r = c.post("/api/artifacts", json={"markdown": "# x", "summary": "x" * 2001}, headers=me)
     assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_content"
@@ -92,8 +92,15 @@ def test_over_long_summary_on_create_is_a_400(state_backend, seeded_app_both):
     assert r.status_code == 400
 
 
+@pytest.mark.pg_only
+def test_a_stoplisted_word_is_refused_as_a_public_tag(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.post("/api/artifacts", json={"markdown": "# x", "keywords": ["Draft"]}, headers=me)
+    assert r.status_code == 400 and "draft" in r.text
+
+
+@pytest.mark.pg_only
 def test_patch_summary_owner_edits_reader_is_refused_stranger_gets_404(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other = _auth(_other_user(state_backend))
     shared = _create(c, me, "Shared", instance_audience="everyone", visibility="instance")
@@ -160,8 +167,8 @@ def _suggest_url(pub, number=1) -> str:
     return f"/api/artifacts/{pub['id']}/versions/{number}/summary/suggest"
 
 
+@pytest.mark.pg_only
 def test_suggest_returns_without_saving_and_the_unchanged_save_is_llm(state_backend, seeded_app_both, fake_llm):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Q3")
 
@@ -187,8 +194,8 @@ def test_suggest_returns_without_saving_and_the_unchanged_save_is_llm(state_back
     assert edited["summary_source"] == "author"
 
 
+@pytest.mark.pg_only
 def test_suggest_has_the_edit_permission(state_backend, seeded_app_both, fake_llm):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other = _auth(_other_user(state_backend))
     shared = _create(c, me, "Shared", instance_audience="everyone", visibility="instance")
@@ -201,8 +208,8 @@ def test_suggest_has_the_edit_permission(state_backend, seeded_app_both, fake_ll
     assert fake_llm.calls == []
 
 
+@pytest.mark.pg_only
 def test_suggest_without_a_model_is_409_llm_not_configured(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
 
     def _none():
         raise ValueError("LLM not configured")
@@ -214,8 +221,8 @@ def test_suggest_without_a_model_is_409_llm_not_configured(state_backend, seeded
     assert r.status_code == 409 and r.json()["detail"]["error"] == "llm_not_configured"
 
 
+@pytest.mark.pg_only
 def test_suggest_is_rate_limited_per_user(state_backend, seeded_app_both, fake_llm, monkeypatch):
-    _skip_unless_pg(state_backend)
     import app.api.artifacts as artifacts_api
 
     real = artifacts_api.artifacts_config

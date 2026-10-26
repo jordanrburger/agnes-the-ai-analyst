@@ -3,13 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-SIGNAL_KINDS = ("user_taught", "user_corrected", "source_gap", "knowledge_missing")
+PERSONAL_KIND = "user_stated_self"
+
+SIGNAL_KINDS = ("user_taught", "user_corrected", "source_gap", "knowledge_missing", PERSONAL_KIND)
+
+ORGANISATION_KINDS = frozenset(SIGNAL_KINDS) - {PERSONAL_KIND}
 
 EXCERPTABLE_KINDS = frozenset({"user_taught", "user_corrected", "source_gap"})
 
 USER_EVIDENCE_KINDS = frozenset({"user_taught", "user_corrected"})
 
 MAX_KNOWLEDGE_SIGNALS = 5
+
+MAX_PERSONAL_SIGNALS = 3
 
 MAX_SUBJECT_CHARS = 120
 
@@ -42,6 +48,7 @@ def parse_knowledge_signals(value: Any, *, message_count: int) -> tuple[Knowledg
     if not isinstance(value, list):
         return ()
     parsed: list[KnowledgeSignalRef] = []
+    personal_count = organisation_count = 0
     seen: set[tuple[str, str]] = set()
     for entry in value:
         if not isinstance(entry, dict):
@@ -58,7 +65,16 @@ def parse_knowledge_signals(value: Any, *, message_count: int) -> tuple[Knowledg
         if key in seen:
             continue
         seen.add(key)
+        personal = kind == PERSONAL_KIND
+        if personal and personal_count == MAX_PERSONAL_SIGNALS:
+            continue
+        if not personal and organisation_count == MAX_KNOWLEDGE_SIGNALS:
+            continue
         parsed.append(KnowledgeSignalRef(kind=kind, subject=subject, turn_ids=turn_ids))
-        if len(parsed) == MAX_KNOWLEDGE_SIGNALS:
+        if personal:
+            personal_count += 1
+        else:
+            organisation_count += 1
+        if personal_count == MAX_PERSONAL_SIGNALS and organisation_count == MAX_KNOWLEDGE_SIGNALS:
             break
     return tuple(parsed)

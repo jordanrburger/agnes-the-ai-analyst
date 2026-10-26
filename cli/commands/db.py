@@ -92,7 +92,7 @@ def migrate(
         help="Skip the interactive confirmation. Required for non-interactive shells.",
     ),
 ) -> None:
-    """Migrate to the next backend state (``side_car`` or ``cloud``).
+    """Migrate to the next database backend state, side_car or cloud.
 
     Spawns a server-side migration job via ``POST /api/admin/db/migrate``.
     Without ``--detach``, polls ``/api/admin/db/job/{id}`` every 2s and
@@ -221,7 +221,9 @@ def cancel(
 def repair(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
 ) -> None:
-    """Rebuild a corrupt ``system.duckdb`` in place (EXPORT/IMPORT).
+    """Rebuild a corrupt system database file in place.
+
+    Rebuilds ``system.duckdb`` with EXPORT/IMPORT.
 
     Heals on-disk ART (PRIMARY KEY / UNIQUE) index corruption — the
     "Failed to delete all rows from index" / "database has been invalidated"

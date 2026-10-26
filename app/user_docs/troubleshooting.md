@@ -14,10 +14,10 @@ Start with the question that matches what you're seeing.
 something is missing, it's usually for one of these reasons:
 
 1. **It's available, but you haven't added it yet.** Open the
-   [Library](/library) and search for it. Open **Filter** and choose **Not added
-   yet** to see things you could add, and use the row's **Add to my agents**
+   [Library](/library) and search for it. Open **Filter**, choose **Agents use it** and
+   then **Not added** to see things you could add, and use the row's **Add**
    button to add it to your stack.
-2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
+2. **You don't have access yet.** Open your [Settings](/settings/access) (also in
    the account menu). **Groups** lists the groups you belong to, and
    **Effective access** shows what those groups give you and which group gives
    each item. If the thing you need isn't there, ask an admin to grant it to a
@@ -82,9 +82,13 @@ You can also repeat step 1 on [How it works](/how-it-works#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
-Your tokens are listed under **Personal Authentication Tokens** on your
-[Profile](/me/profile#tokens), where you can create new ones and revoke old
+Your tokens are listed under **Personal access tokens** on your
+[Settings](/settings/api), where you can create new ones and revoke old
 ones.
+
+If the sign-in page in your browser says the sign-in came from an older Agnes
+CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
+`agnes auth login` again. If the request came from the Agnes app, update the app.
 
 ## The CLI is broken or out of date
 
@@ -127,6 +131,41 @@ installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
 
+## On Windows, agnes works only inside the Claude desktop app
+
+If `agnes` works in the Claude desktop app but a normal PowerShell window, or
+Claude Code started from a terminal, says `uv trampoline failed to canonicalize
+script path`, the CLI was installed from inside the desktop app. Windows keeps
+everything such an app writes to AppData in a private folder that only the app
+can see, so the `agnes` command fails everywhere else, and so does a
+[session telemetry](/documentation/session-telemetry) helper that still runs
+`agnes telemetry headers`.
+`agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
+
+The CLI repairs this by itself: the next time a Claude Code session starts in
+the desktop app, it moves itself to `.agnes\uv` in your user folder, and from
+then on it works everywhere. A CLI older than this fix first upgrades itself at
+one session start and moves itself at the next. To do it right away, run
+`agnes self-upgrade` in a Claude Code session in the desktop app. Your sign-in,
+settings and workspace stay as they are.
+
+If `agnes diagnose` still reports `cli-install` after that, reinstall the CLI
+from a normal PowerShell window. Close the Claude desktop app first, then run:
+
+```powershell
+$d = Join-Path $env:TEMP ("agnes-cli-" + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+Push-Location $d; curl.exe -fsSL --max-redirs 0 -OJ {{ server_url }}/cli/download; Pop-Location
+$env:UV_TOOL_DIR = "$env:USERPROFILE\.agnes\uv\tools"
+$env:UV_TOOL_BIN_DIR = "$env:USERPROFILE\.local\bin"
+$env:UV_PYTHON_INSTALL_DIR = "$env:USERPROFILE\.agnes\uv\python"
+uv tool install --force (Get-ChildItem $d -Filter *.whl)[0].FullName
+```
+
+If PowerShell does not find `uv`, install it there first with
+`winget install --id=astral-sh.uv`. Then run `agnes --version` in a new
+PowerShell window and restart Claude Code. The CLI now lives in `.agnes\uv` in
+your user folder and upgrades itself there.
+
 ## Data looks stale, or the CLI won't sync
 
 - Run `agnes status` to see when your data last synced, then `agnes pull` to
@@ -149,6 +188,24 @@ date as of**, and click **Reindex folder**. The steps are in
 [Bringing a SharePoint folder up to date](/documentation/finding-data#bringing-a-sharepoint-folder-up-to-date).
 If the date stays old for every folder, tell an admin: the background sync
 itself has stopped.
+
+When your instance uses the Document read model, a reindexed file stays hidden
+until its permission check has run, usually a few minutes after the reindex.
+If the reindex answers that the folder does not exist although you can see a
+file in it, you can open that file but not the folder: ask someone who can
+open the folder in SharePoint to reindex it.
+
+## I was just added to a group but still can't see its SharePoint files
+
+When your instance uses the Document read model, the SharePoint files you can
+find follow your groups in Microsoft Entra ID, and {{ brand }} reads those
+groups again on a schedule. After you are added to or removed from a group,
+open [Settings › Access](/settings/access) and click **Refresh my access** in the
+**SharePoint documents** section, or run `agnes auth sharepoint-refresh`.
+Your files follow your groups within a minute. You can refresh once a minute.
+The section is there only when you sign in with your Microsoft account. If the
+files are still missing after a refresh, check in SharePoint that the group
+really gives access to them, then tell an admin.
 
 ## The CLI says the server is upgrading
 
@@ -180,7 +237,10 @@ problem** in the **Help** menu (the **?** button beside your account, or press
 - **What happened:** what you were doing, what you expected and what
   happened instead.
 - **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share.
+  the page shows something you don't want to share. If your administrators
+  post new reports to a Google Chat channel, everyone in that channel can open
+  the screenshot from the post, through a link that works without signing in
+  for 30 days.
 
 {{ brand }} automatically attaches where you were (the page, and the chat if
 you were in one), the version you're on and any recent errors, so you don't
@@ -191,10 +251,21 @@ To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment: browse for them, drop them anywhere on the comment box
 (the text you are writing included), or paste a screenshot.
-A comment can be formatted: select some text and a toolbar offers bold,
+Click any picture in a report (its screenshot, an attached image or one in a
+reply) to see it at its full size, shrunk only as far as your screen needs;
+press Esc, click outside it or use its close button to go back.
+A comment can be formatted: the comment box's formatting toolbar offers bold,
 italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
-work too, as does Markdown you type (`**bold**`, `- ` for a list). The box shows
-the formatting as you write, and Cmd/Ctrl+Enter sends the comment. A comment
+work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
+read as Markdown, so a pasted list, table or code block keeps its shape; paste
+a log inside a code block to keep it exactly as copied. A web address is sent
+as you typed it. Quotes, lists and emphasis nested more than 32 levels deep
+are flattened into the 32nd level. When more than 4,096 emphasis,
+strikethrough or link markers run together with no blank line between them
+(code blocks included), the whole comment shows those markers as plain
+characters. A comment that still cannot be displayed with formatting is shown
+as plain text, marked "Shown without formatting". The box shows the formatting
+as you write, and Cmd/Ctrl+Enter sends the comment. A comment
 holds up to 8,000 characters; the counter under the box shows how many are
 used, and a longer comment cannot be sent.
 While a report is open and the page is in front, it checks for new replies
@@ -203,10 +274,27 @@ stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
+Files support attaches to a reply appear in the thread with it. A file that
+has not arrived yet shows its name with "On its way" and turns into the file
+once it lands. One that could not be brought over, such as one larger than
+50 MB, shows its name with "Not available". {{ brand }} keeps trying a file
+that fails to arrive, and stops trying one that has kept failing for about
+two days, which then shows "Not available" too. If you need that file, ask
+support to attach it to a new reply.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
-Once support closes a report for good, it takes no more comments: report a
-new problem instead, from the link on that report.
+If your instance sends reports to a support team, you also get one when that
+team resolves your report, waits for your answer or closes it to replies. A
+reply that comes with one of those changes is one notification, named after
+the change, and reopening a report sends none. A report an admin of
+{{ brand }} resolves without a support team sends no notification.
+Once support closes a report for good, the report is marked **Replies
+closed** and takes no more comments: report a new problem instead, with
+**Report a new problem** on that report or the **Report a problem** button.
+
+In a chat, you can also ask {{ brand }} to report the problem for you. A
+screenshot or file you added to that conversation, or a chart it made there,
+can go with the report or a comment on it: say which one.
 
 From the CLI:
 
@@ -231,12 +319,13 @@ connectors and group membership. To get a quick answer:
 - For CLI problems, run `agnes doctor`. It writes a support file
   (`agnes-doctor-<timestamp>.md`) with passwords and tokens removed, which
   you can attach.
-- The **Session & troubleshooting** section of your [Profile](/me/profile)
+- The **Session & troubleshooting** section of your [Settings](/settings/api)
   shows account details an admin may ask for.
 
 ## Tips
 
-- Search this documentation from the terminal with `agnes docs list <term>`,
-  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- Search this documentation from the terminal with `agnes docs list <term>`
+  (a search can be up to 2,000 characters long), or just ask {{ brand }}
+  "How do I…?". It reads these same pages.
 - Check [What's new](/whats-new) if something works differently than you
   remember. It lists what changed in the version your instance runs.

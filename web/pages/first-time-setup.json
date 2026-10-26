@@ -1,7 +1,16 @@
 {
   "path": "/first-time-setup",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "First-time setup",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "instance_initialized",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

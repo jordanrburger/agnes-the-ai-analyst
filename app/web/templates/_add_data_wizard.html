@@ -77,7 +77,7 @@
           <button type="button" class="ds-srcopt" data-wsrc="csv">
             <span class="so-logo so-logo--csv">⇪</span>
             <span class="so-name">CSV / files</span>
-            <span class="so-sub">Uploads via the Library</span>
+            <span class="so-sub">Upload a file, nothing to connect</span>
           </button>
           <button type="button" class="ds-srcopt" data-wsrc="jira">
             <span class="so-logo so-logo--jira">J</span>
@@ -360,23 +360,19 @@
            system's export belongs in a data package instead. #}
         <div data-wsrcform="csv" hidden>
           <div class="ds-wguide">
-            <h4>Files become searchable through the Library, not a connector.</h4>
-            <p>Upload documents (PDF, Markdown, CSV, …) into a <strong>Collection</strong> in the
-               <a href="/library">Library</a> — {{ instance_brand or 'Agnes' }} ingests them per file and analysts search them with citations.
-               A Collection is honest about being a snapshot: when the content changes, a person re-uploads.</p>
-            {# A CSV or spreadsheet is the exception, and the pane used to
-               bury it: `src/ingest/tabular.py` registers an uploaded tabular
-               file as a real queryable table, so an instance with no
-               warehouse behind it is NOT tableless — which is exactly the
-               conclusion an admin drew from the heading above. #}
-            <p><strong>A CSV or Excel file is also a table.</strong> Upload one to a Collection and
-               {{ instance_brand or 'Agnes' }} registers it as a queryable table you can bundle into a
-               data package and share, the same as a warehouse table — so an instance with no
-               warehouse behind it still has tables.</p>
-            <p>If the file is an <em>export of a live system</em>, that system is the source — connect it
-               (Keboola or BigQuery) and let a data package carry the tables, or the copy starts drifting
-               the moment it lands. The question that settles it: <em>when this content changes, who
-               updates it here?</em> A person — a Collection. A system that already knows — a data package.</p>
+            <h4>A CSV or Excel file becomes a table when you upload it.</h4>
+            <p>There is nothing to connect. Upload the file and {{ instance_brand or 'Agnes' }} registers it as a
+               table you can query. PDFs and other documents become searchable for your agents.</p>
+            {% if admin_uploads_shared %}
+            <p>This instance shares admin uploads with Everyone as soon as they land. You can also add the
+               table to a data package.</p>
+            {% else %}
+            <p>It starts private to you. When the upload finishes, the Library highlights it: open it to
+               share it, or add the table to a data package to reach everyone the package is shared with.</p>
+            {% endif %}
+            <p>If the file is an export from a system you can connect, connect that system instead, so the
+               table stays current.</p>
+            {{ ds.button('Upload a file', href='/library?upload=1') }}
           </div>
         </div>
 

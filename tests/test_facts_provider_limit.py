@@ -359,8 +359,12 @@ class TestDuckDbBackendFailsClean:
         assert fe.streamed_pass_suppressed_by_provider_limit() is None
 
     def test_record_and_clear_are_silent_no_ops(self, monkeypatch):
+        from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
+
         monkeypatch.delenv("DATABASE_URL", raising=False)
         monkeypatch.delenv("AGNES_DB_URL", raising=False)
+        with pytest.raises(RequiresPostgresBackend):
+            extraction_conditions_repo()
         fe.record_provider_limit_condition(
             reason="workspace_limit",
             provider="anthropic",
@@ -369,7 +373,8 @@ class TestDuckDbBackendFailsClean:
             message="m",
             retry_after_s=None,
         )
-        fe.clear_provider_limit_conditions("anthropic")  # must not raise
+        fe.clear_provider_limit_conditions("anthropic")
+        assert fe.active_provider_limit_conditions() == []
 
 
 # ---------------------------------------------------------------------------
@@ -380,19 +385,19 @@ class TestDuckDbBackendFailsClean:
 class TestConditionCooldown:
     def test_a_fresh_condition_is_still_cooling_down(self):
         condition = {"last_seen": datetime.now(timezone.utc), "retry_after_s": None}
-        assert fe._condition_still_cooling_down(condition) is True
+        assert fe.condition_still_cooling_down(condition) is True
 
     def test_the_default_cooldown_elapses(self):
         condition = {
             "last_seen": datetime.now(timezone.utc) - timedelta(seconds=fe.PROVIDER_LIMIT_COOLDOWN_S + 5),
             "retry_after_s": None,
         }
-        assert fe._condition_still_cooling_down(condition) is False
+        assert fe.condition_still_cooling_down(condition) is False
 
     def test_a_provider_given_retry_after_overrides_the_default(self):
         condition = {"last_seen": datetime.now(timezone.utc) - timedelta(seconds=10), "retry_after_s": 5}
-        assert fe._condition_still_cooling_down(condition) is False
+        assert fe.condition_still_cooling_down(condition) is False
 
     def test_an_unparseable_last_seen_is_treated_as_still_active(self):
         condition = {"last_seen": "not-a-timestamp", "retry_after_s": None}
-        assert fe._condition_still_cooling_down(condition) is True
+        assert fe.condition_still_cooling_down(condition) is True

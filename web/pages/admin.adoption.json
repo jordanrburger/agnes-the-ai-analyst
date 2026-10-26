@@ -1,7 +1,14 @@
 {
   "path": "/admin/adoption",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Adoption",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

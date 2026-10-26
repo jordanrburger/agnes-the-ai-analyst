@@ -89,7 +89,6 @@ class LlmFacets:
     user_acknowledgment: bool
     follow_up_question: bool
     task_completed: bool
-    estimated_satisfaction: int
     user_sentiment: str
     task_success_confidence: float
     explicit_feedback: str

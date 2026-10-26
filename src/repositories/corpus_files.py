@@ -11,9 +11,16 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
+
+
+def _readable_ids(scope: ReadScope | None) -> frozenset[str] | None:
+    return None if scope is None else scope.accessible_collection_ids
 
 
 class CorpusFilesRepository:
@@ -67,6 +74,7 @@ class CorpusFilesRepository:
         storage_path: str | None,
         parent_file_id: str | None = None,
         path: str | None = None,
+        sp_origin: str | None = None,
     ) -> str:
         """Insert a new file row with default status 'pending'.
 
@@ -156,13 +164,18 @@ class CorpusFilesRepository:
         q: str | None = None,
         status: str | None = None,
         order: str = "oldest",
+        scope: ReadScope | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
 
         Backwards compatible: a bare ``list_for_corpus(corpus_id)`` call
         keeps returning every row ordered by ``created_at`` ascending, as it
-        always has — 14 existing callers depend on this.
+        always has — 14 existing callers depend on this. A caller acting for
+        a reader passes ``scope``; only its collection set applies here.
         """
+        readable = _readable_ids(scope)
+        if readable is not None and corpus_id not in readable:
+            return []
         where_sql, params = self._filter_clause(corpus_id, q, status)
         order_sql = self._ORDER_SQL.get(order, self._ORDER_SQL["oldest"])
         sql = f"SELECT {self._SELECT} FROM corpus_files WHERE {where_sql} ORDER BY {order_sql}"
@@ -181,14 +194,18 @@ class CorpusFilesRepository:
         *,
         q: str | None = None,
         status: str | None = None,
+        scope: ReadScope | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
         filters (and nothing else — no limit/offset applies to a count)."""
+        readable = _readable_ids(scope)
+        if readable is not None and corpus_id not in readable:
+            return 0
         where_sql, params = self._filter_clause(corpus_id, q, status)
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_files WHERE {where_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
-    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
             "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
@@ -211,7 +228,7 @@ class CorpusFilesRepository:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def count_by_corpus(self) -> dict[str, int]:
+    def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has files, in ONE
         query.
 
@@ -222,11 +239,33 @@ class CorpusFilesRepository:
         file-drop is its own one-file collection is the common case, not the
         pathological one. A corpus with no files is simply absent (the caller
         renders 0), so nothing here has to know which corpora exist.
+
+        With a ``scope``, only the corpora its collection set reaches.
         """
         rows = self.conn.execute("SELECT corpus_id, COUNT(*) FROM corpus_files GROUP BY corpus_id").fetchall()
-        return {r[0]: int(r[1]) for r in rows}
+        readable = _readable_ids(scope) if scope is not None and scope.sp_active else None
+        return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
-    def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_for_corpora(
+        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        readable = _readable_ids(scope)
+        ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
+        out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
+        ids = [c for c in ids if readable is None or c in readable]
+        if not ids:
+            return out
+        rows = self.conn.execute(
+            f"SELECT {self._SELECT} FROM corpus_files WHERE list_contains(?, corpus_id) "
+            f"ORDER BY corpus_id, {self._ORDER_SQL['oldest']}",
+            [ids],
+        ).fetchall()
+        for r in rows:
+            row = self._decode_row(dict(zip(self._COLS, r)))
+            out[str(row["corpus_id"])].append(row)
+        return out
+
+    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.
 
         The bounded, on-demand counterpart to the admin ``/access`` overview
@@ -250,18 +289,20 @@ class CorpusFilesRepository:
             "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?",
             [pattern, pattern, limit],
         ).fetchall()
-        return [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
+        files = [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
+        readable = _readable_ids(scope)
+        return files if readable is None else [f for f in files if f["corpus_id"] in readable]
 
     def match_filenames(
         self,
-        corpus_ids: list[str] | None,
+        scope: ReadScope,
         needles: list[str],
         *,
         extra_file_ids: list[str] | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         """Files whose ``filename`` or ``path`` contains any of ``needles``
-        (case-insensitive substring), scoped to ``corpus_ids`` plus,
+        (case-insensitive substring), scoped to the scope's collections plus,
         individually, ``extra_file_ids``.
 
         The RBAC-scoped counterpart to :meth:`search_across_corpora`: that
@@ -276,17 +317,17 @@ class CorpusFilesRepository:
         ``extra_file_ids`` covers a file granted individually — reachable at
         ``/library/{slug}/f/{file_id}`` (``library_file_detail``'s own
         ``can_parent OR file_granted`` check) even when its PARENT collection
-        is not itself in ``corpus_ids``. Without this, a citation naming a
+        is not itself in the scope's collections. Without this, a citation naming a
         per-file-shared document could never resolve: the collection-only
         scope this method started with was narrower than the page it links
         to, so a legitimate link was silently suppressed rather than shown.
 
-        ``corpus_ids=None`` means "no restriction" (an admin, who already
-        sees every collection — mirrors ``accessible_collection_ids``'s own
-        ``None`` convention) — ``extra_file_ids`` is redundant there and
-        ignored. ``corpus_ids=[]`` with no ``extra_file_ids`` returns ``[]``
-        outright rather than running a query that, on some engines, could
-        vacuously match every row with no ``corpus_id`` to compare against.
+        A scope with no collection limit (an admin, who already sees every
+        collection) means "no restriction" — ``extra_file_ids`` is redundant
+        there and ignored. A scope reaching no collection with no
+        ``extra_file_ids`` returns ``[]`` outright rather than running a
+        query that, on some engines, could vacuously match every row with no
+        ``corpus_id`` to compare against.
 
         Returns candidate ROWS, not a decision — a substring hit is not the
         same claim as an equality match. The caller
@@ -299,6 +340,7 @@ class CorpusFilesRepository:
         """
         if not needles:
             return []
+        corpus_ids = scope.accessible_collection_ids
         if corpus_ids is not None and not corpus_ids and not extra_file_ids:
             return []
         where: list[str] = []
@@ -308,7 +350,7 @@ class CorpusFilesRepository:
             placeholders = ", ".join("?" for _ in corpus_ids)
             if corpus_ids:
                 scope_clauses.append(f"corpus_id IN ({placeholders})")
-                params.extend(corpus_ids)
+                params.extend(sorted(corpus_ids))
             if extra_file_ids:
                 id_placeholders = ", ".join("?" for _ in extra_file_ids)
                 scope_clauses.append(f"id IN ({id_placeholders})")
@@ -542,6 +584,7 @@ class CorpusFilesRepository:
         size_bytes: int | None,
         storage_path: str | None,
         path: str | None,
+        sp_origin: str | None = None,
     ) -> None:
         """Upsert-in-place: refresh identity/content fields on an EXISTING
         row, preserving its id (fact-graph-over-Collections §6 prerequisite —

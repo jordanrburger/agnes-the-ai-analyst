@@ -28,7 +28,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
     {
         "access_token",
         "agent_artifacts",
-        "agent_memories",
         "agent_schedules",
         "agent_webhooks",
         "agents",

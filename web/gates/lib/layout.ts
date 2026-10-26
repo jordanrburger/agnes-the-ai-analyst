@@ -29,6 +29,7 @@ export async function findLayoutDefects(
       const UA_LINK_COLORS = new Set(['rgb(0, 0, 238)', 'rgb(85, 26, 139)'])
       const UNFRAMED = 'pre, code'
       const CONTROLS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'IMG', 'IFRAME', 'svg'])
+      const EDITORS = '.cm-editor'
 
       const describe = (el: Element): string => {
         const parts: string[] = []
@@ -58,15 +59,21 @@ export async function findLayoutDefects(
         style.getPropertyValue(`border-${side}-style`) !== 'none' &&
         !/rgba\(.*,\s*0\)$|transparent/.test(style.getPropertyValue(`border-${side}-color`))
 
+      const textOutsideControls = (el: Element): string =>
+        [...el.querySelectorAll('textarea')].reduce(
+          (text, control) => text.replace(control.textContent ?? '', ''),
+          el.textContent ?? '',
+        )
+
       const isFrame = (el: Element): boolean => {
-        if (CONTROLS.has(el.tagName)) return false
+        if (CONTROLS.has(el.tagName) || el.matches(EDITORS)) return false
         const rect = el.getBoundingClientRect()
         if (rect.width < limits.minFrameWidth || rect.height < limits.minFrameHeight) return false
         const style = getComputedStyle(el)
         if (!['top', 'right', 'bottom', 'left'].every((side) => sideDrawn(style, side)))
           return false
         if (!visible(el) || el.matches(UNFRAMED)) return false
-        return (el.textContent ?? '').trim() !== ''
+        return textOutsideControls(el).trim() !== ''
       }
 
       for (const link of rootEl.querySelectorAll('a[href]')) {

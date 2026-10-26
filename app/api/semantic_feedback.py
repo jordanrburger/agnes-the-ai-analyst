@@ -27,13 +27,15 @@ answers 422 on an instance whose real answer is "this needs Postgres".
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
+from app.auth.access import is_admin_session, require_admin
+from app.auth.dependencies import get_current_user, require_person_credential
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.models.semantic_feedback import FEEDBACK_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -63,17 +65,17 @@ class FeedbackCreate(BaseModel):
     """
 
     question: str = Field(max_length=4000)
-    sql: Optional[str] = Field(default=None, max_length=20000)
-    metric_id: Optional[str] = Field(default=None, max_length=200)
-    model_content_hash: Optional[str] = Field(default=None, max_length=128)
-    comment: Optional[str] = Field(default=None, max_length=4000)
+    sql: str | None = Field(default=None, max_length=20000)
+    metric_id: str | None = Field(default=None, max_length=200)
+    model_content_hash: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=4000)
 
 
 class FeedbackResolve(BaseModel):
-    resolution_note: Optional[str] = Field(default=None, max_length=4000)
+    resolution_note: str | None = Field(default=None, max_length=4000)
 
 
-def _clean(value: Optional[str]) -> Optional[str]:
+def _clean(value: str | None) -> str | None:
     """Trim; treat whitespace-only as absent — a present-but-blank ``sql`` in
     the queue reads as "there was a query" when there was not."""
     if value is None:
@@ -83,6 +85,7 @@ def _clean(value: Optional[str]) -> Optional[str]:
 
 
 @router.post("/api/semantic-feedback", status_code=201)
+@refreshes_admin_queue
 async def submit_semantic_feedback(
     body: FeedbackCreate,
     user: dict = Depends(get_current_user),
@@ -125,9 +128,31 @@ async def submit_semantic_feedback(
     return row
 
 
-@router.get("/api/admin/semantic-feedback")
+class SemanticFeedbackItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    question: str | None = None
+    sql: str | None = None
+    metric_id: str | None = None
+    comment: str | None = None
+    status: str
+    kind: str | None = None
+    created_by: str | None = None
+    created_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+
+
+class SemanticFeedbackListResponse(BaseModel):
+    items: list[SemanticFeedbackItem]
+    count: int
+
+
+@router.get("/api/admin/semantic-feedback", response_model=SemanticFeedbackListResponse)
 async def list_semantic_feedback(
-    status: Optional[str] = None,
+    status: str | None = None,
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_feedback_repo),
 ):
@@ -149,7 +174,8 @@ async def list_semantic_feedback(
     return {"items": items, "count": len(items)}
 
 
-@router.post("/api/admin/semantic-feedback/{feedback_id}/resolve")
+@router.post("/api/admin/semantic-feedback/{feedback_id}/resolve", response_model=SemanticFeedbackItem)
+@refreshes_admin_queue
 async def resolve_semantic_feedback(
     feedback_id: str,
     body: FeedbackResolve,
@@ -162,14 +188,50 @@ async def resolve_semantic_feedback(
     repository's guarded transition refuses to overwrite the first admin's
     note, so the queue never loses who actually fixed the thing.
     """
+    return _resolve(_issue_or_404(repo, feedback_id), body, admin, repo, decided_as="admin")
+
+
+@router.post("/api/semantic-feedback/{feedback_id}/resolution", response_model=SemanticFeedbackItem)
+@refreshes_admin_queue
+async def resolve_owned_semantic_feedback(
+    feedback_id: str,
+    body: FeedbackResolve,
+    user: dict = Depends(require_person_credential),
+    repo: Any = Depends(_feedback_repo),
+):
+    """Close one report of a wrong answer, as the owner of the metric it is about or as an admin.
+
+    404 when it does not exist or the caller neither owns its metric nor is an admin, so a report's existence
+    never leaks; 409 when somebody already resolved it.
+    """
+    existing = _issue_or_404(repo, feedback_id)
+    if is_admin_session(user):
+        return _resolve(existing, body, user, repo, decided_as="admin")
+    from src.semantic.metric_owner_routes import live_owners
+
+    metric_id = existing.get("metric_id")
+    if not metric_id or live_owners().get(metric_id) != user.get("id"):
+        raise _unknown_feedback(feedback_id)
+    return _resolve(existing, body, user, repo, decided_as="metric_owner")
+
+
+def _unknown_feedback(feedback_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"error": "unknown_feedback", "message": f"no semantic feedback {feedback_id!r}"},
+    )
+
+
+def _issue_or_404(repo: Any, feedback_id: str) -> dict:
     existing = repo.get(feedback_id)
     if existing is None or existing.get("kind") != "issue":
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "unknown_feedback", "message": f"no semantic feedback {feedback_id!r}"},
-        )
+        raise _unknown_feedback(feedback_id)
+    return existing
 
-    resolved_by = admin.get("email") or admin.get("id")
+
+def _resolve(existing: dict, body: FeedbackResolve, user: dict, repo: Any, *, decided_as: str) -> dict:
+    feedback_id = existing["id"]
+    resolved_by = user.get("email") or user.get("id")
     if not repo.resolve(feedback_id, resolved_by=resolved_by, resolution_note=_clean(body.resolution_note)):
         raise HTTPException(
             status_code=409,
@@ -182,11 +244,12 @@ async def resolve_semantic_feedback(
     from src.audit_helpers import log_safe
 
     log_safe(
-        user_id=admin.get("id"),
+        user_id=user.get("id"),
         action="semantic_feedback.resolved",
         resource=feedback_id,
-        params={"resolution_note": _clean(body.resolution_note)},
+        params={"resolution_note": _clean(body.resolution_note), "as": decided_as},
     )
     row = repo.get(feedback_id)
-    assert row is not None  # just resolved it
+    if row is None:
+        raise _unknown_feedback(feedback_id)
     return row

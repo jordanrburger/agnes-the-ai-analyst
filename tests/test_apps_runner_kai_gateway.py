@@ -28,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from services.apps_runner import kai_sandbox_gateway as gw
+from tests._wait import wait_until
 
 KEY = "e2b_" + "a" * 40
 IMAGE = "registry.example/kai-sandbox:1.0.0"
@@ -726,7 +727,7 @@ def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
     assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
 
 
-def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway):
+def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway, shared_credentials):
     """Parsing is not the same as being a record. A list, a string, a missing
     `container_id`, a non-numeric deadline — all valid JSON that then raises
     while the record is built. Unhandled, that propagates out of `reconcile`,
@@ -837,9 +838,7 @@ def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, t
     monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
     with TestClient(api.app) as client:
         assert client.get("/e2b/healthz").status_code == 200
-        deadline = time.time() + 5
-        while not listed and time.time() < deadline:
-            time.sleep(0.05)
+        wait_until(lambda: listed)
     assert listed and "agnes.kai-sandbox=1" in listed[0]["filters"]["label"]  # reconcile ran once enabled
 
 
@@ -896,12 +895,20 @@ def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
 
     _client, fake, _envd, _state_dir = gateway
     real_pause = gw._pause_container
+    pausing = threading.Event()
+    finish_pause = threading.Event()
 
     def slow_pause(rec):
-        time.sleep(0.3)  # the daemon takes its time
+        pausing.set()
+        assert finish_pause.wait(5)
         return real_pause(rec)
 
     monkeypatch.setattr(gw, "_pause_container", slow_pause)
+
+    async def _until(predicate):
+        async with asyncio.timeout(5):
+            while not predicate():
+                await asyncio.sleep(0)
 
     async def scenario():
         transport = httpx.ASGITransport(app=api.app)
@@ -910,8 +917,14 @@ def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
             assert created.status_code == 201, created.text
             sid = created.json()["sandboxID"]
             reap = asyncio.create_task(gw.reap_once(time.time() + 5))
-            await asyncio.sleep(0.05)  # the reaper is inside the (slow) pause now
-            connect = await c.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+            assert await asyncio.to_thread(pausing.wait, 5)
+            lock = gw._registry[sid].lock
+            connect_task = asyncio.create_task(
+                c.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+            )
+            await _until(lambda: lock._waiters)
+            finish_pause.set()
+            connect = await connect_task
             await reap
             return sid, connect
 
@@ -971,10 +984,21 @@ def test_background_loop_retries_reconcile_until_it_succeeds(gateway, monkeypatc
         return result
 
     monkeypatch.setattr(gw, "reconcile", flaky_reconcile)
+    passes: list[int] = []
+    real_reap = gw.reap_once
+    two_passes_after_success = asyncio.Event()
+
+    async def counting_reap(*args, **kwargs):
+        passes.append(len(calls))
+        if passes.count(3) >= 2:
+            two_passes_after_success.set()
+        return await real_reap(*args, **kwargs)
+
+    monkeypatch.setattr(gw, "reap_once", counting_reap)
 
     async def scenario():
         task = asyncio.create_task(gw.background_loop(interval_s=0.01))
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(two_passes_after_success.wait(), timeout=5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -1376,7 +1400,7 @@ def test_another_gateways_spares_are_never_touched(gateway, monkeypatch):
 # --- warm pool, review follow-ups (Copilot on #2462) -----------------------------
 
 
-def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
+def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch, shared_credentials):
     """An image bump reaches this process as a container recreate, and reconcile
     leaves the pool alone — so without this rule the deployment would look
     applied while chats kept getting sandboxes built from the previous image,
@@ -1410,7 +1434,7 @@ def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
     assert body["sandboxID"] != stale_id
 
 
-def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch):
+def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch, shared_credentials):
     """A lookup that failed is not a reason to destroy working containers — nor
     to hand one out. With no answer to "which image is current", the safe move
     is the one that is always correct: start a container."""
@@ -1544,7 +1568,7 @@ def test_reconcile_cannot_sweep_between_the_rename_and_the_record(gateway, monke
     assert spare.removed is False
 
 
-def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
+def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch, shared_credentials):
     """A cleanup nobody asked for must not turn POST /sandboxes into a 500.
 
     `_remove_container` suppresses only `NotFound`, and the claim path retires
@@ -1563,7 +1587,7 @@ def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
     assert r.json()["sandboxID"] != gw._spare_id(spare.name)
 
 
-def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch):
+def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch, shared_credentials):
     """The boundary of last resort: whatever the pool cannot handle, a create
     still starts its own container — which is what a deployment without a pool
     does anyway."""
@@ -1775,7 +1799,7 @@ def test_resuming_a_paused_sandbox_at_the_cap_evicts_nothing(gateway, tmp_path, 
     assert _names(fake) == {"agnes-kaisbx-" + paused, "agnes-kaisbx-" + other}
 
 
-def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path):
+def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     now = time.time()
     ids = [_create_paused(client, fake, now + 10 * (i + 1)) for i in range(4)]
@@ -1786,7 +1810,7 @@ def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_pa
     assert _names(fake) == {"agnes-kaisbx-" + s for s in ids[2:]}
 
 
-def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
+def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     running = [_create(client).json()["sandboxID"] for _ in range(3)]
     _set_cap(tmp_path, 1)
@@ -1796,7 +1820,7 @@ def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
     assert _names(fake) == {"agnes-kaisbx-" + s for s in running}
 
 
-def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path):
+def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     _set_cap(tmp_path, 0)
     for _ in range(4):
@@ -1886,12 +1910,12 @@ def test_a_lowered_cap_sheds_warm_spares(gateway, tmp_path, monkeypatch, shared_
 def test_a_transient_read_failure_does_not_pin_a_stale_cap(gateway, tmp_path, monkeypatch):
     _set_cap(tmp_path, 7)
     assert gw._cfg().max_total_sandboxes == 7
-    _set_cap(tmp_path, 9)
+    _set_cap(tmp_path, 12)
     real_read = Path.read_text
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
     assert gw._cfg().max_total_sandboxes == 7
     monkeypatch.setattr(Path, "read_text", real_read)
-    assert gw._cfg().max_total_sandboxes == 9
+    assert gw._cfg().max_total_sandboxes == 12
 
 
 def test_readiness_counts_a_spare_the_pool_just_started(gateway, monkeypatch):
@@ -2012,7 +2036,7 @@ def test_a_stopped_sandbox_that_will_not_start_is_removed_and_answers_404(gatewa
     assert not (state_dir / f"{sid}.json").exists()
 
 
-def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path):
+def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path, shared_credentials):
     client, fake, _envd, _state_dir = gateway
     (tmp_path / "app-state").mkdir(exist_ok=True)
     (tmp_path / "app-state" / "instance.yaml").write_text(

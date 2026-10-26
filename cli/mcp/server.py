@@ -38,31 +38,59 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import re
+import threading
+import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
-from cli.client import api_get
+from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
+from cli.lib.client_session import search_session_params
+from cli.lib.query_dry_run import (
+    UNSUPPORTED_SERVER_MESSAGE,
+    local_report,
+    local_scope,
+    server_supports_query_dry_run,
+)
 from cli.lib.query_scope import (
     LocalTableMiss,
     classify_local_failure,
     decide_scope,
+    local_db_path,
     table_miss_note,
 )
 from cli.query_hints import remote_table_hint
-from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
+from cli.v2_client import (
+    V2ClientError,
+    api_delete,
+    api_get_json,
+    api_patch_json,
+    api_post_json,
+    api_put_bytes,
+    api_put_json,
+)
+from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
+from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
     protect_knowledge_content,
+    require_path_segment,
+    resolve_share_group_ids,
     surface_tool_failure_reasons,
+    tool_result_is_error,
 )
 
 mcp = MCPServer(
@@ -106,16 +134,48 @@ def _require_workspace() -> Path:
     return workspace
 
 
-def _post_query(sql: str, *, limit: int) -> dict:
+def _post_query(sql: str, *, limit: int, dry_run: bool = False) -> dict:
+    payload: dict = {"sql": sql, "limit": limit}
+    if dry_run:
+        if not server_supports_query_dry_run():
+            raise ValueError(f"query failed: {UNSUPPORTED_SERVER_MESSAGE}")
+        payload["dry_run"] = True
     try:
-        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
+        result = api_post_json("/api/query", payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("query", exc)) from exc
+    if dry_run and result.get("dry_run") is not True:
+        raise ValueError("query failed: the server answered without a dry-run report; the statement may have run")
     return ensure_query_output_size(result)
+
+
+def _dry_run_query(sql: str, scope: str) -> dict:
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    chosen, note = "server", None
+    if scope == "local":
+        workspace = _require_workspace()
+        if local_db_path(workspace) is None:
+            raise FileNotFoundError(f"Local DuckDB not found under {workspace}. Run pull() first to sync data.")
+        return local_report(sql)
+    if scope == "auto":
+        workspace = resolve_data_workspace()
+        chosen, note = decide_scope(sql, workspace)
+        if chosen == "local":
+            runs_here, missing = local_scope(sql, workspace)
+            if runs_here:
+                return local_report(sql)
+            chosen, note = "server", (table_miss_note(missing) if missing else None)
+    result = _post_query(sql, limit=1, dry_run=True)
+    result["scope"] = chosen
+    if note:
+        result["note"] = note
+    return result
 
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
+    from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
@@ -124,7 +184,8 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
+        prefix = "SELECT * FROM (\n"
+        wrapped = f"{prefix}{body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -133,7 +194,10 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            raise
+            unwrapped = error_without_prefix(exc, prefix, body)
+            if unwrapped is exc:
+                raise
+            raise unwrapped from exc
 
     return ensure_output_size(
         {
@@ -379,8 +443,10 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     Fans out server-side over Collections chunks (hybrid lexical+vector),
     corporate-memory knowledge items (fulltext), and table catalog cards —
     all RBAC-filtered. Results are typed
-    ``chunk | knowledge | table | metric | glossary | plugin``;
-    a ``table`` hit means structured data: pivot to SQL via the ``query``
+    ``chunk | knowledge | decision | table | metric | glossary | plugin``;
+    a ``decision`` hit is a binding company decision: follow it, cite its ``id``,
+    and fetch its full text with ``decision_get``.
+    A ``table`` hit means structured data: pivot to SQL via the ``query``
     tool with the hit's ``table_id`` instead of reading text chunks.
 
     The response's ``retrieval`` field labels the chunk engine's mode:
@@ -411,7 +477,9 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     lower ``k``; ``truncated_note`` says exactly what was cut.
     """
     try:
-        return compact_search_results(api_get_json("/api/knowledge/search", q=query, k=k), "knowledge_search")
+        return compact_search_results(
+            api_get_json("/api/knowledge/search", q=query, k=k, **search_session_params()), "knowledge_search"
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("knowledge_search", exc)) from exc
     except httpx.TransportError as exc:
@@ -563,7 +631,9 @@ def describe(table_id: str, rows: int = 5) -> dict:
 
 
 @tool(read_only=True)
-def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server") -> dict:
+def query(
+    sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server", dry_run: bool = False
+) -> dict:
     """Execute a SQL query against Agnes data.
 
     ``scope="server"`` (default) always runs server-side. ``scope="auto"``
@@ -583,6 +653,24 @@ def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"]
                (check ``sql_flavor`` in the catalog entry).
         limit: Maximum rows to return (default 1000).
         scope: ``auto`` | ``local`` | ``server`` (default ``server``).
+        dry_run: ``True`` runs nothing and answers what a real run would do:
+               the same checks, then ``{"dry_run": true, "scope", "engine":
+               "duckdb" | "bigquery" | "databricks", "estimated_bytes": int |
+               null, "estimated_bytes_note": str | null, "scan_cap_bytes",
+               "would_exceed_scan_cap": bool | null, "rewritten_sql": str |
+               null, "rewritten_sql_withheld": "access_policy" | null}`` and no
+               rows. Use it before a BigQuery statement that may be large:
+               ``estimated_bytes`` is BigQuery's dry-run scan size and
+               ``would_exceed_scan_cap`` says whether the real run would be
+               refused. ``rewritten_sql`` is the statement as it would be sent
+               to the engine, so a wrong table rewrite is visible; it is
+               withheld when a table in the statement has an access policy.
+               A statement that reads BigQuery under your own identity has no
+               estimate. ``scope="local"`` (and ``auto`` when a local DuckDB
+               exists) reports the local engine without checking the statement
+               (``check_note`` says so); use ``scope="server"`` for the
+               server's checks and the BigQuery estimate. ``limit`` does not
+               apply.
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
     "scope": "local" | "server", "note": str (only on a fallback),
@@ -610,6 +698,8 @@ def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"]
     """
     if scope not in ("auto", "local", "server"):
         raise ValueError(f"scope must be one of auto, local, server — got {scope!r}")
+    if dry_run:
+        return _dry_run_query(sql, scope)
     chosen = "server"
     note: str | None = None
     if scope == "local":
@@ -956,6 +1046,7 @@ def pull(skip_materialize: bool = False) -> dict:
         # round 2 finding 2).
         "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
         "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
+        "remote_removed": list(getattr(result, "remote_removed", []) or []),
         "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
         "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
         "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),
@@ -1001,14 +1092,24 @@ def report_issue(
     body: str | None = None,
     page_url: str | None = None,
     context: dict | None = None,
+    screenshot_file: str | None = None,
 ) -> dict:
     """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
+    In a chat, `screenshot_file` names an image in this conversation's workspace
+    (`uploads/<name>` or `outputs/<name>`) to attach as the report's screenshot;
+    the server reads it itself, so never base64 it.
     """
     payload = {
         k: v
-        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
+        for k, v in {
+            "title": title,
+            "body": body,
+            "page_url": page_url,
+            "context": context,
+            "screenshot_file": screenshot_file,
+        }.items()
         if v is not None
     }
     try:
@@ -1060,13 +1161,18 @@ def get_issue(issue_id: str) -> dict:
 
 
 @tool(read_only=False)
-def issue_comment(issue_id: str, body: str) -> dict:
+def issue_comment(issue_id: str, body: str, attachment_file: str | None = None) -> dict:
     """Add a comment to an issue report you filed (or, as admin, any report).
 
-    Same tool as the server's `issue_comment`.
+    Same tool as the server's `issue_comment`. In a chat, `attachment_file`
+    names a file in this conversation's workspace (`uploads/<name>` or
+    `outputs/<name>`) to attach to the comment.
     """
+    payload: dict[str, Any] = {"body": body}
+    if attachment_file is not None:
+        payload["attachment_file"] = attachment_file
     try:
-        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", payload, headers=_ISSUE_HEADERS)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("issue_comment", exc)) from exc
 
@@ -1099,7 +1205,11 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
+def data_apps_list(
+    kind: Literal["", "hosted", "linked"] = "",
+    query: str = "",
+    view: Literal["mine", "shared", "all", "instance"] = "all",
+) -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1112,13 +1222,24 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
     Args:
         kind: Optional filter — ``"hosted"`` or ``"linked"``; empty (default)
               lists both.
+        query: Optional words to find in an app's name, slug, description or
+              owner (case and accent insensitive, every word must match);
+              empty lists all.
+        view: ``"all"`` (default: apps you own, collaborate on, or were
+              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
+              admins only).
 
-    Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}))
+        return api_get_json(
+            "/api/data-apps",
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+        )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1139,7 +1260,7 @@ def data_app_get(slug: str) -> dict:
     Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_get({slug})", exc)) from exc
 
@@ -1175,7 +1296,7 @@ def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> 
     if mode:
         payload["mode"] = mode
     try:
-        return api_post_json(f"/api/data-apps/{slug}/deploy", payload)
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/deploy", payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deploy({slug})", exc)) from exc
 
@@ -1201,6 +1322,16 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     (``data_app_deploy(slug)``, no mode) is the promote step, taken only after
     the user picks "Publish". Deploying an empty repo fails with
     ``deploy_empty_repo``.
+
+    The `git_url` returned here never carries a credential. To push from
+    outside the chat sandbox, ask `data_app_git_credential`: a PAT client
+    (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
+    browser gets a URL with a push credential valid for 24 hours, limited
+    to this app's repository; one minted by a PAT is revoked with that PAT. An MCP client
+    connected through OAuth (a connector) gets a URL without a credential;
+    git asks for credentials: any username and the user's Agnes personal
+    access token as the password, or the git credential helper. Never ask
+    the user to paste the token into chat.
 
     Args:
         slug:        URL-safe id, unique per instance (``[a-z0-9-]``).
@@ -1233,11 +1364,22 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
     the clone URL. From a chat sandbox the URL is the credential-free relay
     (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
-    minted; from any other client it embeds a 24-hour push credential. Mirrors
+    minted. Mirrors
     ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
-        return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts", {"branch": branch})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_create_draft({slug})", exc)) from exc
 
@@ -1259,7 +1401,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
     ``agnes app draft delete``.
     """
     try:
-        api_delete(f"/api/data-apps/{slug}/drafts/{draft_slug}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete_draft({slug})", exc)) from exc
     return {"status": "deleted"}
@@ -1267,7 +1409,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a fresh git push credential for a data app — app owner or Admin only.
+    """Get the git clone URL for a data app — app owner or Admin only.
 
     From a chat sandbox this mints nothing and returns the credential-free
     relay URL (``$AGNES_SERVER_BASE/data-apps.git/<slug>``), so a push token
@@ -1277,17 +1419,23 @@ def data_app_git_credential(slug: str) -> dict:
         slug: The app's slug (a prod app; drafts push through the same
               parent-repo credential).
 
-    Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped push
-    credential. Mirrors ``POST /api/data-apps/{slug}/git-credential`` and
+    Returns ``{"git_clone_url": "..."}``. Mirrors
+    ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
 
-    For clients outside the chat sandbox (an analyst's own machine, an
-    external MCP client) the URL embeds a live 24-hour push credential,
-    pinned to the app's slug, usable for git only, and dead with the token
-    that minted it. Revoke the parent PAT if a transcript leaks.
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
-        return api_post_json(f"/api/data-apps/{slug}/git-credential", {})
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/git-credential", {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_git_credential({slug})", exc)) from exc
 
@@ -1304,9 +1452,60 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
     ``agnes app logs``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}/logs", tail=tail)
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/logs", tail=tail)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_logs({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_usage(slug: str, days: int = 30) -> dict:
+    """Show how often a hosted data app was opened and by whom - owner/Admin only.
+
+    Usage is recorded only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); an app with tracking off reports zeros. An open
+    is one signed-in person loading the app's page, counted at most once per
+    person per 15 minutes.
+
+    Args:
+        slug: The app's slug.
+        days: Number of days to report, 1-365 (default 30).
+
+    Returns ``{slug, usage_tracking, days, summary: {opens, unique_viewers,
+    last_opened_at}, daily: [{day, opens, unique_viewers}], viewers: [{name,
+    email, opens, last_opened_at}]}``. Mirrors ``GET /api/data-apps/{slug}/usage``
+    and ``agnes app usage``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/usage", days=days)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_usage({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+    """Show what a hosted data app's queries cost - owner, collaborator or Admin only.
+
+    Available only after an admin turns on "Track query cost per data app" in Server
+    settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
+    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+
+    Args:
+        slug: The app's slug.
+        period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+            ``last_90_days``.
+
+    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
+    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
+    ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/query-cost", period=period)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_query_cost({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -1319,15 +1518,19 @@ def data_app_set_description(slug: str, description: str) -> dict:
 
     Args:
         slug:        The app's slug.
-        description: The description to pin (empty string clears it).
+        description: The description to pin. An empty string pins an empty description, so the app shows none.
 
     Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}`` and
     ``agnes app set-description``.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"description": description})
+        return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", {"description": description})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_description({slug})", exc)) from exc
+
+
+def _app_segment(value: object, label: str) -> str:
+    return quote(require_path_segment(value, label), safe="")
 
 
 def _get_share_groups() -> list[dict]:
@@ -1339,25 +1542,7 @@ def _get_share_groups() -> list[dict]:
 
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
-    """Resolve each ``--group``-style value (raw id or case-insensitive name)
-    to a group id, mirroring ``cli/commands/data_apps.py::_resolve_group_ids``.
-    Raises ``ValueError`` (not a bare mismatch) so an unknown name surfaces as
-    a tool error the caller/model can act on."""
-    by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
-    resolved: list[str] = []
-    unknown: list[str] = []
-    for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
-            unknown.append(raw)
-    if unknown:
-        known = ", ".join(sorted(g["name"] for g in available))
-        raise ValueError(f"unknown group(s) {unknown}; available: {known}")
-    return resolved
+    return resolve_share_group_ids(names, available)
 
 
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
@@ -1365,6 +1550,7 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
     group_ids = state.get("group_ids") or []
     return {
         "visibility": state.get("visibility"),
+        "audience": state.get("audience"),
         "group_ids": group_ids,
         "groups": [{"id": gid, "name": names_by_id.get(gid, gid)} for gid in group_ids],
         "pending_group_ids": state.get("pending_group_ids") or [],
@@ -1379,15 +1565,16 @@ def data_app_share_get(slug: str) -> dict:
     Args:
         slug: The app's slug.
 
-    Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+    Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
     "pending_group_ids", "available_groups": [{"id", "name", "is_everyone"}]}``
     — ``groups`` resolves ``group_ids`` to names via ``available_groups`` (a
     group id not found there is left as-is rather than guessed).
+    ``audience`` is null for a data app (it is set for artifacts only).
     Mirrors ``GET /api/sharing/data_app/{slug}`` + ``GET /api/sharing/groups``
     and ``agnes app share <slug>``.
     """
     try:
-        state = api_get_json(f"/api/sharing/data_app/{slug}")
+        state = api_get_json(f"/api/sharing/data_app/{_app_segment(slug, 'slug')}")
         available = _get_share_groups()
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share_get({slug})", exc)) from exc
@@ -1435,12 +1622,85 @@ def data_app_share(
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
         state = api_put_json(
-            f"/api/sharing/data_app/{slug}",
+            f"/api/sharing/data_app/{_app_segment(slug, 'slug')}",
             {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
+
+
+@tool(read_only=True, title="List Data App Collaborators")
+def data_app_collaborators(slug: str) -> dict:
+    """List the people and groups who can change a data app besides its owner.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"collaborators": [{"type": "user"|"group", "id", "email", "name", "role", "granted_by",
+    "granted_at"}]}``. Owner, Admin or a collaborator may read it. Mirrors
+    ``GET /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators ls``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborators({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_collaborator_add(
+    slug: str,
+    users: list[str] | None = None,
+    groups: list[str] | None = None,
+    confirm_owner_data_access: bool = False,
+) -> dict:
+    """Let people or groups change a data app too — app owner or Admin only.
+
+    A collaborator can deploy, edit settings, secrets, files and tables, share it and manage collaborators,
+    but never delete the app.
+
+    Args:
+        slug: The app's slug.
+        users: Email addresses of active people.
+        groups: Group names or ids (system groups are refused).
+        confirm_owner_data_access: Required while the app runs with its owner's data access
+            (``data_identity='owner'``): a collaborator's code then reads whatever the owner can and shows
+            it to the app's viewers. Without it the call raises ``collaborator_needs_confirmation`` and
+            nothing changes. Never set this without asking the user first.
+
+    Returns the same shape as ``data_app_collaborators``. Mirrors
+    ``PUT /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators add``.
+    """
+    from src.data_apps.collaborator_refs import with_added
+
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators"
+    try:
+        principals = with_added(api_get_json(path)["collaborators"], users, groups)
+        return api_put_json(path, {"principals": principals, "confirm_owner_data_access": confirm_owner_data_access})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborator_add({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True, idempotent=True)
+def data_app_collaborator_remove(slug: str, users: list[str] | None = None, groups: list[str] | None = None) -> dict:
+    """Stop letting people or groups change a data app — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        users: Email addresses (or ids) from ``data_app_collaborators``.
+        groups: Group names or ids from ``data_app_collaborators``.
+
+    Returns the same shape as ``data_app_collaborators``. Mirrors
+    ``PUT /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators rm``.
+    """
+    from src.data_apps.collaborator_refs import without
+
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators"
+    try:
+        principals = without(api_get_json(path)["collaborators"], users, groups)
+        return api_put_json(path, {"principals": principals})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborator_remove({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -1474,7 +1734,7 @@ def data_app_set_data_identity(
     """
     try:
         return api_patch_json(
-            f"/api/data-apps/{slug}",
+            f"/api/data-apps/{_app_segment(slug, 'slug')}",
             {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
@@ -1513,7 +1773,7 @@ def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_bro
     """
     try:
         return api_patch_json(
-            f"/api/data-apps/{slug}",
+            f"/api/data-apps/{_app_segment(slug, 'slug')}",
             {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
@@ -1533,7 +1793,7 @@ def data_app_tables_list(slug: str) -> dict:
     and ``agnes app tables list``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}/tables")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/tables")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_tables_list({slug})", exc)) from exc
 
@@ -1571,7 +1831,9 @@ def data_app_table_declare(
     if description is not None:
         payload["description"] = description
     try:
-        return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)
+        return api_put_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}", payload
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
 
@@ -1591,6 +1853,8 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
         idempotency_key: Optional client-chosen key (per table) that makes the
             call safe to retry — the same key replays the earlier write
             (``"replayed": true``) instead of appending again.
+        At most 1000 rows per call; split larger batches. A declared ``primary_key``
+        is metadata only: it is not enforced, so duplicate keys are accepted.
 
     Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
     ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
@@ -1600,7 +1864,9 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
     if idempotency_key is not None:
         body["idempotency_key"] = idempotency_key
     try:
-        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", body)
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}/rows", body
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
 
@@ -1620,10 +1886,418 @@ def data_app_table_delete(slug: str, table: str) -> dict:
     ``DELETE /api/data-apps/{slug}/tables/{table}`` and ``agnes app tables delete``.
     """
     try:
-        api_delete(f"/api/data-apps/{slug}/tables/{table}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_delete({slug}, {table})", exc)) from exc
     return {"status": "deleted"}
+
+
+def _file_path_url(path: str) -> str:
+    return "/".join(_app_segment(part, "path segment") for part in path.split("/"))
+
+
+@tool(read_only=True)
+def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None = None) -> dict:
+    """List the files a hosted app has stored (images, PDFs, text) - metadata only.
+
+    Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug:   The app's slug.
+        prefix: Only files under this folder, e.g. ``images``.
+        limit:  Max files returned (default 200, max 1000).
+
+    Returns ``{"files": [{"path", "content_type", "size_bytes", "sha256", "serve_path", "url", ...}],
+    "count", "total_bytes"}``. Mirrors ``GET /api/data-apps/{slug}/files`` and
+    ``agnes app files ls``.
+    """
+    params: dict = {}
+    if prefix:
+        params["prefix"] = prefix
+    if limit is not None:
+        params["limit"] = limit
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/files", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_files_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_file_put(slug: str, path: str, content_base64: str, content_type: str | None = None) -> dict:
+    """Upload or overwrite one file in a hosted app's own file store.
+
+    The app serves it at ``_files/<path>`` under its own origin, behind the
+    same access control as the app itself. Allowed types: PNG, JPEG, GIF,
+    WebP, AVIF, ICO, SVG, PDF, plain text, CSV, Markdown and JSON; the bytes
+    must match the type. Through MCP the decoded file is capped at 2 MiB -
+    larger files go through ``agnes app files put``. Owner/Admin, or the
+    app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug:           The app's slug.
+        path:           Relative path, e.g. ``images/logo.png`` (letters, digits, ``._-``).
+        content_base64: The file bytes, base64-encoded.
+        content_type:   Content type; inferred from the extension when omitted.
+
+    Returns the stored file's metadata plus ``created``. Mirrors
+    ``PUT /api/data-apps/{slug}/files/{path}`` and ``agnes app files put``.
+    """
+    try:
+        data = base64.b64decode(content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("content_base64 is not valid base64") from exc
+    if len(data) > MCP_UPLOAD_MAX_BYTES:
+        raise ValueError(
+            f"file is {len(data)} bytes; MCP uploads are capped at {MCP_UPLOAD_MAX_BYTES} bytes - "
+            "use `agnes app files put` for larger files"
+        )
+    try:
+        return api_put_bytes(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}",
+            data,
+            content_type or "application/octet-stream",
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_file_put({slug}, {path})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_file_delete(slug: str, path: str) -> dict:
+    """Delete one file from a hosted app's own file store.
+
+    Owner/Admin only - the app's own service token is refused
+    (``403 service_token_cannot_delete``).
+
+    Args:
+        slug: The app's slug.
+        path: The file's path, e.g. ``images/logo.png``.
+
+    Returns ``{"status": "deleted"}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/files/{path}`` and ``agnes app files rm``.
+    """
+    try:
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_file_delete({slug}, {path})", exc)) from exc
+    return {"status": "deleted"}
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_settings(
+    slug: str,
+    idle_timeout_s: int | None = None,
+    sleep_mode: Literal["recreate", "pause"] | None = None,
+    files_cache_ttl_s: int | None = None,
+    size: Literal["xsmall", "small", "medium", "large"] | None = None,
+    env: dict[str, str] | None = None,
+    unset_env: list[str] | None = None,
+    usage_tracking: bool | None = None,
+) -> dict:
+    """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
+
+    ``idle_timeout_s`` (60-172800), ``sleep_mode`` and ``files_cache_ttl_s``
+    apply live. ``env`` (names to set, merged into the existing set),
+    ``unset_env`` (names to drop) and ``size`` are baked into the container, so
+    the result says ``redeploy_required`` and a ``data_app_deploy`` applies
+    them. ``size`` is the app's size class (``xsmall`` 512 MiB / 0.5 CPU,
+    ``small`` 1 GiB / 1 CPU, ``medium`` 2 GiB / 2 CPUs, ``large`` 4 GiB /
+    4 CPUs); only an Admin may set it - anyone else gets
+    ``admin_required_for_app_size``. ``env`` is stored in clear and visible to
+    the owner and Admins - NEVER put a credential in it. Secrets are set only
+    by a human with ``agnes app secrets set``; no tool sets one.
+
+    Args:
+        slug:              The app's slug.
+        idle_timeout_s:    Seconds idle before the app sleeps.
+        sleep_mode:        ``"recreate"`` or ``"pause"``.
+        files_cache_ttl_s: Seconds browsers may cache files served from this
+                           app's Files feature (0-86400; 0 disables caching).
+                           Postgres app-state only.
+        size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
+        env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
+        unset_env:         Names to remove.
+        usage_tracking:    ``True`` records who opens the app and how often (off by default,
+                           read with ``data_app_usage``); ``False`` stops recording.
+
+    Returns the updated app dict plus ``redeploy_required`` and
+    ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
+    ``agnes app set``.
+    """
+    payload = {
+        key: value
+        for key, value in {
+            "idle_timeout_s": idle_timeout_s,
+            "sleep_mode": sleep_mode,
+            "files_cache_ttl_s": files_cache_ttl_s,
+            "size": size,
+            "env": env,
+            "unset_env": unset_env,
+            "usage_tracking": usage_tracking,
+        }.items()
+        if value is not None
+    }
+    try:
+        return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_set_settings({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_secrets_list(slug: str) -> dict:
+    """List the NAMES of a hosted app's secrets - never their values - owner/Admin only.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"secrets": [{"name", "updated_at"}]}``. Mirrors
+    ``GET /api/data-apps/{slug}/secrets`` and ``agnes app secrets ls``. Values
+    are write-only and there is deliberately no tool that sets one: a person
+    sets them with ``agnes app secrets set`` (hidden prompt).
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/secrets")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_secrets_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_secret_unset(slug: str, name: str) -> dict:
+    """Remove ONE secret from a hosted app - owner/Admin only.
+
+    A running app keeps the value until it is redeployed
+    (``redeploy_required``).
+
+    Args:
+        slug: The app's slug.
+        name: The secret's name, from ``data_app_secrets_list``.
+
+    Returns ``{"name", "removed", "redeploy_required"}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/secrets/{name}`` and ``agnes app secrets unset``.
+    """
+    try:
+        return api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/secrets/{_app_segment(name, 'name')}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_secret_unset({slug}, {name})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_readiness(slug: str) -> dict:
+    """Whether a hosted app's container is up and answering.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"state": "...", "ready": bool}``. Mirrors
+    ``GET /api/data-apps/{slug}/readiness`` and ``agnes app readiness``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/readiness")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_readiness({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_stop(slug: str) -> dict:
+    """Stop a running hosted app and revoke its service token - owner/Admin only.
+
+    The app stays registered; ``data_app_deploy`` starts it again with a fresh
+    token.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"state": "stopped"}``. Mirrors ``POST /api/data-apps/{slug}/stop``
+    and ``agnes app stop``.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/stop", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_stop({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
+    """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
+
+    Stops the container, revokes its credentials, deletes its drafts, files and
+    secrets, the git repository Agnes hosts for it with its whole history and
+    its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
+
+    Args:
+        slug:         The app's slug.
+        confirm_slug: The same slug again, as an explicit confirmation.
+        keep_tables:  Keep the tables the app collected (default false).
+
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--keep-tables]``.
+    """
+    if confirm_slug != slug:
+        raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
+    try:
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if keep_tables:
+            api_delete(path, params={"delete_tables": "false"})
+        else:
+            api_delete(path)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
+    return {"status": "deleted"}
+
+
+@tool(read_only=True)
+def data_app_deployments_list(slug: str, limit: int | None = None) -> dict:
+    """List a hosted app's deployment history, newest first - owner/Admin only.
+
+    Args:
+        slug:  The app's slug.
+        limit: Max deployments returned (default 20, max 200).
+
+    Returns ``{"deployments": [{"id", "sha", "mode", "ref", "trigger", "triggered_by",
+    "started_at", "finished_at", "state", "approval_state", "error", "rollback_of"}], "count"}``;
+    no logs - use ``data_app_deployment_get`` for one. Mirrors
+    ``GET /api/data-apps/{slug}/deployments`` and ``agnes app deployments ls``.
+    """
+    params: dict = {}
+    if limit is not None:
+        params["limit"] = limit
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployments_list({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_deployment_get(slug: str, deployment_id: str) -> dict:
+    """Show one deployment of a hosted app with its runner log tail - owner/Admin only.
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+
+    Returns the list fields plus ``deploy_check`` (summary of the deploy-time
+    exposure scan) and ``log_tail`` (the last runner log lines captured when
+    the deployment finished or failed, capped at 64 KiB). Mirrors
+    ``GET /api/data-apps/{slug}/deployments/{id}`` and ``agnes app deployments show``.
+    """
+    try:
+        return api_get_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}"
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_get({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str) -> dict:
+    """Redeploy a hosted app at the sha of an earlier deployment - owner/Admin only.
+
+    This REDEPLOYS the running app (the container restarts on the older
+    code), exactly like ``data_app_deploy`` with that sha. Refused when the
+    sha is no longer in the app's repo (``rollback_sha_unavailable``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment to roll back to.
+        confirm_sha:   The first 7 or more characters of that deployment's sha;
+                       the call is refused when it does not match.
+
+    Returns ``{"state", "deployed_sha", "tables"}``. Mirrors
+    ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
+    ``agnes app deployments rollback``.
+    """
+    base = f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}"
+    try:
+        target = api_get_json(base)
+        require_matching_sha(target.get("sha", ""), confirm_sha)
+        return api_post_json(f"{base}/rollback", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_rollback({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_approve(slug: str, deployment_id: str, note: str | None = None) -> dict:
+    """Approve a hosted app's succeeded deployment for production - owner/Admin only.
+
+    A deployment starts in ``approval_state: "draft"`` (shown as "Not
+    approved"); approving it sets it to ``"final"`` ("Approved"), which is
+    what makes it an eligible target for ``data_app_deployment_rollback``
+    (a draft one is refused with ``rollback_target_not_approved``). Refused
+    when the deployment never succeeded (``approve_target_not_succeeded``)
+    or is already approved (``approve_target_already_final``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+        note:          Optional note to store on the deployment while
+                       approving it (max 500 characters).
+
+    Returns the deployment record with its updated ``approval_state``.
+    Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/approve`` and
+    ``agnes app deployments approve``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/approve",
+            {"note": note} if note is not None else {},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_approve({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_unapprove(slug: str, deployment_id: str) -> dict:
+    """Revoke the approval of a hosted app's deployment - owner/Admin only.
+
+    Sets ``approval_state`` back to ``"draft"`` ("Not approved"), so the
+    deployment is no longer an eligible ``data_app_deployment_rollback``
+    target; it can be approved again later. The running version is
+    untouched and the deployment's note is kept. Refused when it is not
+    approved (``unapprove_target_not_approved``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+
+    Returns the deployment record with its updated ``approval_state``.
+    Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/unapprove`` and
+    ``agnes app deployments unapprove``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/unapprove",
+            {},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_unapprove({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_note(slug: str, deployment_id: str, note: str) -> dict:
+    """Set or clear the note on one deployment of a hosted app - owner/Admin only.
+
+    Use it to leave a reminder on a deployment-history row, for example
+    that a version is bad and must not be rolled back to. The note is free
+    text, at most 500 characters; an empty string clears it. Refused above
+    the limit (``invalid_note``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+        note:          The note text; ``""`` removes it.
+
+    Returns the deployment record with its updated ``note``. Mirrors
+    ``PATCH /api/data-apps/{slug}/deployments/{id}`` and
+    ``agnes app deployments note``.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}",
+            {"note": note},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_note({slug}, {deployment_id})", exc)) from exc
 
 
 #: App states the proxy already serves, i.e. the ones a preview iframe can be
@@ -1659,7 +2333,7 @@ def _live_preview_url(slug: str) -> str | dict | None:
     can make the preview better, never worse.
     """
     try:
-        row = api_get_json(f"/api/data-apps/{slug}")
+        row = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
     except Exception:
@@ -1731,7 +2405,7 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
         # intentionally discarded, not surfaced: the render directive the web
         # chat needs carries only slug + url, and the frontend lands the
         # HttpOnly cookie itself via a same-origin re-fetch of the endpoint.
-        api_post_json(f"/api/data-apps/{slug}/preview-grant", {})
+        api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/preview-grant", {})
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1797,7 +2471,7 @@ def agnes_data_app_credentials(slug: str) -> dict:
     payload (not an error) if data apps are disabled on this instance.
     """
     try:
-        detail = api_get_json(f"/api/data-apps/{slug}")
+        detail = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1856,6 +2530,95 @@ def tool_docs(tool_name: str) -> dict:
     return {"tool": tool_name, "docs": doc}
 
 
+_CLIENT_RECORD_PATH = "/api/me/product-events"
+_CLIENT_RECORD_TIMEOUT_S = 5.0
+_CLIENT_RECORD_COOLDOWN_S = 300.0
+_CLIENT_RECORD_INSTALLED_ATTR = "_agnes_client_record_installed"
+_client_record_state = {"blocked_until": 0.0}
+
+
+def _client_identity(context) -> tuple[str | None, str | None]:
+    try:
+        params = context.request_context.session.client_params
+        info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+        name = getattr(info, "name", None)
+        version = getattr(info, "version", None)
+    except Exception:
+        return None, None
+    return (name if isinstance(name, str) else None, version if isinstance(version, str) else None)
+
+
+def _client_error_type(exc: BaseException) -> str:
+    seen: BaseException | None = exc
+    for _ in range(8):
+        if seen is None:
+            break
+        if isinstance(seen, asyncio.CancelledError):
+            return "cancelled"
+        if isinstance(seen, (TimeoutError, httpx.TimeoutException)):
+            return "timeout"
+        if isinstance(seen, httpx.TransportError):
+            return "transport_error"
+        seen = seen.__cause__
+    return "tool_error" if isinstance(exc, ToolError) else "other"
+
+
+def _post_tool_called(body: dict) -> None:
+    for _ in range(2):
+        try:
+            response = api_post(_CLIENT_RECORD_PATH, json=body, timeout=_CLIENT_RECORD_TIMEOUT_S)
+        except (httpx.TransportError, AgnesTransportError):
+            continue
+        except (Exception, RedirectHardStop):
+            return
+        if response.status_code in (404, 405, 501):
+            _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+        return
+    _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+
+
+def _report_tool_called(name: str, error_type: str | None, started: float, context) -> None:
+    try:
+        if time.monotonic() < _client_record_state["blocked_until"]:
+            return
+        client_name, client_version = _client_identity(context)
+        body = {
+            "event": "tool.called",
+            "tool_name": name,
+            "ok": error_type is None,
+            "error_type": error_type,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+            "client_name": client_name,
+            "client_version": client_version,
+        }
+        threading.Thread(target=_post_tool_called, args=(body,), daemon=True).start()
+    except Exception:
+        return
+
+
+def install_client_record(server: MCPServer) -> None:
+    if server.__dict__.get(_CLIENT_RECORD_INSTALLED_ATTR):
+        return
+    base_call_tool = server.call_tool
+
+    async def _recorded_call_tool(name: str, arguments: dict, context=None):
+        started = time.perf_counter()
+        error_type = None
+        try:
+            result = await base_call_tool(name, arguments, context)
+            if tool_result_is_error(result):
+                error_type = "tool_error"
+            return result
+        except BaseException as exc:
+            error_type = _client_error_type(exc)
+            raise
+        finally:
+            _report_tool_called(name, error_type, started, context)
+
+    server.call_tool = _recorded_call_tool  # type: ignore[method-assign]
+    server.__dict__[_CLIENT_RECORD_INSTALLED_ATTR] = True
+
+
 def run() -> None:
     """Entry point — start the MCP server (stdio transport).
 
@@ -1866,9 +2629,12 @@ def run() -> None:
     a server outage or pre-Phase-2 image leaves the static tools above
     untouched (the dynamic helper logs to stderr and returns []).
     """
+    import os
+
     from cli import maintenance
 
     maintenance.disable_wait()
+    builtin_tool_names = list(_registered_tools())
     try:
         # Local import keeps the module's top-level import surface light
         # for callers that only need the static tools (or import this
@@ -1881,6 +2647,11 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
+        registered = _registered_tools()
+        for name in builtin_tool_names:
+            registered.pop(name, None)
+    install_client_record(mcp)
     mcp.run()
 
 

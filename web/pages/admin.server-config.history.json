@@ -6,7 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Server config history",
+    "title": "Instance settings history",
     "chrome": "admin",
     "admin": true
   },

@@ -12,7 +12,11 @@ def seeded_app(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     from app.auth.jwt import create_access_token
 
-    return {"client": client, "admin_token": admin_token, "analyst_token": create_access_token("analyst1", "analyst@test.com")}
+    return {
+        "client": client,
+        "admin_token": admin_token,
+        "analyst_token": create_access_token("analyst1", "analyst@test.com"),
+    }
 
 
 def _revoked(minted):
@@ -24,9 +28,10 @@ def _bearer(token):
 
 
 def _cli_login_pat(seeded_app):
-    from app.auth.jwt import create_access_token
     import hashlib
     import uuid
+
+    from app.auth.jwt import create_access_token
 
     token_id = str(uuid.uuid4())
     jwt_token = create_access_token(
@@ -75,7 +80,9 @@ def test_another_device_keeps_its_token(seeded_app):
 
 
 def test_a_telemetry_token_cannot_mint_another(seeded_app):
-    minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry", expires_in_days=None))
+    minted = mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry", expires_in_days=None)
+    )
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
     assert r.status_code == 401
 
@@ -181,9 +188,30 @@ def test_a_failed_mint_revokes_nothing(seeded_app, monkeypatch):
 def test_a_general_token_with_a_telemetry_name_is_not_replaced_or_counted(seeded_app):
     client = seeded_app["client"]
     h = _bearer(seeded_app["analyst_token"])
-    general = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="telemetry · laptop", expires_in_days=30))
+    general = mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="telemetry · laptop", expires_in_days=30)
+    )
     assert client.post("/auth/tokens/telemetry", json={"device": "laptop"}, headers=h).status_code == 201
     assert not _revoked({"id": general.id})
     for n in range(19):
         assert client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=h).status_code == 201
     assert not _revoked({"id": general.id})
+
+
+def test_parallel_mints_for_new_devices_respect_the_cap(seeded_app):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = seeded_app["client"]
+    h = _bearer(seeded_app["analyst_token"])
+    for n in range(18):
+        client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=h)
+
+    def _mint(n):
+        return client.post("/auth/tokens/telemetry", json={"device": f"new{n}"}, headers=h).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(_mint, range(8)))
+
+    assert codes.count(201) == 2, codes
+    assert codes.count(409) == 6, codes
+    assert len(_active_telemetry("analyst1")) == 20

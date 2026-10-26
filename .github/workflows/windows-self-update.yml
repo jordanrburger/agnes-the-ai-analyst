@@ -1,0 +1,38 @@
+name: Windows self-update
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "cli/commands/_win_deferred_update.py"
+      - "tests/test_win_deferred_update_windows.py"
+      - "cli/lib/client_launch.py"
+      - "tests/test_client_launch.py"
+      - ".github/workflows/windows-self-update.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deferred-update:
+    name: Deferred update over a venv in use
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+
+      - name: Run the deferred-update test against real Windows file locks
+        run: uv run --no-project --python 3.13 --with pytest==9.0.3 --with pytest-timeout==2.4.0 python -m pytest --noconftest -p no:cacheprovider -rA tests/test_win_deferred_update_windows.py
+
+      - name: Resolve and launch npm-style client shims with the real PATHEXT and CreateProcess
+        run: uv run --no-project --python 3.13 --with pytest==9.0.3 --with pytest-timeout==2.4.0 python -m pytest --noconftest -p no:cacheprovider -rA tests/test_client_launch.py

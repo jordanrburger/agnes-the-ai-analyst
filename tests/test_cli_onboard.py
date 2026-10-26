@@ -412,12 +412,22 @@ def test_registered_in_main_app():
     assert "onboard" in _registered_group_names()
 
 
-def test_onboard_is_a_maintenance_command():
+def test_onboard_is_a_maintenance_command(monkeypatch):
     """It runs `agnes update` internally and takes the same lock — the root
     callback must not spawn a competing background updater."""
-    from cli.main import _MAINTENANCE_COMMANDS
+    from cli.main import _maybe_warn_outdated
 
-    assert "onboard" in _MAINTENANCE_COMMANDS
+    probed = []
+    monkeypatch.setattr("cli.config.get_server_url", lambda: "http://server.test")
+    monkeypatch.setattr("cli.update_check.check", lambda url: probed.append(url))
+
+    monkeypatch.setattr("sys.argv", ["agnes", "onboard", "--workspace", "."])
+    _maybe_warn_outdated()
+    assert probed == []
+
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog"])
+    _maybe_warn_outdated()
+    assert probed == ["http://server.test"]
 
 
 def test_the_retired_connector_spellings_are_not_registered():

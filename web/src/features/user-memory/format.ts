@@ -1,12 +1,4 @@
-import type { MemoryRow } from './api'
-
-export function noteDate(row: MemoryRow): string {
-  const iso = row.activated_at ?? row.created_at
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('en', { day: 'numeric', month: 'short', year: 'numeric' })
-}
+import type { MemoryRow, WriteMode } from './api'
 
 export function budgetLine(active: MemoryRow[]): string {
   const chars = active.reduce((sum, row) => sum + row.content.length, 0)
@@ -31,3 +23,6 @@ export function failureText(error: unknown): string {
 export function flagReasons(row: MemoryRow): string[] {
   return row.flags.flatMap((flag) => (typeof flag.reason === 'string' ? [flag.reason] : []))
 }
+
+export const writeMode = (raw: string | null | undefined): WriteMode =>
+  raw === 'off' || raw === 'propose' ? raw : 'auto'

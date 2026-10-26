@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 
 import pytest
 import sqlalchemy as sa
 
 from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
 
 
 def _auth(token: str) -> dict:
@@ -411,11 +412,22 @@ def test_transfer_and_share_serialise(env):
             f"/api/admin/artifacts/{pid}/transfer-ownership", json={"new_owner_user_id": "bob1"}, headers=env["admin"]
         )
 
+    from src.repositories import artifacts_repo
+    from tests._wait import wait_until
+
+    def queued() -> int:
+        with artifacts_repo()._engine.connect() as probe:
+            return probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                )
+            ).scalar()
+
     t = threading.Thread(target=transfer)
     t.start()
-    time.sleep(0.8)
+    wait_until(lambda: queued() == 1, timeout=10)
     assert t.is_alive(), "transfer did not wait for the reach lock"
-    from src.repositories import artifacts_repo
 
     assert artifacts_repo().get(pid)["owner_user_id"] == "analyst1"
     release.set()
@@ -737,11 +749,15 @@ def test_a_regrant_after_revoke_on_the_same_day_is_a_new_unread_inbox_item(env):
     def shares():
         return [i for i in notifications_inbox_repo().list_for_user("bob1") if i["kind"] == "artifact_share"]
 
-    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
     [first] = shares()
     assert notifications_inbox_repo().mark_read("bob1", first["id"]) is True
     assert c.put(_url(env), json={"users": []}, headers=tok).status_code == 200
-    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
     items = shares()
     assert len(items) == 2
     assert [i["read_at"] is None for i in items] == [True, False]

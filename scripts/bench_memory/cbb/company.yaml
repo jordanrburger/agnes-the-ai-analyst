@@ -43,6 +43,10 @@ glossary:
   - {term: net sales, text: Order revenue after discounts.}
   - {term: active member, text: A club member with a subscription.}
 
+semantic_model:
+  datasets: [orders, customers, subscriptions, returns, inventory]
+  metrics: [revenue/net_sales, club/mrr, club/churn_rate, returns/return_rate]
+
 contacts:
   - Dana Whitfield
   - Priya Raman
@@ -50,6 +54,13 @@ contacts:
   - Hollis Fairbanks
 
 data_seed: 20260301
+
+decision_rights:
+  finance: [Finance]
+  sales: [Sales]
+  support: [Support]
+  ops: [Ops]
+  company: [Finance]
 
 domain_descriptions:
   finance: Finance knowledge (accounting close, payroll, capital spending) for the Finance team.

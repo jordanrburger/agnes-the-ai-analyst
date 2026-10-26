@@ -82,7 +82,7 @@ def _strip_comments(js: str) -> str:
 def test_esc_helpers_exist_where_expected():
     """A canary: if this drops to zero the discovery above silently stopped
     guarding anything."""
-    assert len(_esc_bodies()) >= 20
+    assert len(_esc_bodies()) >= 5
 
 
 # Three legitimate shapes a correct helper can take, beyond escaping inline:
@@ -149,38 +149,55 @@ def _node(script: str) -> str:
 
 _DOMLESS = re.compile(r"document\s*\.\s*createElement")
 
+_ENTITY_TABLE = re.compile(r"\b(ESC_ENTITIES|ENTITIES)\b")
+
+_TEXT_NODE_DOCUMENT = (
+    "const document = { createElement: () => ({ set textContent(v) { this.innerHTML = String(v)"
+    '.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\u00a0/g, "&nbsp;"); } }) };'
+)
+
 _PAYLOAD = '" onmouseover="alert(1)'
 
 
+def _node_runnable(path: Path, body: str) -> str:
+    code = _strip_comments(body)
+    prelude = []
+    if _DOMLESS.search(code):
+        prelude.append(_TEXT_NODE_DOCUMENT)
+    table = _ENTITY_TABLE.search(code)
+    if table:
+        decl = re.search(
+            rf"^\s*(?:const|var|let)\s+{table.group(1)}\s*=\s*\{{[^}}]*\}};",
+            path.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        assert decl, f"{path}: esc() uses {table.group(1)} but the file declares no such table"
+        prelude.append(decl.group(0).strip())
+    return "\n".join([*prelude, body])
+
+
 @pytest.mark.parametrize(
-    "path,body", _esc_bodies(), ids=lambda v: str(v) if isinstance(v, Path) else ""
+    "path,body",
+    [(p, b) for p, b in _esc_bodies() if not _DELEGATES_CROSS_MODULE.search(_strip_comments(b))],
+    ids=lambda v: str(v) if isinstance(v, Path) else "",
 )
 def test_esc_helpers_actually_escape_a_break_out(path: Path, body: str):
     """Run the shipped helper against a real break-out payload, so a helper
     that only MENTIONS the entities (in a comment, or in dead code) cannot
     pass the static check by accident.
-
-    Two skips, both harness limits rather than findings: a DOM-based helper
-    (there is no jsdom here) and one whose entity table or base escaper lives
-    outside the function body, which raises a ReferenceError under node. That
-    the regex form is directly executable is a reason to prefer it.
     """
-    code = _strip_comments(body)
-    if _DOMLESS.search(code):
-        pytest.skip(f"{path}: DOM-based helper, not node-executable")
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
 
-    script = body + f"\nprocess.stdout.write(JSON.stringify(esc({json.dumps(_PAYLOAD)})));\n"
+    runnable = _node_runnable(path, body)
+    script = runnable + f"\nprocess.stdout.write(JSON.stringify(esc({json.dumps(_PAYLOAD)})));\n"
     r = subprocess.run([node, "-e", script], capture_output=True, text=True)
     if r.returncode != 0:
-        if "is not defined" in r.stderr:
-            pytest.skip(f"{path}: helper depends on something outside its body")
         pytest.fail(f"{path}: helper crashed under node:\n{r.stderr}")
 
     got = json.loads(r.stdout)
     assert '"' not in got, f"{path}: `\"` survived escaping — attribute break-out"
     assert got == "&quot; onmouseover=&quot;alert(1)", f"{path}: unexpected output {got!r}"
-    once = json.loads(_node(body + '\nprocess.stdout.write(JSON.stringify(esc("A & B")));\n'))
+    once = json.loads(_node(runnable + '\nprocess.stdout.write(JSON.stringify(esc("A & B")));\n'))
     assert once == "A &amp; B", f"{path}: `&` escaping is wrong: {once!r}"

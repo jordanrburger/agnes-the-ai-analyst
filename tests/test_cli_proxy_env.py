@@ -53,4 +53,5 @@ def test_httpx_client_builds_under_the_codex_proxy_environment(monkeypatch, no_s
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
     _prefer_http_proxy_over_unusable_socks()
-    httpx.Client().close()
+    with httpx.Client() as client:
+        assert {pattern.pattern for pattern in client._mounts} == {"http://", "https://"}

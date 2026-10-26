@@ -14,6 +14,8 @@ import uuid
 
 import pytest
 
+from src.agent_runs import RUN_REPORT_DIRECTIVE
+
 
 def _headers(env) -> dict:
     return {"Authorization": f"Bearer {env['analyst_token']}"}
@@ -49,11 +51,10 @@ def test_duckdb_answers_the_typed_501(seeded_app_both):
 
 @pytest.fixture
 def pg_env(seeded_app_both):
-    if seeded_app_both["backend"] == "duckdb":
-        pytest.skip("Run now is Postgres-only; the DuckDB 501 is asserted above")
     return seeded_app_both
 
 
+@pytest.mark.pg_only
 def test_it_starts_a_run_and_leaves_the_cadence_alone(pg_env):
     from src.repositories import agent_runs_repo, agent_schedules_repo, jobs_repo
 
@@ -68,13 +69,15 @@ def test_it_starts_a_run_and_leaves_the_cadence_alone(pg_env):
     assert run["trigger_kind"] == "schedule" and run["trigger_ref"] == "sch_run"
     assert run["triggered_by_user_id"] == "analyst1"
     job = jobs_repo().get(body["job_id"])
-    assert job["payload_json"]["prompt"] == "brief me"
+    assert job["payload_json"]["prompt"].startswith("brief me\n\n")
+    assert RUN_REPORT_DIRECTIVE in job["payload_json"]["prompt"]
     assert job["payload_json"]["metadata"]["manual"] is True
     after = agent_schedules_repo().get("sch_run")
     for col in ("last_run_at", "last_status", "last_job_id"):
         assert after[col] == before[col], f"Run now moved the cadence ({col})"
 
 
+@pytest.mark.pg_only
 def test_a_second_press_while_it_runs_is_refused(pg_env):
     _seed(pg_env)
     first = pg_env["client"].post(_URL, headers=_headers(pg_env))
@@ -87,6 +90,7 @@ def test_a_second_press_while_it_runs_is_refused(pg_env):
     assert again.json()["detail"]["run_id"] == first.json()["run_id"]
 
 
+@pytest.mark.pg_only
 def test_two_presses_before_the_run_is_recorded_land_on_one_job(pg_env):
     """The in-flight check reads runs; a press racing another (or following a
     run row that failed to record) cannot see one. The per-schedule job key
@@ -105,12 +109,14 @@ def test_two_presses_before_the_run_is_recorded_land_on_one_job(pg_env):
     assert len(jobs_repo().list_by_idempotency_prefix("agent-schedule-manual:sch_run")) == 1
 
 
+@pytest.mark.pg_only
 def test_a_draft_agent_and_a_paused_schedule_can_be_tested(pg_env):
     _seed(pg_env, status="draft", enabled=False)
     r = pg_env["client"].post(_URL, headers=_headers(pg_env))
     assert r.status_code == 202, r.text
 
 
+@pytest.mark.pg_only
 def test_its_failure_does_not_light_the_badge(pg_env):
     from src.repositories import agent_runs_repo
 
@@ -122,6 +128,7 @@ def test_its_failure_does_not_light_the_badge(pg_env):
     assert r.json()["count"] == 0
 
 
+@pytest.mark.pg_only
 def test_another_owners_schedule_is_a_404(pg_env):
     from src.repositories import agent_schedules_repo, agents_repo
 
@@ -134,6 +141,7 @@ def test_another_owners_schedule_is_a_404(pg_env):
     assert r.status_code == 404, r.text
 
 
+@pytest.mark.pg_only
 def test_the_sweep_s_runs_record_nobody(pg_env):
     """D5 rests on this: the sweep opens its runs with NO
     `triggered_by_user_id`, so only a person's Run now is left out of the
@@ -159,6 +167,7 @@ def _durable_on(monkeypatch):
     monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
 
 
+@pytest.mark.pg_only
 def test_durable_run_now_creates_the_job_its_binding_and_its_run_together(pg_env, monkeypatch):
     from app.chat import agent_jobs
     from src.repositories import agent_runs_repo, jobs_repo
@@ -180,6 +189,7 @@ def test_durable_run_now_creates_the_job_its_binding_and_its_run_together(pg_env
     assert again.json()["detail"]["run_id"] == body["run_id"]
 
 
+@pytest.mark.pg_only
 def test_durable_sweep_records_one_run_bound_to_its_job(pg_env, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

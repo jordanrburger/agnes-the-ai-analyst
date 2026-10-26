@@ -343,3 +343,35 @@ class TestSlugGrammar:
         from scripts.eval.corpus_helpers import vocab
 
         assert vocab.slugify("Tomáš Padrák") == "tomas-padrak"
+
+
+OUTFITTERS_DIR = REPO_ROOT / "tests" / "fixtures" / "eval" / "outfitters"
+
+
+def test_outfitters_fixture_regenerates_from_its_seed(tmp_path):
+    from scripts.eval.cases_gen import build_fixture
+    from scripts.eval.lock import load_lock
+
+    committed = load_lock(OUTFITTERS_DIR / "protocol.lock")
+    build_fixture(committed.raw["seed"], tmp_path)
+    assert load_lock(tmp_path / "protocol.lock").raw["files"] == committed.raw["files"]
+
+
+def test_outfitters_case_refused_when_answer_missing_from_source(tmp_path):
+    from scripts.eval.cases_gen import write_cases
+
+    corpus_gen.generate_outfitters(7, tmp_path)
+    facts = corpus_gen.load_facts(tmp_path / "facts.jsonl")
+    _, held = corpus_gen.split_facts(facts, seed=7)
+    fact = next(f for f in facts if f["id"] in held and f["relation"] == "payment_terms")
+    doc = tmp_path / "documents" / f"{fact['doc']}.md"
+    doc.write_text(doc.read_text().replace(fact["object_name"], "an undisclosed term"))
+    with pytest.raises(ValueError, match=fact["id"]):
+        write_cases(facts, held, tmp_path / "heldout", seed=7)
+
+
+def test_outfitters_split_refuses_a_fact_in_both_halves():
+    fact = {"subject": "supplier:a", "relation": "based_in", "object": "value:b"}
+    facts = [fact | {"id": "one", "doc": "d1"}, fact | {"id": "two", "doc": "d2"}]
+    with pytest.raises(ValueError, match="both"):
+        corpus_gen.split_facts(facts, seed=7)

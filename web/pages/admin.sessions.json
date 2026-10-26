@@ -1,7 +1,15 @@
 {
   "path": "/admin/sessions",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Analyst sessions",
+    "chrome": "admin",
+    "admin": true,
+    "requires": "transcript_access",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

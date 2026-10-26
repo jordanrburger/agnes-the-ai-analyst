@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 
 pytestmark = pytest.mark.pg
@@ -24,7 +26,7 @@ def _payload(**overrides):
         "title": "definition of bench",
         "statement": "Bench means the is_bench flag.",
         "entities": ["is_bench"],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": ["md_finance"],
         "conflict_item_ids": [],
     }
@@ -38,7 +40,7 @@ def _item(items, item_id):
         title="definition of bench",
         statement="Bench means the is_bench flag.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,
@@ -64,7 +66,7 @@ def _check(checks, **kwargs):
 
 
 def _statuses(checks, **scope):
-    return sorted(c["status"] for c in checks.list_checks(status=None, **scope))
+    return sorted(c["status"] for c in checks.list_checks(status=None, **scope, reader=MemoryReader.organisation()))
 
 
 def test_approving_a_create_gives_the_new_item_its_checks(world):
@@ -90,11 +92,11 @@ def test_approving_a_create_gives_the_new_item_its_checks(world):
     result = decide(proposal["id"], decision="approve", actor_id="admin1")
 
     item_id = result["item"]["id"]
-    adopted = checks.get_check(created["id"])
+    adopted = checks.get_check(created["id"], reader=MemoryReader.organisation())
     assert adopted["item_id"] == item_id
     assert adopted["status"] == "active"
     assert adopted["expectations"]["expected_source"] == {"memory_item": item_id}
-    assert [c["id"] for c in checks.list_checks(item_id=item_id)] == [created["id"]]
+    assert [c["id"] for c in checks.list_checks(item_id=item_id, reader=MemoryReader.organisation())] == [created["id"]]
 
 
 def test_approving_an_update_supersedes_the_old_checks(world):
@@ -113,10 +115,10 @@ def test_approving_an_update_supersedes_the_old_checks(world):
 
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
-    assert checks.get_check(old["id"])["status"] == "superseded"
-    assert checks.get_check(fresh["id"])["status"] == "active"
-    assert checks.get_check(fresh["id"])["item_id"] == "mem_1"
-    assert [c["id"] for c in checks.list_checks(item_id="mem_1")] == [fresh["id"]]
+    assert checks.get_check(old["id"], reader=MemoryReader.organisation())["status"] == "superseded"
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["status"] == "active"
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["item_id"] == "mem_1"
+    assert [c["id"] for c in checks.list_checks(item_id="mem_1", reader=MemoryReader.organisation())] == [fresh["id"]]
 
 
 def test_approving_a_conflict_retires_the_losers_checks(world):
@@ -137,11 +139,11 @@ def test_approving_a_conflict_retires_the_losers_checks(world):
 
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
-    assert checks.get_check(loser_check["id"])["status"] == "retired"
-    assert checks.get_check(target_old["id"])["status"] == "superseded"
-    assert checks.get_check(fresh["id"])["status"] == "active"
-    assert checks.get_check(fresh["id"])["item_id"] == "mem_1"
-    assert checks.list_checks(item_id="mem_2") == []
+    assert checks.get_check(loser_check["id"], reader=MemoryReader.organisation())["status"] == "retired"
+    assert checks.get_check(target_old["id"], reader=MemoryReader.organisation())["status"] == "superseded"
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["status"] == "active"
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["item_id"] == "mem_1"
+    assert checks.list_checks(item_id="mem_2", reader=MemoryReader.organisation()) == []
 
 
 def test_approving_a_retirement_retires_every_check(world):
@@ -155,10 +157,10 @@ def test_approving_a_retirement_retires_every_check(world):
 
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
-    assert checks.get_check(existing["id"])["status"] == "retired"
-    assert checks.get_check(own["id"])["status"] == "retired"
-    assert checks.list_checks(item_id="mem_1") == []
-    assert checks.list_checks(proposal_id=proposal["id"]) == []
+    assert checks.get_check(existing["id"], reader=MemoryReader.organisation())["status"] == "retired"
+    assert checks.get_check(own["id"], reader=MemoryReader.organisation())["status"] == "retired"
+    assert checks.list_checks(item_id="mem_1", reader=MemoryReader.organisation()) == []
+    assert checks.list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
 
 
 def test_rejecting_retires_the_proposals_checks(world):
@@ -174,9 +176,9 @@ def test_rejecting_retires_the_proposals_checks(world):
 
     decide(proposal["id"], decision="reject", actor_id="admin1", note="no")
 
-    assert checks.get_check(own["id"])["status"] == "retired"
-    assert checks.get_check(own["id"])["item_id"] is None
-    assert checks.get_check(untouched["id"])["status"] == "active"
+    assert checks.get_check(own["id"], reader=MemoryReader.organisation())["status"] == "retired"
+    assert checks.get_check(own["id"], reader=MemoryReader.organisation())["item_id"] is None
+    assert checks.get_check(untouched["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_a_failed_apply_adopts_nothing(world):
@@ -198,9 +200,9 @@ def test_a_failed_apply_adopts_nothing(world):
         decide(proposal["id"], decision="approve", actor_id="admin1")
 
     assert excinfo.value.code == "target_not_active"
-    assert checks.get_check(fresh["id"])["item_id"] is None
-    assert checks.get_check(fresh["id"])["status"] == "active"
-    assert checks.get_check(old["id"])["status"] == "active"
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["item_id"] is None
+    assert checks.get_check(fresh["id"], reader=MemoryReader.organisation())["status"] == "active"
+    assert checks.get_check(old["id"], reader=MemoryReader.organisation())["status"] == "active"
     assert _statuses(checks, proposal_id=proposal["id"]) == ["active"]
 
 
@@ -221,8 +223,8 @@ def test_an_update_leaves_the_checks_of_items_named_in_its_conflict_ids_active(w
 
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
-    assert items.get("mem_2")["status"] == "active"
-    assert checks.get_check(bystander["id"])["status"] == "active"
+    assert items.get("mem_2", reader=MemoryReader.organisation())["status"] == "active"
+    assert checks.get_check(bystander["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_an_update_without_checks_keeps_the_targets_existing_checks(world):
@@ -240,8 +242,8 @@ def test_an_update_without_checks_keeps_the_targets_existing_checks(world):
 
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
-    assert checks.get_check(existing["id"])["status"] == "active"
-    assert [c["id"] for c in checks.list_checks(item_id="mem_1")] == [existing["id"]]
+    assert checks.get_check(existing["id"], reader=MemoryReader.organisation())["status"] == "active"
+    assert [c["id"] for c in checks.list_checks(item_id="mem_1", reader=MemoryReader.organisation())] == [existing["id"]]
 
 
 def test_auto_applying_a_proposal_adopts_its_checks(world, monkeypatch, pg_engine_with_schema):
@@ -278,6 +280,6 @@ def test_auto_applying_a_proposal_adopts_its_checks(world, monkeypatch, pg_engin
     result = review.auto_apply_if_allowed(proposal["id"])
 
     assert result["proposal"]["policy_decision"] == "auto"
-    adopted = checks.get_check(created["id"])
+    adopted = checks.get_check(created["id"], reader=MemoryReader.organisation())
     assert adopted["item_id"] == result["item"]["id"]
     assert adopted["status"] == "active"

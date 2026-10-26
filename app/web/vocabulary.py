@@ -137,3 +137,21 @@ def install(env) -> None:
     render these templates" a thing you can ask for in one call.
     """
     env.globals["words"] = WORDS
+
+SHARING_FIELD = "Sharing"
+SHARING_PRIVATE = "Private"
+SHARING_GROUPS = "Groups"
+SHARING_EVERYONE = "Everyone"
+SHARING_PUBLIC = "Public link"
+SHARING_LABELS = (SHARING_PRIVATE, SHARING_GROUPS, SHARING_EVERYONE, SHARING_PUBLIC)
+SHARING_PENDING = "Waiting for approval"
+SHARING_PENDING_HELP = "An admin reviews it"
+
+
+def sharing_tooltip(label: str, instance_name: str) -> str:
+    return {
+        SHARING_PRIVATE: "Only the owner can open it.",
+        SHARING_GROUPS: "Only the groups it is shared with can open it.",
+        SHARING_EVERYONE: f"Everyone signed in to {instance_name}.",
+        SHARING_PUBLIC: "Anyone with the link.",
+    }[label]

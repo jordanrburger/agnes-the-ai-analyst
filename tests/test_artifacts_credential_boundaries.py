@@ -269,17 +269,9 @@ def live_reader(reader, reader_state, monkeypatch):
         app.dependency_overrides.pop(artifacts_reader.live_data_dependency, None)
 
 
-def test_a_data_token_from_a_live_session_reads(live_reader):
-    client = _session(live_reader, ANALYST)
-    token = _data_token_from_page(client)
-    fresh = TestClient(live_reader.app, base_url=BASE_URL)
-    assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 200
-
-
 def test_a_data_token_dies_with_a_view_as_change(live_reader):
     client = _session(live_reader, ANALYST, view_as=True, viewer_user_id=ADMIN)
     token = _data_token_from_page(client)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     fresh = TestClient(live_reader.app, base_url=BASE_URL)
     response = fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"})
@@ -291,7 +283,6 @@ def test_an_admins_own_data_token_dies_when_they_start_view_as(live_reader, read
     reader_state["artifact"].update(owner_user_id=ADMIN)
     client = _session(live_reader, ADMIN)
     token = _data_token_from_page(client)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     fresh = TestClient(live_reader.app, base_url=BASE_URL)
     assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 403

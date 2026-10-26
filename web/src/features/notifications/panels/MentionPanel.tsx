@@ -3,9 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
-import { StateView } from '../../../patterns'
+import { StateView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { relativeTime } from '../format'
 import { artifactPanelApi, type CommentReply, type CommentThread } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
@@ -46,13 +45,9 @@ function Message({ message, now }: { message: CommentThread | CommentReply; now:
       <header className="tw:flex tw:items-baseline tw:gap-2 tw:text-sm">
         <strong className="tw:text-foreground">{message.author_name ?? 'Someone'}</strong>
         {at && (
-          <time
-            className="tw:text-muted-foreground"
-            dateTime={at}
-            title={new Date(at).toLocaleString()}
-          >
-            {relativeTime(at, now)}
-          </time>
+          <span className="tw:text-muted-foreground">
+            <Timestamp value={at} now={now} />
+          </span>
         )}
       </header>
       <div className="tw:mt-2 tw:text-sm">
@@ -140,6 +135,7 @@ export function MentionPanel({
     retry: false,
   })
   const reply = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (body: string) => client.reply(artifactId, threadId ?? thread.data?.id ?? '', body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   })

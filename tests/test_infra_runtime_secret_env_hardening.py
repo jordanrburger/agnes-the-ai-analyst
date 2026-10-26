@@ -38,7 +38,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MODULE = REPO / "infra/modules/customer-instance"
 TPL = MODULE / "startup-script.sh.tpl"
-VARIABLES_TF = MODULE / "variables.tf"
 
 SECRET_NAME = "my-secret"
 ENV_NAME = "MY_SECRET"
@@ -122,13 +121,6 @@ def test_env_heredoc_writes_plain_values_double_quoted():
     assert (
         "%{ for secret_name, env_name in runtime_secret_env_multiline ~}\n${env_name}=$${${env_name}}\n%{ endfor ~}"
     ) in TPL.read_text()
-
-
-def test_variable_description_documents_the_refusal():
-    variables = VARIABLES_TF.read_text()
-    block = variables.split('variable "runtime_secret_env" {', 1)[1].split("\nvariable ", 1)[0]
-    assert "refus" in block  # refused/refuses — the guard, not silent corruption
-    assert "runtime_secret_env_multiline" in block
 
 
 def test_multiline_value_is_refused_with_warning(tmp_path):

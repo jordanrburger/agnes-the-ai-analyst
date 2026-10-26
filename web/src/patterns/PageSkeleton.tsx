@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { usePaneHost } from './PaneHost'
 import './patterns.css'
 
-export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose'
+export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder'
 
 export interface PageSkeletonProps {
   kind?: PageSkeletonKind
@@ -73,6 +73,19 @@ function Body({ kind }: { kind: PageSkeletonKind }) {
         </div>
         <div className="page-skeleton__aside">
           <Block lines={4} />
+        </div>
+      </div>
+    )
+  if (kind === 'builder')
+    return (
+      <div className="page-skeleton__cols">
+        <div className="page-skeleton__main">
+          <Block lines={4} />
+          <Bar slot="input" height="lg" />
+        </div>
+        <div className="page-skeleton__aside">
+          <Field />
+          <Field />
         </div>
       </div>
     )

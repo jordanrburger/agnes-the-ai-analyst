@@ -76,7 +76,10 @@ def _slug_tracks_name(slug: str, name: Any) -> bool:
     a nameless agent.
     """
     base = _auto_slug((name or "").strip() if isinstance(name, str) else "")
-    return slug == base or re.fullmatch(rf"{re.escape(base)}-\d+", slug) is not None
+    suffixed = re.fullmatch(r"(.+)(-\d+)", slug)
+    return slug == base or (
+        suffixed is not None and suffixed.group(1) == base[: 100 - len(suffixed.group(2))].rstrip("-")
+    )
 
 
 def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str) -> str | None:
@@ -126,7 +129,12 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
     current = before.get("slug") or ""
     if not _slug_tracks_name(current, before.get("name")):
         return None
-    if _slug_tracks_name(current, name):
+    new_base = _auto_slug(name)
+    if _slug_tracks_name(current, name) and (
+        current == new_base
+        or new_base == _auto_slug((before.get("name") or "").strip() if isinstance(before.get("name"), str) else "")
+        or _unique_slug(new_base, owner_user_id) != new_base
+    ):
         # Already an acceptable slug for the NEW name — including a suffixed
         # form. Bailing here is what stops the slug walking upward: the
         # builder re-sends the unchanged `name` on every field edit, and
@@ -136,7 +144,7 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
         # the unsluggable rename ("!!!" -> the `agent` placeholder the row
         # already holds).
         return None
-    resolved = _unique_slug(_auto_slug(name), owner_user_id)
+    resolved = _unique_slug(new_base, owner_user_id)
     return None if resolved == current else resolved
 
 
@@ -177,14 +185,16 @@ def _unique_slug(base: str, owner_user_id: str) -> str:
     ):
         return base
     for n in range(2, 1000):
-        candidate = f"{base}-{n}"[:100].strip("-")
+        suffix = f"-{n}"
+        candidate = f"{base[: 100 - len(suffix)].rstrip('-')}{suffix}"
         if repo.get_by_slug(owner_user_id, candidate, include_deleted=True) is None:
             return candidate
     # Pathological (999 same-named agents) — fall back to a random suffix
     # rather than raising, so creation never hard-fails on naming alone.
     import secrets
 
-    return f"{base}-{secrets.token_hex(4)}"[:100]
+    suffix = f"-{secrets.token_hex(4)}"
+    return f"{base[: 100 - len(suffix)].rstrip('-')}{suffix}"
 
 
 def _decode(raw: Any, fallback: Any) -> Any:
@@ -275,6 +285,23 @@ def _canonical_plugin_id(raw: str) -> str:
     return raw
 
 
+_SCOPE_ITEM_NOUNS = {"connection": "connection", "data_package": "data", "collection": "collection", "table": "table"}
+
+
+def scope_item_refused(item_type: str, item_id: str) -> HTTPException:
+    noun = _SCOPE_ITEM_NOUNS.get(item_type, item_type.replace("_", " "))
+    return HTTPException(
+        status_code=403,
+        detail={
+            "code": "scope_item_not_accessible",
+            "message": f"You don't have access to this {noun} yourself, so you can't add it to this agent. "
+            "Ask an admin to give you access, or to add it for you.",
+            "item_type": item_type,
+            "item_id": item_id,
+        },
+    )
+
+
 def _sync_builder_scope(
     agent_id: str,
     knowledge: list[str],
@@ -304,29 +331,22 @@ def _sync_builder_scope(
 
     repo = agents_repo()
     owned = _BUILDER_ITEM_TYPES if connections is None else _BUILDER_ITEM_TYPES | {"connection"}
-    preserved = [
-        (i["item_type"], i["item_id"])
-        for i in repo.get_scope(agent_id)
-        if i.get("item_type") not in owned
-    ]
+    current = [(i["item_type"], i["item_id"]) for i in repo.get_scope(agent_id)]
+    held = set(current)
+    preserved = [pair for pair in current if pair[0] not in owned]
     declared = _classify_knowledge(knowledge or [])
     declared += [("plugin", _canonical_plugin_id(p.strip())) for p in (plugins or []) if (p or "").strip()]
     if connections is not None:
-        declared += [("connection", c) for c in (_validated_connections(connections, writer_user_id) or [])]
+        held_connections = {item_id for item_type, item_id in held if item_type == "connection"}
+        declared += [
+            ("connection", c) for c in (_validated_connections(connections, writer_user_id, held_connections) or [])
+        ]
 
     from src.agent_scope_intersection import first_inaccessible_data_item
 
-    offender = first_inaccessible_data_item(writer_user_id, declared)
+    offender = first_inaccessible_data_item(writer_user_id, [pair for pair in declared if pair not in held])
     if offender is not None:
-        item_type, item_id = offender
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "scope_item_not_accessible",
-                "message": f"you do not currently have access to {item_type} '{item_id}' — "
-                "grant yourself access first, or ask an admin to grant it to this agent",
-            },
-        )
+        raise scope_item_refused(*offender)
 
     # Dedupe, preserving order: `agent_scope`'s composite PK rejects a
     # repeated pair, and `set_scope` inserts row by row.
@@ -395,7 +415,11 @@ def _hydrate_builder_axes(
     return knowledge, plugins
 
 
-def _validated_connections(connections: list[str] | None, writer_user_id: str) -> list[str] | None:
+def _validated_connections(
+    connections: list[str] | None,
+    writer_user_id: str,
+    held: set[str] | frozenset[str] = frozenset(),
+) -> list[str] | None:
     if connections is None:
         return None
     from src.agent_scope_intersection import first_inaccessible_data_item
@@ -410,16 +434,9 @@ def _validated_connections(connections: list[str] | None, writer_user_id: str) -
             logger.warning("agents: connection id %s matches no MCP source — not scoped", source_id)
             continue
         out.append(source_id)
-    offender = first_inaccessible_data_item(writer_user_id, [("connection", c) for c in out])
+    offender = first_inaccessible_data_item(writer_user_id, [("connection", c) for c in out if c not in held])
     if offender is not None:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "scope_item_not_accessible",
-                "message": f"you do not currently have access to {offender[0]} '{offender[1]}' — "
-                "grant yourself access first, or ask an admin to grant it to this agent",
-            },
-        )
+        raise scope_item_refused(*offender)
     return out
 
 
@@ -427,27 +444,43 @@ def _connection_ids(rows: list[dict]) -> list[str]:
     return [r["item_id"] for r in rows if r.get("item_type") == "connection"]
 
 
-def _template_prefill(entity_id: str, user: dict) -> dict[str, str]:
+def _template_prefill(entity_id: str, user: dict) -> dict[str, Any]:
     """Read an Agent Template's markdown into builder fields.
 
-    BEHAVIOUR ONLY, and that is the design rather than an omission. A template
-    is portable between users and instances, so it cannot name a data package
-    or memory domain — the id would mean something else, or nothing, wherever
-    it lands. The template brings the role; the person brings their own data.
-    ``knowledge``/``tables_mode``/``connections_mode`` are therefore never
-    prefilled from one.
+    The template brings the role, instructions, tone and greeting. Data is
+    named, not carried: a template lists the data packages it works best
+    with by name, and only the ones that exist on this instance and that the
+    caller can use come back, as ``knowledge`` package ids the person can
+    remove again in the builder.
 
     Visibility is enforced with the store's own gate, so a template the caller
     cannot read 404s here exactly as it would on the store detail route.
     """
-    from app.api.store import (
-        _enforce_visibility,
-        _entity_dir,
-        _parse_frontmatter,
-    )
+    from app.agent_templates import BUILTIN_PREFIX, load_builtin, template_fields
+    from app.api.agent_templates import offered_and_gaps, suggested_schedule
+
+    if entity_id.startswith(BUILTIN_PREFIX):
+        builtin = load_builtin(entity_id[len(BUILTIN_PREFIX) :])
+        if builtin is None:
+            raise HTTPException(status_code=404, detail="template_not_found")
+        prefilled: dict[str, Any] = {
+            "name": builtin["title"],
+            "instructions": builtin["instructions"],
+            "role": builtin["role"] or builtin["description"],
+        }
+        for key in ("tone", "greeting"):
+            if builtin[key]:
+                prefilled[key] = builtin[key]
+        offered, gaps = offered_and_gaps(builtin["suggested_data"], user["id"])
+        if offered:
+            prefilled["knowledge"] = [d["package_id"] for d in offered]
+        prefilled["suggested_schedule"] = suggested_schedule(builtin)
+        prefilled["data_gaps"] = gaps
+        return prefilled
+
+    from app.api.store import _enforce_visibility, _entity_dir
     from app.auth.dependencies import _get_db
     from src.repositories import store_entities_repo
-    from src.store_guardrails._frontmatter import match_frontmatter
 
     entity = store_entities_repo().get(entity_id)
     if not entity or entity.get("type") != "agent":
@@ -465,25 +498,21 @@ def _template_prefill(entity_id: str, user: dict) -> dict[str, str]:
     agents_dir = _entity_dir(entity_id) / "plugin" / "agents"
     docs = sorted(agents_dir.glob("*.md")) if agents_dir.is_dir() else []
     if not docs:
-        # The row exists but its content does not — a template with no body
-        # would silently create a blank agent, which looks like the feature
-        # failing rather than the template being empty.
         raise HTTPException(status_code=422, detail="template_has_no_content")
 
-    text = docs[0].read_text(encoding="utf-8", errors="replace")
-    fm = _parse_frontmatter(text) or {}
-    fm_match = match_frontmatter(text)
-    body = text[fm_match[2] :].strip() if fm_match else text.strip()
-
-    out: dict[str, str] = {"instructions": body}
-    # `description` is the closest thing a template carries to a role. The
-    # remaining fields are only prefilled when a template actually declares
-    # them — most do not, and inventing a tone would be putting words in the
-    # author's mouth.
-    for field, key in (("role", "role"), ("tone", "tone"), ("greeting", "greeting")):
-        val = (fm.get(key) or "").strip()
-        if val:
-            out[field] = val
+    fields = template_fields(docs[0].read_text(encoding="utf-8", errors="replace"))
+    out: dict[str, Any] = {
+        "instructions": fields["instructions"],
+        "name": (entity.get("title") or fields.get("title") or entity.get("name") or "").strip(),
+    }
+    for key in ("role", "tone", "greeting"):
+        if fields.get(key):
+            out[key] = fields[key]
     if "role" not in out:
         out["role"] = (entity.get("description") or "").strip()[:500]
+    offered, gaps = offered_and_gaps(fields["suggested_data"], user["id"])
+    if offered:
+        out["knowledge"] = [d["package_id"] for d in offered]
+    out["suggested_schedule"] = suggested_schedule(fields)
+    out["data_gaps"] = gaps
     return out

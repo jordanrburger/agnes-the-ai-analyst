@@ -82,7 +82,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -96,6 +96,12 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.agent_conversations import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    is_agent_thread,
+    refuse_agent_thread,
+)
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -105,6 +111,7 @@ from app.chat.manager import (
     ConcurrencyCapHit,
     Delivery,
     SessionNotFound,
+    SessionRuntimeUnavailable,
     get_current_chat_manager,
 )
 from app.chat.streaming_sink import StreamingSink
@@ -133,6 +140,8 @@ router = APIRouter(
     tags=["agent-sessions"],
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
+
+HISTORY_ROW_LIMIT = 500
 
 #: Per-session in-flight-turn lease. TTL is a ceiling only — the lease is
 #: released explicitly in the streaming generator's `finally` on every exit
@@ -395,6 +404,14 @@ class SessionRuntimePrincipal:
         self.session = session
 
 
+def _require_main_conversation_audience(session: Any, agent: dict, user: dict, pat_agent_id: str | None) -> None:
+    if pat_agent_id is not None or session.user_email != user["email"]:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    runnable = agents_repo().get_runnable_by_slug(user["id"], agent["id"])
+    if runnable is None or runnable["id"] != agent["id"] or runnable.get("deleted_at") is not None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
 def require_session_principal(
     session_id: str,
     request: Request,
@@ -448,7 +465,7 @@ def require_session_principal(
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     session = chat_session_repo().get_session(session_id)
-    if session is None:
+    if session is None or getattr(session, "channel_thread_id", None):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)
@@ -469,7 +486,9 @@ def require_session_principal(
         agent = agents_repo().get_by_id(session.agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-        if pat_agent_id is not None:
+        if is_agent_thread(session):
+            _require_main_conversation_audience(session, agent, user, pat_agent_id)
+        elif pat_agent_id is not None:
             if pat_agent_id != agent["id"]:
                 raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         elif agent["owner_user_id"] != user["id"] and session.user_email != user["email"]:
@@ -480,7 +499,9 @@ def require_session_principal(
 
     principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
     if getattr(session, "private_since", None) is not None and (
-        _drives_someone_elses_session(principal) or session_audience.hidden_under_view_as(session, user)
+        _drives_someone_elses_session(principal)
+        or session_audience.hidden_under_view_as(session, user)
+        or (pat_agent_id is not None and getattr(session, "knowledge_repository_touched_at", None) is not None)
     ):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     return principal
@@ -914,7 +935,12 @@ async def post_session_message(
 
     sink = StreamingSink(supports_approvals=body.interactive)
     try:
+        if is_agent_thread(principal.session):
+            await manager.renew_conversation_segment(session_id)
         await manager.attach(session_id, sink)
+    except SessionRuntimeUnavailable as exc:
+        await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except SessionNotFound:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
@@ -925,11 +951,6 @@ async def post_session_message(
         await _release_lease()
         raise
 
-    # Prompt-steering only (see `SendSessionMessageBody.response_format`'s
-    # docstring for the scope decision): append the schema directive to the
-    # TEXT sent to the model — there is no `send_user_message(response_format
-    # =...)` param, and post-hoc validation of the streamed answer is
-    # deferred.
     effective_input = body.input
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
@@ -945,7 +966,10 @@ async def post_session_message(
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
     try:
-        await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
+        output_kwargs = {"response_format": body.response_format} if body.response_format is not None else {}
+        await manager.send_user_message(
+            session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
+        )
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -963,9 +987,15 @@ async def post_session_message(
         finally:
             await _release_lease()
         reason = str(exc)
+        if reason == "agent_access_revoked":
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from exc
+        if reason == "topic_closed":
+            raise HTTPException(status_code=409, detail={"code": "topic_closed"}) from exc
         if reason in SENDER_LIMIT_REASONS:
             status = 422 if reason == "message_too_long" else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
+        if isinstance(exc, SessionRuntimeUnavailable):
+            raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
         raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
@@ -1141,25 +1171,56 @@ async def answer_session_question(
 
 @router.get("/sessions/{session_id}")
 async def get_session(
+    cursor: str | None = Query(None),
+    direction: Literal["forward", "backward"] = Query("forward"),
+    limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict:
+    """The session and its messages. By default the whole history, oldest first,
+    as before. ``direction=backward`` returns the newest ``limit`` messages
+    instead (oldest first within the page) plus ``next_cursor``, which names
+    the page just older and is null at the start of the conversation; pass it
+    back as ``cursor``. Backward paging needs a Postgres app-state backend."""
     session = principal.session
-    msgs = chat_message_repo().list_messages(session.id)
-    return {
+    agent_post_seq = int(getattr(session, "thread_agent_post_seq", 0) or 0)
+    body: dict[str, Any] = {
         "session_id": session.id,
         "agent_id": session.agent_id,
         "state": "archived" if session.archived else "active",
-        "messages": [
-            {
-                "id": m.id,
-                "role": m.role,
-                "content": m.content,
-                "tool_calls": m.tool_calls,
-                "created_at": m.created_at.isoformat(),
-            }
-            for m in msgs
-        ],
     }
+    if direction == "backward":
+        from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+        from src.repositories import agent_conversation_repo
+
+        try:
+            before_id = decode_id_cursor(cursor, scope=session.id) if cursor else None
+            msgs, more = await asyncio.to_thread(
+                agent_conversation_repo().list_messages_before,
+                session.id,
+                before_id=before_id,
+                limit=limit or DEFAULT_PAGE_SIZE,
+            )
+        except (ValueError, LookupError):
+            raise_invalid_cursor()
+        body["next_cursor"] = encode_id_cursor(msgs[0].id, scope=session.id) if more and msgs else None
+        reaches_newest = before_id is None
+    else:
+        rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
+        reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
+        msgs = rows[:HISTORY_ROW_LIMIT]
+    if reaches_newest:
+        body["agent_post_seq"] = agent_post_seq
+    body["messages"] = [
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "tool_calls": m.tool_calls,
+            "created_at": m.created_at.isoformat(),
+        }
+        for m in msgs
+    ]
+    return body
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=202)
@@ -1229,6 +1290,7 @@ async def delete_session(
     session_id: str,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> None:
+    refuse_agent_thread(principal.session)
     manager = get_current_chat_manager()
     if manager is not None:
         await _harvest_before_kill(manager, session_id)

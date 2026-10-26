@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-import pyarrow.parquet as pq
 import typer
 
 from cli.lib.snapshot import (
@@ -33,11 +32,17 @@ from cli.snapshot_meta import (
     write_meta,
 )
 from cli.v2_client import V2ClientError, api_post_arrow_with_headers, api_post_json
-from src.duckdb_conn import _open_duckdb
 from src.parquet_publish import atomic_publish
 from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
+
+
+def _open_duckdb(*args, **kwargs):
+    from src.duckdb_conn import _open_duckdb as _open
+
+    return _open(*args, **kwargs)
+
 
 # Default TTL applied to a snapshot fetched from a policied table when the
 # caller passes no `--ttl` at all -- a policied snapshot with no expiry
@@ -198,6 +203,8 @@ def refresh_cmd(
     parquet_path = snap_dir / f"{name}.parquet"
     with snapshot_lock(snap_dir):
         with atomic_publish(parquet_path) as staged:
+            import pyarrow.parquet as pq
+
             pq.write_table(table, staged)
         new_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
         identical = new_hash == meta.result_hash_md5

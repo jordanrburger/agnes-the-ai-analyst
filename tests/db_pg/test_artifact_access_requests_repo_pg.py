@@ -7,8 +7,6 @@ from tests.artifacts.fakes import FakeObjectStore
 
 @pytest.fixture
 def env(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("Artifacts are Postgres-only (A3 ratchet)")
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
@@ -33,6 +31,7 @@ def _create(repo, engine, artifact_id, user_id, message="hi"):
         return repo.create(conn, artifact_id=artifact_id, requester_user_id=user_id, message=message)
 
 
+@pytest.mark.pg_only
 def test_create_returns_none_when_pending_exists(env):
     repo, engine, (a1, _) = env
     first = _create(repo, engine, a1, "req1")
@@ -41,6 +40,7 @@ def test_create_returns_none_when_pending_exists(env):
     assert repo.pending_for(a1, "req1")["id"] == first["id"]
 
 
+@pytest.mark.pg_only
 def test_transition_only_from_pending(env):
     repo, engine, (a1, _) = env
     row = _create(repo, engine, a1, "req1")
@@ -52,6 +52,7 @@ def test_transition_only_from_pending(env):
     assert got["status"] == "declined" and got["decided_at"] is not None and got["decided_by"] == "u"
 
 
+@pytest.mark.pg_only
 def test_new_request_allowed_after_decided(env):
     repo, engine, (a1, _) = env
     row = _create(repo, engine, a1, "req1")
@@ -63,6 +64,7 @@ def test_new_request_allowed_after_decided(env):
     assert repo.latest_for(a1, "req1", status="declined")["id"] == row["id"]
 
 
+@pytest.mark.pg_only
 def test_list_filters_by_artifact_and_status(env):
     repo, engine, (a1, a2) = env
     r1 = _create(repo, engine, a1, "req1")
@@ -78,6 +80,7 @@ def test_list_filters_by_artifact_and_status(env):
     assert len(repo.list(artifact_id=a1, status=None)) == 2
 
 
+@pytest.mark.pg_only
 def test_list_filters_owner_in_sql(env):
     repo, engine, (a1, _a2) = env
     _create(repo, engine, a1, "req1")

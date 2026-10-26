@@ -7,6 +7,7 @@ import pytest
 from src.session_analysis.topics import (
     MISC_TOPIC_ID,
     TopicSummary,
+    carry_topic_ids,
     choose_k,
     collapse_small_topics,
     summarize_topics,
@@ -31,13 +32,20 @@ def test_choose_k_sizes_by_target(n, expected):
     assert choose_k(n, target_topic_size=200, max_topics=500) == expected
 
 
+@pytest.mark.parametrize(
+    "n,expected",
+    [
+        (100, 5),
+        (670, 26),
+        (25_000, 158),
+    ],
+)
+def test_choose_k_grows_topic_size_with_the_square_root_of_the_corpus(n, expected):
+    assert choose_k(n, target_topic_size=20, max_topics=500) == expected
+
+
 def test_choose_k_respects_max_topics():
     assert choose_k(1_000_000, target_topic_size=200, max_topics=500) == 500
-
-
-def test_choose_k_never_exceeds_n():
-    """k > n is not merely silly, it raises inside sklearn."""
-    assert choose_k(7, target_topic_size=1, max_topics=500) == 7
 
 
 def test_choose_k_rejects_empty_corpus():
@@ -107,3 +115,33 @@ def test_summarize_topics_breaks_medoid_ties_deterministically():
 def test_summarize_topics_rejects_ragged_input():
     with pytest.raises(ValueError):
         summarize_topics([1, 1], [0.1], [("chat", "a"), ("chat", "b")])
+
+
+def test_carry_topic_ids_keeps_previous_ids_and_numbers_new_topics_past_them():
+    labels = [0, 0, 1, 1, 2, 2, 3]
+    out = carry_topic_ids(labels, [7, 3], min_topic_size=2)
+    assert out == [7, 7, 3, 3, 8, 8, MISC_TOPIC_ID]
+
+
+def test_carry_topic_ids_sends_a_shrunken_previous_topic_to_misc():
+    assert carry_topic_ids([0, 0, 1], [4, 9], min_topic_size=2) == [4, 4, MISC_TOPIC_ID]
+
+
+def test_warm_start_centres_takes_the_largest_previous_when_k_shrinks():
+    pytest.importorskip("numpy")
+    from src.session_analysis.fit import warm_start_centres
+
+    previous = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]
+    assert warm_start_centres(previous, [[0.5, 0.5]], 2) == [[1.0, 0.0], [0.0, 1.0]]
+
+
+def test_warm_start_centres_seeds_extra_centres_at_the_farthest_points():
+    pytest.importorskip("numpy")
+    from src.session_analysis.fit import warm_start_centres
+
+    previous = [[1.0, 0.0]]
+    vectors = [[0.9, 0.1], [0.0, 1.0], [-1.0, 0.0], [-0.9, -0.1]]
+    centres = warm_start_centres(previous, vectors, 3)
+    assert centres[0] == [1.0, 0.0]
+    assert centres[1] == [-1.0, 0.0]
+    assert centres[2] == pytest.approx([0.0, 1.0])

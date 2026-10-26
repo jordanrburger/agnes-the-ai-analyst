@@ -17,7 +17,6 @@ from eth_account import Account
 from starlette.responses import Response
 
 from src.wallet.refusals import Refusal, WalletRefused
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.wallet.fake_chain import FakeChain
 from tests.wallet.fake_merchant import SETTLE_TX, FakeMerchant, PaidRequest, _b64
 
@@ -98,22 +97,16 @@ class Capture:
 
 
 @pytest.fixture
-def repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
+def repos(pg_engine_at_head, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
     from src.repositories.wallet_pg import WalletPgRepository
 
-    return WalletPgRepository(pg_engine), WalletAccessPgRepository(pg_engine)
+    return WalletPgRepository(pg_engine_at_head), WalletAccessPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture

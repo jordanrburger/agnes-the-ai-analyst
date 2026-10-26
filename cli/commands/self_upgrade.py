@@ -20,6 +20,14 @@ import typer
 
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
+from cli.lib.windows_install import (
+    agnes_uv_env,
+    container_only_family,
+    package_family,
+    path_is_within,
+    unredirected_path,
+    user_profile,
+)
 from cli.update_check import UpdateInfo, check, format_outdated_notice
 from cli.upgrade_status import record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
@@ -45,6 +53,15 @@ _INSTALL_DEFERRED = 2
 # Like DEFERRED, the caller treats it as a benign no-op (exit 0, no failure
 # recorded here) — the helper records the real outcome to upgrade_status.json.
 _INSTALL_STAGED = 3
+_INSTALL_APP_BUNDLE = 4
+
+APP_BUNDLE_MARKER = "agnes-app-bundle.json"
+APP_BUNDLE_SKIP_REASON = "app_bundle"
+APP_BUNDLE_MESSAGE = "This CLI ships inside the Agnes app for macOS; update the app to update it."
+
+
+def is_app_bundle_install() -> bool:
+    return (Path(sys.prefix) / APP_BUNDLE_MARKER).is_file()
 
 
 class _Unreachable:
@@ -257,6 +274,7 @@ def _uv_tool_bin_path() -> Optional[Path]:
             capture_output=True,
             text=True,
             timeout=5,
+            env=_uv_env(),
         )
         if out.returncode == 0:
             bin_dir = Path(out.stdout.strip())
@@ -355,6 +373,8 @@ def _python_is_uv_tool_install() -> bool:
     """
     if not shutil.which("uv"):
         return False
+    if _in_agnes_uv_tool_dir():
+        return True
     try:
         out = subprocess.run(
             ["uv", "tool", "dir"],
@@ -367,7 +387,32 @@ def _python_is_uv_tool_install() -> bool:
         uv_tool_root = Path(out.stdout.strip())
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return _path_is_within(Path(sys.prefix), uv_tool_root)
+    if _path_is_within(Path(sys.prefix), uv_tool_root):
+        return True
+    if sys.platform != "win32":
+        return False
+    if path_is_within(sys.prefix, str(uv_tool_root)):
+        return True
+    unredirected = unredirected_path(
+        sys.prefix,
+        local_appdata=os.environ.get("LOCALAPPDATA", ""),
+        appdata=os.environ.get("APPDATA", ""),
+    )
+    return unredirected is not None and path_is_within(unredirected, str(uv_tool_root))
+
+
+def _agnes_uv_dirs() -> dict[str, str]:
+    return agnes_uv_env(user_profile())
+
+
+def _in_agnes_uv_tool_dir() -> bool:
+    return sys.platform == "win32" and path_is_within(sys.prefix, _agnes_uv_dirs()["UV_TOOL_DIR"])
+
+
+def _uv_env() -> dict[str, str] | None:
+    if not _in_agnes_uv_tool_dir():
+        return None
+    return {**os.environ, **_agnes_uv_dirs()}
 
 
 def _is_editable_install() -> bool:
@@ -421,12 +466,14 @@ def _in_user_site() -> bool:
 def _classify_install_method() -> tuple[str, dict]:
     """Classify how the running agnes was installed → ``(method, ctx)``.
 
-    ``method`` ∈ {"editable", "uv-tool", "pipx", "venv", "user", "system"}.
+    ``method`` ∈ {"app-bundle", "editable", "uv-tool", "pipx", "venv", "user", "system"}.
     Evaluated top-to-bottom, first match wins — the order disambiguates the
     overlaps: an editable install can also be inside a venv; a uv-tool venv is
     also a venv; a pipx venv is also a venv. ``ctx`` carries method-specific
     data (currently ``{"user": True}`` for the ``--user`` console-script lookup).
     """
+    if is_app_bundle_install():
+        return "app-bundle", {}
     if _is_editable_install():
         return "editable", {}
     if _python_is_uv_tool_install():
@@ -453,7 +500,7 @@ def _uv_tool_install(target: str) -> list[str]:
 
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
     out = subprocess.DEVNULL if quiet else None
-    return subprocess.run(_uv_tool_install(download_url), stdout=out).returncode
+    return subprocess.run(_uv_tool_install(download_url), stdout=out, env=_uv_env()).returncode
 
 
 def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> int:
@@ -498,7 +545,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     artifact, so a rollback works even after the server has rotated its wheel."""
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
-        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out).returncode
+        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out, env=_uv_env()).returncode
     cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
     if user:
         cmd.append("--user")
@@ -541,7 +588,14 @@ def _staged_wheel_name(download_url: Optional[str], version: Optional[str]) -> s
     return f"agnes_the_ai_analyst-{_sanitize_version(version or 'unknown')}-py3-none-any.whl"
 
 
-def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet: bool) -> bool:
+def _spawn_windows_deferred_update(
+    info: UpdateInfo,
+    prior_meta: dict,
+    *,
+    quiet: bool,
+    env: dict[str, str] | None = None,
+    relocate_python: str | None = None,
+) -> bool:
     """Stage the new wheel and spawn a DETACHED helper that installs it after
     this agnes process exits (Windows can't replace its own running files in
     place). Returns True if the helper was spawned; False if we couldn't stage
@@ -588,6 +642,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         str(_config_dir()),
         str(rollback) if rollback else "",
         str(install_state_dir()),
+        *(["relocate", relocate_python] if relocate_python else []),
     ]
     creationflags = 0
     if sys.platform == "win32":
@@ -598,6 +653,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         subprocess.Popen(
             argv,
             creationflags=creationflags,
+            env=env if env is not None else _uv_env(),
             close_fds=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -617,6 +673,84 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
     # helper's own later write.
     stage_pending_hint(info.installed, info.latest)
     return True
+
+
+def _relocation_row(status: str, detail: str) -> dict:
+    return {"stage": "relocate", "status": status, "detail": detail}
+
+
+def _relocation_failed(detail: str) -> dict:
+    record_outcome(success=False, reason=detail)
+    return _relocation_row("failed", detail)
+
+
+def _visible_outside_package(path: str) -> bool:
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    return package_family(path, local_appdata) is None and package_family(os.path.realpath(path), local_appdata) is None
+
+
+def _relocation_python(env: dict[str, str]) -> str:
+    base = _running_base_python()
+    if Path(base).is_file() and _visible_outside_package(base):
+        return base
+    env["UV_PYTHON_PREFERENCE"] = "only-managed"
+    return f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _share_uv(uv: str, bin_dir: Path) -> None:
+    target = bin_dir / "uv.exe"
+    if target.exists() or _visible_outside_package(uv):
+        return
+    try:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(uv, target)
+    except OSError:
+        pass
+
+
+def relocate_out_of_package(*, quiet: bool) -> dict | None:
+    if sys.platform != "win32":
+        return None
+    family = container_only_family(sys.prefix, sys.base_prefix, local_appdata=os.environ.get("LOCALAPPDATA", ""))
+    if family is None:
+        return None
+    if _deferred_update_pending():
+        return _relocation_row("staged", f"agnes is already moving out of the private folder of {family}")
+    uv = shutil.which("uv")
+    if not uv:
+        return _relocation_failed(f"agnes lives in the private folder of {family} and uv is not on PATH")
+    info = _resolve_info(force=True)
+    if isinstance(info, _Redirected):
+        record_outcome(success=False, reason=info.reason)
+        return {
+            **_relocation_row("failed", f"{info.reason}; run `agnes self-upgrade` for the remedy"),
+            "redirected": info,
+        }
+    if not isinstance(info, UpdateInfo) or not info.download_url or not info.latest:
+        return _relocation_row("deferred", f"agnes lives in the private folder of {family}; server not reachable")
+    from cli.update_check import _version_lt
+
+    if info.installed and _version_lt(info.latest, info.installed):
+        return _relocation_row(
+            "deferred",
+            f"agnes lives in the private folder of {family}; the server offers {info.latest}, older than "
+            f"the running {info.installed}, so it moves once the server serves {info.installed} or newer",
+        )
+    dirs = _agnes_uv_dirs()
+    env = {**os.environ, **dirs}
+    python = _relocation_python(env)
+    _share_uv(uv, Path(dirs["UV_TOOL_BIN_DIR"]))
+    if not _spawn_windows_deferred_update(
+        info, _read_last_known_good_meta(), quiet=quiet, env=env, relocate_python=python
+    ):
+        return _relocation_failed(f"could not stage the move out of the private folder of {family}")
+    detail = (
+        f"agnes {info.latest} moves out of the private folder of {family} to {dirs['UV_TOOL_DIR']} "
+        "once this command exits"
+    )
+    if not quiet:
+        typer.echo(f"agnes self-upgrade: {detail}", err=True)
+    return _relocation_row("staged", detail)
 
 
 def _smoke_test_new_binary(install_method: str, expected_version: str, *, user: bool = False) -> tuple[bool, str]:
@@ -771,12 +905,6 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     _OFFLINE    — --force NOT specified, server probe failed (no opinion)
     None        — CLI is genuinely current, nothing to do
     """
-    # Always invalidate the cache — an explicit `agnes self-upgrade` is
-    # the user asking "is there a newer version RIGHT NOW", not "use the
-    # 24h cached answer". The cache exists to keep the implicit warning
-    # loop in the root callback (`agnes <anything>`) from re-probing
-    # `/cli/latest` on every invocation; it has no place gating the
-    # explicit upgrade command.
     _invalidate_update_cache()
     server_url = get_server_url()
     info = check(server_url, bypass_disabled=True)
@@ -846,6 +974,9 @@ def _live_installed_version() -> str | None:
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
+    if is_app_bundle_install():
+        return _INSTALL_APP_BUNDLE
+
     from cli.profile import install_state_dir
     from cli.update_check import _version_lt
 
@@ -894,6 +1025,8 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
     # route uv-tool → uv, everything else → pip targeting sys.executable so the
     # actually-running binary is the one upgraded.
     method, ctx = _classify_install_method()
+    if method == "app-bundle":
+        return _INSTALL_APP_BUNDLE
     if method == "editable":
         sys.stderr.write(
             "agnes self-upgrade: refusing to self-upgrade an editable "
@@ -1080,6 +1213,21 @@ def self_upgrade(
     prior_sentinel = os.environ.get(_SENTINEL_ENV)
     os.environ[_SENTINEL_ENV] = "1"
     try:
+        if is_app_bundle_install() and not check_only:
+            if not quiet:
+                typer.echo(f"agnes self-upgrade: {APP_BUNDLE_MESSAGE}", err=True)
+            _try_refresh_hooks(quiet=quiet)
+            raise typer.Exit(0)
+
+        relocation = None if check_only else relocate_out_of_package(quiet=quiet)
+        if relocation is not None:
+            _try_refresh_hooks(quiet=quiet)
+            if relocation["status"] == "staged":
+                raise typer.Exit(0)
+            redirected = relocation.get("redirected")
+            sys.stderr.write(f"agnes self-upgrade: {redirected.message if redirected else relocation['detail']}\n")
+            raise typer.Exit(1)
+
         info = _resolve_info(force)
 
         # --check-only is read-only intent — never exit non-zero on

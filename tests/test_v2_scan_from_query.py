@@ -7,18 +7,16 @@ remote_scan_too_large cap (the analyst explicitly opted into the
 snapshot via --auto-snapshot).
 """
 
-import importlib
 
 import pyarrow as pa
 import pytest
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -58,7 +56,7 @@ def _bq(billing="billing-proj", data="data-proj"):
     return BqAccess(BqProjects(billing=billing, data=data))
 
 
-def test_from_query_materializes_raw_sql_no_cap(reload_db, monkeypatch):
+def test_from_query_materializes_raw_sql_no_cap(db_at_tmp, monkeypatch):
     """`from_query` runs the raw SELECT and materializes the full Arrow
     result with NO remote_scan_too_large cap."""
     from app.api import v2_scan
@@ -72,7 +70,7 @@ def test_from_query_materializes_raw_sql_no_cap(reload_db, monkeypatch):
         lambda conn, user, sql, bq, quota, policy_info=None: fake_table,
     )
 
-    conn = reload_db.get_system_db()
+    conn = db_at_tmp.get_system_db()
     try:
         _seed(conn)
         user = {"id": "admin1", "email": "a@x.com"}
@@ -92,11 +90,11 @@ def test_from_query_materializes_raw_sql_no_cap(reload_db, monkeypatch):
     assert out.column("country").to_pylist() == ["CZ", "US", "CZ"]
 
 
-def test_from_query_and_table_id_select_are_mutually_exclusive(reload_db):
+def test_from_query_and_table_id_select_are_mutually_exclusive(db_at_tmp):
     """`from_query` cannot be combined with select/where (server guard)."""
     from app.api import v2_scan
 
-    conn = reload_db.get_system_db()
+    conn = db_at_tmp.get_system_db()
     try:
         _seed(conn)
         user = {"id": "admin1", "email": "a@x.com"}

@@ -32,6 +32,7 @@ when the answer is "too broad".
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import subprocess
@@ -87,6 +88,8 @@ REPO_WIDE_GATES = (
     "tests/db_pg/test_get_status_parity_sweep.py",
     "tests/db_pg/test_mutation_status_parity_sweep.py",
     "tests/test_test_value_ratchet.py",
+    "tests/test_duckdb_session_tz.py",
+    "tests/test_semantic_effective_reads.py",
 )
 SMOKE_TESTS = (
     "tests/test_main_startup_warmup.py",
@@ -111,6 +114,8 @@ SMOKE_TESTS = (
 )
 
 _TEST_FILE = re.compile(r"(^|/)(test_[^/]+|[^/]+_test)\.py$")
+
+SELECTION_RULES = "scripts/ci/selection_rules.json"
 
 TREE_TESTS = {
     "docs/c4/": ("tests/test_c4_model.py",),
@@ -247,6 +252,27 @@ def tree_tests(repo: Path, path: str) -> set[str]:
     }
 
 
+def impacted_rules(repo: Path) -> list[dict]:
+    source = repo / SELECTION_RULES
+    if not source.is_file():
+        return []
+    try:
+        rules = json.loads(source.read_text(encoding="utf-8"))["rules"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise RuntimeError(f"cannot read the selection rules in {SELECTION_RULES}: {exc}") from exc
+    return [rule for rule in rules if rule.get("impacted")]
+
+
+def rule_tests(repo: Path, path: str, rules: list[dict]) -> set[str]:
+    return {
+        test
+        for rule in rules
+        if any(fnmatch.fnmatchcase(path, glob) for glob in rule["paths"])
+        for test in rule["tests"]
+        if (repo / test).is_file()
+    }
+
+
 def select(repo: Path, base: str) -> tuple[list[str], str]:
     """Return ``(paths, reason)`` for the diff of ``base``..working tree."""
     paths, reason = select_for_paths(repo, changed_paths(repo, base))
@@ -277,7 +303,9 @@ def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
         )
 
     selected: set[str] = set()
+    rules = impacted_rules(repo)
     for path in changed:
+        selected |= rule_tests(repo, path, rules)
         if is_test_path(path):
             if (repo / path).exists():
                 selected.add(path)

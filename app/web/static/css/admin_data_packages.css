@@ -17,17 +17,15 @@
     width: 26px; height: 26px; border-radius: 7px; margin-top: 1px;
   }
   .adp-row__glyph svg { width: 15px; height: 15px; }
-  /* The same two tints the cards used, so the kinds stay distinguishable at a
-     glance now that they are two tables rather than two grids. */
-  .adp-row__glyph--data { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); }
-  .adp-row__glyph--memory { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .adp-row__glyph--data { color: var(--ds-kind-data); background: var(--ds-kind-data-soft); }
+  .adp-row__glyph--memory { color: var(--ds-kind-memory); background: var(--ds-kind-memory-soft); }
   .adp-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   /* One line, ellipsised. A description is context for the name above it, not
      the row's subject — letting it wrap would make row heights follow how
      talkative each package's author was, and the column of names stops being
      scannable, which is the whole reason this is a table. */
   .adp-row__desc {
-    font-size: 12px; color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* ── The table FITS. That is the fix; the scroll is the fallback ──
@@ -118,7 +116,7 @@
 
   .adp-num { font-variant-numeric: tabular-nums; }
   .adp-none { color: var(--ds-text-muted); }
-  .adp-cat { font-size: 12px; color: var(--ds-text-muted); }
+  .adp-cat { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .adp-cell--act { text-align: right; }
 
   /* Toolbars: one per list, each directly above the table it filters. The
@@ -127,38 +125,8 @@
   .adp-section .fbar { margin: 0 0 10px; }
   .adp-section .fbar-chips { margin: 0 0 10px; }
   .fbar__end { margin-left: auto; }
-  .fbar__count { font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; }
-  .adp-noresults { padding: 22px 14px; text-align: center; color: var(--ds-text-muted); font-size: 13px; }
-
-  /* ── The two status cells ────────────────────────────────────────────
-     WHO CAN USE THIS — a fact, in the shared read-only access vocabulary
-     (`.fbar-card__access--fixed`: bare text, no box, no chevron, which is
-     exactly what "a state you cannot change from here" looks like on the
-     Library row). Only the unshared state takes a colour: it is the one that
-     strands analysts, and a package nobody can see is worth spotting down a
-     column of forty. */
-  .adp-share--none { color: var(--ds-accent-warn-ink); font-weight: 600; }
-  .adp-share--none svg { color: currentColor; }
-
-  /* ACCESS — one chip, for the one thing worth acting on. An empty package
-     shows no tier at all rather than a misleading one: it delivers nothing
-     however it is shared, and the Tables column beside it already says so in
-     the place a reader scanning for emptiness is looking. Same 26px box in
-     every state, so the rows keep one height.
-
-     `max-width: 100%`, not 60%: the columns are fixed percentages, so 60% of
-     the Tables cell was 41px of pill around 58px of nowrap text — the words
-     hung outside their own tint. The cell is the cap. */
-  .adp-chip {
-    flex: none; display: inline-flex; align-items: center; gap: 5px;
-    box-sizing: border-box; height: 26px; max-width: 100%; padding: 0 10px;
-    border-radius: var(--ds-radius-pill);
-    font-size: 12px; font-weight: 600; white-space: nowrap;
-    color: var(--ds-text-muted); background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
-  }
-  .adp-chip svg { width: 12px; height: 12px; flex: none; }
-  .adp-chip--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
-  .adp-chip--auto { color: var(--ds-primary-dark); background: var(--ds-primary-light); }
+  .fbar__count { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; }
+  .adp-noresults { padding: 22px 14px; text-align: center; color: var(--ds-text-muted); font-size: var(--fs-13, 13px); }
 
   /* The unpackaged pile used to be a page-local tray — a dashed amber card
      with a wall of up to 24 mono table-name chips in it. It said the same KIND

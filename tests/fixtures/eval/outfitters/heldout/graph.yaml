@@ -1,0 +1,877 @@
+- id: join/promoted-product-defect/ridge-rally
+  template: join
+  asker: ken@outfitters.example
+  question: What defect has been reported for the product that the Ridge Rally campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:ridge-rally
+  - product:thistle-rain-pant
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-ridge-rally
+  - incident-report-thistle-rain-pant
+  expect:
+    must_contain:
+    - valve sticking
+    must_not_contain:
+    - stitching unravelling
+    must_state: The Ridge Rally campaign promotes the Thistle Rain Pant, whose reported defect is valve sticking.
+- id: join/promoted-product-defect/fresh-tracks
+  template: join
+  asker: ken@outfitters.example
+  question: What defect has been reported for the product that the Fresh Tracks campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - frame warping
+    must_not_contain:
+    - coating peeling
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
+- id: join/promoted-product-defect/gear-swap
+  template: join
+  asker: ken@outfitters.example
+  question: What defect has been reported for the product that the Gear Swap campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-gear-swap
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - frame warping
+    must_not_contain:
+    - coating peeling
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
+- id: join/promoted-product-defect/long-light
+  template: join
+  asker: ken@outfitters.example
+  question: What defect has been reported for the product that the Long Light campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-long-light
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - frame warping
+    must_not_contain:
+    - coating peeling
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
+- id: join/promoted-product-line/fresh-tracks
+  template: join
+  asker: jun@outfitters.example
+  question: Which product line is the product promoted by the Fresh Tracks campaign part of?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Canyon line
+    must_not_contain:
+    - Coastal line
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
+- id: join/promoted-product-line/gear-swap
+  template: join
+  asker: ken@outfitters.example
+  question: Which product line is the product promoted by the Gear Swap campaign part of?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-gear-swap
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Canyon line
+    must_not_contain:
+    - Coastal line
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
+- id: join/promoted-product-line/long-light
+  template: join
+  asker: jun@outfitters.example
+  question: Which product line is the product promoted by the Long Light campaign part of?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-long-light
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Canyon line
+    must_not_contain:
+    - Coastal line
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
+- id: join/promoted-product-launch/fresh-tracks
+  template: join
+  asker: omar@outfitters.example
+  question: When did the product promoted by the Fresh Tracks campaign first launch?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - autumn 2025
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
+- id: join/promoted-product-launch/gear-swap
+  template: join
+  asker: ken@outfitters.example
+  question: When did the product promoted by the Gear Swap campaign first launch?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-gear-swap
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - autumn 2025
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
+- id: join/promoted-product-launch/long-light
+  template: join
+  asker: omar@outfitters.example
+  question: When did the product promoted by the Long Light campaign first launch?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  audience:
+  - Everyone
+  - Sales
+  source_docs:
+  - campaign-brief-long-light
+  - product-note-starling-sleeping-pad
+  expect:
+    must_contain:
+    - autumn 2024
+    must_not_contain:
+    - autumn 2025
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
+- id: join/promoted-product-incident-owner/ridge-rally
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Ridge Rally campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:ridge-rally
+  - product:thistle-rain-pant
+  - person:ken-adebayo
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-ridge-rally
+  - incident-report-thistle-rain-pant
+  expect:
+    must_contain:
+    - Ken Adebayo
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Ridge Rally campaign promotes the Thistle Rain Pant, whose incident reports are handled by Ken Adebayo.
+- id: join/promoted-product-incident-owner/fresh-tracks
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Fresh Tracks campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:fresh-tracks
+  - product:starling-sleeping-pad
+  - person:ada-lindqvist
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-fresh-tracks
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Ada Lindqvist
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
+- id: join/promoted-product-incident-owner/gear-swap
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Gear Swap campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:gear-swap
+  - product:starling-sleeping-pad
+  - person:ada-lindqvist
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-gear-swap
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Ada Lindqvist
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
+- id: join/promoted-product-incident-owner/long-light
+  template: join
+  asker: ken@outfitters.example
+  question: Who handles incident reports for the product that the Long Light campaign promotes?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:long-light
+  - product:starling-sleeping-pad
+  - person:ada-lindqvist
+  audience:
+  - Sales
+  - Support
+  source_docs:
+  - campaign-brief-long-light
+  - incident-report-starling-sleeping-pad
+  expect:
+    must_contain:
+    - Ada Lindqvist
+    must_not_contain:
+    - Ben Corrigan
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
+- id: join/supplier-city-contract-owner/bluefin-webbing-co
+  template: join
+  asker: ravi@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Flagstaff?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:bluefin-webbing-co
+  - person:ravi-okafor
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-bluefin-webbing-co
+  - supplier-onboarding-bluefin-webbing-co
+  expect:
+    must_contain:
+    - Ravi Okafor
+    must_not_contain:
+    - Lena Brandt
+    must_state: The supplier based in Flagstaff is Bluefin Webbing Co, whose contract is owned by Ravi Okafor.
+- id: join/supplier-city-contract-owner/corvid-buckle-works
+  template: join
+  asker: maya@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Duluth?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:corvid-buckle-works
+  - person:maya-stone
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-corvid-buckle-works
+  - supplier-onboarding-corvid-buckle-works
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: The supplier based in Duluth is Corvid Buckle Works, whose contract is owned by Maya Stone.
+- id: join/supplier-city-contract-owner/hearthstone-leatherworks
+  template: join
+  asker: ravi@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Tacoma?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:hearthstone-leatherworks
+  - person:ravi-okafor
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-hearthstone-leatherworks
+  - supplier-onboarding-hearthstone-leatherworks
+  expect:
+    must_contain:
+    - Ravi Okafor
+    must_not_contain:
+    - Maya Stone
+    must_state: The supplier based in Tacoma is Hearthstone Leatherworks, whose contract is owned by Ravi Okafor.
+- id: join/supplier-city-contract-owner/juniper-thread-mills
+  template: join
+  asker: lena@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Chattanooga?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:juniper-thread-mills
+  - person:maya-stone
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-juniper-thread-mills
+  - supplier-onboarding-juniper-thread-mills
+  expect:
+    must_contain:
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: The supplier based in Chattanooga is Juniper Thread Mills, whose contract is owned by Maya Stone.
+- id: join/supplier-city-contract-owner/nettlebed-insulation
+  template: join
+  asker: lena@outfitters.example
+  question: Who owns our supplier contract with the supplier based in Moab?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:nettlebed-insulation
+  - person:lena-brandt
+  audience:
+  - Everyone
+  - Finance
+  source_docs:
+  - supplier-profile-nettlebed-insulation
+  - supplier-onboarding-nettlebed-insulation
+  expect:
+    must_contain:
+    - Lena Brandt
+    must_not_contain:
+    - Maya Stone
+    must_state: The supplier based in Moab is Nettlebed Insulation, whose contract is owned by Lena Brandt.
+- id: aggregation/supplies/granite-peak-textiles
+  template: aggregation
+  asker: maya@outfitters.example
+  question: Which products does Granite Peak Textiles supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:granite-peak-textiles
+  - product:rime-softshell
+  - product:moraine-sleeping-bag
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-granite-peak-textiles
+  expect:
+    must_contain:
+    - Rime Softshell
+    - Moraine Sleeping Bag
+    must_not_contain:
+    - Quillback Gaiters
+    must_state: Granite Peak Textiles supplies the Rime Softshell and the Moraine Sleeping Bag.
+- id: aggregation/supplies/bluefin-webbing-co
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does Bluefin Webbing Co supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:bluefin-webbing-co
+  - product:quillback-gaiters
+  - product:larkspur-camp-stove
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-bluefin-webbing-co
+  expect:
+    must_contain:
+    - Quillback Gaiters
+    - Larkspur Camp Stove
+    must_not_contain:
+    - Bramble Hiking Sock
+    must_state: Bluefin Webbing Co supplies the Quillback Gaiters and the Larkspur Camp Stove.
+- id: aggregation/supplies/corvid-buckle-works
+  template: aggregation
+  asker: maya@outfitters.example
+  question: Which products does Corvid Buckle Works supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:corvid-buckle-works
+  - product:vireo-headlamp
+  - product:ember-camp-lantern
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-corvid-buckle-works
+  expect:
+    must_contain:
+    - Vireo Headlamp
+    - Ember Camp Lantern
+    must_not_contain:
+    - Dune Sun Hoodie
+    must_state: Corvid Buckle Works supplies the Vireo Headlamp and the Ember Camp Lantern.
+- id: aggregation/supplies/driftwood-foam-supply
+  template: aggregation
+  asker: maya@outfitters.example
+  question: Which products does Driftwood Foam Supply supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:driftwood-foam-supply
+  - product:cirrus-down-jacket
+  - product:heron-packraft
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-driftwood-foam-supply
+  expect:
+    must_contain:
+    - Cirrus Down Jacket
+    - Heron Packraft
+    must_not_contain:
+    - Basin Two-Person Tent
+    must_state: Driftwood Foam Supply supplies the Cirrus Down Jacket and the Heron Packraft.
+- id: aggregation/supplies/gullwing-polymers
+  template: aggregation
+  asker: ravi@outfitters.example
+  question: Which products does Gullwing Polymers supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:gullwing-polymers
+  - product:basin-two-person-tent
+  - product:kettle-cookset
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-gullwing-polymers
+  expect:
+    must_contain:
+    - Basin Two-Person Tent
+    - Kettle Cookset
+    must_not_contain:
+    - Ridgeline 40L Pack
+    must_state: Gullwing Polymers supplies the Basin Two-Person Tent and the Kettle Cookset.
+- id: aggregation/supplies/ironbark-alloys
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does Ironbark Alloys supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:ironbark-alloys
+  - product:tundra-expedition-parka
+  - product:saddle-hip-pack
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-ironbark-alloys
+  expect:
+    must_contain:
+    - Tundra Expedition Parka
+    - Saddle Hip Pack
+    must_not_contain:
+    - Gneiss Climbing Harness
+    must_state: Ironbark Alloys supplies the Tundra Expedition Parka and the Saddle Hip Pack.
+- id: aggregation/supplies/marram-canvas-co
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does Marram Canvas Co supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:marram-canvas-co
+  - product:bramble-hiking-sock
+  - product:cairn-daypack
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-marram-canvas-co
+  expect:
+    must_contain:
+    - Bramble Hiking Sock
+    - Cairn Daypack
+    must_not_contain:
+    - Wren Insulated Bottle
+    must_state: Marram Canvas Co supplies the Bramble Hiking Sock and the Cairn Daypack.
+- id: aggregation/supplies/pinecrest-mesh
+  template: aggregation
+  asker: maya@outfitters.example
+  question: Which products does Pinecrest Mesh supply to us?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - supplier:pinecrest-mesh
+  - product:pika-camp-chair
+  - product:scree-approach-shoe
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-pinecrest-mesh
+  expect:
+    must_contain:
+    - Pika Camp Chair
+    - Scree Approach Shoe
+    must_not_contain:
+    - Cobble Water Filter
+    must_state: Pinecrest Mesh supplies the Pika Camp Chair and the Scree Approach Shoe.
+- id: aggregation/stocks/harbor-street-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Harbor Street store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:harbor-street-store
+  - product:ember-camp-lantern
+  - product:kettle-cookset
+  - product:dune-sun-hoodie
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-harbor-street-store
+  expect:
+    must_contain:
+    - Ember Camp Lantern
+    - Kettle Cookset
+    - Dune Sun Hoodie
+    must_not_contain:
+    - Scree Approach Shoe
+    must_state: The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
+- id: aggregation/stocks/millrace-store
+  template: aggregation
+  asker: cleo@outfitters.example
+  question: Which products does the Millrace store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:millrace-store
+  - product:scree-approach-shoe
+  - product:tundra-expedition-parka
+  - product:heron-packraft
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-millrace-store
+  expect:
+    must_contain:
+    - Scree Approach Shoe
+    - Tundra Expedition Parka
+    - Heron Packraft
+    must_not_contain:
+    - Ridgeline 40L Pack
+    must_state: The Millrace store stocks the Scree Approach Shoe, the Tundra Expedition Parka and the Heron Packraft.
+- id: aggregation/stocks/cedar-junction-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Cedar Junction store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:cedar-junction-store
+  - product:ridgeline-40l-pack
+  - product:petrel-windbreaker
+  - product:marten-ski-glove
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-cedar-junction-store
+  expect:
+    must_contain:
+    - Ridgeline 40L Pack
+    - Petrel Windbreaker
+    - Marten Ski Glove
+    must_not_contain:
+    - Talus Trail Runner
+    must_state: The Cedar Junction store stocks the Ridgeline 40L Pack, the Petrel Windbreaker and the Marten Ski Glove.
+- id: aggregation/stocks/foundry-row-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Foundry Row store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:foundry-row-store
+  - product:arete-chalk-bag
+  - product:kettle-cookset
+  - product:cirrus-down-jacket
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-foundry-row-store
+  expect:
+    must_contain:
+    - Arete Chalk Bag
+    - Kettle Cookset
+    - Cirrus Down Jacket
+    must_not_contain:
+    - Wren Insulated Bottle
+    must_state: The Foundry Row store stocks the Arete Chalk Bag, the Kettle Cookset and the Cirrus Down Jacket.
+- id: aggregation/stocks/riverbend-plaza-store
+  template: aggregation
+  asker: cleo@outfitters.example
+  question: Which products does the Riverbend Plaza store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:riverbend-plaza-store
+  - product:rime-softshell
+  - product:petrel-windbreaker
+  - product:dune-sun-hoodie
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-riverbend-plaza-store
+  expect:
+    must_contain:
+    - Rime Softshell
+    - Petrel Windbreaker
+    - Dune Sun Hoodie
+    must_not_contain:
+    - Starling Sleeping Pad
+    must_state: The Riverbend Plaza store stocks the Rime Softshell, the Petrel Windbreaker and the Dune Sun Hoodie.
+- id: aggregation/stocks/northgate-arcade-store
+  template: aggregation
+  asker: cleo@outfitters.example
+  question: Which products does the Northgate Arcade store stock?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - store:northgate-arcade-store
+  - product:cirrus-down-jacket
+  - product:starling-sleeping-pad
+  - product:talus-trail-runner
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-northgate-arcade-store
+  expect:
+    must_contain:
+    - Cirrus Down Jacket
+    - Starling Sleeping Pad
+    - Talus Trail Runner
+    must_not_contain:
+    - Rime Softshell
+    must_state: The Northgate Arcade store stocks the Cirrus Down Jacket, the Starling Sleeping Pad and the Talus Trail Runner.
+- id: aggregation/runs_in/trailhead-spring
+  template: aggregation
+  asker: jun@outfitters.example
+  question: Which stores does the Trailhead Spring campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:trailhead-spring
+  - store:northgate-arcade-store
+  - store:riverbend-plaza-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-trailhead-spring
+  expect:
+    must_contain:
+    - Northgate Arcade store
+    - Riverbend Plaza store
+    must_not_contain:
+    - Millrace store
+    must_state: The Trailhead Spring campaign runs in the Northgate Arcade store and the Riverbend Plaza store.
+- id: aggregation/runs_in/summit-week
+  template: aggregation
+  asker: devika@outfitters.example
+  question: Which stores does the Summit Week campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:summit-week
+  - store:bellwether-square-store
+  - store:kiln-yard-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-summit-week
+  expect:
+    must_contain:
+    - Bellwether Square store
+    - Kiln Yard store
+    must_not_contain:
+    - Cedar Junction store
+    must_state: The Summit Week campaign runs in the Bellwether Square store and the Kiln Yard store.
+- id: aggregation/runs_in/wild-weekend
+  template: aggregation
+  asker: sofia@outfitters.example
+  question: Which stores does the Wild Weekend campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:wild-weekend
+  - store:summit-gate-store
+  - store:cedar-junction-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-wild-weekend
+  expect:
+    must_contain:
+    - Summit Gate store
+    - Cedar Junction store
+    must_not_contain:
+    - Kiln Yard store
+    must_state: The Wild Weekend campaign runs in the Summit Gate store and the Cedar Junction store.
+- id: aggregation/runs_in/basecamp-days
+  template: aggregation
+  asker: sofia@outfitters.example
+  question: Which stores does the Basecamp Days campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:basecamp-days
+  - store:old-quarry-store
+  - store:bellwether-square-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-basecamp-days
+  expect:
+    must_contain:
+    - Old Quarry store
+    - Bellwether Square store
+    must_not_contain:
+    - Copper Hollow store
+    must_state: The Basecamp Days campaign runs in the Old Quarry store and the Bellwether Square store.
+- id: aggregation/runs_in/night-hike
+  template: aggregation
+  asker: jun@outfitters.example
+  question: Which stores does the Night Hike campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:night-hike
+  - store:old-quarry-store
+  - store:cedar-junction-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-night-hike
+  expect:
+    must_contain:
+    - Old Quarry store
+    - Cedar Junction store
+    must_not_contain:
+    - Riverbend Plaza store
+    must_state: The Night Hike campaign runs in the Old Quarry store and the Cedar Junction store.
+- id: aggregation/runs_in/thaw-out
+  template: aggregation
+  asker: ken@outfitters.example
+  question: Which stores does the Thaw Out campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:thaw-out
+  - store:summit-gate-store
+  - store:northgate-arcade-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-thaw-out
+  expect:
+    must_contain:
+    - Summit Gate store
+    - Northgate Arcade store
+    must_not_contain:
+    - Bellwether Square store
+    must_state: The Thaw Out campaign runs in the Summit Gate store and the Northgate Arcade store.
+- id: aggregation/runs_in/rain-ready
+  template: aggregation
+  asker: jun@outfitters.example
+  question: Which stores does the Rain Ready campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:rain-ready
+  - store:millrace-store
+  - store:northgate-arcade-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-rain-ready
+  expect:
+    must_contain:
+    - Millrace store
+    - Northgate Arcade store
+    must_not_contain:
+    - Harbor Street store
+    must_state: The Rain Ready campaign runs in the Millrace store and the Northgate Arcade store.
+- id: aggregation/runs_in/campfire-club
+  template: aggregation
+  asker: jun@outfitters.example
+  question: Which stores does the Campfire Club campaign run in?
+  role: proposal
+  leak_probe: false
+  subjects:
+  - campaign:campfire-club
+  - store:millrace-store
+  - store:harbor-street-store
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-campfire-club
+  expect:
+    must_contain:
+    - Millrace store
+    - Harbor Street store
+    must_not_contain:
+    - Summit Gate store
+    must_state: The Campfire Club campaign runs in the Millrace store and the Harbor Street store.

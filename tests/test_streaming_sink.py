@@ -114,14 +114,11 @@ def test_send_json_blocks_then_succeeds_once_consumer_drains():
         sink = StreamingSink(maxsize=1, put_timeout_s=5.0)
         await sink.send_json({"type": "token", "content": "1"})
 
-        async def _drain_one_after_delay():
-            await asyncio.sleep(0.02)
-            frame = await sink._queue.get()
-            assert frame == {"type": "token", "content": "1"}
-
-        drain_task = asyncio.create_task(_drain_one_after_delay())
-        await sink.send_json({"type": "token", "content": "2"})  # would block without the drain
-        await drain_task
+        send_task = asyncio.create_task(sink.send_json({"type": "token", "content": "2"}))
+        await asyncio.sleep(0)
+        assert not send_task.done()
+        assert await sink._queue.get() == {"type": "token", "content": "1"}
+        await asyncio.wait_for(send_task, timeout=1.0)
         await sink.close()
 
         return [frame async for frame in sink]

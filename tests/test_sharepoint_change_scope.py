@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -358,3 +358,107 @@ class TestCursorHelpers:
         assert change_scope.stored_cursors(_connection()) == {DRIVE: CURSOR}
         assert change_scope.stored_cursors({"config": {"extraction": {"webhook_delta_cursors": "junk"}}}) == {}
         assert change_scope.stored_cursors({"config": None}) == {}
+
+
+class TestAncestryResolver:
+    DRIVE_ROOT: ClassVar[str] = "ROOT"
+    PARENTS: ClassVar[dict[str, str]] = {"SUB": FOLDER, "FILE": "SUB", "OTHER": "ROOT", "DEEP": "OTHER", FOLDER: "ROOT"}
+
+    @staticmethod
+    def _http(handler):
+        import httpx
+
+        from connectors.sharepoint.access.http import AccessHttp
+        from connectors.sharepoint.settings import SharePointSettings
+
+        settings = SharePointSettings(tenant_id="t", client_id="c", private_key="pem", credential_source="vault")
+        return AccessHttp(settings, transport=httpx.MockTransport(handler))
+
+    @pytest.fixture(autouse=True)
+    def _token(self, monkeypatch):
+        async def token(*_a, **_k):
+            return "tok"
+
+        monkeypatch.setattr(change_scope.graph_client, "get_app_token", token)
+
+    @pytest.mark.parametrize(
+        ("item", "expected"),
+        [(FOLDER, True), ("SUB", True), ("FILE", True), ("OTHER", False), ("DEEP", False), ("MISSING", None)],
+    )
+    def test_pure_core_matches_the_change_scope_walker(self, item, expected):
+        from connectors.sharepoint.access import ancestry
+
+        assert ancestry.in_scope(item, self.PARENTS, {FOLDER}, self.DRIVE_ROOT) is expected
+        assert ancestry.left_the_scope(item, self.PARENTS, {FOLDER}, self.DRIVE_ROOT) is (expected is False)
+
+    def test_folder_map_answers_without_a_graph_call(self):
+        from connectors.sharepoint.access import ancestry
+
+        calls: list[str] = []
+
+        def handler(request):
+            calls.append(str(request.url))
+            raise AssertionError("no Graph call expected")
+
+        async def go():
+            async with self._http(handler) as http:
+                source = ancestry.ParentSource(http, DRIVE, {"SUB": FOLDER, "DEEP": "SUB"})
+                return (
+                    await source.in_scope("DEEP", {FOLDER}, whole_drive=False),
+                    await source.nearest_acl_root("DEEP", {"SUB"}),
+                )
+
+        assert asyncio.run(go()) == (True, "SUB")
+        assert calls == []
+
+    def test_lookups_resolve_gone_moved_out_and_unknown_items(self):
+        import httpx
+
+        from connectors.sharepoint.access import ancestry
+
+        bodies = {
+            "ROOTISH": {"id": "ROOTISH", "root": {}, "parentReference": {"driveId": DRIVE}},
+            "TOP": {"id": "TOP", "parentReference": {"driveId": DRIVE, "id": "ROOTISH"}},
+            "LEAF": {"id": "LEAF", "parentReference": {"driveId": DRIVE, "id": "TOP"}},
+            "INSIDE": {"id": "INSIDE", "parentReference": {"driveId": DRIVE, "id": FOLDER}},
+            "MOVED": {"id": "MOVED", "parentReference": {"driveId": "other-drive", "id": "X"}},
+        }
+
+        def handler(request):
+            item = request.url.path.rsplit("/", 1)[-1]
+            if item in bodies:
+                return httpx.Response(200, json=bodies[item])
+            return httpx.Response(404 if item == "GONE" else 403, json={})
+
+        async def go():
+            async with self._http(handler) as http:
+                source = ancestry.ParentSource(http, DRIVE, {FOLDER: "ROOTISH"})
+                return [
+                    await source.left_the_scope("LEAF", {FOLDER}, whole_drive=False),
+                    await source.left_the_scope("INSIDE", {FOLDER}, whole_drive=False),
+                    await source.left_the_scope("GONE", {FOLDER}, whole_drive=False),
+                    await source.left_the_scope("MOVED", {FOLDER}, whole_drive=True),
+                    await source.left_the_scope("DENIED", {FOLDER}, whole_drive=False),
+                    await source.left_the_scope("LEAF", {FOLDER}, whole_drive=True),
+                ]
+
+        assert asyncio.run(go()) == [True, False, True, True, False, False]
+
+    def test_lookup_budget_fails_safe(self):
+        import httpx
+
+        from connectors.sharepoint.access import ancestry
+
+        def handler(request):
+            item = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": item, "parentReference": {"driveId": DRIVE, "id": item + "x"}})
+
+        async def go():
+            async with self._http(handler) as http:
+                source = ancestry.ParentSource(http, DRIVE, {}, max_lookups=3)
+                return (
+                    await source.in_scope("A", {FOLDER}, whole_drive=False),
+                    await source.left_the_scope("A", {FOLDER}, whole_drive=False),
+                )
+
+        assert asyncio.run(go()) == (None, False)

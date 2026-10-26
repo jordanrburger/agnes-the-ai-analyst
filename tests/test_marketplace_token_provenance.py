@@ -25,6 +25,7 @@ from tests.db_pg.conftest import (  # noqa: F401
     seeded_app_both,
     state_backend,
 )
+from tests.helpers.process_env import restore_env_after_test
 
 
 def _headers(seeded_app):
@@ -55,7 +56,8 @@ def _entry(client, headers, slug):
 
 
 class TestTokenProvenanceInThePayload:
-    def test_create_with_token_carries_env_name_and_actor(self, seeded_app):
+    def test_create_with_token_carries_env_name_and_actor(self, seeded_app, monkeypatch):
+        restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_PROVTEST_TOKEN")
         client, headers = seeded_app["client"], _headers(seeded_app)
         _create(client, headers)
 
@@ -69,7 +71,8 @@ class TestTokenProvenanceInThePayload:
         # The secret itself must never appear anywhere in the payload.
         assert "ghp_prov_secret" not in str(e)
 
-    def test_rotation_updates_the_provenance(self, seeded_app):
+    def test_rotation_updates_the_provenance(self, seeded_app, monkeypatch):
+        restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_ROTATEST_TOKEN")
         client, headers = seeded_app["client"], _headers(seeded_app)
         _create(client, headers, slug="rotatest")
         first = _entry(client, headers, "rotatest")

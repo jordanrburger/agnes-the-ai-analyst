@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.instance_config import get_public_url, get_session_analysis_failure_issues_config
+from src.audit_helpers import log_safe
+from src.repositories import (
+    RequiresPostgresBackend,
+    issue_reports_repo,
+    session_facets_repo,
+    session_failure_issues_repo,
+)
+from src.session_analysis.failure_issues import (
+    SOURCE_SURFACE,
+    SYSTEM_REPORTER_ID,
+    TRACKED_FAILURE_TYPES,
+    FailureCluster,
+    evidence_comment,
+    evidence_key,
+    group_failures,
+    issue_body,
+    issue_closed_at,
+    issue_kind,
+    issue_title,
+    meets_threshold,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def run(*, now: datetime | None = None) -> dict[str, Any]:
+    cfg = get_session_analysis_failure_issues_config()
+    if cfg is None:
+        return {"status": "skipped", "reason": "disabled"}
+    try:
+        facets = session_facets_repo()
+        links = session_failure_issues_repo()
+        issues = issue_reports_repo()
+    except RequiresPostgresBackend:
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
+
+    with links.exclusive_run() as acquired:
+        if not acquired:
+            return {"status": "skipped", "reason": "already_running"}
+        now = now or datetime.now(UTC)
+        since = now - timedelta(days=cfg["window_days"])
+        clusters = group_failures(facets.failing_conversations(TRACKED_FAILURE_TYPES, since))
+        base_url = get_public_url()
+        filed = appended = 0
+        for cluster in clusters.values():
+            outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
+            filed += outcome == "filed"
+            appended += outcome == "appended"
+    return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
+
+
+def _process(
+    cluster: FailureCluster,
+    *,
+    cfg: dict[str, int],
+    since: datetime,
+    now: datetime,
+    base_url: str,
+    links: Any,
+    issues: Any,
+) -> str | None:
+    link = links.get(cluster.key)
+    issue = issues.get(link["issue_id"]) if link else None
+    if issue is None or issue_closed_at(issue) is not None:
+        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID)
+        if orphan is not None:
+            _adopt(cluster, orphan, now=now, links=links)
+            link, issue = links.get(cluster.key), orphan
+    if issue is not None and issue_closed_at(issue) is None:
+        outcome = _append(
+            cluster,
+            link=link,
+            issue=issue,
+            cfg=cfg,
+            since=since,
+            now=now,
+            base_url=base_url,
+            links=links,
+            issues=issues,
+        )
+        if outcome != "replies_closed":
+            return outcome
+        issue = issues.get(issue["id"]) or issue
+    closed_at = issue_closed_at(issue) if issue is not None else None
+    candidates = [row for row in cluster.conversations if closed_at is None or row["ended_at"] > closed_at]
+    if not meets_threshold(candidates, min_conversations=cfg["min_conversations"], min_users=cfg["min_users"]):
+        return None
+    _file(cluster, candidates, previous=issue, cfg=cfg, now=now, base_url=base_url, links=links, issues=issues)
+    return "filed"
+
+
+def _append(
+    cluster: FailureCluster,
+    *,
+    link: dict[str, Any],
+    issue: dict[str, Any],
+    cfg: dict[str, int],
+    since: datetime,
+    now: datetime,
+    base_url: str,
+    links: Any,
+    issues: Any,
+) -> str | None:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    stored = link.get("attached") or {}
+    attached = {key: seen for key, seen in stored.items() if datetime.fromisoformat(seen) >= since}
+    new = [row for row in cluster.conversations if evidence_key(row) not in attached]
+    if not new:
+        if attached != stored:
+            links.set_attached(cluster.key, attached, now=now)
+        return None
+    body = evidence_comment(cluster, new, base_url=base_url, link_limit=cfg["max_sessions_per_update"])
+    attached.update({evidence_key(row): _stamp(row) for row in new})
+    links.set_attached(cluster.key, attached, now=now)
+    try:
+        comment = issues.add_comment(
+            issue["id"], author_id=SYSTEM_REPORTER_ID, author_email=None, author_kind="reporter", body=body
+        )
+    except IssueRepliesClosed:
+        return "replies_closed"
+    log_safe(
+        user_id=SYSTEM_REPORTER_ID,
+        action="session_analysis.failure_issue.evidence_appended",
+        resource=issue["id"],
+        params={"cluster": cluster.key, "conversations": len(new)},
+        client_kind="system",
+    )
+    _mirror_comment(comment)
+    return "appended"
+
+
+def _file(
+    cluster: FailureCluster,
+    conversations: list[dict[str, Any]],
+    *,
+    previous: dict[str, Any] | None,
+    cfg: dict[str, int],
+    now: datetime,
+    base_url: str,
+    links: Any,
+    issues: Any,
+) -> None:
+    row = issues.create(
+        title=issue_title(cluster),
+        body=issue_body(
+            cluster,
+            conversations,
+            window_days=cfg["window_days"],
+            base_url=base_url,
+            link_limit=cfg["max_sessions_per_update"],
+            previous=previous,
+        ),
+        kind=issue_kind(cluster.failure_type),
+        created_by=SYSTEM_REPORTER_ID,
+        created_by_email=None,
+        source_surface=SOURCE_SURFACE,
+        page_url=None,
+        context={
+            "session_analysis_cluster": cluster.key,
+            "failure_type": cluster.failure_type,
+            "subject": cluster.subject,
+            "conversations": len(conversations),
+        },
+    )
+    links.link(
+        cluster_key=cluster.key,
+        failure_type=cluster.failure_type,
+        subject=cluster.subject,
+        issue_id=row["id"],
+        attached={evidence_key(r): _stamp(r) for r in conversations},
+        now=now,
+    )
+    log_safe(
+        user_id=SYSTEM_REPORTER_ID,
+        action="session_analysis.failure_issue.filed",
+        resource=row["id"],
+        params={
+            "cluster": cluster.key,
+            "conversations": len(conversations),
+            "previous_issue": previous["id"] if previous else None,
+        },
+        client_kind="system",
+    )
+    _mirror_report(row, base_url=base_url)
+
+
+def _adopt(cluster: FailureCluster, issue: dict[str, Any], *, now: datetime, links: Any) -> None:
+    links.link(
+        cluster_key=cluster.key,
+        failure_type=cluster.failure_type,
+        subject=cluster.subject,
+        issue_id=issue["id"],
+        attached={evidence_key(r): _stamp(r) for r in cluster.conversations if r["ended_at"] <= issue["created_at"]},
+        now=now,
+    )
+
+
+def _stamp(row: dict[str, Any]) -> str:
+    return row["ended_at"].isoformat()
+
+
+def _mirror_report(row: dict[str, Any], *, base_url: str) -> None:
+    from app.auth.super_admin import super_admin_mode
+    from app.services.issue_notifier import notify_issue_filed
+    from app.services.support_sender import deliver_report
+
+    if super_admin_mode():
+        return
+
+    try:
+        if notify_issue_filed(row, public_base_url=base_url):
+            issue_reports_repo().mark_webhook_delivered(row["id"])
+    except Exception:
+        logger.exception("operator mirror failed for issue %s", row["id"])
+    try:
+        deliver_report(row["id"])
+    except Exception:
+        logger.exception("support mirror failed for issue %s; the retry worker will pick it up", row["id"])
+
+
+def _mirror_comment(comment: dict[str, Any]) -> None:
+    from app.services.support_sender import deliver_comment
+
+    try:
+        deliver_comment(comment)
+    except Exception:
+        logger.exception("support mirror failed for comment %s; the retry worker will pick it up", comment.get("id"))

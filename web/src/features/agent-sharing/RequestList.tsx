@@ -2,129 +2,153 @@ import { ButtonInline } from '@keboola/design'
 import { useMemo, useState } from 'react'
 import {
   IndexSection,
-  KindTile,
-  StateView,
+  StatusMark,
   type Column,
   type Facet,
   type FacetSelection,
   type IndexGroup,
 } from '../../patterns'
-import { ownerLabel } from '../admin-agents/PendingBlock'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { RequestDisplay, useRequestDisplay } from './RequestDisplay'
 import {
-  ageText,
-  audienceName,
+  REQUEST_KIND_LABEL,
+  askedText,
   groupRequests,
   isStale,
+  requestAudience,
+  requestGets,
+  requestId,
+  requestKind,
+  requestName,
+  requestOwner,
   requestSearchText,
-  peopleCount,
+  requestSeed,
+  sharedWithParts,
   sortRequests,
   summaryText,
   waitingMs,
-  type ShareRequest,
+  type AnyRequest,
 } from './requests'
 import { SEVERITIES, SEVERITY_LABEL } from './reviewModel'
 import { SeverityPill } from './SeverityPill'
-
-export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
 const WAITING_OVER = 'More than 2 days'
 const EVERYONE = 'Everyone'
 const A_GROUP = 'A group'
 
-function requestFacets(now: number): Facet<ShareRequest>[] {
+function requestFacets(now: number): Facet<AnyRequest>[] {
   return [
+    {
+      key: 'kind',
+      label: 'Kind',
+      order: [REQUEST_KIND_LABEL.agent, REQUEST_KIND_LABEL.template],
+      values: (item) => [REQUEST_KIND_LABEL[requestKind(item)]],
+    },
     {
       key: 'severity',
       label: 'Severity',
       options: SEVERITIES.map((s) => SEVERITY_LABEL[s]),
       order: SEVERITIES.map((s) => SEVERITY_LABEL[s]),
-      values: ({ request }) => (request.severity ? [SEVERITY_LABEL[request.severity]] : []),
+      values: (item) => {
+        const severity = requestAudience(item).severity
+        return severity ? [SEVERITY_LABEL[severity]] : []
+      },
     },
     {
       key: 'who',
       label: 'Shared with',
       order: [EVERYONE, A_GROUP],
-      values: ({ request }) => [request.is_everyone ? EVERYONE : A_GROUP],
+      values: (item) => [requestAudience(item).is_everyone ? EVERYONE : A_GROUP],
     },
-    { key: 'owner', label: 'Agent owner', values: ({ row }) => [ownerLabel(row)] },
+    { key: 'owner', label: 'Owner', values: (item) => [requestOwner(item)] },
     {
       key: 'waiting',
       label: 'Waiting time',
-      values: ({ request }) => (isStale(waitingMs(request, now)) ? [WAITING_OVER] : []),
+      values: (item) => (isStale(waitingMs(requestAudience(item), now)) ? [WAITING_OVER] : []),
     },
   ]
 }
 
-function AgentCell({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareRequest) => void }) {
-  const { row, request } = item
+function NameCell({ item, onOpen }: { item: AnyRequest; onOpen: (item: AnyRequest) => void }) {
+  const name = requestName(item)
   return (
     <div className="rq-agent">
-      <KindTile kind="agent" size={24} />
+      <AgentAvatar seed={requestSeed(item)} size={24} />
       <div className="tw:min-w-0">
         <ButtonInline
           type="button"
           variant="custom"
           color="custom"
           className="rq-name tw:text-foreground tw:no-underline tw:max-w-full tw:cursor-pointer tw:text-left tw:font-medium"
-          title={row.name}
-          aria-label={`Review “${row.name}” for ${audienceName(request)}`}
+          title={name}
+          aria-label={`Review “${name}” for ${sharedWithParts(item).group}`}
           onClick={() => onOpen(item)}
         >
-          {row.name}
+          {name}
         </ButtonInline>
-        <div className="rq-muted rq-sub">{ownerLabel(row)}</div>
+        <div className="rq-muted rq-sub">{requestOwner(item)}</div>
       </div>
     </div>
   )
 }
 
-function columns(now: number, onOpen: (item: ShareRequest) => void): Column<ShareRequest>[] {
+function columns(now: number, onOpen: (item: AnyRequest) => void): Column<AnyRequest>[] {
   return [
     {
-      id: 'agent',
-      header: 'Agent',
-      col: { width: '31%' },
-      cell: (item) => <AgentCell item={item} onOpen={onOpen} />,
+      id: 'name',
+      header: 'Name',
+      col: { width: '28%' },
+      cell: (item) => <NameCell item={item} onOpen={onOpen} />,
+    },
+    {
+      id: 'kind',
+      header: 'Kind',
+      col: { width: '10%' },
+      cell: (item) => <span className="rq-muted">{REQUEST_KIND_LABEL[requestKind(item)]}</span>,
     },
     {
       id: 'who',
       header: 'Shared with',
       col: { width: '21%' },
-      cell: ({ request, row }) => {
-        const people = peopleCount(request, row.owner_name)
-        return people ? (
+      cell: (item) => {
+        const { group, people } = sharedWithParts(item)
+        return (
           <div className="tw:min-w-0">
-            <div className="rq-ppl">{people}</div>
-            <div className="rq-muted rq-sub">{audienceName(request)}</div>
+            <div className="rq-ppl">{group}</div>
+            {people && <div className="rq-muted rq-sub">{people}</div>}
           </div>
-        ) : (
-          <div className="rq-ppl">{audienceName(request)}</div>
         )
       },
     },
     {
-      id: 'why',
-      header: 'Why',
-      col: { width: '36%' },
-      cell: ({ request }) =>
-        request.why ? (
+      id: 'gets',
+      header: 'What they get',
+      col: { width: '29%' },
+      cell: (item) => {
+        const gets = requestGets(item)
+        return gets ? (
           <span className="rq-why" data-testid="request-why">
-            {request.why}
+            {gets}
           </span>
         ) : (
           <span className="rq-muted">–</span>
-        ),
+        )
+      },
     },
     {
       id: 'age',
-      header: 'Waiting',
-      className: 'num stack-end',
-      headClassName: 'num stack-end',
+      header: 'Asked',
+      className: 'rq-asked stack-end',
+      headClassName: 'rq-asked stack-end',
       col: { width: '96px' },
-      cell: ({ request }) => {
-        const ms = waitingMs(request, now)
-        return <span className={isStale(ms) ? STALE_CLASS : 'rq-muted'}>{ageText(ms)}</span>
+      cell: (item) => {
+        const audience = requestAudience(item)
+        const ms = waitingMs(audience, now)
+        return isStale(ms) ? (
+          <StatusMark tone="needs-you" label={askedText(audience, now)} />
+        ) : (
+          <span className="rq-muted">{askedText(audience, now)}</span>
+        )
       },
     },
   ]
@@ -138,9 +162,9 @@ export function RequestList({
   openId,
   onOpen,
 }: {
-  items: ShareRequest[]
+  items: AnyRequest[]
   openId: string | null
-  onOpen: (item: ShareRequest) => void
+  onOpen: (item: AnyRequest) => void
 }) {
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
@@ -148,7 +172,7 @@ export function RequestList({
   const now = Date.now()
   const facets = useMemo(() => requestFacets(now), [now])
   const sorted = useMemo(() => sortRequests(items, display.sort), [items, display.sort])
-  const toGroups = (rows: ShareRequest[]): IndexGroup<ShareRequest>[] | undefined =>
+  const toGroups = (rows: AnyRequest[]): IndexGroup<AnyRequest>[] | undefined =>
     groupRequests(rows, display.group, now)?.map((g) => ({
       key: g.key,
       label: g.severity ? <SeverityPill severity={g.severity} /> : g.label,
@@ -163,7 +187,7 @@ export function RequestList({
       toolbarLabel="Search and filter requests"
       search={{
         label: 'Search requests',
-        placeholder: 'Search agent, owner, group…',
+        placeholder: 'Search name, owner, group…',
         value: term,
         onChange: setTerm,
         searchText: requestSearchText,
@@ -171,10 +195,10 @@ export function RequestList({
       facets={{ label: 'Filter requests', list: facets, selection, onChange: setSelection }}
       toolbarExtra={<RequestDisplay prefs={display} onChange={setDisplay} />}
       count={{ noun: 'request' }}
-      nothingFound={<StateView state="nothing_found" message="No requests match these filters." />}
+      nothingFound="No requests match these filters."
       body={{
         columns: columns(now, onOpen),
-        rowKey: (i) => i.request.request_id,
+        rowKey: requestId,
         messages: { loading: '', empty: '' },
         tableExtraClassName: 'data-table--stack rq-table',
         selectedKey: openId,

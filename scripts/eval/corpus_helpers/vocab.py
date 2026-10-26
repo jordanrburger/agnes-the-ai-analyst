@@ -1,13 +1,4 @@
 """Invented consulting-shaped vocabulary for the planted proving-run corpus.
-
-Everything here is fictional. No name below refers to a real company, real
-PE firm, or real person; the shapes (SOW/deliverable/proposal language,
-engagement titles, sponsor relationships) are drawn from
-tests/fixtures/eval/ontology.yaml's node/edge *types*, never from its own
-worked examples. (Those examples used to carry a real customer's naming;
-they were scrubbed to a fictional cast, but the rule stands either way —
-the generator derives from the ontology's TYPES, never from whatever names
-its examples happen to use.)
 """
 
 from __future__ import annotations
@@ -102,7 +93,7 @@ FILLER_INDUSTRIES = [
 ]
 
 FILLER_SERVICE_OFFERINGS = [
-    "AI Value Backlog",
+    "Ops Value Review",
     "Sell-side IT Due Diligence",
     "Buy-side IT Due Diligence",
     "Data Platform Build",

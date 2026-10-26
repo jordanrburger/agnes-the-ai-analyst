@@ -115,7 +115,7 @@ agnes admin ask "which users haven't run anything in 14 days"
 agnes admin ask "top tools by error rate this month"
 ```
 
-The server translates the question to SELECT SQL, runs it read-only, and returns the SQL + result table. A SELECT-only validator blocks any mutating statement. Both the question and the generated SQL are audit-logged with row count.
+The server translates the question to SELECT SQL, checks it reads only the `usage_*` telemetry tables through allowlisted functions, runs it in a read-only transaction with a 30-second timeout and a 1,000-row cap, and returns the SQL + result table. The audit row records a SHA-256 of the SQL, the tables read and the row count, never the question or the SQL text. Details: [`HOWTO/04-feedback-and-ask.md`](HOWTO/04-feedback-and-ask.md#whats-enforced-server-side).
 
 ### Manual reprocess
 
@@ -140,6 +140,7 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
   > - A server that predates the `session-retract` capability cannot do this; the CLI says so, and an operator must delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess`.
 - **Audit log**: every admin action, every telemetry export, and every `agnes admin ask` query is written to `audit_log`. Visible at `/admin/activity`.
 - **Structured logs**: one JSON object per line on stdout (`severity`, `message`, `time`, `service`, `env`, `request_id`), so whatever already collects the container's output can filter them. No telemetry account to configure — see [`observability.md`](observability.md).
+- **Maintainer access**: off by default (`maintainer_ops`; turning it on applies after a restart, turning it off at once). When on, a person in the Maintainer group can query the `agnes_ops_*` tables: mostly totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, e-mail addresses or message text (on an instance with one active person a day's totals are that person's numbers). The instance sends nothing; turn it on only by agreement with the organization that owns the instance. See [`observability.md`](observability.md#maintainer-ops-tables--operating-numbers-pulled-by-the-operator) and [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
 
 ## 7. Operator daily routine
 

@@ -43,7 +43,22 @@ Everything else is `exempt:<reason>` from the closed vocabulary
 (`health`, `self`, `ui_support`, `static`, `noise`). The vocabulary is
 closed on purpose: wanting a reason outside it is a signal the surface
 probably deserves an action. `tests/test_audit_read_posture.py` pins the
-categories that may never be exempt.
+categories that may never be exempt, and refuses `exempt:ui_support` on an
+`/api/admin/.../users/{user_id}/...` read outside a short, named set of
+access-configuration lookups.
+
+`exempt:self` holds only while the caller is the person. Under read-only
+view-as it is not, so `AuditFallbackMiddleware` writes `view_as.read` for
+those routes on the viewer's trail, one row per resource per five minutes.
+Declare a route that returns the caller's own records `exempt:self` and that
+coverage comes with it; an admin route reading someone else's records still
+needs its own action.
+
+A request the chat broker replays from a sandbox writes its rows with
+`client_kind` `broker` and `params.broker_session_id`, filled in by the
+repositories (`apply_broker_replay_attribution`), so a handler never threads
+that through. A kind the handler passed itself is kept in
+`params.replayed_client_kind`, never in the column.
 
 ## Naming
 
@@ -80,8 +95,7 @@ at a time across three shards. Do all six in the same change:
 4. `docs/api-reference.md` — the path, or `tests/test_api_docs_coverage.py` fails.
 5. `tests/test_route_auth_guard.py` — only if the route carries no user auth
    dependency (a system-to-system channel): `_EXEMPT` with the reason.
-6. `tests/snapshots/openapi.json` — regenerate:
-   `.venv/bin/python scripts/generate_openapi.py > tests/snapshots/openapi.json`
+6. `tests/snapshots/openapi.json` — regenerate with `make update-openapi-snapshot`.
 
 ## Traps that have actually bitten
 
@@ -122,5 +136,7 @@ sender falls back to the raw email/id rather than dropping the row.
 The middleware writes a row per unaudited mutating request and per declared
 sensitive read, and `audit.retention_days` defaults to 365.
 `scripts/audit_volume_estimate.py` measures rows/day, the top actions, and
-the projected table size; `audit.sampling.<action>` is an opt-in,
-deterministic per-action sampler. Never sample a security-relevant action.
+the projected table size. `audit.sampling.<action>` exists in
+`config/instance.yaml.example` and `src/audit_helpers.py::should_sample`, but
+no audit write calls it, so setting it changes nothing today. Never sample a
+security-relevant action once it is wired.

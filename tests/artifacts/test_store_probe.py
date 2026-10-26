@@ -1,10 +1,10 @@
 import threading
-import time
 
 import pytest
 from app.instance_config import ArtifactsStoreCredentials
 from src.artifacts import store_probe
 from src.artifacts.store_probe import cached_probe_store, probe_store, reset_probe_cache
+from tests._wait import wait_until
 from tests.artifacts.fakes import FakeObjectStore
 
 CFG = {
@@ -164,12 +164,20 @@ def test_concurrent_callers_share_one_in_flight_probe(monkeypatch):
         release.wait(5)
         return {"ok": True, "error": None}
 
+    lookups = []
+    real_fresh_cached = store_probe._fresh_cached
+
+    def counting_fresh_cached(key):
+        lookups.append(key)
+        return real_fresh_cached(key)
+
     monkeypatch.setattr(store_probe, "probe_store", slow_probe)
+    monkeypatch.setattr(store_probe, "_fresh_cached", counting_fresh_cached)
     results = []
     threads = [threading.Thread(target=lambda: results.append(cached_probe_store())) for _ in range(5)]
     for thread in threads:
         thread.start()
-    time.sleep(0.2)
+    wait_until(lambda: len(lookups) == 5 and calls, timeout=5)
     release.set()
     for thread in threads:
         thread.join(10)

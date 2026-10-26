@@ -403,18 +403,23 @@ def test_post_message_idle_timeout_emits_run_error_and_releases_lock(env, monkey
     assert r2.status_code == 200
 
 
-def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch):
+@pytest.mark.parametrize("failure_kind", ["generic", "plugins"])
+def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch, failure_kind):
     """M1: if `attach()` seats the sink but `send_user_message` then raises,
     the sink must still be detached — otherwise it lingers in `live.sinks`
     forever (undrained queue, skewed linger/pause lifecycle) — and the turn
     lock must still be released so a follow-up call isn't wedged too."""
     from fastapi.testclient import TestClient
 
+    from app.chat.manager import SessionPluginsChanged
     from app.chat.streaming_sink import StreamingSink
 
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
-    manager.send_raises = RuntimeError("boom")
+    manager.send_raises = {
+        "generic": RuntimeError("boom"),
+        "plugins": SessionPluginsChanged(session_id),
+    }[failure_kind]
     _patch_manager(monkeypatch, manager)
 
     # The default TestClient re-raises unhandled server exceptions in-test
@@ -427,7 +432,9 @@ def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(
         json={"input": "hi"},
         headers=_auth(env["owner_token"]),
     )
-    assert r.status_code == 500
+    assert r.status_code == (500 if failure_kind == "generic" else 409)
+    if failure_kind != "generic":
+        assert r.json()["detail"] == {"code": manager.send_raises.code, "message": str(manager.send_raises)}
 
     assert manager.attached == [session_id]
     assert manager.detached == [session_id]
@@ -1281,7 +1288,7 @@ def test_a_confirmed_loss_stops_the_stream_before_the_grace_period(monkeypatch):
             return self
 
         async def __anext__(self):
-            await asyncio.sleep(3600)
+            await asyncio.Event().wait()
             raise StopAsyncIteration
 
     class RecordingManager:
@@ -1366,9 +1373,12 @@ def test_the_renewer_starts_before_attach_so_a_slow_spawn_is_covered(env, monkey
     from app.api import agent_sessions
 
     renewed_during_attach: list[str] = []
+    renewal: dict[str, asyncio.Event] = {}
 
     async def _recording_renew(lock_key, lock_holder):
         renewed_during_attach.append(lock_key)
+        if "event" in renewal:
+            renewal["event"].set()
         return agent_sessions._RENEW_OK
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
@@ -1378,8 +1388,9 @@ def test_the_renewer_starts_before_attach_so_a_slow_spawn_is_covered(env, monkey
 
     class _SlowAttachManager(FakeManager):
         async def attach(self, chat_id, sink):
-            # Long enough for several renewal ticks — a real spawn is slower.
-            await asyncio.sleep(0.1)
+            renewal["event"] = asyncio.Event()
+            if not renewed_during_attach:
+                await asyncio.wait_for(renewal["event"].wait(), timeout=5)
             return await super().attach(chat_id, sink)
 
     manager = _SlowAttachManager()
@@ -1654,17 +1665,23 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
     from app.coordination.factory import coordination
 
     monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.05)
-    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.005)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_TTL_S", 0.2)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.2)
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
 
+    backend = coordination()
+    clock = {"now": backend._now()}
+    monkeypatch.setattr(backend, "_now", lambda: clock["now"])
+
     renewal_results: list[str] = []
+    renewed = asyncio.Event()
     real_renew = agent_sessions._renew_turn_lease
 
     async def _recording_renew(lock_key, lock_holder):
         result = await real_renew(lock_key, lock_holder)
         renewal_results.append(result)
+        renewed.set()
         return result
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
@@ -1688,7 +1705,9 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
             if self.i >= self.n_frames:
                 raise StopAsyncIteration
             self.i += 1
-            await asyncio.sleep(0.005)  # faster than _SSE_HEARTBEAT_S
+            await asyncio.wait_for(renewed.wait(), timeout=5)
+            renewed.clear()
+            clock["now"] += 0.15
             if self.i == self.n_frames:
                 return {"type": "done", "id": f"f{self.i}"}
             return {"type": "token", "text": "x", "id": f"f{self.i}"}
@@ -1701,7 +1720,7 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
             self.detached.append(session_id)
 
     manager = RecordingManager()
-    sink = ContinuousSink(n_frames=80)  # ~80 * 5ms = 400ms > the 0.2s TTL
+    sink = ContinuousSink(n_frames=30)
 
     competitor_result: dict[str, bool] = {}
 
@@ -1710,8 +1729,7 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
         n_events = 0
         async for _chunk in gen:
             n_events += 1
-            if n_events == 60 and "acquired" not in competitor_result:
-                # ~300ms elapsed — comfortably past the original 200ms TTL.
+            if n_events == 20 and "acquired" not in competitor_result:
                 competitor_result["acquired"] = coordination().lease_acquire(lock_key, "competitor", ttl_s=600)
 
     asyncio.run(_drive())
@@ -1835,7 +1853,7 @@ def test_an_unexpected_renewal_exception_propagates_and_does_not_leak_the_pendin
 
         async def __anext__(self):
             try:
-                await asyncio.sleep(1000)
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
                 self.anext_cancelled = True
                 raise
@@ -1873,6 +1891,7 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
 
     from app.api import agent_sessions
     from app.coordination.factory import coordination
+    from tests._wait import wait_until
 
     # Heartbeat kept LONG (not the 0.02 s used elsewhere in this file) so no
     # `: keepalive` tick fires within the test's sleep window — a fired
@@ -1893,13 +1912,15 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
 
         def __init__(self):
             self.anext_cancelled = False
+            self.entered = asyncio.Event()
 
         def __aiter__(self):
             return self
 
         async def __anext__(self):
+            self.entered.set()
             try:
-                await asyncio.sleep(1000)
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
                 self.anext_cancelled = True
                 raise
@@ -1918,15 +1939,15 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
     async def _drive():
         gen = agent_sessions._event_stream(manager, "sess-disconnect", sink, lock_key, lock_holder)
         driver = asyncio.ensure_future(gen.__anext__())
-        # Let the loop run through at least one heartbeat tick so `pending`
-        # (the sink's own `__anext__()` task) is created and still in flight.
-        await asyncio.sleep(0.06)
+        await asyncio.wait_for(sink.entered.wait(), timeout=5)
         assert not driver.done()
         driver.cancel()
         with pytest.raises(asyncio.CancelledError):
             await driver
-        # Give the generator's `finally` a turn of the loop to complete.
-        await asyncio.sleep(0.02)
+        await asyncio.to_thread(
+            wait_until,
+            lambda: sink.anext_cancelled and manager.detached and coordination().lease_owner(lock_key) is None,
+        )
 
     asyncio.run(_drive())
 
@@ -1961,8 +1982,11 @@ def test_cancellation_during_the_lease_release_itself_still_releases_the_lease(m
     lock_holder = "holder-1"
     assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
 
+    import threading
+
     release_started = asyncio.Event()
     release_finished = asyncio.Event()
+    may_finish = threading.Event()
     real_release = coordination().lease_release
     main_loop: asyncio.AbstractEventLoop | None = None
 
@@ -1973,9 +1997,7 @@ def test_cancellation_during_the_lease_release_itself_still_releases_the_lease(m
         # the set() call thread-safely.
         assert main_loop is not None
         main_loop.call_soon_threadsafe(release_started.set)
-        import time as _time
-
-        _time.sleep(0.15)
+        assert may_finish.wait(5)
         real_release(key, holder)
         main_loop.call_soon_threadsafe(release_finished.set)
 
@@ -2004,6 +2026,7 @@ def test_cancellation_during_the_lease_release_itself_still_releases_the_lease(m
         driver.cancel()
         with pytest.raises((asyncio.CancelledError, StopAsyncIteration, StopIteration)):
             await driver
+        may_finish.set()
         # The release, once started, must complete despite the cancellation.
         await asyncio.wait_for(release_finished.wait(), timeout=2.0)
 
@@ -2208,7 +2231,7 @@ def test_a_pending_card_s_deadline_bounds_when_idle_timeout_actually_fires(monke
                     "id": "s1:2",
                     "seq": 2,
                 }
-            await asyncio.sleep(1000)
+            await asyncio.Event().wait()
             raise StopAsyncIteration
 
     class RecordingManager:
@@ -2568,7 +2591,7 @@ def test_a_denied_caller_touches_neither_the_object_store_nor_the_memory_repo(en
             memory_calls.append("create")
 
     monkeypatch.setattr(agent_sessions, "object_store", lambda: _TripwireStore())
-    monkeypatch.setattr(agent_memory, "agent_memories_repo", lambda: _TripwireMemories())
+    monkeypatch.setattr(agent_memory, "memory_notes_repo", lambda: _TripwireMemories())
 
     for method, path, body in _SESSION_ROUTES:
         r = _call(env["client"], method, path.format(sid=sid), body, env["other_token"])

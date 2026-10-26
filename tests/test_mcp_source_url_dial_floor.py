@@ -191,7 +191,12 @@ def test_startup_report_never_raises(monkeypatch, caplog):
         raise RuntimeError("repository unavailable")
 
     monkeypatch.setattr(repos, "mcp_sources_repo", _boom)
-    report_refused_mcp_source_urls()
+    with caplog.at_level(logging.ERROR, logger="app.api.mcp_policy"):
+        assert report_refused_mcp_source_urls() == 0
+
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR and r.name == "app.api.mcp_policy"]
+    assert len(errors) == 1
+    assert errors[0].exc_info[0] is RuntimeError
 
 
 def _seed_granted_http_tool(source_id: str, tool_id: str, exposed_name: str, url: str) -> None:

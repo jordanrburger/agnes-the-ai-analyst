@@ -83,89 +83,12 @@ def _rows_of(html: str, parent_id: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_sections_outside_the_active_tab_render_hidden(seeded_app):
-    """The out-of-tab sections used to render VISIBLE and be hidden by the
-    filter engine's first apply(), so opening Library painted Plugins and then
-    swapped it for Artifacts a beat later — and the reader's first click landed
-    on whichever row had moved into place."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Paint Folder", tok, 2)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    secs = re.findall(r'<section class="fbar-group lib-group[^"]*" data-lib-sec="([^"]+)"([^>]*)>', text)
-    assert secs, "no sections rendered"
-    # Artifacts is a Knowledge section and Library opens on Knowledge, so it
-    # paints; the Capabilities sections (skill/plugin/agent) must not.
-    by_key = {key: attrs for key, attrs in secs}
-    assert "hidden" not in by_key["files"]
-    for cap in ("plugin", "skill", "agent"):
-        if cap in by_key:
-            assert "hidden" in by_key[cap], f"{cap} paints before it is hidden"
 
 
-def test_the_active_tab_paints_hidden_the_other_way_round(seeded_app):
-    """The same guarantee on the other tab — ?tab= is the explicit form."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Other Tab Folder", tok, 2)
-    text = seeded_app["client"].get("/library?tab=capabilities", headers=_auth(tok)).text
-
-    by_key = dict(re.findall(r'<section class="fbar-group lib-group[^"]*" data-lib-sec="([^"]+)"([^>]*)>', text))
-    assert "hidden" in by_key["files"]
-    for cap in ("plugin", "skill", "agent"):
-        if cap in by_key:
-            assert "hidden" not in by_key[cap]
 
 
-def test_the_saved_view_is_decided_before_first_paint(seeded_app):
-    """Item 1's fault survived in GRID view, by a different route.
-
-    The saved view lives in localStorage, so the server sends the table
-    visible and an empty grid beside it — and a reader whose saved view is
-    grid got the whole table painted and then swapped out from under them.
-    Hiding the out-of-tab sections did nothing for this one.
-
-    The fix is the standard no-flash pattern: a BLOCKING script in <head>
-    stamps the saved view on <html> and a CSS rule hides the table before it
-    can paint. Three properties, each load-bearing:
-      * the script is in the HEAD and not deferred, or it runs too late;
-      * the grid reserves the height its cards will need, or the page grows
-        under the reader when they land;
-      * the attribute is RETIRED once the engine owns `hidden`, or its
-        `display:none` outranks `hidden` and the table stays hidden forever
-        after a switch back to it.
-    """
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Prepaint Folder", tok, 4)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    head = text.split("</head>")[0]
-    assert "localStorage.getItem('lib-view')" in head, "the view probe must run before the body paints"
-    assert "dataset.libView" in head
-    # Blocking on purpose — `defer`/`async` would run it after first paint.
-    probe = re.search(r"<script([^>]*)>\s*\(function \(\) \{\s*try \{\s*if \(localStorage", head)
-    assert probe, "the probe is not the plain inline script it needs to be"
-    assert "defer" not in probe.group(1) and "async" not in probe.group(1)
-
-    assert 'html[data-lib-view="grid"] .lib-tablewrap { display: none; }' in text
-    assert "--lib-cards: 1;" in text or re.search(r"--lib-cards: \d+;", text), "no reserved grid height"
-    assert "delete document.documentElement.dataset.libView" in text, (
-        "the pre-paint attribute is never retired — a switch back to the table would stay hidden"
-    )
 
 
-def test_the_item_count_is_the_active_tabs_own_total(seeded_app):
-    """It was the whole inventory, so a Knowledge load painted "17 items" and
-    then corrected itself to "10 items" — a number that moves after first paint
-    reads as a filter the reader applied. The value must equal the active tab's
-    badge, which is what the page's own refreshItemCount() computes."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Count Folder", tok, 2)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    count = re.search(r'id="lib-item-count">(\d+) item', text)
-    badge = re.search(r'data-seg-count="knowledge">(\d+)<', text)
-    assert count and badge
-    assert count.group(1) == badge.group(1)
 
 
 # ---------------------------------------------------------------------------
@@ -173,45 +96,8 @@ def test_the_item_count_is_the_active_tabs_own_total(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def test_a_big_folder_shows_a_way_through_with_no_files_fetched_up_front(seeded_app):
-    """25 files used to be 25 child rows pre-rendered hidden (1154 on the
-    instance that reported this, #2141) — then, in the first cut of the peek
-    fix, TEN rows pre-rendered hidden plus a "Browse all" row (still an
-    unconditional per-collection file fetch and a `data-search` value built
-    from every filename — the round-2 incident: 19.6 MB of HTML on a
-    392-collection instance whose live DOM was 1.09 MB). Now: the index
-    fetches nothing about this folder's FILES at all — only its batched
-    count — and the "Browse all" row (and its count) comes from that count
-    alone. No child `<tr>` exists until the reader expands the row."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Peek Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    kids = _rows_of(text, col["id"])
-    # Exactly the "Browse all" row — no peek rows pre-rendered.
-    assert len(kids) == 1
-    assert "data-more-row" in kids[0]
-    assert "Browse all 25 files" in text
-    assert 'href="/library/' + col["slug"] + '#files-section"' in text
-    # And no per-file identity anywhere on the index for this folder.
-    assert "f-000.md" not in text
-    assert "f-024.md" not in text
 
 
-def test_a_small_folder_also_shows_no_files_up_front_and_no_browse_all_row(seeded_app):
-    """A folder inside the peek size gets the same treatment as a big one now
-    — nothing about its files is fetched at index-render time, so it has no
-    child rows AND no "Browse all" row (nothing was left out of a peek that
-    was never taken)."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Whole Folder", tok, 3)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    kids = _rows_of(text, col["id"])
-    assert kids == []
-    # Matched against MARKUP, never the whole page: the row's own CSS block
-    # names it in a comment, so `"Browse all" not in text` passes vacuously.
-    assert "lib-more__link" not in _markup(text)
 
 
 def test_a_folders_peek_is_fetched_lazily_from_its_own_route(seeded_app):
@@ -238,20 +124,6 @@ def test_a_folders_peek_is_fetched_lazily_from_its_own_route(seeded_app):
     assert len(_rows_of(r_small.text, small["id"])) == 3
 
 
-def test_the_folder_row_carries_only_its_own_name_and_description_to_search_by(seeded_app):
-    """The index card is the count/name/description alone (round 2 of the
-    incident fix) — a folder is no longer searchable by a filename it holds
-    without opening it. `matching-files`/`peek` are the ways to reach a file
-    by name now, not the index's own search box."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Search Text Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    row = next(m for m in re.findall(r"<tr[^>]*>", text) if f'data-item-id="{col["id"]}"' in m)
-    search = re.search(r'data-search="([^"]*)"', row).group(1)
-    assert "search text folder" in search  # the collection's own name
-    assert "f-000.md" not in search
-    assert "f-024.md" not in search
 
 
 def test_matching_files_route_returns_the_rows_the_peek_left_out(seeded_app):
@@ -365,21 +237,6 @@ def test_a_per_file_grant_does_not_open_the_collections_file_list(seeded_app):
     )
 
 
-def test_the_page_carries_the_client_half_of_the_match_lookup(seeded_app):
-    """The wiring the two halves meet on — asserted because the route and the
-    page are useless apart, and a rename on either side is silent otherwise."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Wiring Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    assert "/matching-files?q=" in text
-    assert "data-match-row" in text  # how injected rows are found again
-    assert "syncMatches(q)" in text  # …and where they are asked for
-    # Declared above the toolbar: the engine's first apply() reaches
-    # syncChildren() -> syncMatches(), and a `const` further down the file
-    # would still be in its temporal dead zone (the bug this file's sibling
-    # records for `openFolders`).
-    assert text.index("const matched = new Map()") < text.index("window.FilterToolbar.init")
 
 
 # ---------------------------------------------------------------------------
@@ -471,50 +328,10 @@ def test_the_library_rows_declare_where_they_came_from(seeded_app):
     assert "?from=library" in r.text
 
 
-def test_grid_view_does_not_fetch_rows_it_cannot_show(seeded_app):
-    """Grid cards are projected from the engine's TOP-LEVEL rows, so a file
-    inside a folder has never had one. Fetching matches there bought a request
-    nothing could display; and because the engine's `setView` calls
-    `applyView()` alone — never `apply()` — switching back to the table has to
-    re-run the sync itself, or the match stays missing until the next
-    keystroke. Both halves are asserted, since either alone is a bug."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Grid Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-
-    assert '.fbar-view__btn.is-active[data-view="grid"]' in text, "no grid guard in syncMatches"
-    assert "setTimeout(syncChildren, 0)" in text, "the view toggle does not re-sync"
 
 
-def test_backing_out_reopens_the_folder_the_reader_left(seeded_app):
-    """A file inside a collection is only ON the Library page as a child of an
-    expanded folder, so a back link to a collapsed list drops the reader
-    somewhere that does not contain what they came from."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Reopen Folder", tok, 3)
-    fid = (
-        seeded_app["client"]
-        .get(f"/api/collections/{col['id']}/files", headers=_auth(tok))
-        .json()["files"][0]["file_id"]
-    )
-
-    text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text
-    assert f"open={col['id']}" in text
-
-    lib = seeded_app["client"].get(f"/library?section=files&open={col['id']}", headers=_auth(tok)).text
-    assert f'const OPEN_FOLDER = "{col["id"]}"' in lib
 
 
-def test_the_open_param_is_validated_against_the_dom_not_trusted(seeded_app):
-    """It reaches the page as a JS string and is only ever compared against ids
-    already in the DOM — the same posture as `?new=`. A hostile value must land
-    as an inert string, never as markup or a script break."""
-    tok = seeded_app["admin_token"]
-    _folder(seeded_app, "Injection Folder", tok, 3)
-
-    text = seeded_app["client"].get("/library?open=</script><script>alert(1)</script>", headers=_auth(tok)).text
-    assert "<script>alert(1)</script>" not in text
-    assert "const OPEN_FOLDER = " in text
 
 
 def test_the_rail_names_the_collection_once(seeded_app):

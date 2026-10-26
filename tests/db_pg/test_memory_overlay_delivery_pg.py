@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 
 from tests.db_pg._memory_delivery_util import memory_world
@@ -18,7 +20,7 @@ def _delivery(proposal, arm="candidate"):
 
     overlay = build_overlay([proposal], memory_items_rows_for([proposal.get("target_id")])) if arm == "candidate" else None
     return CheckDelivery(
-        session_id="s1", arm=arm, audience=DeliveryAudience(groups=frozenset(), domain_ids=None), overlay=overlay
+        session_id="s1", arm=arm, audience=DeliveryAudience(reader=MemoryReader.member(()), domain_ids=None), overlay=overlay
     )
 
 
@@ -28,10 +30,10 @@ def _open_update(world, target_id, statement):
     proposals = improvement_proposals_repo()
     created = proposals.create(
         action="update", subject="bench", target_id=target_id,
-        payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "audience": "all"},
+        payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
-    return proposals.get(created["id"])
+    return proposals.get(created["id"], reader=MemoryReader.organisation())
 
 
 def test_an_update_check_sees_the_candidate_revision_and_not_the_current_one(world):
@@ -57,7 +59,7 @@ def test_a_retire_check_sees_neither_statement(world):
     repo = improvement_proposals_repo()
     created = repo.create(action="retire", subject="bench", target_id=item_id, payload={"domain_ids": ["md_company"]})
     repo.claim_for_evaluation(limit=10)
-    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(repo.get(created["id"])))
+    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(repo.get(created["id"], reader=MemoryReader.organisation())))
     assert "BENCH-OLD" not in "\n".join((files or {}).values())
 
 
@@ -81,3 +83,18 @@ def test_a_normal_caller_never_sees_a_candidate(world):
     _open_update(world, item_id, "BENCH-NEW Bench is the is_bench flag.")
     bundle = build_agent_bundle({"id": "fin1"})
     assert all("BENCH-NEW" not in i["content"] for i in bundle["approved"])
+
+
+def test_a_candidate_that_widens_a_group_item_to_everyone_reaches_a_non_member(world):
+    from app.chat.memory_rules import render_memory_rule_files
+
+    world.add_domain("md_company", "md_company", "md_company")
+    group_id = world.add_group("Closed", [], ["md_company"])
+    item_id = world.approve(
+        "BENCH-OLD Bench is anyone with zero billable hours.", domains=["md_company"], audience=f"group:{group_id}"
+    )
+    proposal = _open_update(world, item_id, "BENCH-NEW Bench is the is_bench flag.")
+    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(proposal))
+    assert "BENCH-NEW" in "\n".join((files or {}).values())
+    baseline = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(proposal, "baseline"))
+    assert "BENCH-OLD" not in "\n".join((baseline or {}).values())

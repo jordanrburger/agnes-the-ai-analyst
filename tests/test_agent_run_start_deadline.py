@@ -112,7 +112,7 @@ class TestAQueuedFreshRunPastTheDeadline:
         class SlowManager:
             async def create_session(self, **kwargs):
                 calls.append("create_session")
-                await asyncio.sleep(1.5)
+                _deadline(monkeypatch, 1)
                 return SimpleNamespace(id="chat-slow")
 
             async def attach(self, *args, **kwargs):
@@ -133,9 +133,9 @@ class TestAQueuedFreshRunPastTheDeadline:
             calls.append("bind_mandate")
 
         monkeypatch.setattr(headless, "_bind_mandate", record_mandate)
-        _deadline(monkeypatch, 1)
+        _deadline(monkeypatch, 3600)
         payload = {
-            **_fresh_payload(datetime.now(UTC) - timedelta(seconds=0.5)),
+            **_fresh_payload(datetime.now(UTC) - timedelta(seconds=2)),
             "mandate": {"amount_usd": "5.00", "task": "buy one report"},
         }
         try:

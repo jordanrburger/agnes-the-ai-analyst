@@ -29,7 +29,8 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are four ways in:
+There are four ways in (five where your administrator has turned on the browser editor, see
+[Writing and editing in the browser](#writing-and-editing-in-the-browser)):
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -47,7 +48,7 @@ There are four ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). Each card shows the
+[Systems](/artifacts?view=systems), under **Design systems**. Each card shows the
 system's colours and a type sample. Select one to see its details beside the list, a prompt to give your agent, **Use in new artifact**
 and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
@@ -96,9 +97,9 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all under [Content systems](/artifacts?view=content-systems), a
-tab of the Artifacts page, in two groups: **Document types** and **Writing
-styles**. The ⓘ beside the title explains how the three choices fit together.
+Browse them all under [Systems](/artifacts?view=systems), a
+tab of the Artifacts page, in the **Document types** and **Writing
+styles** groups below the design systems. The ⓘ beside the title explains how the three choices fit together.
 Each card says when to use it. Select one to see its details beside the list:
 what it is for, what it is a good fit and not a fit for, a document type's
 outline or a writing style's limits, **Copy chat prompt** to ask your agent for
@@ -111,17 +112,167 @@ and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the
 example artifact**, and a style's page links the showcase article opened on that
-style. Administrators add them with **Add worked examples** on the
-Content systems tab; importing never overwrites an example someone changed.
+style. Administrators add them with **Add examples › Add worked examples** on the
+Systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-panel has a ready prompt to copy. Likewise, **New design system** on the
-[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+panel has a ready prompt to copy. Likewise, **New › New design system** on the
+[Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
+
+## Writing and editing in the browser
+
+Where your administrator has turned on the browser editor, you can write a
+Markdown document, or edit one you published, without leaving {{ brand }}. At
+[Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
+of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
+editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
+Markdown the editor cannot keep safely, such as text with HTML inside it). The document
+menu of a draft shows the same **Edit** to an Editor.
+
+What you type lives in a **working copy**: your private text, visible to nobody
+else. It is saved as you type and the header of the editor says where it stands: *Saving*,
+*Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
+tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
+
+- **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
+  checklists, tables, images, quotes, code and dividers. Select text to get the
+  short formatting menu. **Insert** (+) adds a table, image, divider, code block,
+  checklist or quote. An image is stored inside the document and shrunk if it is
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
+- **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
+  Every divider becomes a *page break* and starts a new slide.
+- **Ask {{ brand }}.** In the browser editor, select
+  text inside one paragraph, or whole paragraphs, and choose the sparkle button in the
+  short menu. The **{{ brand }}** tab opens next to the document. Choose **Rewrite**,
+  **Shorten** or **Make formal**, or describe what you want and send it. The proposal
+  appears beside the text, with the old text struck through. **Accept** replaces the
+  text as one step that **Undo** brings back; **Reject** drops it. Under a proposal, **Shorter**, **Rewrite** and **More formal**, or a message, ask
+  {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
+  the AI model with the request. If a follow-up fails or you cancel the wait, the previous
+  proposal stays and can still be accepted. A request keeps running when you click
+  elsewhere, select other text or switch tabs; only **Cancel waiting** stops it, and the answer waits
+  in the conversation until you accept or reject it. Follow-ups on a proposal end when you select
+  other text, edit the document, accept, reject or close the tab. Nothing changes until you
+  accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
+  sends the same request on the text as it is now; if you delete that text, **Insert instead**
+  adds the proposal where it was. A message you type while a proposal is open is read by {{ brand }} in
+  that context: "even shorter" refines the proposal, while "add a checklist below this" adds new text and
+  counts as rejecting the open proposal, which stays in the conversation. **Shorter**, **Rewrite** and
+  **More formal** always refine it. It does
+  not work on images, tables, code or locked blocks. Each person has a daily spending
+  limit; when it is used up the tab says when it resets. The selected text and a little
+  of the text around it are sent to the AI model your administrator configured.
+  To act on a comment, open the **Comments** tab and choose **Ask {{ brand }} to fix this**
+  under an open comment. {{ brand }} revises the commented passage and shows the comment
+  text it was given (cut to 2,000 characters) above the proposal. For a comment on the
+  whole document, select the passage first, then choose the button. Accepting never
+  changes the comment's status: mark it **Addressed** on the published page when you are happy.
+  To turn a whole document into a deck, open the **{{ brand }}** tab and choose
+  **Split into slides**. {{ brand }} reads the type and the first words of each block
+  (never images or locked blocks) and marks where each slide would start (as proposed page breaks); nothing is
+  rewritten. **Accept** adds page breaks as one step and switches the page to Slides.
+  **Undo** removes the page breaks only: the page stays in Slides, and the **Document / Slides**
+  toggle switches it back. Very long documents are refused, and the request counts against
+  the same daily limit.
+  To put a summary at the top of a document, open the **{{ brand }}** tab and choose
+  **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
+  paragraph at the top, under the first heading if the document starts with one, of any
+  level (on the first slide in Slides).
+  The whole text is sent to the AI model your administrator configured, except code,
+  images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
+  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
+  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
+  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  part and use the selection actions instead. The request counts against the same daily limit.
+  To add a drawing, open the **{{ brand }}** tab and choose **Diagram**. Describe what to draw in the box, for
+  example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
+  shows the drawing with a caption; **Accept** inserts it as one step after the paragraph, list or table you were in (at the
+  end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
+  Your request, the selected text and up to 2,000 characters of the text around the insertion point
+  are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  A drawing in the editor is shown as a picture; to change it, delete it and ask again.
+  The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
+  she answers a question about the document, rewrites the selected text, adds new text, or
+  draws a diagram (a selected heading is drawn from, not rewritten). New text shows where it
+  will go, for example "after the paragraph you were in" or "at the end of the document";
+  **Accept** adds it as one step and **Undo** removes it, and it needs fresh text if you edit
+  that paragraph meanwhile. Your message, the selected text and the text of the whole document
+  (without code, diagrams, web addresses behind links and images) are sent to the AI model
+  your administrator configured, and the request counts against the same daily limit; a
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  change the whole document, select the part you want changed and ask again. When a rewrite
+  would change the structure of the selected text, **Insert below the selection** adds it
+  under the selection and **Copy text** copies it.
+- **Page.** **Page** sets how the document looks when it is read: the font of the
+  headings and of the body text and the width of the page (**Normal**, **Wide**
+  or **Full**). Each font menu offers **Default** (it names the font it resolves to:
+  the design system's font, otherwise Inter) and 21 bundled families grouped as Sans
+  and Serif, such as Roboto, Lato, Open Sans, Playfair Display and Lora; type in the
+  menu to find one. Each family is shown in its own typeface. Headings are set in a semibold weight, which Lato does not have,
+  so its headings appear bold. The choice
+  is kept in the header of the document, so it travels with the text; change it
+  back the same way, it is not part of Undo. A published version keeps the fonts
+  it was published with, so it looks the same on every device and never changes
+  later. When the browser editor is on, every new Markdown version is shown in
+  Inter unless you choose another font here; versions published earlier are not
+  changed.
+- **Design system.** Under **Page**, **Design system** gives the document the
+  colours of one of your organization's design systems, and its fonts when they
+  are among the fonts Agnes bundles (otherwise Markdown pages use Inter, and a font
+  stylesheet linked from another website is not loaded; a font you pick under
+  **Page** always wins). The picker pins the version it
+  shows, so the look does not change when the design system is updated; when a
+  newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
+  A design system without a dark look is shown light, even on a dark screen.
+  **None** removes it. **Preview** and the published page use exactly this look.
+  If you publish through the CLI or an agent, they can name a different design
+  system than the header: Agnes refuses that (`design_system_conflict`) instead of
+  guessing, so change one of the two.
+- **Preview.** **Preview** shows the saved text exactly as a reader would see
+  it. Nothing is published.
+- **Publish.** **Publish** makes a new version of the artifact, or, for a new
+  document, a new artifact. You can add a short note on what changed and
+  keywords; they start from the previous version's. If someone published a newer
+  version while you were editing, you are shown what differs and choose how to
+  go on (see below). Your working copy is never lost.
+- **Comments.** On an existing artifact, the comments button lists its open
+  comments. **Show in text** highlights the passage a comment is about, or says
+  the text has changed since.
+- **If a newer version exists.** When someone, or an agent, published a newer
+  version after you started (or the version you started from was deleted), the
+  editor shows both side by side: a **Visual** view with the paragraphs, headings
+  and tables only one side has marked, and a **Code** view with the Markdown
+  lines that differ. You choose one of three ways on:
+  **Switch to the new version** discards your changes and starts again from the
+  newest version; **Take parts of it** lets you pick, change by change, whether to
+  keep your text or take the newest version's, and puts the result in the editor
+  so you can keep editing; **Publish mine on top** keeps your text as it is and
+  publishes it as the next version, and the newer version stays in the history.
+  You can download your text first, or decide later and keep editing.
+- **If it changed somewhere else.** If the same working copy was saved from
+  another tab, you choose between the other version and yours. You can download
+  your text first.
+
+Some documents cannot be edited here without risking changes you did not make:
+documents with HTML written inside the text, footnotes, or special-character
+codes such as `&copy;`. {{ brand }} says so before you can change anything, and you
+can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
+shown as locked blocks and kept exactly as written. A **Final** artifact cannot
+be edited; reopen it as a draft first.
 
 ## Sharing
 
@@ -141,7 +292,9 @@ Then choose **who can open the link**:
 - **Everyone signed in** to {{ brand }}
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
-  **password**. Your admins may have turned public links off for the whole
+  **password**: tick **Require a password to open the link** under this
+  choice, type the password and save. Untick it to remove the password.
+  Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
   with until public links are turned back on. Pick another option to change
@@ -167,8 +320,14 @@ Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
 what the link shows. The cover comes from one of three places, in this order:
 
 1. **author** — an image an Editor uploaded.
-2. **extracted** — an image found inside the document itself: the one it
-   names for link previews, or else its first large embedded picture.
+2. **extracted** — the image the document itself names for link previews
+   (an embedded `og:image`). Other pictures in the document are never used.
+   A version published before {{ brand }} stopped using other pictures keeps
+   the cover it had until you publish a new version or upload a cover. When
+   the document names none and you publish from the web editor, {{ brand }}
+   uses a picture of the top of your document, laid out on a narrow page so the
+   text stays readable at link-preview size; a document whose top part holds a
+   table with more than six columns gets no such picture.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
@@ -183,6 +342,13 @@ agnes artifact create --html report.html --cover cover.png
 agnes artifact cover set <id> cover.png
 agnes artifact cover clear <id>
 ```
+
+The editor's picture is taken when you press Publish and is skipped, without
+stopping the publish, when the document starts with an HTML or diagram block,
+an Agnes suggestion is open or the picture takes too long. Each version has its
+own: a new version published without one shows the generated card, and an
+uploaded cover always wins. The picture shows the text at the top of the
+document, so check it before you make a link public.
 
 Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
@@ -247,15 +413,21 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
+Write a comment and press **Post**; under a comment, **Reply** opens the reply
+box and **Post** sends it. Every time on the artifact's pages reads the same
+way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
+"6 days ago", then the date. Hover a time to see the exact date and time with
+its time zone.
+
 The side panel shows comments of every status until you pick one. The
-**Filter and sort threads** button, marked with a dot while it hides
+**Filter and sort comments** button, marked with a dot while it hides
 something, opens a small menu: choose **Open**, **Addressed** or
 **Dismissed** under *Status* to see only those. While a status is chosen, the
-others are hidden along with their highlights in the document, the thread
-count reads "3 of 12 threads", and a **Status: …** label under the button
+others are hidden along with their highlights in the document, the comment
+count reads "3 of 12 comments", and a **Status: …** label under the button
 names the choice; its × or **Clear filters** shows everything again. Your
 choice is remembered in this browser. A comment you post is always shown, even
-when the chosen status would hide it. The highlights in the document always match the threads the
+when the chosen status would hide it. The highlights in the document always match the comments the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that
@@ -265,22 +437,22 @@ your browser for every artifact you review.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the **Filter and
-sort threads** menu has a *People* field; click into it and the list of
+When the list has comments from at least two people, the **Filter and
+sort comments** menu has a *People* field; click into it and the list of
 people drops down. Pick
-one or more people to see only the threads
+one or more people to see only the comments
 they wrote or replied to (a mention does not count), search the list by name,
-or choose **Me** for your own threads. You can combine it with the status
-filter. Clicking an author's name in a thread or reply filters to that person
-too. The threads that match stay whole, with the matching replies marked, and
+or choose **Me** for your own comments. You can combine it with the status
+filter. Clicking an author's name in a comment or reply filters to that person
+too. The comments that match stay whole, with the matching replies marked, and
 the highlights in the document follow the filter. Remove a person with the
 chip above the list, or use **Clear filters**.
 
 On a phone the document fills the screen with a bar at the bottom. Tap the
-thread count to read the comments full screen, and **Add comment** to write
-one on the whole document. Select text in the document and the action becomes
-**Comment on selection**. Tapping a comment that quotes a passage takes you
-back to the document at that passage, and **Back to thread** returns you to the
+comment count to read the comments full screen, and **Comment** to write
+one on the whole document; with text selected in the document, **Comment**
+writes one on that passage instead. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to comment** returns you to the
 comment. A comment you have not sent yet is kept when you close the dialog.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
@@ -288,10 +460,12 @@ the review page says so, keeps your text and sends it on its own as soon as
 {{ brand }} is back (it keeps trying for about three minutes).
 
 As the author, read the open comments, publish a new version that takes
-them into account, and mark each comment **addressed** in that version (or
-dismiss it with a note). An Editor can **pin** a specific version as the one
-the link shows, go back to the latest, and **compare** any version with the
-current one.
+them into account, and mark each comment **Addressed** in that version (or
+**Dismiss** it with a note). Readers of the link see the **current version**:
+the newest one, unless an Editor chose **Make current version** on an older
+one in **Version history**; going back to the newest is the same choice. **Compare
+with current version** shows what changed between any version and the current
+one.
 
 A comparison can show the two versions side by side, as they look: the
 blocks of text that changed are highlighted (green in the newer version, red
@@ -314,6 +488,13 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+You can fill in and send the form from the review page too. While the form holds
+answers you have not sent, the review page does not replace the document with a
+newer version; it offers the newer version instead, so nothing you typed is lost.
+
+The form's send button can be an ordinary submit button. Only pressing the
+button sends the answers: pressing Enter in a field of the form sends nothing.
+
 If the same person answers twice, their latest answer is the current one and
 the earlier ones stay as history. The form does not show a previous answer
 back. To keep answers private, turn off **Comments are visible to everyone who
@@ -324,10 +505,19 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment. You can only mention people who can read that comment:
+link to your comment; if they have a personal artifact agent, that notice can
+come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
+
+When someone replies in a comment thread you started or replied in, you may
+also get an email with their reply and a link to it, if your administrator has
+turned reply emails on. You never get an email about your own reply, and a reply
+that mentions you sends you only the mention email. In **Settings →
+Notifications**, under **Artifact comments**, choose what emails you: mentions
+and replies (the default), mentions only, or nothing. Nothing also stops mention
+emails; mentions still reach you in {{ brand }}.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
@@ -392,7 +582,11 @@ ways they can run:
 
 - **Shared** — the queries run once for everyone, under an account your
   admin manages, and every reader sees the same numbers. Good for a team
-  dashboard.
+  dashboard. That account has to be able to read every table your queries
+  use. The account picker on the artifact's Data panel marks an account
+  that cannot, and switching to shared (or publishing a new version) with
+  it is refused and names the tables; an admin has to give the account
+  access to them.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
@@ -404,6 +598,30 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+Each query returns at most as many rows as your admin allows per live-data
+query (5,000 unless they changed it). A query can ask for fewer with its own
+`max_rows`; one that names none gets the full allowance, including after an
+admin raises it. Queries published before October 2026 had 5,000 written
+in for them and keep that limit until you publish them again without
+`max_rows`.
+
+Per-reader data is the recommended mode, and a new report uses it unless you
+name an account for shared data that covers everyone the report is shared
+with. A report starts with live data off, so its numbers appear once its
+queries are published and a mode is chosen. Per-reader numbers are computed
+when a reader first opens the report: nothing runs when you publish. If the
+version's security check is still running, the page shows the data as held and
+loads the numbers by itself when the check passes. For shared data, the first
+run is queued as soon as the queries and settings are valid. A new version
+with unchanged queries keeps its numbers; with changed queries the numbers are
+computed again on the next open (per reader) or queued when you publish
+(shared).
+
+The author sets how often the data may be refreshed. Until the next refresh
+is allowed, *Refresh data* in the document menu stays greyed out and says, in
+your local time, when it becomes available again; it turns back on by itself
+at that time.
+
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
 approved definition, and each number is marked *verified* only while the
@@ -412,11 +630,23 @@ enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
 version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
-is and when it expires. An approved metric is needed to publish one; ask the
+is and when it expires. This works the same in shared and per-reader reports:
+a number is verified because of how it is computed, not because of who looks.
+In a per-reader report each reader sees their own latest numbers on that
+page, and a number that has not been computed yet is shown as pending; open
+the document to run it. When a reader's access limits the rows or columns a
+calculation could read, the number is marked *Verified calculation · your
+data* (*Verified calculation · shared data* in a shared report): the right
+approved calculation ran, but it covers only the data that access permits.
+Numbers stored before this state existed need one refresh before they can
+show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
-a report** on the metric's page); only numbers from approved metrics that are
-due are refreshed, and never numbers from your own SQL.
+a report** on the metric's page). The owner or an admin of a certified query
+can do the same on the certified query's page. Only numbers from approved
+metrics and from certified queries that are due are refreshed, a certified query
+only while its certification is current and its daily check is healthy, and
+never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -424,33 +654,46 @@ narrow its numbers: list the dimensions in `reader_filters` (and set
 metric's owner decides which of its approved dimensions readers may really
 filter by, on the metric's page, and can switch that off at any time. A
 reader's filter narrows what the entry already shows and can never widen it;
-a filter that matches nothing returns no rows. A filtered number in a shared
-report is verified like any other and can be inspected in *Check numbers*
-while it is kept; a number computed for one reader in a per-reader report
-stays unverified. From the command line use `agnes artifact query <id> <name>
+a filter that matches nothing returns no rows. A filtered number is verified
+like any other and can be inspected in *Check numbers* while it is kept; the
+filter a reader chose is shown separately from any limit their access puts on
+the data. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
-*verified* only while that certification stands, its daily check passes and
-the artifact's data runs under the account the query was certified as. If the
-artifact runs as a different account, such as a service account, the number is
-shown as unverified.
+*verified* only while that certification stands and its daily check passes.
+It does not matter which account runs it: a reader's own result need not equal
+the certified reference answer.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
 *At risk* or *Off track* is the author's own assessment of the number against
 a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
-{{ brand }}'s statement about where the number comes from. A number is shown
+{{ brand }}'s statement about where the number comes from (*Verified
+calculation · your data* when the reader's access limits what it covered). A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
-Open *Check numbers* in the document menu to see the proof.
+Open *Check numbers* in the document menu to see the proof. For a number that
+is not verified, that page says why (the data is too old, it reads a remote
+table, it comes from the author's own SQL, or its approval was withdrawn) and
+what to do next: refresh the numbers, ask the author to change the report, or,
+when certification would help, choose **Request certification**. That opens a
+short form where you choose what the number should come from, an existing
+metric, a certified query or a new metric you describe. The report you came
+from is recorded with the request, and if someone already asked for the same
+thing your request is added to theirs as a vote.
+
+In a report built from the starter, key numbers sit in a grid that wraps on a
+narrow screen, and the kit keeps cards, tables and charts inside their
+container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
 cards say so instead of showing old numbers. A card the filter does not
-apply to says *Filter not applicable*, and a target that ignores the filter
-says so. *Reset* returns to the report as published, and *Check numbers*
+apply to says which restriction stops it: the metric's owner has switched that
+filter off, the number does not support that dimension, or the report does not
+offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
 opens the proof of exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
@@ -460,6 +703,58 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+### Actions in a report
+
+When your administrator has turned report actions on, an author can publish
+**actions** with a version: each one pins an agent you are allowed to run
+(for example one that files a task in your tracker) and a task written in
+the author's words with `{alias}` placeholders for numbers from the report's
+queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
+`task` and `inputs` (which maps each alias to a query name of the same
+version) and publish with `agnes artifact update <id> --actions actions.json`
+or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
+brace. Each placeholder is replaced by the numbers as plain text: a single value
+as itself, one row as `column: value` pairs, and several rows as a header line of
+column names followed by one line per row with the values separated by ` | `. A
+note says how many rows are shown when the result was cut, and `no rows` appears
+when the query returned none.
+
+A reader opens an action from the report: the author puts
+`<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
+the document, which draws a button that opens {{ brand }}'s own action page in a
+new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
+page; it shows no status and carries no numbers. To use a particular
+result of a filtered table or chart, the author can add
+`results="revenue=<result id>"`, which hands over only that result's opaque id.
+The page names the agent and shows nothing else until the reader prepares the
+action.
+
+A reader **prepares** an action first. {{ brand }} takes the numbers from
+that reader's own results on the server, never from the page, and shows the
+task as the author wrote it with those numbers in it, how many rows each input
+has, whether it was cut short, whether the numbers are verified and when they
+were computed. The result is a private preview that only that reader can open,
+valid for ten minutes; preparing again replaces it. If the report was
+republished while the page was open, preparing is refused and you open the
+action again on the current version. Nothing is recomputed between the preview
+and the chat.
+
+**Open in chat** starts an ordinary conversation with the pinned agent and
+puts the task in the message box, under a line saying it is a task proposed by
+the report author. Nothing is sent: you can read and edit it, and it goes only
+when you press Send. After that it behaves like any other chat, with your own
+permissions and the usual approval for anything that changes a connected
+system. Opening is refused when the preview expired or was replaced, the report
+was republished, you no longer have access to the numbers or the agent, or the
+link also names a conversation, comment, question or agent.
+
+Publishing a new version without `actions` keeps the previous version's
+declarations, also while an administrator has report actions turned off, so
+nothing is lost while the feature is dark.
+
+Actions need an agent the reader may run. Read what a version declares with
+`agnes artifact actions <id>`.
 
 ## The Artifacts page
 
@@ -495,8 +790,8 @@ keeps the tab it starts from, its filters, its sort and its grouping and fields.
 The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
-fit, the rest wait under **more** after the tabs. Design systems, Content
-systems and Trash cannot be saved as views.
+fit, the rest wait under **more** after the tabs. Systems and Trash cannot
+be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep
@@ -508,7 +803,7 @@ its description or filters and **Save view**, or **Delete view**; **Undo** in
 the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
-On a phone, one menu holds every view, Design systems and Trash.
+On a phone, one menu holds every view, Systems and Trash.
 Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
@@ -521,10 +816,13 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **Tags** (your own), **Status** (draft
-or final), **Data** (live or static), **Owner**, **Agent**, **Topic** (the
-topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
-tags), **Access** (private, selected
+lists the things you can filter by: **My labels** (your own, private),
+**Kind** (page, report or app; report only when your instance has metric
+governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Tags** (the public tags an artifact carries, the same for everyone, unlike
+your labels; where the web editor is on, clicking a tag on an artifact's page
+or in the list filters the list by it, and clicking it in the list again
+removes that filter), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
 not). Pick one to see its values and how many artifacts each would show with
@@ -532,23 +830,23 @@ your other filters. Status, Data, Access, Edited and Comments always list all
 their values, so the menu reads the same every time: a value with nothing in
 it right now shows 0, muted, and you can still pick it, for example for a
 saved view that should catch artifacts with open comments when they come.
-Tags, Owner, Agent and Topic list only the values your artifacts carry.
+My labels, Owner, Agent and Tags list only the values your artifacts carry.
 **Edited** takes one range at a time, since a shorter range sits inside the
 longer ones; select the chosen one again to clear it. Elsewhere, tick as many
 as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
-them. **Tags** and **Topic** can also ask for all of the ticked values: a
-switch at the top of their list chooses between **Any** and **All**. Tags start
-on **All**, topics on **Any**, and the chip says which, such as "Tags, all of:
-board, q3". **Clear all** removes every filter at once, and **Undo** in the
+them. **My labels** and **Tags** can also ask for all of the ticked values: a
+switch at the top of their list chooses between **Any** and **All**. My labels
+start on **All**, Tags on **Any**, and the chip says which, such as "My labels,
+all of: board, q3". **Clear all** removes every filter at once, and **Undo** in the
 message that follows brings them back. Each filter you use appears as a chip under
-the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
+the search box, such as "Owner: You, Priya Raman" or "My labels, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
 
 The list loads 200 artifacts at a time, in the current order, and loads the
 next ones as you scroll to the end (or select **Load more**). The line under the
-list says how many of how many are loaded. A search, a single topic and a tag
+list says how many of how many are loaded. A search, a single tag and a label
 look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
@@ -556,34 +854,46 @@ count with a + means more may match further down.
 artifact is a card that opens with a small preview of how it looks now, or
 **List** (a table). The layout you pick applies on every tab and is remembered
 in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. It is read
+when it scrolls away, so a long grid stays quick. When the
+`artifact_static_previews` switch is on, a card shows its cover image, or a
+placeholder when it has none, and loads no live preview. A preview is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. Each card has a checkbox
+itself. Select a card or a row, anywhere outside its checkbox and buttons,
+to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
+A trashed artifact cannot be opened, so its card or row opens its details
+page instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
-ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
+ticked one, for the same actions on several artifacts as in the list. Once
+you have ticked one, selecting another card or row ticks or unticks it
+instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
+With the web editor on, a card also shows the artifact's tags by default; untick **Tags** in Display to hide them. Summary, my labels and marks stay off cards until you tick them.
 
 Display then sets the order under **Ordering**: last edited, created, title or
 most opened, and best match while you search. When the order is not the default, Display
 carries a dot and the bar above the list says so (for example "Sorted by
 title"). Display also groups the list by status,
-owner, agent, tag, access or when it was last edited, each group with a count
+owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
-tags, summary, marks (new, live data, open comments, link warnings), who made
+tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
 readership on; off by default), and when it was created or last edited. An artifact with
-several tags appears under each of them, and tags are ordered as in your
-**Tags** list, most used first. {{ brand }} remembers your display
+several labels appears under each of them, and labels are ordered as in your
+**My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New artifact** opens a dialog to upload an HTML or Markdown file or paste
+**New page** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
-design system. Publishing opens the new artifact. On the Design systems tab,
-**New design system** creates a design system instead.
+design system. Publishing opens the new artifact. On the Systems tab,
+**New › New design system** creates a design system instead.
 
-**What can artifacts do?** (the ⓘ button) shows six situations, each with a
-prompt to copy and hand your assistant. When All I can see or My
-work is empty, the same situations show in full, with **New artifact**.
+**What can you make here?** (the ⓘ button) lists what you can ask for, under
+**Pages** (Report, Deck, Living page, Live dashboard) and **Apps** (Team tool,
+Form). Pointing at one shows a short animation of the result and the prompt;
+**Ask Agnes** opens a new chat with that prompt filled in, and the copy button
+copies it. Where Apps are off it's called **What can artifacts do?** and lists
+the pages only. When All I can see or My work is empty, the same choices show
+in full, with **New page**.
 **My watches**, above the list, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
@@ -595,12 +905,20 @@ view or send its link to a colleague, and it survives a refresh.
 ### What a row tells you
 
 Each row starts with a coloured dot for its status: green for final, grey for
-a draft. Then come the title, your tags and a one-line summary, who made it
+a draft. Then come the title, its tags and a one-line summary, who made it
 (an agent shows with its own mark, and whose agent it is), who can open it,
 and how long ago it was last edited; hover a date to see the exact time. Small
 marks appear only when they apply: **New** (shared with you and not opened
 yet), live data, the number of open comments, and for your own artifacts a
 password or a public link that expires soon.
+
+When your instance has metric governance on, a page whose current version has
+at least one query bound to an approved metric or a certified query is a
+**report**, and its row says "Report · 3 verifiable numbers". The count is the
+number of bound queries, so two on one metric count twice. It tells you the
+page can show verified numbers, not that they are verified right now: that is
+judged each time the page is opened. Pick **Kind: Report** in the filter to
+see only reports (pages still include them); a page that only uses its own SQL is not one.
 
 The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
@@ -610,62 +928,55 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
-### Details beside the list
+A channel that posts to a URL of yours can send one extra request header with
+every delivery, for a receiver that wants an API key (`Authorization` or an
+`X-…` header). The watches page shows the header's name, never its value. You
+set it in the dialog or on the watches page by filling **Auth header name** and
+**Auth header value** when you choose a URL; leave both empty for no header. To
+replace or remove it later, use the command line (`agnes artifact channel add`
+and `agnes artifact channel update`, with `--header-stdin` so the value stays
+out of your shell history) or ask your agent.
 
-Select a row to see its details beside the list without leaving it. At the
-top sit **Share** (if you can share it), then icons that open the artifact in
-a new tab, watch it, and under **⋯** copy its link or move it to the trash.
-The expand icon opens its full details page, which is also where its settings
-are if you can change them. Below come the title and the summary. To rename
-it, select the pencil that appears beside the title (always shown on a touch
-screen) or double-click the title.
+On your own artifact's page, the **Webhooks** section sends a signed notice to a
+URL of yours when a version is published, someone comments or reads, or the
+artifact is about to expire. Enter the receiver URL, pick the events and select
+**Add webhook**; **Send test** tries the URL first. When the personal artifact
+agent is on, the form is for URLs only, because that agent already follows your
+own artifacts; webhooks that point to your agent from before stay listed and can
+be removed. A receiver that needs its own key takes the same optional **Auth
+header** (name and value) as a channel: it is stored encrypted and never shown
+again, and the table lists only its name. The value is sent with the test too.
 
-Then one line per property: **Status** (select it to switch between draft and
-final), **Access** (who can open it), **Owner**, the agent that made it if an
-agent did, **Tags**, **Data** (static or live, and for live data whether each
-reader sees their own) and **Edited**, with the current version. Remove a tag
-with its ×, and **Undo** brings it back; **Add tag** opens a list of the tags
-you use, most used first, with a check beside the ones on this artifact.
-Select a tag to put it on or take it off. Typing narrows the list to tags not
-on it yet, so Enter adds the first match, and **Create tag** at the end of the
-list makes a new one. Only you see your tags.
+### An artifact's details page
 
-**Share**, or selecting **Access**, opens a dialog where the owner, or an
-admin, decides who can open the artifact. **Who can open it** chooses between
-only the people and groups listed, everyone signed in to {{ brand }}, or anyone
-with the link; making it public asks you first, and a public link can ask for
-a password. Under **People and groups**, add a person or one of your groups
-and give each one a role: **Reader** opens it, **Commenter** also comments,
-**Editor** also changes it and its settings. While everyone who can open it may
-comment, a Reader can comment too, and the dialog says so. Each change says
-what it did, in the dialog and in a message, and both offer **Undo**. A group
-an admin added that you are not in shows as such; you can remove it, after
-confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
-comments on a final artifact. If
-you cannot share it, **Access** says how you got access and who can change it.
+Select **Open settings** (or **Open details**, if you cannot edit the
+artifact) in a row's or card's **…** menu to open the artifact's own
+page, in the same tab. There you share it, set it as draft or final, watch it,
+read and answer comments, see its versions and, if you can edit it, change its
+settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
+**My labels** section lists the private labels you put on it. Add a label by
+typing it and pressing Enter, and remove one with its ×. A label is at most
+40 characters. Only you see your labels, and selecting one opens the list
+filtered by it.
 
-**Activity** shows the latest open comments, with the passage each one is
-about, a link to reply and a link to review mode for the rest, then the latest
-versions. Counting readers, letting readers ask {{ brand }} about it, whether
-everyone sees all comments (and, if you can edit but not share, who can
-comment), presentation, reminders, webhooks and the details of live data are
-on the full settings page; its **Artifacts** link brings you back to the same
-list with the details still open.
+The **Summary and tags** section shows the artifact's **tags**: public words
+that everyone who can open it sees in the page header and can filter the list
+by. If you can edit the artifact, **Edit tags** changes them at once, as a
+comma-separated list of at most 20 tags of at most 40 characters, without
+publishing a new version. A new version keeps the current tags unless you send
+its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
+to the same list.
 
-Press Escape or the close button to hide the details. On a narrow screen the
-details slide in over the list.
-
-The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
-opens the details with the tag list ready, and **Share…**, which opens the
-**Share** dialog with the people search ready. **Add tag…** on the bar for ticked rows uses the same
-tag list. While you filter by tags, those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
+labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
+the bar for ticked rows adds a label to all of them. While you filter by labels,
+those labels are shown first on every row.
 
 ### Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
 every row shown. A bar above the list then marks them final or reopens them as
-drafts, adds a tag, watches them or moves them to the trash; in **Trash** it
+drafts, adds a label, watches them or moves them to the trash; in **Trash** it
 restores them. Actions that need edit rights appear only when you can edit at
 least one of the ticked artifacts, and an action that cannot apply to any of
 them is greyed out. Artifacts you are not allowed to change are skipped, and
@@ -677,14 +988,39 @@ Press / to jump to the search box and F to open Filter. Inside Filter, the
 arrow keys move between the filters, the right arrow opens one, the up and
 down arrows move between its values, Space ticks a value, the left arrow goes
 back, and Escape closes the menu. Pointing at a filter with the mouse opens it
-too. Tab moves through the rows, and Enter shows the details of the row you
-are on.
+too. Tab moves through the rows, and Enter opens the artifact of the row you are
+on.
+
+### In the macOS app
+
+The Agnes app for macOS has its own Artifacts page with the same four views —
+**All I can see**, **My work**, **Sent to me** and **Watching** — a search, a
+Draft/Final filter and a sort by last update, creation or title. Each artifact
+is a card with its title, summary, owner, who can open it, status, last update,
+open comments and tags; **Load more** brings the next cards.
+
+Click a card to see the artifact's details:
+
+- its versions, with the current one marked;
+- its comments and their replies, where you can add a comment or reply when
+  you are allowed to comment;
+- **Watch**, which sends you its new versions and comments the same way a
+  watch from the web list does. If you have not chosen where watched changes
+  go yet, the app sends you to [My watches](/me/artifact-watches) to set it up
+  once;
+- **Read as text**, a plain-text view of the document for a quick read. Charts,
+  layout and live data appear only in the real document;
+- **Open**, which opens the artifact in your browser at its usual link.
+
+Creating, editing, sharing and settings stay on the web: **New artifact** in
+the app opens [Artifacts](/artifacts) in your browser. The app needs a current
+Agnes CLI; with an older one, its Artifacts entry opens the web page instead.
 
 ## Finding artifacts and linking them
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; **Display**'s
+keywords, the decisions recorded on it, the owner and your own labels, puts the best match first (a new search starts on *Best match*; **Display**'s
 ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
@@ -727,6 +1063,32 @@ copies any of the four. In the command line the Knowledge map is
 
 ## Following and presenting
 
+- {{ brand }} can **follow** artifacts for you, once your administrator has
+  switched the personal artifact agent on for you (it can be limited to some
+  groups). You follow an artifact by creating
+  or publishing it, commenting or replying on it, being mentioned in it or
+  having it shared with you; just opening one follows it for 14 days. In your
+  first follow {{ brand }} also looks back 30 days at what you already took
+  part in. A follow is private to you and different from a watch: it decides
+  which changes concern you, a watch decides where updates are delivered.
+  Unfollow an artifact and nothing you do on it follows it again until you
+  follow it by hand. Turn automatic following off for yourself with
+  `agnes artifact follow settings --auto-follow off`; read what you follow with
+  `agnes artifact follow list` and the changes with `agnes artifact events`.
+- Once you follow something, {{ brand }} gives you a **personal agent** (see
+  [Agents](/documentation/agents)). It reads the changes on what you follow and
+  sends you a message in {{ brand }} only when one matters to you; an
+  important one also reaches Slack or Telegram if you have linked them. A
+  mention or a share reaches you once: through your agent's message, or the
+  usual notice when the agent has not written about it within about five
+  minutes. It can
+  read only what you can read and can never change an artifact. Pause it with
+  `agnes artifact follow settings --pause` and resume with `--resume`; its
+  settings also show when it paused itself because this month's allowance for
+  it was used up. See what it did with `agnes personal-agent runs`.
+  Once a day it also sends a digest of what it parked and how many changes it
+  left alone; read it, and report a change it should have told you about, at
+  [Your artifact agent](/me/personal-agent).
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
@@ -747,7 +1109,8 @@ copies any of the four. In the command line the Knowledge map is
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
-  document menu.
+  document menu. A deck that runs its own slide controls opens as its
+  author built it, and *Present as slides* still works.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not
@@ -894,11 +1257,15 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
 agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact actions <id>          # the report actions a version declares
+agnes artifact update <id> --markdown report.md --base-version 3 --actions actions.json
 agnes artifact decision list <id>
 agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
 agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing

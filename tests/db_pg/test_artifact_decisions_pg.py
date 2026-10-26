@@ -9,6 +9,8 @@ from src.artifacts.errors import Finalized, InsufficientLevel, InvalidContent, I
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OWNER = "dc-owner"
 READER = "dc-reader"
 COMMENTER = "dc-commenter"

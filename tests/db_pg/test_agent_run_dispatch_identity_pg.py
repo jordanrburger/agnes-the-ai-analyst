@@ -9,20 +9,13 @@ import pytest
 import sqlalchemy as sa
 
 from src.repositories.agent_runs_pg import RunDispatchRefused
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def env(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def env(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -31,10 +24,10 @@ def env(pg_engine, monkeypatch):
     from src.repositories.jobs_pg import JobsPgRepository
 
     yield SimpleNamespace(
-        engine=pg_engine,
-        runs=AgentRunsPgRepository(pg_engine),
-        protocol=AgentJobProtocolPgRepository(pg_engine),
-        jobs=JobsPgRepository(pg_engine),
+        engine=pg_engine_at_head,
+        runs=AgentRunsPgRepository(pg_engine_at_head),
+        protocol=AgentJobProtocolPgRepository(pg_engine_at_head),
+        jobs=JobsPgRepository(pg_engine_at_head),
     )
     db_pg.dispose()
 

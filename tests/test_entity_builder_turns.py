@@ -310,13 +310,15 @@ class TestNameAndDescriptionAreDerivedNotAsked:
         assert "IN ADDITION to the work of the turn, never instead of it" in prose
         assert "The BODY is the item" in prose
 
-    def test_both_fields_are_patchable_for_every_markdown_type(self):
+    @pytest.mark.parametrize("entity_type", ["skill", "agent", "plugin"])
+    def test_both_fields_are_patchable_for_every_markdown_type(self, entity_type):
         """The rule is only obeyable if the patch can carry them."""
-        from app.api.entity_builder import PATCHABLE
-
-        for type_ in ("skill", "agent", "plugin"):
-            assert "name" in PATCHABLE[type_]
-            assert "description" in PATCHABLE[type_]
+        out = _sanitize_patch(
+            {"name": "  jira-tools  ", "description": "  Files Jira issues.  "},
+            entity_type=entity_type,
+            categories=CATS,
+        )
+        assert out == {"name": "jira-tools", "description": "Files Jira issues."}
 
 
 def test_discarding_a_draft_leaves_for_the_library():

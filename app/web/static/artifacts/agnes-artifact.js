@@ -247,9 +247,37 @@
     }
   }
 
+  var cadenceTimer = null;
+  var CADENCE_SKEW_RETRY_MS = 30000;
+  var MAX_TIMEOUT_MS = 2147483647;
+  var CADENCE_MAX_RETRIES = 10;
+  var cadenceRetries = 0;
+
+  function watchCadence() {
+    if (cadenceTimer) { window.clearTimeout(cadenceTimer); cadenceTimer = null; }
+    if (!token || disconnected || !manifest || manifest.can_refresh || !manifest.next_allowed_at) { return; }
+    var due = Date.parse(manifest.next_allowed_at);
+    if (isNaN(due)) { return; }
+    cadenceRetries = 0;
+    scheduleCadenceCheck(due > Date.now() ? due - Date.now() + 1000 : CADENCE_SKEW_RETRY_MS);
+  }
+
+  function scheduleCadenceCheck(wait) {
+    cadenceTimer = window.setTimeout(function () {
+      cadenceTimer = null;
+      if (disconnected) { return; }
+      loadManifest().then(announce, function () {
+        if (disconnected || cadenceTimer || cadenceRetries >= CADENCE_MAX_RETRIES) { return; }
+        cadenceRetries += 1;
+        scheduleCadenceCheck(CADENCE_SKEW_RETRY_MS);
+      });
+    }, Math.min(wait, MAX_TIMEOUT_MS));
+  }
+
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
+      watchCadence();
       return body;
     });
   }
@@ -374,6 +402,57 @@
     }).catch(function () {});
   }
 
+  var HOLD_POLL_MS = 5000;
+  var HOLD_POLL_MAX_MS = 300000;
+  var holdPolling = false;
+  var holdExhausted = false;
+
+  function holdKey() {
+    var held = manifest && manifest.held;
+    return held ? held.state + "|" + (held.message || "") : "";
+  }
+
+  function followHold() {
+    if (holdPolling || holdExhausted || disconnected) { return; }
+    holdPolling = true;
+    var started = Date.now();
+    var delay = HOLD_POLL_MS;
+    var before = holdKey();
+    function finish() {
+      holdPolling = false;
+      if (holdKey() !== before) {
+        holdExhausted = false;
+        cache = {};
+        announce();
+      }
+    }
+    function poll() {
+      loadManifest().then(function () {
+        var held = manifest && manifest.held;
+        if (held && held.state === "pending" && !disconnected) {
+          if (Date.now() - started + delay > HOLD_POLL_MAX_MS) {
+            holdExhausted = true;
+            finish();
+            return;
+          }
+          window.setTimeout(poll, delay);
+          delay = Math.min(Math.round(delay * 1.5), 15000);
+          return;
+        }
+        finish();
+      }, function () {
+        if (disconnected || Date.now() - started + delay > HOLD_POLL_MAX_MS) {
+          holdExhausted = true;
+          holdPolling = false;
+          return;
+        }
+        window.setTimeout(poll, delay);
+        delay = Math.min(Math.round(delay * 1.5), 15000);
+      });
+    }
+    window.setTimeout(poll, delay);
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -395,6 +474,7 @@
               return call("/" + encodeURIComponent(name), { method: "GET" });
             });
           }
+          if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
         })
         .then(function (body) {
@@ -426,7 +506,7 @@
         var expires = current && current.expires_at ? Date.parse(current.expires_at) : NaN;
         var fetched = fetchedAt[name] || Date.now();
         var validUntil = Math.min(isNaN(expires) ? Infinity : expires, fetched + VERIFICATION_TTL_MS);
-        if (current && current.status === "verified" && validUntil <= Date.now()) {
+        if (current && (current.status === "verified" || current.status === "verified_narrowed") && validUntil <= Date.now()) {
           delete cache[name];
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
@@ -511,6 +591,7 @@
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
+        numbers: !!(manifest && manifest.numbers),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
@@ -601,6 +682,78 @@
        fight over the global; the first one wins and this one stays inert. */
     return;
   }
+
+  var ENTER_SUBMITS_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number|checkbox|radio)$/;
+
+  function isSubmitControl(el) {
+    if (!el || !el.form) { return false; }
+    if (typeof el.matches === "function" && el.matches(":disabled")) { return false; }
+    var tag = el.tagName;
+    if (tag === "BUTTON") { return el.type === "submit"; }
+    return tag === "INPUT" && (el.type === "submit" || el.type === "image");
+  }
+
+  function submitEvent(submitter) {
+    try {
+      return new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
+    } catch (unsupported) {
+      var event = new Event("submit", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "submitter", { value: submitter });
+      return event;
+    }
+  }
+
+  var submitting = [];
+
+  function dispatchSubmit(form, submitter) {
+    if (submitting.indexOf(form) !== -1) { return; }
+    submitting.push(form);
+    try {
+      var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
+      if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
+      EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
+    } finally {
+      submitting.splice(submitting.indexOf(form), 1);
+    }
+  }
+
+  function originalTarget(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : null;
+    var node = path && path.length ? path[0] : e.target;
+    if (node && node.nodeType !== 1) { node = node.parentElement; }
+    return node || null;
+  }
+
+  function clickedControl(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      var tag = path[i] && path[i].nodeType === 1 ? path[i].tagName : "";
+      if (tag === "BUTTON" || tag === "INPUT") { return path[i]; }
+    }
+    var target = originalTarget(e);
+    return target && typeof target.closest === "function" ? target.closest("button, input") : null;
+  }
+
+  function bridgeFormSubmission() {
+    window.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.isComposing) { return; }
+      var field = originalTarget(e);
+      if (field && field.form && field.tagName === "INPUT" && ENTER_SUBMITS_TYPES.test(field.type)) {
+        e.preventDefault();
+      }
+    }, true);
+
+    window.addEventListener("click", function (e) {
+      var control = clickedControl(e);
+      if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
+      window.setTimeout(function () {
+        if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }
+        dispatchSubmit(control.form, control);
+      }, 0);
+    }, true);
+  }
+
+  if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
 
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));

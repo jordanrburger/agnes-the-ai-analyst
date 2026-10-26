@@ -1,6 +1,5 @@
 {
   "issue": 2151,
-  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "collections_search returns HTTP 500 on the [redacted] instance — corpus retrieval was down for an entire skill run",
   "body": "Observed on [redacted], 2026-09-03 ~13:48–14:01 CEST, during a sales-proposal plugin run in web chat.\n\n`collections_search` returned **HTTP 500 on every attempt — six calls over ~13 minutes** — while other tools on the same session (semantic layer reads, `fact_search`, `collection_get`) worked normally. The skill degraded as designed (graph-only precedents, disclosed as ungrounded), but corpus retrieval being down silently weakens every retrieval-dependent workflow, and TCRD-187's A4 eval arm runs on this instance this week — a 500 streak during a graded run would tank grounding scores for reasons that have nothing to do with the model.\n\nNo request IDs available from chat; server logs for that window should show the traceback. Worth checking whether it correlates with the ongoing corpus re-ingestion (the SharePoint collection sync added ~1,150 files on 2026-09-02).\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
   "kind": null,

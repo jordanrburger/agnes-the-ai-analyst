@@ -28,17 +28,22 @@ CLASS_REGRESSION = "product regression"
 CLASS_IN_PRODUCTION = "already in production"
 CLASS_NOT_COMPARED = "not compared"
 
-REASON_NO_BASELINE = "no baseline result tonight"
+REASON_NO_BASELINE = "no baseline result"
 REASON_CHANGED = "test file differs between the baseline and candidate test commits"
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
-NO_BASELINE_VERDICT = "Without a baseline the night is AMBER, and the last green digest stays where it was."
+REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
+REASON_OUTSIDE_KNOWN_ISSUE = "fails outside its known issue; the baseline failed only the known way"
+NO_BASELINE_VERDICT = (
+    "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
+)
 
 TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
 TEST_MODULE_SUFFIX = ".py"
-NOT_TEST_CODE = ("tests/remote/known_issues.yaml",)
+KNOWN_ISSUES_FILE = "tests/remote/known_issues.yaml"
+NOT_TEST_CODE = (KNOWN_ISSUES_FILE,)
 FINISHED_JOB_RESULTS = ("success", "failure")
 PYTEST_FINISHED = ("0", "1")
 PYTEST_EXIT = {"2": "interrupted", "3": "internal error", "4": "usage error", "5": "no tests collected"}
@@ -95,7 +100,6 @@ class Verdict:
 
 @dataclass(frozen=True)
 class Candidate:
-    night: str
     tag: str
     digest: str
     commit: str
@@ -133,11 +137,9 @@ def unfinished_step(tests_result: str, outcome: dict[str, str] | None) -> str | 
         value = outcome.get(key, "")
         if value != "success":
             return f"tests: {what} did not pass ({value or 'not reached'})"
-    if outcome.get("budget_run") != "true":
-        return f"tests: tests/remote was not started: {outcome.get('budget_reason') or 'no time budget'}"
     code = outcome.get("pytest_exit", "")
     if code == "":
-        return "tests: tests/remote did not finish (stopped at its time budget, or cancelled)"
+        return "tests: tests/remote did not finish (stopped at its timeout, or cancelled)"
     if code not in PYTEST_FINISHED:
         return f"tests: tests/remote ended with pytest exit code {code} ({PYTEST_EXIT.get(code, 'unknown')})"
     scan = outcome.get("scan", "")
@@ -158,7 +160,7 @@ def classify(
 ) -> Verdict:
     verdict = Verdict(colour=GREEN, unfinished=list(unfinished))
     if cases is None:
-        verdict.colour = AMBER
+        verdict.colour = RED if verdict.unfinished else AMBER
         return verdict
     summary = summ.summarize(cases, known)
     verdict.passed, verdict.total = summary.passed, summary.total
@@ -176,6 +178,10 @@ def classify(
             outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
             if outcome == "passed":
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_REGRESSION))
+            elif outcome == "xfailed" and case.node_id in known and KNOWN_ISSUES_FILE not in baseline.changed:
+                verdict.failures.append(
+                    Failure(case.node_id, case.message, CLASS_REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE)
+                )
             elif outcome in summ.BASELINE_FAILING:
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_IN_PRODUCTION))
             elif outcome == "skipped":
@@ -183,14 +189,22 @@ def classify(
             else:
                 verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_ABSENT))
     for case, label in summary.known_failing:
-        baseline_word = (
-            summ.baseline_label(outcomes.get(case.node_id, summ.BASELINE_ABSENT)) if outcomes else "no baseline"
+        outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
+        comparable = (
+            baseline is not None
+            and baseline.cases is not None
+            and test_file(case.node_id) not in baseline.changed
+            and not baseline.shared_changes
         )
+        if comparable and outcome == "passed":
+            verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
+            continue
+        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
-    verdict.known_passing = [(case.node_id, entry.finding) for case, entry in summary.known_passing]
-    if verdict.of(CLASS_REGRESSION):
+    verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
+    if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
         verdict.colour = RED
-    elif verdict.unfinished or verdict.failures or not compared:
+    elif verdict.failures or verdict.known_passing or not compared:
         verdict.colour = AMBER
     return verdict
 
@@ -198,7 +212,6 @@ def classify(
 def next_last_green(colour: str, candidate: Candidate, previous: dict[str, Any] | None) -> dict[str, Any] | None:
     if colour == GREEN:
         return {
-            "night": candidate.night,
             "tag": candidate.tag,
             "digest": candidate.digest,
             "commit": candidate.commit,
@@ -222,7 +235,9 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return f"Baseline: no successful rc-baseline run tonight; no failure is compared with it. {NO_BASELINE_VERDICT}"
+        return (
+            f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
+        )
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
@@ -257,7 +272,7 @@ def render_summary(
 ) -> str:
     more = "- … and {n} more (see the junit artifact)"
     lines = [
-        f"## RC nightly {summ.clean(candidate.night)}: {verdict.colour}",
+        f"## RC acceptance {summ.clean(candidate.tag)}: {verdict.colour}",
         "",
         (
             f"Candidate `{summ.clean(candidate.tag)}` · digest `{summ.clean(candidate.digest)}` · "
@@ -284,16 +299,16 @@ def render_summary(
     lines += [
         "</details>",
         "",
-        f"**Known issues now passing (remove from known_issues.yaml?): {len(verdict.known_passing)}**",
+        f"**Known issues now passing (AMBER, remove them from known_issues.yaml): {len(verdict.known_passing)}**",
         "",
     ]
     if verdict.known_passing:
-        items = [f"- `{summ.clean(nid)}` → {summ.clean(finding)}" for nid, finding in verdict.known_passing]
+        items = [f"- `{summ.clean(nid)}` → {summ.clean(label)}" for nid, label in verdict.known_passing]
         lines += [*_capped(items, max_items, more), ""]
     if last_green:
         lines.append(
-            f"Last green: night {summ.clean(str(last_green.get('night', '')))}, "
-            f"`{summ.clean(str(last_green.get('tag', '')))}` (`{summ.clean(str(last_green.get('digest', '')))}`)."
+            f"Last green: `{summ.clean(str(last_green.get('tag', '')))}` "
+            f"(`{summ.clean(str(last_green.get('digest', '')))}`)."
         )
     else:
         lines.append("Last green: none recorded yet.")
@@ -319,10 +334,9 @@ def render_slack(
     max_items: int,
     colours: Mapping[str, str],
 ) -> dict[str, Any]:
-    headline = _slack_text(f"{SLACK_EMOJI[verdict.colour]} RC nightly {candidate.night}: {verdict.colour}")
+    headline = _slack_text(f"{SLACK_EMOJI[verdict.colour]} RC acceptance {candidate.tag}: {verdict.colour}")
     fields = [
         slack.field("Status", f"*{_slack_text(verdict.colour)}*"),
-        slack.field("Night", _slack_text(candidate.night)),
         slack.field("Candidate", f"`{_slack_text(candidate.tag)}`"),
         slack.field("Digest", f"`{_slack_text(short_digest(candidate.digest))}`"),
         slack.field("Commit", slack.link(candidate.commit_url, candidate.commit[:SHORT_HASH])),
@@ -331,11 +345,12 @@ def render_slack(
         slack.field("In production", str(len(verdict.of(CLASS_IN_PRODUCTION)))),
         slack.field("Not compared", str(len(verdict.of(CLASS_NOT_COMPARED)))),
         slack.field("Known", str(len(verdict.known_failing))),
+        slack.field("Known now passing", str(len(verdict.known_passing))),
     ]
     sections: list[str] = []
     if baseline is None or baseline.cases is None:
         sections.append(
-            _slack_text(f"No baseline result tonight: no failure was compared with the baseline. {NO_BASELINE_VERDICT}")
+            _slack_text(f"No baseline result: no failure was compared with the baseline. {NO_BASELINE_VERDICT}")
         )
     if verdict.unfinished:
         sections.append("*Did not finish*\n" + "\n".join(f"• {_slack_text(step)}" for step in verdict.unfinished))
@@ -348,7 +363,13 @@ def render_slack(
             sections.append(
                 f"*{_slack_text(cls.capitalize())}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
             )
-    sections.append(slack.link(candidate.run_url, "night run"))
+    if verdict.known_passing:
+        items = [f"• `{_slack_text(nid)}` ({_slack_text(label)})" for nid, label in verdict.known_passing]
+        sections.append(
+            "*Known issues now passing: remove them from known_issues.yaml*\n"
+            + "\n".join(_capped(items, max_items, "• … and {n} more"))
+        )
+    sections.append(slack.link(candidate.run_url, "RC acceptance run"))
     return slack.message(headline, sections, colour=colours[verdict.colour], fields=fields)
 
 
@@ -404,10 +425,13 @@ def evaluate(
     unfinished = [step for step in [unfinished_step(tests_result, outcome)] if step]
     notes: list[str] = []
     known_path = tests_dir / KNOWN
+    known: dict[str, Any] = {}
     if known_path.is_file():
-        known = summ.load_known(known_path)
+        try:
+            known = summ.load_known(known_path)
+        except summ.InputError as exc:
+            unfinished.append(summ.scanner.redact(f"tests: known_issues.yaml is invalid and was ignored ({exc})"))
     else:
-        known = {}
         notes.append("known_issues.yaml was not in the tests artifact: every failure counts as new.")
     cases = None
     junit = tests_dir / JUNIT
@@ -433,25 +457,24 @@ def _write_output(values: dict[str, str]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Colour the night RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "
-            "tonight's baseline, and write the job summary, the Slack message, a result record and the "
+            "Colour the RC acceptance run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "
+            "the newest successful baseline run, and write the job summary, the Slack message, a result record and the "
             "last green digest. Writes colour and telemetry_status to $GITHUB_OUTPUT. Exit 2 when an "
             "input is unreadable."
         )
     )
-    parser.add_argument("--night", required=True)
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--candidate-digest", required=True)
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--commit-url", required=True, help="link to the candidate commit")
-    parser.add_argument("--slack-green", required=True, type=slack.hex_colour, help="#RRGGBB bar of a GREEN night")
-    parser.add_argument("--slack-amber", required=True, type=slack.hex_colour, help="#RRGGBB bar of an AMBER night")
-    parser.add_argument("--slack-red", required=True, type=slack.hex_colour, help="#RRGGBB bar of a RED night")
+    parser.add_argument("--slack-green", required=True, type=slack.hex_colour, help="#RRGGBB bar of a GREEN run")
+    parser.add_argument("--slack-amber", required=True, type=slack.hex_colour, help="#RRGGBB bar of an AMBER run")
+    parser.add_argument("--slack-red", required=True, type=slack.hex_colour, help="#RRGGBB bar of a RED run")
     parser.add_argument("--tests-result", required=True, help="needs.tests.result")
     parser.add_argument("--tests-dir", required=True, type=Path, help="the downloaded tests artifact")
-    parser.add_argument("--baseline-dir", type=Path, help="the downloaded artifact of tonight's baseline run")
-    parser.add_argument("--baseline-run-url", default="", help="link to tonight's baseline run")
+    parser.add_argument("--baseline-dir", type=Path, help="the downloaded artifact of the baseline run")
+    parser.add_argument("--baseline-run-url", default="", help="link to the baseline run")
     parser.add_argument("--changed-files", type=Path, help="tests/remote files that differ between the test commits")
     parser.add_argument("--previous-last-green", type=Path, help="the last green record kept so far")
     parser.add_argument("--max-items", required=True, type=int, help="items listed per section")
@@ -462,7 +485,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--last-green-out", required=True, type=Path)
     args = parser.parse_args(argv)
     candidate = Candidate(
-        night=args.night,
         tag=args.candidate_tag,
         digest=args.candidate_digest,
         commit=args.candidate_commit,
@@ -482,7 +504,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         verdict, candidate, baseline, last_green, max_items=args.max_items, max_message_chars=args.max_message_chars
     )
     record = {
-        "night": candidate.night,
         "colour": verdict.colour,
         "telemetry_status": TELEMETRY_STATUS[verdict.colour],
         "candidate": {"tag": candidate.tag, "digest": candidate.digest, "commit": candidate.commit},

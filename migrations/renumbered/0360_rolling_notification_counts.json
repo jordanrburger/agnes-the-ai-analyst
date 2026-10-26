@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0360_product_events"
+  ],
+  "stamp": "0361_rolling_notification_counts"
+}

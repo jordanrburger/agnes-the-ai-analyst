@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from src.agent_runs import RUN_REPORT_DIRECTIVE
 
 
 class _AuthedClient:
@@ -372,12 +373,6 @@ def test_list_schedules_cross_owner_returns_404(other_client):
     assert resp.status_code == 404
 
 
-def test_list_schedules_includes_response_format_key(owner_client):
-    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
-    resp = owner_client.get("/api/v1/agents/briefing-bot/schedules")
-    assert "response_format" in resp.json()["data"][0]
-
-
 # ---------------------------------------------------------------------------
 # PATCH — update
 # ---------------------------------------------------------------------------
@@ -529,7 +524,7 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     assert payload["owner_user_id"] == "owner1"
     assert payload["owner_email"] == "owner@test.com"
     assert payload["agent_id"] == env["agent_id"]
-    assert payload["prompt"] == "invoke the briefing skill"
+    assert payload["prompt"] == f"invoke the briefing skill\n\n{RUN_REPORT_DIRECTIVE}"
     assert job["idempotency_key"].startswith(f"agent-schedule:{created['id']}:")
     # No response_format on this schedule — the enqueued job carries None,
     # not a stale/wrong value.
@@ -580,7 +575,9 @@ def test_run_due_appends_the_schema_directive_to_a_schedules_prompt(env, owner_c
 
     job = jobs_repo().get(agent_schedules_repo().get(created["id"])["last_job_id"])
     payload = job["payload_json"]
-    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT, keep_prose=True)}"
+    assert payload["prompt"] == (
+        f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT, keep_prose=True)}\n\n{RUN_REPORT_DIRECTIVE}"
+    )
     assert "JSON" in payload["prompt"]
     # A scheduled run's conversation is read by a person afterwards, so the
     # directive lets the answer stay an answer and closes it with the JSON --
@@ -1005,7 +1002,7 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "owner_user_id": "owner1",
         "owner_email": "owner@test.com",
         "agent_id": env["agent_id"],
-        "prompt": "invoke the briefing skill",
+        "prompt": f"invoke the briefing skill\n\n{RUN_REPORT_DIRECTIVE}",
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
         "origin": "schedule",

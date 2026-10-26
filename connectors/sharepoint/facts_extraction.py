@@ -627,7 +627,7 @@ def active_provider_limit_conditions() -> List[Dict[str, Any]]:
         return []
 
 
-def _condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+def condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
     """Whether ``condition`` (one row from :func:`active_provider_limit_conditions`)
     is still within its cooldown window — its own ``retry_after_s`` past
     ``last_seen`` when the provider gave one, else :data:`PROVIDER_LIMIT_COOLDOWN_S`.
@@ -663,7 +663,7 @@ def streamed_pass_suppressed_by_provider_limit() -> Optional[Dict[str, Any]]:
     :data:`PROVIDER_LIMIT_COOLDOWN_S`.
     """
     for condition in active_provider_limit_conditions():
-        if _condition_still_cooling_down(condition):
+        if condition_still_cooling_down(condition):
             return condition
     return None
 

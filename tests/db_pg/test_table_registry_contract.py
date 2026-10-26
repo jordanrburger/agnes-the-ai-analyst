@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (rather than bare `duckdb.connect`) so the
@@ -37,17 +35,8 @@ def _make_duckdb_repo(tmp_path):
     }
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -64,13 +53,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repo(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield bundle
 
 
@@ -110,6 +100,16 @@ class TestListNameIndex:
         index = repos["registry"].list_name_index()
         assert sorted(index) == [("t-a", "alpha"), ("t-b", "Beta"), ("t-i", "Agnes Internal")]
         assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
+
+
+class TestGetMany:
+    def test_returns_only_the_requested_rows(self, repos):
+        _seed(repos, "t-a", "alpha", source_type="keboola")
+        _seed(repos, "t-b", "beta", source_type="collection")
+        _seed(repos, "t-c", "gamma", source_type="bigquery")
+        rows = repos["registry"].get_many(["t-b", "t-a", "t-missing"])
+        assert [(r["id"], r["source_type"]) for r in rows] == [("t-a", "keboola"), ("t-b", "collection")]
+        assert repos["registry"].get_many([]) == []
 
 
 class TestCountNonInternal:

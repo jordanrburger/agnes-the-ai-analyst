@@ -154,7 +154,7 @@ See the [Migrating an existing VM to the non-root applier](#migrating-an-existin
   — is **unchanged**. Only the system tables (users, audit_log, RBAC,
   table_registry, sync_state, recipes, memory domains, …) move to PG.
 - **Two one-shot services run on every `docker compose up`.** `migrate`
-  runs `alembic upgrade head` against the new database; `data-migrate` runs
+  runs `python -m app.db_migrate` against the new database; `data-migrate` runs
   `python -m scripts.migrate_duckdb_to_pg` to copy any remaining rows from
   the DuckDB `system.duckdb` snapshot into PG. Both are idempotent — first
   deploy backfills, subsequent deploys are no-ops. `app` and `scheduler`
@@ -455,14 +455,14 @@ disable the overlay:
    cd /opt/agnes && docker compose up -d
    ```
 
-3. **Run `alembic upgrade head` against the managed PG** as part of your
+3. **Run `python -m app.db_migrate` against the managed PG** as part of your
    deploy pipeline (one-shot, no long-running service required):
 
    ```bash
    docker run --rm \
      -e DATABASE_URL="postgresql+psycopg://agnes:...@<your-managed-host>:5432/agnes" \
      ghcr.io/keboola/agnes-the-ai-analyst:stable \
-     alembic upgrade head
+     python -m app.db_migrate
    ```
 
    If this is the first cut-over from DuckDB, also run the data-migrate
@@ -572,7 +572,7 @@ password is confirmed in use.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `migrate` exits non-zero, `app` refuses to start | Failed `alembic upgrade head` — constraint violation, missing extension, or a data-shape conflict against an existing PG | `cd /opt/agnes && docker compose logs migrate`; address the offending revision (often a hand-applied schema change on a managed PG); re-run `docker compose up -d`. |
+| `migrate` exits non-zero, `app` refuses to start | Failed `python -m app.db_migrate` — constraint violation, missing extension, or a data-shape conflict against an existing PG | `cd /opt/agnes && docker compose logs migrate`; address the offending revision (often a hand-applied schema change on a managed PG); re-run `docker compose up -d`. |
 | `data-migrate` hangs > 5 min | Very large `audit_log`, a stuck PG lock, or DuckDB file held open by another process | `docker compose logs -f data-migrate`; if a single table is the culprit, run the script manually with `--only <table>` to triage: `docker compose run --rm data-migrate python -m scripts.migrate_duckdb_to_pg --only audit_log`. |
 | `/data/postgres` permission denied at container boot | Startup-script didn't run, or ran without the `chown -R 70:70 /data/postgres` step (older infra pin) | SSH in: `sudo chown -R 70:70 /data/postgres && cd /opt/agnes && docker compose restart postgres`. |
 | Disk full on `/data` | PG data + DuckDB snapshot + parquet uploads exceed the data-disk size | Raise `data_disk_gb` on the `customer-instance` module; `terraform apply` grows the disk in place and leaves the VM running. Then `sudo resize2fs /dev/disk/by-id/google-data` on the VM — ext4 grows online, with the containers still serving. (The startup script does this at boot, but the VM resource ignores startup-script changes, so a VM provisioned on an older module version only picks it up on a replacement.) |

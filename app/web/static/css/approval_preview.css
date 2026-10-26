@@ -154,3 +154,10 @@
   font-size: var(--text-sm);
   color: var(--ds-primary);
 }
+.cloud-chat-approval-excerpt .cloud-chat-approval-preview-card {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

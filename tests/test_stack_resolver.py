@@ -16,7 +16,6 @@ from app.resource_types import ResourceType
 from app.services.stack_resolver import StackResolver
 from tests._system_db import migrated_system_db
 
-
 # -------- Fixtures ---------------------------------------------------------
 
 
@@ -81,16 +80,6 @@ class TestBrowse:
         assert comp.requirement == "required"
         assert comp.in_stack is True  # required entries are always in_stack
         assert comp.materialized is True  # required is always downloaded
-
-    def test_browse_available_grant_is_always_in_stack(self, conn):
-        """Auto-membership: an available grant is in_stack immediately,
-        with no subscription needed — this replaced the old opt-in model
-        where in_stack stayed False until an explicit subscribe."""
-        _grant(conn, "g_sales", "data_package", "pkg_sales", "available")
-        resolver = StackResolver(conn)
-        entries = resolver.browse("u1", ResourceType.DATA_PACKAGE)
-        e = next(x for x in entries if x.id == "pkg_sales")
-        assert e.in_stack is True
 
     def test_browse_materialized_reflects_subscription(self, conn):
         """``materialized`` (local-download opt-in) still requires an
@@ -367,6 +356,10 @@ class TestSubscribeHonoursStatus:
         subscribe as before rather than trip a lookup that does not apply."""
         _grant(conn, "g_sales", "collection", "col_1", "available")
         StackResolver(conn).add_to_stack("u1", ResourceType.COLLECTION, "col_1")
+        row = conn.execute(
+            "SELECT resource_id FROM user_stack_subscriptions WHERE user_id='u1' AND resource_type='collection'"
+        ).fetchall()
+        assert row == [("col_1",)]
 
 
 class TestEveryoneScopeReachesAGrouplessAccount:

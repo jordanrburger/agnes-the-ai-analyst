@@ -49,6 +49,170 @@ def decision_message(row: dict[str, Any], *, agent_name: str, group: str, decide
     return f"{sentence} Reason: {note}" if note else sentence
 
 
+def template_url(template_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/agents?view=templates&tpl={quote(template_id, safe='')}"
+
+
+def _template_name(template_id: str) -> tuple[str, dict[str, Any] | None]:
+    from app.services.library_sharing import agent_template
+
+    row = agent_template(template_id)
+    return _one_line((row or {}).get("title") or (row or {}).get("name") or "your template"), row
+
+
+def template_decision_message(row: dict[str, Any], *, template_name: str, group: str, decider: str) -> str:
+    if row["status"] == "approved":
+        return f"{decider} approved sharing the template “{template_name}” with {group}. They can use it now."
+    sentence = f"{decider} declined sharing the template “{template_name}” with {group}."
+    note = _one_line(row.get("note") or "")
+    return f"{sentence} Reason: {note}" if note else sentence
+
+
+def _inbox_template_decision(row: dict[str, Any]) -> None:
+    if row.get("status") not in ("approved", "rejected") or row.get("decided_by") == row.get("requested_by"):
+        return
+    from app.notifications import publish_notification
+    from src.repositories import users_repo
+
+    requester = users_repo().get_by_id(row["requested_by"])
+    if requester is None or requester.get("active") is False:
+        return
+    name, template = _template_name(row["resource_id"])
+    if template is None:
+        return
+    group = _group_label(row)
+    group_label = "Everyone" if group == "everyone" else group
+    if row["status"] == "approved":
+        body = f"Shared with {group_label}"
+    else:
+        decider = person_name(users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None, "An admin")
+        note = _one_line(row.get("note") or "")
+        body = row_body(f"Share with {group_label} declined", decider, f"“{note}”" if note else None)
+    publish_notification(
+        str(requester["id"]),
+        {
+            "kind": "template_share_decision" if row["status"] == "approved" else "template_share_declined",
+            "title": name,
+            "body": body,
+            "url": template_url(row["resource_id"]),
+            "event_key": f"template_share_decision:{row['id']}"
+            if row["status"] == "approved"
+            else template_declines_event_key(row["resource_id"]),
+            "target_type": "store_entity",
+            "target_id": row["resource_id"],
+        },
+        reopen=row["status"] != "approved",
+    )
+
+
+def template_declines_event_key(template_id: str) -> str:
+    return f"template_share_declined:{template_id}"
+
+
+def sync_template_declines(template_id: str) -> None:
+    try:
+        from app.notifications import resolve_notifications
+        from app.services.library_sharing import unseen_declines
+
+        if not unseen_declines("store_entity", template_id):
+            resolve_notifications(template_declines_event_key(template_id), "No declines left to act on")
+    except Exception:
+        logger.warning("template-share: declines notice sync failed for %s", template_id, exc_info=True)
+
+
+def notify_template_shared_with_you(
+    template_id: str,
+    group_id: str,
+    *,
+    actor_id: str | None,
+    prior_group_ids: Collection[str] | None = None,
+    notified: set[str] | None = None,
+) -> None:
+    try:
+        from app.notifications import publish_notification
+        from src.grant_scopes import audience_id, carrier_group_id
+        from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+
+        carrier = carrier_group_id()
+        if not group_id or group_id == carrier:
+            return
+        name, template = _template_name(template_id)
+        if template is None:
+            return
+        owner_id = str(template.get("owner_user_id") or "")
+        owner = users_repo().get_by_id(owner_id) if owner_id else None
+        if owner is None or owner.get("active") is False:
+            return
+        group = user_groups_repo().get(group_id)
+        if not group:
+            return
+        if template.get("visibility_status") == "approved":
+            return
+        other_groups: set[str] = set()
+        for grant in resource_grants_repo().list_all(resource_type="store_entity"):
+            if str(grant["resource_id"]) != str(template_id):
+                continue
+            if audience_id(grant, carrier) == "everyone" and (
+                prior_group_ids is None or str(grant["group_id"]) in {str(g) for g in prior_group_ids}
+            ):
+                return
+            if str(grant["group_id"]) != str(group_id):
+                other_groups.add(str(grant["group_id"]))
+        if prior_group_ids is not None:
+            other_groups &= {str(g) for g in prior_group_ids}
+        by_group = user_group_members_repo().list_active_member_ids_by_group([group_id, *sorted(other_groups)])
+        already = {str(u) for g in other_groups for u in by_group.get(g, [])}
+        recipients = sorted(
+            {str(u) for u in by_group.get(group_id, [])} - already - {owner_id, str(actor_id or "")} - (notified or set())
+        )
+        group_name = _one_line(group.get("name") or "your group")
+        body = f"{_inbox_name(owner, 'Someone')} shared the template {name} with {group_name}"
+        for user_id in recipients:
+            if notified is not None:
+                notified.add(user_id)
+            publish_notification(
+                user_id,
+                {
+                    "kind": "template_shared_with_you",
+                    "title": name,
+                    "body": body,
+                    "url": template_url(template_id),
+                    "event_key": f"template_shared_with_you:{template_id}:{group_id}:{user_id}",
+                    "target_type": "store_entity",
+                    "target_id": template_id,
+                },
+            )
+    except Exception:
+        logger.warning("template-share: recipient notifications failed for %s", template_id, exc_info=True)
+
+
+def notify_shared_with_you(
+    resource_type: str,
+    resource_id: str,
+    group_id: str,
+    *,
+    actor_id: str | None,
+    prior_group_ids: Collection[str] | None = None,
+    notified: set[str] | None = None,
+    from_request: bool = False,
+) -> None:
+    if resource_type == "agent":
+        notify_agent_shared_with_you(
+            resource_id,
+            group_id,
+            actor_id=actor_id,
+            prior_group_ids=prior_group_ids,
+            notified=notified,
+            from_request=from_request,
+        )
+    elif resource_type == "store_entity":
+        notify_template_shared_with_you(
+            resource_id, group_id, actor_id=actor_id, prior_group_ids=prior_group_ids, notified=notified
+        )
+
+
 def notify_decision(row: dict[str, Any]) -> None:
     """Tell the requester about a decision.
 
@@ -57,7 +221,10 @@ def notify_decision(row: dict[str, Any]) -> None:
     those channels are configured. Never raises into the request."""
     snapshot = dict(row)
     try:
-        _inbox_decision(snapshot)
+        if snapshot.get("resource_type") == "store_entity":
+            _inbox_template_decision(snapshot)
+        else:
+            _inbox_decision(snapshot)
     except Exception:
         logger.warning("agent-share: inbox notice failed for %s", row.get("id"), exc_info=True)
     if snapshot.get("resource_type") == "agent" and snapshot.get("resource_id"):
@@ -86,7 +253,7 @@ def _sync_owner_declines(agent_id: str) -> None:
     owner = users_repo().get_by_id(str(agent.get("owner_user_id") or "")) if agent else None
     declines = unseen_declines("agent", agent_id) if agent and agent.get("deleted_at") is None else []
     if not declines or owner is None or owner.get("active") is False:
-        resolve_notifications(key, "No declines left to act on")
+        resolve_notifications(key, "Nothing left to do")
         return
     names = [_one_line(d.get("group_name") or d["group_id"]) for d in declines]
     if len(declines) == 1:
@@ -311,8 +478,48 @@ def _notify_decision_safely(row: dict[str, Any]) -> None:
         logger.warning("agent-share: decision notification failed for %s", row.get("id"), exc_info=True)
 
 
+def _notify_template_decision(row: dict[str, Any]) -> None:
+    from src.artifacts.access_request_notify import neutralise_chat
+    from src.artifacts.share_notify import send_user_chat, send_user_email
+    from src.repositories import users_repo
+
+    requester = users_repo().get_by_id(row["requested_by"])
+    if requester is None or requester.get("active") is False:
+        return
+    name, template = _template_name(row["resource_id"])
+    if template is None:
+        return
+    from app.auth.public_url import public_base_url
+
+    decider = _display_name(users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None)
+    message = template_decision_message(row, template_name=name, group=_group_label(row), decider=decider)
+    url = f"{public_base_url()}{template_url(row['resource_id'])}"
+    subject = (
+        f"The template “{name}” can now be used by more people"
+        if row["status"] == "approved"
+        else f"Sharing the template “{name}” was declined"
+    )
+    send_user_email(
+        requester,
+        subject,
+        f"{message}\n{url}",
+        f'<p>{html.escape(message)}</p><p><a href="{html.escape(url)}">{html.escape(url)}</a></p>',
+    )
+    send_user_chat(
+        str(requester["id"]),
+        f"{neutralise_chat(message)}\n{url}",
+        unfurl=False,
+        slack_text=f"{neutralise_chat(message, slack=True)}\n{url}",
+    )
+
+
 def _notify_decision(row: dict[str, Any]) -> None:
-    if row.get("resource_type") != "agent" or row.get("status") not in ("approved", "rejected"):
+    if row.get("status") not in ("approved", "rejected") or row.get("decided_by") == row.get("requested_by"):
+        return
+    if row.get("resource_type") == "store_entity":
+        _notify_template_decision(row)
+        return
+    if row.get("resource_type") != "agent":
         return
     if row.get("decided_by") == row.get("requested_by"):
         return

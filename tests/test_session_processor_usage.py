@@ -291,13 +291,8 @@ class TestMixedSession:
         _seed_attribution(conn)
         _process("mixed.jsonl", conn)
         evts = _events(conn)
-        types = [e["event_type"] for e in evts]
-        # one slash_command + one tool_use (Bash) + one tool_use (Skill) +
-        # one mcp_call + one subagent + one tool_use (Bash with error) = 6 events
-        assert "slash_command" in types
-        assert "tool_use" in types
-        assert "mcp_call" in types
-        assert "subagent" in types
+        types = sorted(e["event_type"] for e in evts)
+        assert types == ["mcp_call", "slash_command", "subagent", "tool_use", "tool_use", "tool_use"]
 
     def test_mixed_summary_counts(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)

@@ -27,32 +27,48 @@ TASK_CATEGORIES = (
     "other",
 )
 
-OUTCOME_TYPES = (
-    "query-result",
-    "code-snippet",
-    "explanation",
-    "configuration",
-    "plan-outline",
-    "error-resolution",
-    "data-app",
-    "other",
-)
+OUTCOME_TYPE_DEFINITIONS = {
+    "query-result": "the user got data back: a number, table, list or chart answering their question",
+    "code-snippet": "the user got code, SQL or a script to run or adapt themselves",
+    "explanation": "the user got an explanation of a concept, a result, a document or how something works",
+    "configuration": "a setting, connector, agent, schedule or other configuration was created or changed",
+    "plan-outline": "the user got a plan, design, outline or written draft rather than finished work",
+    "error-resolution": "an error or broken behaviour the user brought was diagnosed or fixed",
+    "data-app": "a data app, dashboard or other hosted artifact was built or changed",
+    "other": "none of the above, or nothing was produced",
+}
+OUTCOME_TYPES = tuple(OUTCOME_TYPE_DEFINITIONS)
 
-FAILURE_TYPES = (
-    "capability_gap",
-    "tool_error",
-    "misunderstanding",
-    "incomplete_response",
-    "user_abandoned",
-    "abrupt_termination",
-    "quality_issue",
-    "context_overflow",
-    "rate_limit_error",
-    "technical_error",
-    "other",
-)
+FAILURE_TYPE_DEFINITIONS = {
+    "capability_gap": "the assistant lacked the data, access, tool or skill the request needed",
+    "tool_error": "a tool or query the assistant ran failed and the assistant did not recover",
+    "misunderstanding": "the assistant answered a different question from the one the user asked",
+    "incomplete_response": "the assistant addressed only part of the request, or stopped before finishing",
+    "user_abandoned": "the user stopped replying before the task was done, with no sign it was resolved",
+    "abrupt_termination": "the conversation ended mid-task, on a tool result or a cut-off reply",
+    "quality_issue": "the assistant finished but the answer was wrong, unsupported or poor",
+    "context_overflow": "the conversation grew too long for the model to continue",
+    "rate_limit_error": "the run hit a rate or usage limit",
+    "technical_error": "the platform itself failed: authentication, a crash, a timeout",
+    "other": "a failure none of the above describes",
+}
+FAILURE_TYPES = tuple(FAILURE_TYPE_DEFINITIONS)
 
-SENTIMENTS = ("positive", "neutral", "negative", "frustrated")
+SENTIMENT_DEFINITIONS = {
+    "no_reaction": (
+        "the user sent nothing after their request, or nothing that shows how they took the answers. "
+        "This is the default and is never the same as neutral"
+    ),
+    "positive": "thanks, praise, acceptance, or building on an answer approvingly",
+    "neutral": "further engaged turns, such as follow-up questions, that show no feeling either way",
+    "negative": "the user says an answer is wrong, unhelpful or not what they asked, or corrects it once",
+    "frustrated": "repeated correction, restating the same request, an escalating tone, or giving up",
+}
+SENTIMENTS = tuple(SENTIMENT_DEFINITIONS)
+
+NO_REACTION = "no_reaction"
+
+MULTI_TURN_MIN_TURNS = 2
 
 #: Which reconciliation rule decided ``task_succeeded``. Stored on the row so
 #: a surprising verdict is always traceable to the rule that produced it.
@@ -63,16 +79,20 @@ SUCCESS_SIGNAL_SOURCES = (
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
+    "probe",
 )
 
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached
 #: facet row and reprocesses the whole backlog at real LLM cost.
-PROMPT_VERSION = 1
-SIGNALS_PROMPT_VERSION = 3
+PROMPT_VERSION = 2
+SIGNALS_PROMPT_VERSION = 5
+PERSONAL_SIGNALS_PROMPT_VERSION = 6
 
 
-def facets_prompt_version(*, knowledge_signals: bool) -> int:
-    return SIGNALS_PROMPT_VERSION if knowledge_signals else PROMPT_VERSION
+def facets_prompt_version(*, knowledge_signals: bool, personal_signals: bool = False) -> int:
+    if not knowledge_signals:
+        return PROMPT_VERSION
+    return PERSONAL_SIGNALS_PROMPT_VERSION if personal_signals else SIGNALS_PROMPT_VERSION
 
 
 def already_extracted(cached: tuple | None, conversation_end, version: int = PROMPT_VERSION) -> bool:
@@ -104,6 +124,8 @@ def already_extracted(cached: tuple | None, conversation_end, version: int = PRO
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})
 
+_SPEAKER_ROLES = frozenset({"user", "assistant"})
+
 
 @dataclass(frozen=True)
 class Message:
@@ -111,6 +133,8 @@ class Message:
 
     role: str
     content: str
+    by_other_person: bool = False
+    author_user_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +177,8 @@ class ConversationRecord:
     #: a driver without the signal — the analyst corpus — need not know it.
     external_outcome_rating: int | None = None
     user_id: str | None = None
+    agent_id: str | None = None
+    tool_error_count_by_name: dict[str, int] | None = None
 
     @property
     def has_error(self) -> bool:
@@ -162,3 +188,7 @@ class ConversationRecord:
         see ``reconcile.py``.
         """
         return bool(self.error_types) or self.last_run_status == "error"
+
+    @property
+    def has_conversation(self) -> bool:
+        return any(m.role in _SPEAKER_ROLES and m.content.strip() for m in self.messages)

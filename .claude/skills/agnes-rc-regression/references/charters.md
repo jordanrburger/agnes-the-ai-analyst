@@ -72,7 +72,7 @@ precondition the instance cannot meet is recorded once as
 For each TLA+ model or concurrency fix in scope (`formal/`, the fix PRs), one
 scenario that exercises the invariant:
 
-- Concurrent writes to one resource → exactly one success and 409s, nothing half-written.
+- Concurrent writes to one resource, judged by the operation's contract: a unique create, an idempotency key, a lease or a version precondition → exactly one success and 409s (or the idempotent answer); an unconditional or idempotent update, or a create that makes independent objects → every request succeeds; nothing half-written, never a 500.
 - Lease and cancel semantics: a stopped turn produces no more output; a queued
   one runs afterwards with its own completion.
 - Job queues: duplicate enqueues are deduplicated; orphan claims are recovered.
@@ -116,7 +116,7 @@ scenario that exercises the invariant:
 
 - axe (WCAG 2.2 AA) on the new and changed pages; keyboard-only paths through
   the main flows; focus visible; names on controls.
-- Chromium, WebKit and Firefox; 375 px width without horizontal scroll.
+- Chromium, WebKit and Firefox at 1280 px and 768 px. Phone widths are out of scope until the mobile interface is supported.
 - A short heuristic usability pass on the new flows: wording, empty states, errors.
 
 ## W2C — Performance

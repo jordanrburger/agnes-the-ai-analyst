@@ -10,6 +10,17 @@
 
 ## Local Development Setup
 
+### What to decide first
+
+Three answers shape `config/instance.yaml` and `.env`, so an agent guiding a
+first-time user asks for them before copying either file:
+
+- **Company domain** (e.g. `acme.com`) — used for Google OAuth.
+- **Data source type** — `keboola` / `bigquery` / `local` (`csv` is an accepted alias for `local` that means "no external source"; see [DATA_SOURCES.md](DATA_SOURCES.md)).
+- **Instance name** (e.g. `Acme Data Analyst`).
+
+### Install and run
+
 1. Clone the repository:
    ```bash
    git clone <repo-url>
@@ -72,6 +83,15 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-co
     --profile tls up -d
 ```
 
+The production overlay (`docker-compose.prod.yml`) and the Postgres overlay's
+migration services name the published image
+`ghcr.io/keboola/agnes-the-ai-analyst` (`AGNES_IMAGE_REPO`, `AGNES_TAG`). That
+package is being made private: before pulling it, run `docker login ghcr.io`
+with a GitHub account that can read it (a token with `read:packages`), or point
+`AGNES_IMAGE_REPO` at your own mirror. `docker compose up --build` builds the
+Agnes services, the migration services included, from this checkout instead;
+Postgres and Caddy still come from their own public images.
+
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
 
 Running the kai-agent chat engine beside the stack? Put
@@ -94,7 +114,7 @@ docker compose -f docker-compose.yml up
 
 ## Using with Claude Code
 
-Open the project in Claude Code. The CLAUDE.md file will guide the AI assistant through setup and analysis workflows.
+Open the project in Claude Code to work on Agnes itself: the root `CLAUDE.md` routes a coding agent to the rules for each area. To set up an instance, an agent asks the questions in [What to decide first](#what-to-decide-first). Analysts querying data get their own workspace prompt from `agnes init` (below).
 
 ### Analyst Setup
 

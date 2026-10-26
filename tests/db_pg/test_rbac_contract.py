@@ -12,8 +12,6 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -39,16 +37,7 @@ def _make_duckdb_repos(tmp_path):
     }, conn
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
     import sqlalchemy as sa
 
     # Seed system groups — PG doesn't have DuckDB's _seed_system_groups
@@ -57,7 +46,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
     # same baseline.
     import uuid as _uuid
 
-    with pg_engine.begin() as conn_:
+    with pg_engine_at_head.begin() as conn_:
         for name, description in (
             ("Admin", "System: full access"),
             ("Everyone", "System: default group"),
@@ -71,7 +60,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
                 {"id": _uuid.uuid4().hex, "name": name, "desc": description},
             )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -93,7 +82,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def rbac_repos(request, tmp_path, pg_engine, monkeypatch):
+def rbac_repos(request, tmp_path, monkeypatch):
     """Yields ``(repos_dict, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -102,7 +91,8 @@ def rbac_repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repos, _ = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repos, _ = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield repos, None, backend
 
 
@@ -138,6 +128,27 @@ def test_ensure_group_stamps_created_by_and_noops_on_existing(rbac_repos):
     # Default preserved for the historical caller (Google claim sync).
     google = groups.ensure("acme-group@example.com")
     assert google["created_by"] == "system:google-sync"
+
+
+def test_create_if_absent_inserts_once_on_postgres_and_refuses_on_duckdb(rbac_repos):
+    repos, _, backend = rbac_repos
+    groups = repos["groups"]
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            groups.create_if_absent("once", "d", "system:seed", True, conn=None)
+        return
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().begin() as conn:
+        first = groups.create_if_absent("once", "d", "system:seed", True, conn=conn)
+        second = groups.create_if_absent("once", "other", "someone", False, conn=conn)
+        assert groups.get_by_name("once", conn=conn)["id"] == first
+    assert first is not None
+    assert second is None
+    assert groups.get_by_name("once")["created_by"] == "system:seed"
 
 
 def test_add_member_then_list_members_returns_user(rbac_repos):
@@ -292,6 +303,10 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
         with pytest.raises(RequiresPostgresBackend):
             grants.delete(row["id"], conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.lock_for_resource("artifact", "a-1", conn=object())
         assert grants.delete(row["id"], conn=None) is True
         return
 
@@ -305,14 +320,17 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
     with pytest.raises(_Rollback):
         with engine.begin() as conn:
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=conn)
             assert grants.delete(row["id"], conn=conn) is True
             raise _Rollback
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-1"}  # the insert and the delete both rolled back
 
     with engine.begin() as conn:
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 1
         grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
         assert grants.delete(row["id"], conn=conn) is True
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 0
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-2"}
 
@@ -709,7 +727,7 @@ def test_list_for_groups_returns_same_ids_both_backends(rbac_repos):
     assert grants.list_for_groups([], "marketplace_plugin") == []
 
 
-def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_account(pg_engine, monkeypatch):
+def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_account(pg_engine_at_head, monkeypatch):
     """The scope is only real if the AUTHORIZATION path honours it.
 
     Not a repository test — the repositories were already correct. Four
@@ -729,20 +747,12 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
     covered it, and why the bug was invisible until the model changed.
     """
     import uuid as _uuid
-    from pathlib import Path
 
     import sqlalchemy as sa
-    from alembic.config import Config
-
-    repo_root = Path(__file__).resolve().parents[2]
-    cfg = Config(str(repo_root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(repo_root / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
     carrier_id = _uuid.uuid4().hex
     user_id = "u-" + _uuid.uuid4().hex[:8]
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO user_groups (id, name, description, is_system, created_by) "
@@ -766,7 +776,7 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
             {"id": _uuid.uuid4().hex, "g": carrier_id},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()

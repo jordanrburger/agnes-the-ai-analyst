@@ -143,7 +143,7 @@ def _summarise(row: dict, extra: dict, reasons: dict, redact: bool) -> dict:
         "action": row.get("action"),
         "title": _redacted(row.get("title"), redact),
         "statement": _redacted(row.get("statement"), redact),
-        "audience": row.get("audience"),
+        "scope": row.get("audience"),
         "audience_hint": row.get("audience_hint"),
         "domain_ids": row.get("domain_ids"),
         "signal_kinds": sorted({e.get("signal_kind") or e.get("evidence_kind") for e in evidence}),

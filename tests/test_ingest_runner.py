@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.read_scope import collection_scope
 
 
 def _new_corpus(slug: str) -> str:
@@ -316,7 +319,7 @@ def test_ingest_preloaded_text_with_a_nul_byte_is_indexed_and_searchable(e2e_env
     assert "\x00" not in chunks[0]["text"]
     assert chunks[0]["text"] == "in.c_keboola_ex_db_oracle_ap_suppliers table export"
 
-    results = search([corpus_id], "oracle_ap_suppliers")
+    results = search(collection_scope([corpus_id]), "oracle_ap_suppliers")
     assert any(r["file_id"] == file_id for r in results)
 
 
@@ -415,7 +418,8 @@ def test_ingest_pptx_with_embedded_picture_discloses_it_in_the_chunk_and_the_det
     ``processing_detail`` must carry the count so an admin/agent can act on
     it without re-scanning every chunk.
     """
-    pytest.importorskip("markitdown", reason="extraction extra not installed")
+    if importlib.util.find_spec("markitdown") is None:
+        pytest.skip("extraction extra not installed")
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 
@@ -533,7 +537,7 @@ def test_rejected_ingest_clears_previously_indexed_chunks(e2e_env, tmp_path):
 
     assert ingest_file(file_id) == "rejected"
     assert corpus_chunks_repo().list_for_file(file_id) == []
-    assert not any(r["file_id"] == file_id for r in search([corpus_id], "widget"))
+    assert not any(r["file_id"] == file_id for r in search(collection_scope([corpus_id]), "widget"))
 
 
 def test_needs_review_ingest_clears_previously_indexed_chunks(e2e_env, tmp_path):

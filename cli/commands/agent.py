@@ -23,6 +23,7 @@ Each subcommand maps 1:1 to one HTTP endpoint:
   - ``scope set``  -> ``PUT  /api/v1/agents/{id}/scope``
   - ``token``      -> ``POST /api/v1/agents/{id}/tokens``
   - ``delete``     -> ``DELETE /api/v1/agents/{id}``
+  - ``duplicate``  -> ``POST /api/v1/agents/{id}/duplicate``
   - ``run show``   -> ``GET  /api/v1/agents/{slug}/runs/{run_id}`` (the bare
                        ``run <slug> <run_id>`` spelling routes here too)
   - ``run outcome`` -> ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``
@@ -55,11 +56,11 @@ import shlex
 import sys
 import time
 import uuid
+from enum import StrEnum
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-import click
 import typer
 from typer.core import TyperGroup
 
@@ -70,29 +71,76 @@ from cli.session_handoff import announce_session, session_files
 from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
 
-agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
-scope_app = typer.Typer(help="Manage an agent's resource scope grants")
-agent_app.add_typer(scope_app, name="scope")
-webhooks_app = typer.Typer(help="Manage an agent's outbound job-completion webhooks")
-agent_app.add_typer(webhooks_app, name="webhooks")
-memory_app = typer.Typer(help="Manage an agent's private memory notebook (owner-facing)")
-agent_app.add_typer(memory_app, name="memory")
-schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
-agent_app.add_typer(schedule_app, name="schedule")
+
+class AgentStatusChoice(StrEnum):
+    draft = "draft"
+    ready = "ready"
+
+
+class GraphModeChoice(StrEnum):
+    all = "all"
+    none = "none"
+
+
+class MemoryWriteModeChoice(StrEnum):
+    off = "off"
+    propose = "propose"
+    auto = "auto"
+
+
+class ScopeModeChoice(StrEnum):
+    all = "all"
+    selected = "selected"
+
+
+class VoiceLanguageChoice(StrEnum):
+    auto = "auto"
+    cs = "cs"
+    en = "en"
+
+
+agent_app = typer.Typer(help="Create and run agents, and manage their access, schedules and memory.")
+_SECTION_AGENTS = "Agents"
+_SECTION_TEMPLATES = "Templates"
+_SECTION_ACCESS = "Access & safety"
+_SECTION_RUNS = "Runs & results"
+_SECTION_MEMORY = "Instructions & memory"
+_SECTION_AUTOMATION = "Schedules & triggers"
+scope_app = typer.Typer(help="Manage which resources an agent may use.")
+agent_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_ACCESS)
+webhooks_app = typer.Typer(help="Manage the webhooks that report an agent's finished jobs.")
+agent_app.add_typer(webhooks_app, name="webhooks", rich_help_panel=_SECTION_AUTOMATION)
+memory_app = typer.Typer(help="Manage an agent's private memory notebook.")
+agent_app.add_typer(memory_app, name="memory", rich_help_panel=_SECTION_MEMORY)
+schedule_app = typer.Typer(help="Manage an agent's scheduled runs.")
+agent_app.add_typer(schedule_app, name="schedule", rich_help_panel=_SECTION_AUTOMATION)
 # Inbound webhook triggers live in their own module (one sub-typer per
 # concern keeps this file from growing a section per feature).
 from cli.commands.agent_trigger import trigger_app  # noqa: E402
 
-agent_app.add_typer(trigger_app, name="trigger")
+agent_app.add_typer(trigger_app, name="trigger", rich_help_panel=_SECTION_AUTOMATION)
 
 # Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
 # its own module (no import back into this one, so no cycle).
 from cli.commands.agent_profile import profile_app  # noqa: E402
 
-agent_app.add_typer(profile_app, name="profile")
+agent_app.add_typer(profile_app, name="profile", rich_help_panel=_SECTION_ACCESS)
 
-credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right (owner-facing)")
-agent_app.add_typer(credential_app, name="credential")
+from cli.commands.agent_instructions import instructions_app  # noqa: E402
+
+agent_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_MEMORY)
+
+from cli.commands.agent_task import task_app  # noqa: E402
+
+agent_app.add_typer(task_app, name="task", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
+
+agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
+agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
+
+credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
+agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server
@@ -259,6 +307,7 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"tables_mode:       {row.get('tables_mode')}")
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
+    typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -281,36 +330,30 @@ def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
 
 
 def _print_policy_disclosure(row: dict) -> None:
-    """Design doc §12 — the same shared-agent warning the `/agents` builder
-    page shows, computed server-side for the OWNER and carried on every
-    `/api/v1/agents` response (`policied_tables_in_scope` /
-    `policied_tables`). A Slack channel bound to this agent, or a scheduled
-    run, answers everyone with the OWNER's slice of a policied table —
-    never the person actually asking — so this prints whenever that list is
-    non-empty, regardless of which subcommand got here.
-    """
-    ids = row.get("policied_tables_in_scope") or []
-    if not ids:
+    tables = row.get("policied_tables") or []
+    collections = row.get("sharepoint_collections_in_scope") or []
+    if not tables and not row.get("policied_tables_in_scope") and not collections:
         return
     typer.echo("")
-    plural = "s" if len(ids) != 1 else ""
-    typer.echo(
-        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
-    )
-    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
-    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
-    typer.echo("  chat, or a delegated turn) sees its own slice instead.")
-    for t in row.get("policied_tables") or []:
-        p = t.get("policy") or {}
-        rows_visible = p.get("rows_visible")
+    typer.echo('Warning: a schedule, "run now" or an inbound trigger runs this agent with your access.')
+    typer.echo("For this data that means:")
+    for t in tables:
+        rows_visible = (t.get("policy") or {}).get("rows_visible")
         if rows_visible is not None:
-            slice_desc = f"{rows_visible} row(s) visible to the owner"
+            slice_desc = f"only the {rows_visible} row{'' if rows_visible == 1 else 's'} you can see"
         else:
-            slice_desc = p.get("note") or f"reason: {p.get('reason', 'unknown')}"
-        typer.echo(f"    - {t.get('name') or t.get('table_id')}: {slice_desc}")
+            slice_desc = "filtered by an access policy"
+        typer.echo(f"  - {t.get('name') or t.get('table_id')} (table) — {slice_desc}")
+    for c in collections:
+        reach = (
+            "all documents in the collection"
+            if c.get("documents") == "all"
+            else "only the documents you can open in SharePoint"
+        )
+        typer.echo(f"  - {c.get('name') or c.get('id')} (SharePoint collection) — {reach}")
 
 
-@agent_app.command("list")
+@agent_app.command("list", rich_help_panel=_SECTION_AGENTS)
 def list_agents(as_json: bool = typer.Option(False, "--json")):
     """List your agents."""
     resp = api_get("/api/v1/agents")
@@ -336,6 +379,311 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         )
 
 
+@agent_app.command("templates", rich_help_panel=_SECTION_TEMPLATES)
+def list_agent_templates(as_json: bool = typer.Option(False, "--json")):
+    """List agent templates: your team's, your own, and the built-in ones."""
+    resp = api_get("/api/v1/agent-templates")
+    if resp.status_code != 200:
+        _fail(resp)
+    sections = resp.json().get("sections", [])
+    if as_json:
+        typer.echo(json.dumps(sections, indent=2))
+        return
+    for section in sections:
+        typer.echo(f"{section['key']}: {len(section['templates'])}")
+        for t in section["templates"]:
+            typer.echo(f"  {t['id']}  {t['name']}  [{t['access']}]")
+
+
+@agent_app.command("template", rich_help_panel=_SECTION_TEMPLATES)
+def show_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one agent template with its instructions, tone and schedule.
+
+    It also shows the greeting and the data the template suggests.
+    """
+    resp = api_get(f"/api/v1/agent-templates/{_segment(template_id, 'template')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    t = resp.json()
+    if as_json:
+        typer.echo(json.dumps(t, indent=2))
+        return
+    typer.echo(f"{t['name']}  ({t['id']})")
+    if t.get("description"):
+        typer.echo(t["description"])
+    for label, value in (
+        ("Category", t.get("category")),
+        ("From", t.get("owner_name")),
+        ("Used by", t.get("used_count") or None),
+        ("Tone", t.get("tone")),
+        ("Greeting", t.get("greeting")),
+        ("Suggested schedule", (t.get("suggested_schedule") or {}).get("text")),
+        ("Works best with", ", ".join(d["name"] for d in t.get("suggested_data") or []) or None),
+        ("Shared with", ", ".join(t.get("shared_with") or []) or None),
+        ("Waiting for approval", ", ".join(t.get("waiting_for") or []) or None),
+    ):
+        if value:
+            typer.echo(f"{label}: {value}")
+    typer.echo("")
+    typer.echo(t.get("instructions") or "")
+
+
+@agent_app.command("save-template", rich_help_panel=_SECTION_TEMPLATES)
+def save_agent_template(
+    slug: str = typer.Argument(..., help="Agent slug or id"),
+    name: Optional[str] = typer.Option(None, "--name", help="Template display name (default: the agent's name)"),
+    description: Optional[str] = typer.Option(
+        None, "--description", help="What the template does (default: the agent's description)"
+    ),
+    access: str = typer.Option("private", "--access", help="private or everyone"),
+    group: list[str] = typer.Option([], "--group", help="Group id to share the template with (repeatable)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save an agent as a reusable template.
+
+    Only its instructions, role, tone and greeting are saved.
+
+    Data, connections, memory, schedules and sharing are never copied. Needs an
+    interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    agent_id = slug if _is_uuid(slug) else _resolve_agent(slug)["id"]
+    body: dict = {"access": access}
+    if name:
+        body["name"] = name
+    if description:
+        body["description"] = description
+    if group:
+        body["group_ids"] = list(group)
+    resp = api_post(f"/api/v1/agents/{_segment(agent_id, 'agent')}/template", json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Saved template {item['name']} ({item['id']}) as {item['access']}")
+
+
+_LEFT_OUT_NOUN = {
+    "data_package": ("data package", "data packages"),
+    "memory_domain": ("memory domain", "memory domains"),
+    "collection": ("collection", "collections"),
+    "connection": ("connection", "connections"),
+    "skill": ("skill", "skills"),
+}
+
+
+def _left_out_words(kind: str, count: int) -> str:
+    if kind == "missing":
+        return f"{count} attached {'item that no longer exists' if count == 1 else 'items that no longer exist'}"
+    one, many = _LEFT_OUT_NOUN.get(kind, ("item", "items"))
+    return f"{count} {one if count == 1 else many} you can't access"
+
+
+@agent_app.command("duplicate", rich_help_panel=_SECTION_AGENTS)
+def duplicate_agent(
+    slug: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Make your own copy of an agent you can use, including one shared with you.
+
+    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Schedules and sharing are never copied. Needs an interactive (web) sign-in;
+    the server refuses personal access tokens.
+    """
+    agent_ref = _resolve_runtime_ref(slug)
+    rows = _list_accessible_agents() or []
+    owned = [r for r in rows if r.get("mine") and r.get("slug") == slug and r.get("id")]
+    if owned and not _is_uuid(slug):
+        agent_ref = quote(str(owned[0]["id"]), safe="")
+    resp = api_post(f"/api/v1/agents/{agent_ref}/duplicate")
+    if resp.status_code != 201:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Duplicated as {item['name']} ({item['slug']})")
+    kinds = [d for d in item.get("dropped") or [] if d.get("count")]
+    dropped = item.get("dropped_items") or 0
+    if kinds:
+        typer.echo(f"Left out: {', '.join(_left_out_words(d['type'], d['count']) for d in kinds)}.")
+    elif dropped:
+        typer.echo(f"{dropped} attached item(s) you don't have access to were left out of the copy.")
+
+
+def _pause_target(ref: str) -> str:
+    ref = ref.strip()
+    rows = _list_accessible_agents()
+    if rows is None:
+        typer.echo("Could not list your agents. Try again, or pass the agent's id.", err=True)
+        raise typer.Exit(1)
+    matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug")) and r.get("id")]
+    owned = [r for r in matches if r.get("mine")]
+    pool = owned or matches
+    if not pool and _is_uuid(ref):
+        return _segment(ref, "agent reference")
+    if not pool:
+        typer.echo(f"Agent not found: {ref}. List your agents with: agnes agent list", err=True)
+        raise typer.Exit(1)
+    if len(pool) > 1:
+        typer.echo(f"'{ref}' matches {len(pool)} agents. Pass the id of the one you mean:", err=True)
+        for r in pool:
+            typer.echo(f"  {r.get('id')}  {r.get('name')}", err=True)
+        raise typer.Exit(2)
+    return quote(str(pool[0]["id"]), safe="")
+
+
+@agent_app.command("pause", rich_help_panel=_SECTION_AGENTS)
+def pause_agent(
+    agent: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Pause an agent you own.
+
+    A paused agent starts no schedule, run or chat turn; its queued runs never start and its
+    running runs are stopped. Lift it with `agnes agent resume`. Needs an interactive (web)
+    sign-in or your own personal access token; an agent's own token is refused.
+    """
+    agent_ref = _pause_target(agent)
+    resp = api_post(f"/api/v1/agents/{agent_ref}/pause")
+    if resp.status_code != 200:
+        _fail(resp, agent_not_found_hint=True)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(
+        f"Paused {agent}. Stopped {body['stopped_runs']} running run(s) and {body['stopped_turns']} chat turn(s)."
+    )
+    typer.echo(f"Resume with: agnes agent resume {agent}")
+
+
+@agent_app.command("resume", rich_help_panel=_SECTION_AGENTS)
+def resume_agent(
+    agent: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Resume a paused agent: schedules that came due while it was paused fire once."""
+    agent_ref = _pause_target(agent)
+    resp = api_post(f"/api/v1/agents/{agent_ref}/resume")
+    if resp.status_code != 200:
+        _fail(resp, agent_not_found_hint=True)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Resumed {agent}." if body["was_paused"] else f"{agent} was not paused.")
+
+
+@agent_app.command("edit-template", rich_help_panel=_SECTION_TEMPLATES)
+def edit_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    name: str | None = typer.Option(None, "--name", help="New template name"),
+    description: str | None = typer.Option(None, "--description", help="New description"),
+    instructions_file: Optional[Path] = typer.Option(
+        None, "--instructions-file", help="File with the new instructions", exists=True, dir_okay=False
+    ),
+    role: str | None = typer.Option(None, "--role", help="New role"),
+    tone: str | None = typer.Option(None, "--tone", help="New tone, e.g. concise or friendly"),
+    greeting: str | None = typer.Option(None, "--greeting", help="New greeting"),
+    category: str | None = typer.Option(None, "--category", help="Template category; empty clears it"),
+    schedule: str | None = typer.Option(
+        None, "--schedule", help='Suggested schedule, e.g. "cron 0 7 * * 1"; empty clears it'
+    ),
+    schedule_prompt: str | None = typer.Option(None, "--schedule-prompt", help="What each scheduled run is asked"),
+    data: list[str] = typer.Option([], "--data", help="Data package it works best with (repeatable)"),
+    clear_data: bool = typer.Option(False, "--clear-data", help="Remove every suggested data package"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Edit one of your agent templates.
+
+    You can change its name, description, instructions, greeting, tone, category, schedule or data.
+
+    Agents already made from it do not change. Needs an interactive (web)
+    sign-in; the server refuses personal access tokens.
+    """
+    body: dict = {}
+    for key, value in (
+        ("name", name),
+        ("description", description),
+        ("role", role),
+        ("tone", tone),
+        ("greeting", greeting),
+        ("category", category),
+        ("suggested_schedule", schedule),
+        ("suggested_schedule_prompt", schedule_prompt),
+    ):
+        if value is not None:
+            body[key] = value
+    if instructions_file is not None:
+        body["instructions"] = instructions_file.read_text(encoding="utf-8")
+    if data or clear_data:
+        body["suggested_data"] = [] if clear_data else list(data)
+    if not body:
+        typer.echo("Error: pass at least one field to change", err=True)
+        raise typer.Exit(2)
+    resp = api_patch(f"/api/v1/agent-templates/{_segment(template_id, 'template')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Updated template {item['name']} ({item['id']})")
+
+
+@agent_app.command("update-template", rich_help_panel=_SECTION_TEMPLATES)
+def update_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    agent: str | None = typer.Option(
+        None, "--agent", help="Copy from this agent of yours instead; the template remembers it as its agent."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Refresh a template from the agent it was saved from.
+
+    Copy the role, instructions, tone and greeting again from the agent the template was saved from.
+
+    Pass --agent to copy from another of your agents, which also links a
+    template saved before templates remembered their agent. Agents already
+    made from the template do not change. Needs an interactive (web) sign-in;
+    the server refuses personal access tokens.
+    """
+    resp = api_post(
+        f"/api/v1/agent-templates/{_segment(template_id, 'template')}/update-from-agent",
+        json={"agent_id": agent} if agent else None,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    suffix = " (waiting for review)" if item.get("pending_review") else ""
+    typer.echo(f"Updated template {item['name']} from {item.get('source_agent_name') or 'its agent'}{suffix}")
+
+
+@agent_app.command("delete-template", rich_help_panel=_SECTION_TEMPLATES)
+def delete_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
+):
+    """Delete one of your agent templates. Agents already made from it keep working.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    if not yes:
+        typer.confirm(f"Delete template {template_id}?", abort=True)
+    resp = api_delete(f"/api/v1/agent-templates/{_segment(template_id, 'template')}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Deleted template {template_id}")
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -346,7 +694,7 @@ def _read_prompt_file(prompt_file: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-@agent_app.command("create")
+@agent_app.command("create", rich_help_panel=_SECTION_AGENTS)
 def create_agent(
     name: str = typer.Argument(..., help="Display name"),
     slug: str | None = typer.Option(None, "--slug", help="Lowercase kebab-case unique id (auto-derived when omitted)"),
@@ -355,12 +703,17 @@ def create_agent(
     model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
-    template: str | None = typer.Option(None, "--template", help="Library Agent Template entity id"),
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
+    template: str | None = typer.Option(None, "--template", help="Agent template id (see `agnes agent templates`)"),
+    graph_mode: GraphModeChoice | None = typer.Option(
+        None,
+        "--graph-mode",
+        help="Knowledge graph access: all (default) or none",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -382,6 +735,7 @@ def create_agent(
         "greeting": greeting,
         "status": status,
         "template_entity_id": template,
+        "graph_mode": graph_mode,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -397,7 +751,7 @@ def create_agent(
     typer.echo(f"Created agent id={row.get('id')} slug={row.get('slug')} name={row.get('name')}")
 
 
-@agent_app.command("update")
+@agent_app.command("update", rich_help_panel=_SECTION_AGENTS)
 def update_agent(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str | None = typer.Option(None, "--name", help="Display name"),
@@ -405,24 +759,28 @@ def update_agent(
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(None, "--model", help="Model override"),
     clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
-    memory_write_mode: str | None = typer.Option(
-        None, "--memory-write-mode", click_type=click.Choice(["off", "propose", "auto"])
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
+    memory_write_mode: MemoryWriteModeChoice | None = typer.Option(None, "--memory-write-mode"),
+    plugins_mode: ScopeModeChoice | None = typer.Option(None, "--plugins-mode"),
+    connections_mode: ScopeModeChoice | None = typer.Option(None, "--connections-mode"),
+    tables_mode: ScopeModeChoice | None = typer.Option(None, "--tables-mode"),
+    memory_mode: ScopeModeChoice | None = typer.Option(None, "--memory-mode"),
+    graph_mode: GraphModeChoice | None = typer.Option(
+        None,
+        "--graph-mode",
+        help="Knowledge graph access: all (default) or none",
     ),
-    plugins_mode: str | None = typer.Option(None, "--plugins-mode", click_type=click.Choice(["all", "selected"])),
-    connections_mode: str | None = typer.Option(
-        None, "--connections-mode", click_type=click.Choice(["all", "selected"])
-    ),
-    tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
-    memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Update an agent's settings using an interactive session or your own full-surface personal token."""
+    """Update an agent's settings.
+
+    Works with an interactive session or your own full-surface personal token.
+    """
     for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
         if value is not None and clear:
             typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
@@ -441,6 +799,7 @@ def update_agent(
         "connections_mode": connections_mode,
         "tables_mode": tables_mode,
         "memory_mode": memory_mode,
+        "graph_mode": graph_mode,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -455,7 +814,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode.",
             err=True,
         )
         raise typer.Exit(2)
@@ -470,7 +829,7 @@ def update_agent(
     _print_agent(row)
 
 
-@agent_app.command("show")
+@agent_app.command("show", rich_help_panel=_SECTION_AGENTS)
 def show_agent(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json"),
@@ -483,13 +842,14 @@ def show_agent(
     _print_agent(row)
 
 
-@agent_app.command("delete")
+@agent_app.command("delete", rich_help_panel=_SECTION_AGENTS)
 def delete_agent(
     slug: str = typer.Argument(..., help="Agent slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete an agent (and revoke every PAT minted for it). The
-    default agent cannot be deleted — the server rejects that with
+    """Delete an agent and revoke its access tokens.
+
+    The default agent cannot be deleted — the server rejects that with
     `default_agent_undeletable`.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
@@ -512,7 +872,7 @@ _SIGN_IN_MODE_TEXT = {
 }
 
 
-@agent_app.command("sign-ins")
+@agent_app.command("sign-ins", rich_help_panel=_SECTION_ACCESS)
 def agent_sign_ins(
     slug: str = typer.Argument(..., help="Agent slug"),
     each_person: list[str] = typer.Option(
@@ -527,7 +887,10 @@ def agent_sign_ins(
         help="Connection whose tools only you get in this agent (a token you gave the agent itself still works for everyone)",
     ),
 ):
-    """Show or set how each connection signs in when someone else chats with this agent."""
+    """Show or set how connections sign in when others chat with the agent.
+
+    Show or set how each connection signs in when someone else chats with this agent.
+    """
     row = _resolve_agent(slug)
     if each_person or mine or only_me:
         modes = dict(row.get("sign_in_modes") or {})
@@ -544,6 +907,90 @@ def agent_sign_ins(
     )
     for source_id, mode in sorted(modes_now.items()):
         typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
+
+
+def _scalar(raw: str):
+    import json
+
+    import math
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return raw
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        raise typer.BadParameter(f"{raw!r} is not a finite number")
+    return parsed if isinstance(parsed, (str, int, float, bool)) else raw
+
+
+@agent_app.command("action-policy", rich_help_panel=_SECTION_ACCESS)
+def agent_action_policy(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    tool: list[str] = typer.Option([], "--tool", help="Passthrough tool id this agent may call in an action"),
+    fixed: list[str] = typer.Option(
+        [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
+    ),
+    allowed: list[str] = typer.Option(
+        [], "--allowed", help="TOOL_ID:ARG=V1,V2, the argument must be one of these values"
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Remove the action policy"),
+    list_tools: bool = typer.Option(False, "--list-tools", help="List the MCP tools this agent can reach"),
+    as_json: bool = typer.Option(False, "--json", help="With --list-tools, print JSON"),
+):
+    """Show or set which tools and argument values the agent may use in actions.
+
+    Show or set which MCP tools this agent may call in an action, and which argument values it may use.
+    """
+    row = _resolve_agent(slug)
+    if list_tools:
+        if clear or tool or fixed or allowed:
+            typer.echo("--list-tools cannot be combined with other options.", err=True)
+            raise typer.Exit(2)
+        resp = api_get(f"/api/v1/agents/{row['id']}/action-tools")
+        if resp.status_code != 200:
+            _fail(resp)
+        tools = resp.json().get("tools", [])
+        if as_json:
+            typer.echo(json.dumps(tools, indent=2))
+            return
+        for entry in tools:
+            flag = " (writes)" if entry.get("mutating") else ""
+            typer.echo(f"{entry['tool_id']}{flag}")
+            properties = (entry.get("input_schema") or {}).get("properties") or {}
+            for arg, spec in sorted(properties.items()):
+                kind = spec.get("type", "any") if isinstance(spec, dict) else "any"
+                typer.echo(f"    {arg}: {kind if isinstance(kind, str) else '/'.join(kind)}")
+        return
+    if clear and (tool or fixed or allowed):
+        typer.echo("--clear cannot be combined with --tool, --fixed or --allowed.", err=True)
+        raise typer.Exit(2)
+    if clear or tool or fixed or allowed:
+        policy: dict = {} if clear else {t: {} for t in tool}
+        for option, key, split in ((fixed, "fixed", False), (allowed, "allowed", True)):
+            for item in option:
+                target, _, value = item.partition("=")
+                tool_id, _, arg = target.partition(":")
+                if not tool_id or not arg or not value:
+                    typer.echo(f"Expected TOOL_ID:ARG=VALUE, got {item!r}", err=True)
+                    raise typer.Exit(2)
+                policy.setdefault(tool_id, {})[arg] = {
+                    key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
+                }
+        resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
+        if resp.status_code != 200:
+            _fail(resp)
+        row = resp.json()
+    current = row.get("action_policy") or {}
+    if not current:
+        typer.echo(f"{slug}: no action policy; the agent cannot run in action mode.")
+        return
+    for tool_id, constraints in sorted(current.items()):
+        typer.echo(f"  {tool_id}")
+        for arg, rule in sorted(constraints.items()):
+            if "fixed" in rule:
+                typer.echo(f"    {arg} = {rule['fixed']}")
+            else:
+                typer.echo(f"    {arg} in {', '.join(str(v) for v in rule['allowed'])}")
 
 
 @scope_app.command("set")
@@ -626,7 +1073,7 @@ def scope_set(
     typer.echo(f"Scope set for agent {slug}: {len(body.get('items', []))} item(s)")
 
 
-@agent_app.command("token")
+@agent_app.command("token", rich_help_panel=_SECTION_ACCESS)
 def create_token(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Option(..., "--name", help="Human label for the token"),
@@ -641,7 +1088,7 @@ def create_token(
         help="Print only the raw secret to stdout (for CI/scripts) — mirrors `agnes auth token create --raw`",
     ),
 ):
-    """Mint an agent PAT.
+    """Create a personal access token for an agent.
 
     Requires all four scope modes (plugins/connections/tables/memory) to be
     `selected` — the server 403s with `agent_not_selected_mode` for an
@@ -673,7 +1120,7 @@ def create_token(
     typer.echo(f"expires: {data.get('expires_at') or 'never'}")
 
 
-@agent_app.command("tools")
+@agent_app.command("tools", rich_help_panel=_SECTION_ACCESS)
 def agent_tools(
     slug: str = typer.Argument(..., help="Agent slug"),
     surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
@@ -694,7 +1141,7 @@ def agent_tools(
     render_toolset(resp.json(), as_json=as_json)
 
 
-@agent_app.command("usage")
+@agent_app.command("usage", rich_help_panel=_SECTION_RUNS)
 def agent_usage(
     slug: str = typer.Argument(..., help="Agent slug"),
     period: str | None = typer.Option(None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"),
@@ -807,7 +1254,7 @@ def _run_row_text(row: dict) -> str:
     return summary or reason
 
 
-@agent_app.command("runs")
+@agent_app.command("runs", rich_help_panel=_SECTION_RUNS)
 def agent_runs(
     slug: str = typer.Argument("", help="Agent slug or id (omit with --attention to span every agent)"),
     attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
@@ -888,8 +1335,8 @@ class _RunGroup(TyperGroup):
         return super().parse_args(ctx, args)
 
 
-run_app = typer.Typer(cls=_RunGroup, help="Show one agent run, or report what became of its work")
-agent_app.add_typer(run_app, name="run")
+run_app = typer.Typer(cls=_RunGroup, help="Show one agent run, or report what became of its work.")
+agent_app.add_typer(run_app, name="run", rich_help_panel=_SECTION_RUNS)
 
 # Mirrors `app/api/agent_runtime.py::RUN_OUTCOME_KINDS` (pinned by
 # tests/test_cli_agent_run_outcome.py) — the CLI has no import-time
@@ -1296,7 +1743,7 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
-@agent_app.command("ask")
+@agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
     slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
     prompt: str = typer.Argument(..., help="Prompt to send"),
@@ -1320,7 +1767,9 @@ def ask(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """One-shot request/response over an agent (`POST /responses`).
+    """Ask an agent one question and print its answer.
+
+    One-shot request/response over an agent (`POST /responses`).
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
     the timeout (or the server degraded immediately) — this command polls
@@ -1373,7 +1822,7 @@ def ask(
     _fail(resp, agent_not_found_hint=True)
 
 
-@agent_app.command("job")
+@agent_app.command("job", rich_help_panel=_SECTION_RUNS)
 def agent_job(
     job_id: str = typer.Argument(..., help="Job id (printed by `agnes agent ask`)"),
     wait: bool = typer.Option(False, "--wait", help="Poll until the job finishes"),
@@ -1382,7 +1831,9 @@ def agent_job(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Fetch a background run's status and answer (`GET /api/v1/jobs/{id}`).
+    """Show the status and answer of a background run.
+
+    Fetch a background run's status and answer (`GET /api/v1/jobs/{id}`).
 
     Without `--wait` it reads the job once. A `--wait` timeout stops this
     command waiting; the run keeps going on the server.
@@ -1433,13 +1884,15 @@ def _fail_stream(exc: V2ClientError) -> None:
     raise typer.Exit(1)
 
 
-@agent_app.command("files")
+@agent_app.command("files", rich_help_panel=_SECTION_RUNS)
 def agent_files(
     ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
     job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the files an agent run produced (`GET /api/v1/sessions/{id}/files`).
+    """List the files an agent run produced.
+
+    List the files an agent run produced (`GET /api/v1/sessions/{id}/files`).
 
     A synchronous answer prints a session id; a background run prints a job id
     (use `--job`). Files written by an agent this run delegated to are listed
@@ -1465,7 +1918,7 @@ def agent_files(
         typer.echo("A file marked with a session id is fetched with that id: agnes agent file <session> <path>")
 
 
-@agent_app.command("file")
+@agent_app.command("file", rich_help_panel=_SECTION_RUNS)
 def agent_file(
     ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
     path: str = typer.Argument(..., help="File path from `agnes agent files`"),
@@ -1550,7 +2003,9 @@ def webhooks_list(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List an agent's outbound webhook registrations. Never includes the
+    """List an agent's outbound webhooks.
+
+    List an agent's outbound webhook registrations. Never includes the
     signing secret — that is shown once, at `webhooks add` time only.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
@@ -1647,8 +2102,8 @@ def webhooks_delete(
 def _memory_in_budget_marker(row: dict) -> str:
     """`in_budget` is only present on `active` rows (see `_serialize_memory`
     in `app/api/agents_admin.py`) — C4: an approved memory can still be
-    shadowed behind newer active content past the ~6000-token materialize
-    budget, so "active" alone doesn't mean "in effect"."""
+    shadowed behind newer active content past the agent's share of the
+    session memory budget, so "active" alone doesn't mean "in effect"."""
     if row.get("status") != "active":
         return "-"
     return "in effect" if row.get("in_budget") else "shadowed"
@@ -1662,6 +2117,8 @@ def _print_memory(row: dict) -> None:
     if row.get("written_by_user_id"):
         typer.echo(f"written_by: {row.get('written_by_user_id')}")
     typer.echo(f"shared:     {'yes' if row.get('shared_at') else 'no'}")
+    if row.get("added_automatically"):
+        typer.echo("saved:      automatically")
     typer.echo(f"content:    {row.get('content')}")
     typer.echo(f"created_at: {row.get('created_at')}")
 
@@ -1676,10 +2133,10 @@ def memory_list(
 ):
     """List an agent's private memory notebook.
 
-    Every `active` row is marked "in effect" or "shadowed" — the same
-    newest-first, ~6000-token materialize-budget split the server applies
-    when spawning a fresh session, so an owner who just approved a memory
-    can tell whether it will actually land in the agent's next run.
+    Every `active` row is marked "in effect" or "shadowed" — newest first,
+    within the notebook's guaranteed share of the session memory budget a
+    fresh session receives, so an owner who just approved a memory can tell
+    whether it will actually land in the agent's next run.
     """
     row = _resolve_agent(slug)
     params: dict = {}
@@ -1712,7 +2169,7 @@ def memory_approve(
     """Approve a pending memory, promoting it to active.
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
-    the server's `agent_memories_repo().approve` semantics.
+    the server's `memory_notes_repo().approve` semantics.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -1759,7 +2216,9 @@ def memory_archive(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Archive a memory (pending or active), removing it from what
+    """Archive a memory so future runs no longer use it.
+
+    Archive a memory (pending or active), removing it from what
     materializes into future runs.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
@@ -1822,7 +2281,9 @@ def memory_suggest(
     content: str | None = typer.Option(None, "--content", help="Suggest this text instead of the note's"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Suggest a pending note to everyone: it is queued for a reviewer and leaves the owner's notebook.
+    """Suggest a pending note to everyone; it goes to a reviewer.
+
+    Suggest a pending note to everyone: it is queued for a reviewer and leaves the owner's notebook.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -2075,6 +2536,7 @@ def _print_schedule(row: dict) -> None:
     # The cadence the way a person says it, with the stored expression beside
     # it when they differ — the expression is what `schedule edit` takes.
     typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
+    typer.echo(f"timezone:    {row.get('timezone') or 'UTC'}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
     if "next_run_at" in row:
@@ -2233,7 +2695,13 @@ def schedule_add(
     schedule: str = typer.Option(
         ...,
         "--schedule",
-        help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+        help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]', or 'cron <5-field expr>' "
+        "(times in --timezone, UTC when none is given)",
+    ),
+    timezone: str | None = typer.Option(
+        None,
+        "--timezone",
+        help="IANA time zone the daily/cron times are written in, e.g. Europe/Prague (default UTC)",
     ),
     prompt: str | None = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
     skill: str | None = typer.Option(
@@ -2259,6 +2727,8 @@ def schedule_add(
     if prompt is None:
         prompt = _skill_templated_prompt(skill)  # type: ignore[arg-type]  # exactly-one guard above
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
+    if timezone is not None:
+        payload["timezone"] = timezone
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
         _fail_schedule_write(resp)
@@ -2277,22 +2747,38 @@ def schedule_edit(
     schedule: str | None = typer.Option(
         None,
         "--schedule",
-        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]', or 'cron <5-field expr>' "
+        "(times in the schedule's time zone)",
     ),
+    timezone: str | None = typer.Option(
+        None, "--timezone", help="IANA time zone the daily/cron times are written in, e.g. Europe/Prague"
+    ),
+    clear_timezone: bool = typer.Option(False, "--clear-timezone", help="Go back to UTC"),
     prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change a scheduled run's name, cadence or prompt — its run history stays.
+    """Change a scheduled run; its run history stays.
 
-    A changed cadence counts from now: the next run is the new cadence's next
+    Change a scheduled run's name, cadence, time zone or prompt — its run history stays.
+
+    A changed cadence or time zone counts from now: the next run is the new cadence's next
     tick, never an immediate catch-up. Maps to
     `PATCH /api/v1/agents/{slug}/schedules/{id}`.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
-    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if timezone is not None and clear_timezone:
+        typer.echo("Pass either --timezone or --clear-timezone, not both.", err=True)
+        raise typer.Exit(2)
+    payload: dict[str, str | None] = {
+        k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None
+    }
+    if timezone is not None:
+        payload["timezone"] = timezone
+    if clear_timezone:
+        payload["timezone"] = None
     if not payload:
-        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo("Nothing to change — pass --name, --schedule, --timezone and/or --prompt.", err=True)
         typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
         raise typer.Exit(2)
     row = _resolve_schedule(slug, name)
@@ -2305,7 +2791,7 @@ def schedule_edit(
         return
     changed = ", ".join(sorted(payload))
     typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
-    if "schedule" in payload:
+    if "schedule" in payload or "timezone" in payload:
         typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
 
 
@@ -2408,11 +2894,10 @@ def schedule_disable(
 
 approvals_app = typer.Typer(
     help=(
-        "Manage which tools an agent may run without asking in unattended runs "
-        "(keys: tool:<id>, source:<id>, agnes:<tool>)"
+        "Manage which tools an agent may run unattended without asking.\n\nApproval keys: tool:<id>, source:<id>, agnes:<tool>."
     )
 )
-agent_app.add_typer(approvals_app, name="approvals")
+agent_app.add_typer(approvals_app, name="approvals", rich_help_panel=_SECTION_ACCESS)
 
 
 def _approvals_url(agent_id: str) -> str:
@@ -2557,14 +3042,12 @@ def _print_voice_settings(slug: str, body: dict) -> None:
     )
 
 
-@agent_app.command("voice-settings")
+@agent_app.command("voice-settings", rich_help_panel=_SECTION_AGENTS)
 def agent_voice_settings(
     slug: str = typer.Argument(..., help="Agent slug"),
     enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
     voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
-    language: str | None = typer.Option(
-        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
-    ),
+    language: VoiceLanguageChoice | None = typer.Option(None, "--language", help="Language the agent expects"),
     twilio_number: str | None = typer.Option(
         None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
     ),
@@ -2573,7 +3056,9 @@ def agent_voice_settings(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change whether people can call the agent, its voice, language, phone number and PIN lock.
+    """Show or change phone calls to the agent: voice, language, number, PIN.
+
+    Show or change whether people can call the agent, its voice, language, phone number and PIN lock.
 
     The output also shows the agent's permanent switchboard extension and the
     dial string a phone contact uses.
@@ -2619,7 +3104,7 @@ def _print_instruction_artifact(slug: str, body: dict) -> None:
         typer.echo(f"warning:      {body['warning']}")
 
 
-@agent_app.command("instruction-artifact")
+@agent_app.command("instruction-artifact", rich_help_panel=_SECTION_MEMORY)
 def agent_instruction_artifact(
     slug: str = typer.Argument(..., help="Agent slug"),
     set_artifact: str | None = typer.Option(

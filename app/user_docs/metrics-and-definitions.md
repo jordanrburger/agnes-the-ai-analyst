@@ -9,14 +9,14 @@ Ask three people to calculate "monthly recurring revenue" and you can get three 
 
 ## Where to find definitions
 
-Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, [Metrics](/metric-catalog) is a separate catalog of every metric you can read, whichever model it came from, with owners and approvals; without it, the **All metrics** tab on the Definitions page is the list. The Definitions page has these tabs:
+Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, the **All metrics** tab opens the [metric catalog](/metric-catalog), a list of every metric you can read, whichever model it came from, with owners and approvals, and the [certified queries](/certified-queries) list is one click away: a **Certified queries** link under the tabs of the Definitions page, and a **Certified queries** tab on the metric catalog and certified query pages. These pages are part of Definitions, not separate entries in the left navigation: open Library and choose **Definitions** beside the tabs, then move between them from the strip at the top of each page. The Definitions page has these tabs:
 
 | Tab | What it lists |
 |---|---|
 | **Semantic models** | Structured descriptions of your data: which tables exist, how they relate, and which metrics are defined on them. Open a model to browse its contents. |
 | **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
 
-To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). With metric governance on, the **All metrics** address opens the [Metrics](/metric-catalog) catalog instead. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
+To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). With metric governance on, the **All metrics** address opens the [metric catalog](/metric-catalog) instead. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
 
 ### Reading a metric
 
@@ -43,14 +43,17 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym, id (a part of it is enough) or domain, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. While it is active the page says what the view means, and each row shows why it is there: **No owner**, **Approval lapsed** or **Your approval needed**. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner by searching for a person by name or email. Admins reach the request queue from the **Certification requests** link beside the search box.
+Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open the **All metrics** tab of Definitions ([metric catalog](/metric-catalog)) to browse every metric you can read. Search by name, synonym, id (a part of it is enough) or domain, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. While it is active the page says what the view means, and each row shows why it is there: **No owner**, **Approval lapsed** or **Your approval needed**. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner by searching for a person by name or email. Admins reach the request queue from the **Certification requests** link beside the search box.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
 - the registered table and the aggregate, which you cannot change
 - the time column (the date column that says when each row happened), the grains (day, week, month) and the breakdown dimensions; when the metric declares a daily, weekly or monthly grain, that grain is preselected
+- **Convert text to date**, for a time column that is stored as text
 - the required predicates, which are combined with AND and apply to every number
 - the maximum age of a number: 1 hour, 6 hours, 24 hours (the default) or 7 days
+
+The time column must be a date or timestamp column; a text column is refused as not temporal. If the table's time column is text, choose **Convert text to date** (or **Convert text to timestamp**, or `--time-column-cast DATE|TIMESTAMP` in `agnes admin metrics approval-preview` and `"time_column_cast"` in the contract file of `agnes admin metrics approve`). Every number from such a metric then also counts the rows whose time value cannot be converted: while any remain, the number is shown as unverified (`invalid_time_values`) rather than silently leaving those rows out, and the approval preview and the certified query coupling report the count to the owner or an admin. In the editor the count follows the time column, conversion, predicates, dimensions and grains you have typed, not only the metric's stored values; from the terminal, `agnes admin metrics approval-preview <metric> --draft draft.json` checks a draft the same way. If the preview says the column metadata is not available, refresh the table's profile and preview again.
 
 The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. The owner or an admin can also tick **Refresh when a reader opens a report**: reports with verified numbers from this metric then refresh just those numbers when a reader opens them and they are older than the report's refresh interval. The owner or an admin also chooses which approved dimensions readers may filter report numbers by, and whether they may narrow the time range. These settings do not change the approval, and anyone can see whether they are on. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
 
@@ -70,7 +73,7 @@ A certified query shows one of three states:
 - **stale**: it was certified, but the SQL, the parameters or the owner has changed since. Treat its results as unverified until the owner certifies it again.
 - **uncertified**: nobody has certified it.
 
-A query that an artifact uses is also re-run every day as its owner and compared with the expected result. `agnes certified-query show <slug>` prints the outcome as the daily check: `healthy`, `missing` (not checked yet) or `lapsed` (the result no longer matches, the run failed, the last check is older than 26 hours, or the certification was revoked or went stale). The owner gets a notification when the check starts failing and when it passes again. An admin can run the check right away with `agnes certified-query check <slug>`. The query's page in the web app shows the outcome and time of the last check and the **Next scheduled sweep**; for a query that no artifact uses it says the query is not checked automatically. The sweep runs once a day at the time an admin sets as `certified_queries.check_time` in [Server config](/admin/server-config) (HH:MM, UTC, default 02:30). Moving the time later can leave a check overdue, and so the query lapsed, until the sweep next runs.
+A query that an artifact uses is also re-run every day as its owner and compared with the expected result. `agnes certified-query show <slug>` prints the outcome as the daily check: `healthy`, `missing` (not checked yet) or `lapsed` (the result no longer matches, the run failed, the last check is older than 26 hours, or the certification was revoked or went stale). The owner gets a notification when the check starts failing and when it passes again. An admin can run the check right away with `agnes certified-query check <slug>`. The query's page in the web app shows the outcome and time of the last check and the **Next scheduled sweep**; for a query that no artifact uses it says the query is not checked automatically. The sweep runs once a day at the time an admin sets as `certified_queries.check_time` in [Instance settings](/admin/server-config) (HH:MM, UTC, default 02:30). Moving the time later can leave a check overdue, and so the query lapsed, until the sweep next runs.
 
 You only see queries whose every table you can read. List them with `agnes certified-query list` and read one with `agnes certified-query show <slug>`; agents use the `certified_queries_list` and `certified_query_get` tools. Anyone who can read the tables can create a query with `agnes certified-query create`. An admin assigns the owner (`agnes certified-query owner`), and only the owner or an admin can edit, certify (`agnes certified-query certify`), revoke or delete it.
 
@@ -78,17 +81,28 @@ Placeholders are written `$name` and are declared with a type (`string`, `int`, 
 
 #### In the web app
 
-Open [Certified queries](/certified-queries) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
+Open the **Certified queries** tab of Definitions ([certified queries](/certified-queries)) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
 
 The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an allowed difference, either absolute or as a percentage (1 means 1%; when both are set the larger allowance applies), tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
+
+A report that uses a certified query shows its numbers as verified only while they are recent. To keep them fresh, the owner or an admin ticks **Refresh when a reader opens a report** in the **Refresh policy** section of the query's page, or runs `agnes certified-query refresh-policy <query> --refresh-on-open` (`--no-refresh-on-open` turns it off; `agnes certified-query show` prints the setting). When a reader opens a report, the entries that use this query are then recomputed once they are older than the report's refresh interval. This happens only while the certification is current and its daily check is healthy; a revoked, stale or overdue certification is never refreshed, and the setting does not change the certification.
 
 ### Requesting certification
 
 If a metric has no approval, or you need a number that no metric or certified query covers, ask for it to be certified. Open the metric in the metric catalog and choose **Request certification**, or run `agnes certification-request suggest "<words>"` to see what already matches and `agnes certification-request file "<question>"` to file a request. Agents can file one for you with the `certification_request_suggest` and `certification_request_file` tools; they only ask, a person decides.
 
-You can attach the number you expect (at most 500 characters), and a request filed from an artifact remembers which artifact and query prompted it. Never put real result values in the request. If an open request already covers the same metric or description, your request is added to it as a vote instead of creating a second one, and `agnes certification-request vote <id>` does the same on its own.
+You can attach the number you expect (at most 500 characters), and a request filed from an artifact remembers which artifact and query prompted it. In a report, open *Check numbers* from the document menu and choose **Request certification** beside a number that is not verified; the form opens in {{ brand }} with the report already filled in, asks you to confirm what should be certified (the metric or certified query behind the number, another one, or a new metric you describe) and shows when someone has already asked, so your request becomes a vote. Never put real result values in the request. If an open request already covers the same metric or description, your request is added to it as a vote instead of creating a second one, and `agnes certification-request vote <id>` does the same on its own.
 
 An admin works the queue under **Certification requests** in the metric catalog, where each request shows a short id and a link to the artifact that reported it, or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
+
+### Building a semantic model
+
+Open [New semantic model](/semantic-layer/new) to build a model with the agent. Describe what the model should answer and the agent fills in a draft beside the conversation: the datasets it reads and the metrics it defines. You can edit the draft by hand at any point, and nothing is saved until you press the button in the page header.
+
+- **Admins publish.** **Publish** makes the model live at once. Right after it is published, **Link to a Data Package** attaches the model to a package, so everyone who gets that package also gets the model's definitions.
+- **Everyone else submits for review.** **Submit for review** files the model in the review queue, and an admin publishes it. When the review queue is turned off on your instance, the page says so and you can ask an admin to author the model for you.
+
+If you leave the page with an unsaved draft, {{ brand }} asks before discarding it.
 
 ### Glossary terms
 
@@ -107,7 +121,7 @@ If a term isn't defined anywhere, the agent should tell you so or ask what you m
 
 ### Check the sources on an answer
 
-In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms and documents it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
+In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms, documents and corporate-memory items it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
 
 Some answers also show an **Assumptions** row with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
 
@@ -124,6 +138,17 @@ You're usually the first person to notice when a number doesn't make sense, so i
   ```
 
 This kind of reporting isn't available on every instance. If it's missing on yours, the agent or the CLI will tell you. Admins review these reports and fix the definition, the data or the documentation. Only the question is required, so report it even if you can't say exactly what's wrong. A concept that has no definition at all is exactly the kind of gap admins want to hear about. Where a semantic model is kept in another system, admins on some instances can also add a reviewed caveat or correction to it in {{ brand }}, see [Verified caveats and corrections in semantic models](/documentation/semantic-annotations).
+
+### If you own a metric
+
+When an admin has turned on metric governance, what concerns a metric with an owner goes to that owner instead of the admins: proposed changes to its definition that apply to the whole organization, reports that it gave a wrong answer, and source gaps that describe a fix someone must make to the data or documents behind it. You get one notification per metric in your [Inbox](/documentation/notifications), and it opens the metric.
+
+- **See what waits on you** in the **Waiting on you** section at the top of the metric's page in the [metric catalog](/metric-catalog), shown only to you and to admins while something waits, or with `agnes metrics waiting <metric_id>`.
+- **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.
+- **Deal with a fix to make**, a source gap that names your metric: open it from that list, make the fix in the data or the document it describes, then dismiss it with a note on what you did. It never becomes corporate memory.
+- **Resolve a report** once you have dealt with it: choose **Resolve** beside it and say what you did, or run `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
+
+A proposed change that applies only to one agent or group stays with the admins, and so does anything about a metric without an owner. Every decision is yours to make; nothing is approved automatically on your behalf.
 
 For problems that aren't about definitions, such as a query that fails or a feature that doesn't work, see [Troubleshooting and getting help](/documentation/troubleshooting).
 

@@ -15,3 +15,7 @@ export function queryModes(tables: { query_mode: string }[]): string[] {
   const modes = new Set(tables.map((t) => t.query_mode).filter(Boolean))
   return [...modes].sort()
 }
+
+export function tableLabel(table: { name: string; display_name?: string | null }): string {
+  return table.display_name || table.name
+}

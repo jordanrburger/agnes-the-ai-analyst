@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// Pins `ConversationTimeFormatting` against `datetime.js`'s exact

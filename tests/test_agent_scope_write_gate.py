@@ -328,3 +328,45 @@ def test_builder_create_admin_grants_any_data_package(env):
         headers=_auth(env["admin"]["token"]),
     )
     assert r.status_code == 201, r.text
+
+
+def test_builder_update_keeps_a_data_package_the_owner_lost_access_to(env):
+    from src.db import get_system_db
+    from src.repositories import data_packages_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    pkg_id = data_packages_repo().create(
+        name="Pipeline", slug="write-gate-lost-pkg", description=None, icon=None, color=None, created_by="test"
+    )
+    conn = get_system_db()
+    _grant(conn, "owner1", "data_package", pkg_id, group_name="wg-lost-access")
+    conn.close()
+    created = env["client"].post(
+        "/api/v1/agents",
+        json={"name": "Kept Data Agent", "knowledge": [pkg_id]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert created.status_code == 201, created.text
+    conn = get_system_db()
+    ResourceGrantsRepository(conn).delete_by_resource("data_package", pkg_id)
+    conn.close()
+
+    agent_id = created.json()["id"]
+    r = env["client"].put(
+        f"/api/v1/agents/{agent_id}",
+        json={"name": "Kept Data Agent 2", "knowledge": [pkg_id]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["knowledge"] == [pkg_id]
+
+    other = data_packages_repo().create(
+        name="Revenue", slug="write-gate-new-pkg", description=None, icon=None, color=None, created_by="test"
+    )
+    r = env["client"].put(
+        f"/api/v1/agents/{agent_id}",
+        json={"knowledge": [pkg_id, other]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["item_id"] == other

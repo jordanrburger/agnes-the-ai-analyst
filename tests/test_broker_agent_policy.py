@@ -7,9 +7,9 @@ functions directly, monkeypatching the repo/coordination seams.
 from __future__ import annotations
 
 import json
-import time
 
 from app.api import broker_agent_policy as pol
+from tests._wait import wait_until
 
 # ---------------------------------------------------------------------------
 # check_model
@@ -408,6 +408,10 @@ def test_accumulator_add_coordination_unavailable_is_best_effort(monkeypatch):
     acc = pol.UsageAccumulator(flush_size=20, flush_interval_s=3600)
     # must not raise even though the coordination backend is down
     acc.add(_usage_row(1), budget_ttl_s=60)
+    acc.flush()
+
+    assert fake_repo.batches == [[_usage_row(1)]]
+    assert fake_coord.incr_calls == []
 
 
 def test_accumulator_flush_is_noop_when_empty(monkeypatch):
@@ -512,7 +516,7 @@ def test_accumulator_background_timer_flushes_a_lone_buffered_row(monkeypatch):
     acc.add(_usage_row(1))
     assert fake_repo.batches == []  # the append itself did not flush
 
-    time.sleep(0.3)
+    wait_until(lambda: fake_repo.batches)
     assert len(fake_repo.batches) == 1
     assert len(fake_repo.batches[0]) == 1
 

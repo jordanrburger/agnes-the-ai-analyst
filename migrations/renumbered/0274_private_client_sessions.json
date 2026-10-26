@@ -1,0 +1,28 @@
+{
+  "apply": [
+    "0274_agent_memory_client_session",
+    "0275_collection_name_is_id",
+    "0276_agent_action_policy",
+    "0277_report_actions",
+    "0278_retire_engagement_domain",
+    "0279_sharepoint_read_foundation",
+    "0280_memory_audience_group_ids",
+    "0286_sharepoint_permission_store",
+    "0287_sharepoint_walk_staging",
+    "0288_drop_empty_analyst_facets",
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type",
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review",
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id",
+    "0306_artifact_follows_and_events",
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks",
+    "0317_node_acl_membership"
+  ],
+  "stamp": "0318_private_client_sessions"
+}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -28,7 +30,7 @@ def repos(pg_engine_with_schema, monkeypatch, tmp_path):
             title=item_id,
             statement=f"{item_id} statement",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=["md_finance"],
             provenance="proposal",
             proposal_id=None,
@@ -42,7 +44,7 @@ def test_recording_is_idempotent_per_thread_item_revision_and_kind(repos):
     assert usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_a", 1), ("mem_a", 1)], user_id="u1") == 1
     assert usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_a", 1)], user_id="u1") == 0
     assert usage.record(source="chat", thread_id="t1", kind="retrieved", refs=[("mem_a", 1)], user_id="u1") == 1
-    rows = usage.list_for_thread("chat", "t1")
+    rows = usage.list_for_thread("chat", "t1", reader=MemoryReader.organisation())
     assert [(r["kind"], r["item_id"], r["revision"], r["user_id"]) for r in rows] == [
         ("delivered", "mem_a", 1, "u1"),
         ("retrieved", "mem_a", 1, "u1"),
@@ -52,7 +54,7 @@ def test_recording_is_idempotent_per_thread_item_revision_and_kind(repos):
 def test_an_unknown_item_is_skipped_not_raised(repos):
     usage, _ = repos
     assert usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_gone", 1), ("mem_b", 1)]) == 1
-    assert [r["item_id"] for r in usage.list_for_thread("chat", "t1")] == ["mem_b"]
+    assert [r["item_id"] for r in usage.list_for_thread("chat", "t1", reader=MemoryReader.organisation())] == ["mem_b"]
 
 
 def test_an_empty_or_unthreaded_record_writes_nothing(repos):
@@ -81,12 +83,12 @@ def test_recent_use_counts_distinct_conversations_inside_the_window(repos):
         )
     usage.record(source="chat", thread_id="t4", kind="delivered", refs=[("mem_c", 1)])
     since = datetime.now(UTC) - timedelta(days=30)
-    counts = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, kinds=(DELIVERED, RETRIEVED))
+    counts = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, kinds=(DELIVERED, RETRIEVED), reader=MemoryReader.organisation())
     assert counts == {"mem_a": 3, "mem_c": 1}
-    default = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since)
+    default = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, reader=MemoryReader.organisation())
     assert default == {"mem_a": 1}
     assert "mem_c" not in default
-    assert usage.recent_use_counts([], since=datetime.now(UTC)) == {}
+    assert usage.recent_use_counts([], since=datetime.now(UTC), reader=MemoryReader.organisation()) == {}
 
 
 def test_recent_use_counts_ignore_use_after_the_upper_bound(repos):
@@ -100,5 +102,5 @@ def test_recent_use_counts_ignore_use_after_the_upper_bound(repos):
             {"at": started - timedelta(hours=1)},
         )
     since = started - timedelta(days=30)
-    assert usage.recent_use_counts(["mem_a"], since=since, until=started) == {"mem_a": 1}
-    assert usage.recent_use_counts(["mem_a"], since=since) == {"mem_a": 2}
+    assert usage.recent_use_counts(["mem_a"], since=since, until=started, reader=MemoryReader.organisation()) == {"mem_a": 1}
+    assert usage.recent_use_counts(["mem_a"], since=since, reader=MemoryReader.organisation()) == {"mem_a": 2}

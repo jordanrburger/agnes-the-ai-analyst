@@ -16,7 +16,9 @@ export function userMemoryApi(api: ApiClient) {
   return {
     defaultAgent: async (userId: string): Promise<AgentRow | null> => {
       const body = (await unwrap(api.GET('/api/v1/agents'))) as
-        { data?: AgentRow[] } | AgentRow[] | null
+        | { data?: AgentRow[] }
+        | AgentRow[]
+        | null
       const rows = Array.isArray(body) ? body : (body?.data ?? [])
       return rows.find((a) => a.is_default === true && a.owner_user_id === userId) ?? null
     },

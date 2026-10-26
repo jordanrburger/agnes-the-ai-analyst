@@ -1029,7 +1029,7 @@ def _invoke_keboola_extractor_subprocess(
         _sys.executable,
         "-c",
         """
-import json, sys, os, logging, signal
+import json, sys, os, logging, signal, traceback
 from pathlib import Path
 
 # Subprocess inherits no logging config — without basicConfig, Python's
@@ -1067,11 +1067,24 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
-result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+
+def _leave(code):
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+try:
+    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+except SystemExit as exc:
+    _leave(exc.code if isinstance(exc.code, int) else 1)
+except Exception:
+    traceback.print_exc()
+    _leave(1)
 print(json.dumps(result))
 # Issue #81 Group B: surface partial-failure as exit 2 so the API
 # caller can distinguish "every table failed" from "9/10 succeeded".
-sys.exit(compute_exit_code(result, len(configs)))
+_leave(compute_exit_code(result, len(configs)))
 """,
     ]
     if merge:
@@ -2737,7 +2750,7 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
-    from src.knowledge_packaging import artifacts_dir, load_state
+    from src.knowledge_packaging import SHAREPOINT_EXCLUDED_KEY, artifact_path, load_state, servable
 
     state = load_state()
     if not state:
@@ -2746,7 +2759,8 @@ def _chunk_artifact_entries(user) -> list:
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):
-        if cid not in allowed or not (artifacts_dir() / f"{cid}.duckdb").exists():
+        excluded = bool(state[cid].get(SHAREPOINT_EXCLUDED_KEY))
+        if cid not in allowed or not artifact_path(cid, excluded).exists() or not servable(state[cid]):
             continue
         entry = state[cid]
         out.append(
@@ -2781,14 +2795,16 @@ def _digest_entries(user) -> list:
     """
     from app.api.knowledge_search import _caller_can_read_digest
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
+    for d in readable_digests(user, granted):
         output_md = d.get("output_md") or ""
-        if not output_md.strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
         status = d.get("status") or "pending"
         status_reason = d.get("status_reason")
         generated_at = d.get("generated_at")
@@ -2811,18 +2827,25 @@ def _digest_entries(user) -> list:
 
 
 def _memory_items_domains_section(dom_entries, user) -> list:
-    from src.corporate_memory.delivery import audience_for, delivery_enabled, domain_bundle_from, domain_bundle_md5
+    from src.corporate_memory.delivery import (
+        audience_for,
+        delivery_enabled,
+        disputed_item_ids,
+        domain_bundle_from,
+        domain_bundle_md5,
+    )
     from src.repositories import memory_items_repo
 
     audience = audience_for(user)
     repo = memory_domains_repo()
-    active = memory_items_repo().list_active_for_delivery() if delivery_enabled() else []
+    active = memory_items_repo().list_active_for_delivery(reader=audience.reader) if delivery_enabled() else []
+    disputed = disputed_item_ids() if active else frozenset()
     out: list = []
     for entry in dom_entries:
         dom = repo.get(entry.id)
         if not dom:
             continue
-        body, items = domain_bundle_from(audience, dom, active)
+        body, items = domain_bundle_from(audience, dom, active, disputed)
         out.append(
             {
                 "id": dom["id"],

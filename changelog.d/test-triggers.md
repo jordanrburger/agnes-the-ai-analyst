@@ -1,2 +1,0 @@
-### Internal
-- Tests: the local gate is `pytest tests/ connectors/ --lane smoke` (a curated smoke set, one to two minutes); a pull request runs the smoke set plus the impacted tests, and a diff the selector cannot target (a merge magnet, an over-cap selection, a path outside the mapped trees) runs a stratified ~30% sample of the touched areas plus every test the selector names for the diff instead of the full suite; the merge queue still runs the full suite.

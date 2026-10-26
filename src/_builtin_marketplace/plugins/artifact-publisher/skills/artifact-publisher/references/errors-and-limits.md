@@ -39,6 +39,7 @@ way, so existence never leaks. Handle both codes.
 | `password_required` / `password_wrong` | 401 / 403 | Reader host: locked public link | Send `X-Artifact-Password` with the password the user gave you. |
 | `external_access_denied` | 403 | The instance does not allow public links | Keep it `instance`; share with people instead. |
 | `audience_exceeded` | 409 | `shared` live data: the backing service account may not serve everyone the artifact is shared with | Narrow the sharing, pick another account, or ask an admin to widen its audience. |
+| `identity_cannot_read` | 409 | `shared` live data: the backing service account cannot read a table the queries use; `tables` names them | Ask an admin to give the account access to those tables, or pick another account. |
 | `viewer_data_author_not_approved` | 403 | Switching to `viewer` live data without being an approved live-data author | Ask an admin to add the user to "Artifact live-data authors". |
 | `refresh_too_soon` | 429 | Inside the refresh cadence; `next_allowed_at` says when | Wait; show the existing snapshot. |
 | `base_not_head` | 409 | `artifact_update(..., require_head=True)`: `base_version` is no longer the latest version; `head_version` names the current head | Re-read that head, re-apply your change on it, publish against it. Never re-send the same call. |

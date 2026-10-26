@@ -1,2 +1,0 @@
-### Fixed
-- A person an agent is shared with now sees that agent's Spending section on the Agents page and can create, edit and revoke their own budget for it, which fixes #3610. The agent token control stays with the owner, and the section no longer promises that agent tokens spend a teammate's budget. A purchase with no budget of your own is refused with "No budget for your runs. Create your own in Spending."

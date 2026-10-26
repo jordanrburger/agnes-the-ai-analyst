@@ -1,11 +1,37 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, configure } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { toast as designToast } from '@keboola/design'
+import { act, cleanup, configure } from '@testing-library/react'
+import { createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach } from 'vitest'
+import { ToastHost } from './patterns/toast'
 
 // vitest runs without `globals`, so Testing Library never registers its own
 // auto-cleanup — without this every render leaks into the next test's DOM and
 // queries start finding two of everything.
 afterEach(cleanup)
+
+let toastRoot: Root | undefined
+let toastContainer: HTMLElement | undefined
+
+beforeEach(() => {
+  if (typeof document === 'undefined') return
+  toastContainer = document.createElement('div')
+  toastContainer.dataset.toastHost = ''
+  document.body.appendChild(toastContainer)
+  toastRoot = createRoot(toastContainer)
+  act(() => toastRoot?.render(createElement(ToastHost)))
+})
+
+afterEach(() => {
+  act(() => {
+    designToast.dismiss()
+  })
+  act(() => toastRoot?.unmount())
+  toastContainer?.remove()
+  toastRoot = undefined
+  toastContainer = undefined
+})
 
 // Testing Library's own `findBy*`/`waitFor` default (1000ms) is tight for the
 // FIRST render in a route test file: `createAppRouter` resolves the route's
@@ -26,6 +52,10 @@ if (typeof Element !== 'undefined') {
   Element.prototype.setPointerCapture ??= () => {}
   Element.prototype.releasePointerCapture ??= () => {}
   Element.prototype.scrollIntoView ??= () => {}
+}
+
+if (typeof Range !== 'undefined') {
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 }
 
 globalThis.ResizeObserver ??= class {

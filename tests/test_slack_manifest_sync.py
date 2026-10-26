@@ -25,6 +25,7 @@ DOC_SOCKET = Path("docs/slack-manifest-socket.md")
 EXPECTED_BOT_SCOPES = {
     "app_mentions:read",
     "chat:write",
+    "commands",
     "im:history",
     "im:write",
     "reactions:write",
@@ -70,9 +71,10 @@ def test_bot_events_match(path: Path):
 
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
 def test_slash_commands_match_canonical(path: Path):
-    canonical = [c["command"] for c in MANIFESTS[CANONICAL]["slash_commands"]]
-    ours = [c["command"] for c in MANIFESTS[path]["slash_commands"]]
+    canonical = [c["command"] for c in MANIFESTS[CANONICAL]["features"]["slash_commands"]]
+    ours = [c["command"] for c in MANIFESTS[path]["features"]["slash_commands"]]
     assert ours == canonical, f"{path}: slash commands drifted from canonical"
+
 
 
 def test_transport_stanzas():
@@ -95,8 +97,6 @@ def test_transport_stanzas():
     [("http", DOC_HTTP), ("socket", DOC_SOCKET)],
 )
 def test_rendered_manifest_matches_the_operator_doc(transport: str, doc: Path):
-    """The admin Server config page shows `render_manifest` output instead of
-    linking to the docs (they do not ship). It must be the same manifest."""
     from services.slack_bot.manifest import render_manifest
 
     rendered = yaml.safe_load(render_manifest("<your-host>", transport=transport))

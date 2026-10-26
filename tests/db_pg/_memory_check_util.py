@@ -17,7 +17,7 @@ CONFIG = {
 DRAFT = {
     "title": "Bench",
     "question": "How many consultants are on bench this month?",
-    "must_contain": ["is_bench"],
+    "must_state": "Bench is counted with the is_bench flag.",
     "must_not_contain": ["zero billable hours"],
     "tables": ["staffing.assignments"],
     "metrics": ["made/up_metric"],
@@ -35,10 +35,8 @@ class RecordedTurnExecutor:
         cost: float = 0.01,
         prefix: str = "s",
         on_call=None,
-        chat_capped: bool = False,
     ):
         self.marker, self.right, self.wrong = marker, right, wrong
-        self.chat_capped = chat_capped
         self.errors = errors or {}
         self.cost = cost
         self.prefix = prefix
@@ -46,9 +44,6 @@ class RecordedTurnExecutor:
         self.calls = 0
         self.sessions: list[str] = []
         self._lock = threading.Lock()
-
-    def chat_cap_reached(self):
-        return self.chat_capped
 
     def run(self, *, question, on_session_created, timeout_s):
         from app.chat.check_executor import TurnOutcome
@@ -76,17 +71,30 @@ class RecordedTurnExecutor:
 
 
 class DraftingExtractor:
-    def __init__(self, checks=None):
+    def __init__(self, checks=None, *, states_claim_when="is_bench"):
         self.checks = [DRAFT] if checks is None else checks
+        self.states_claim_when = states_claim_when
         self.calls = 0
+        self.judged = 0
         self.labels: list[tuple[str, str, str | None]] = []
+        self.sessions: list[tuple[str, str, str | None]] = []
+        self._lock = threading.Lock()
 
     def extract_json(self, **kwargs):
         from src.observability import current_llm_context
 
-        self.calls += 1
         ctx = current_llm_context()
-        self.labels.append((ctx.workload, ctx.purpose, ctx.subject_id))
+        with self._lock:
+            self.labels.append((ctx.workload, ctx.purpose, ctx.subject_id))
+            self.sessions.append((ctx.workload, ctx.purpose, ctx.session_id))
+            if kwargs.get("schema_name") == "memory_check_grade":
+                self.judged += 1
+                head, answer = kwargs["prompt"].split("\nANSWER:\n", 1)
+                claim = head.split("EXPECTED CLAIM:\n", 1)[1]
+                drafted = {DRAFT["must_state"], *(c.get("must_state") for c in self.checks)}
+                states = self.states_claim_when in answer if claim in drafted else claim.casefold() in answer.casefold()
+                return {"states_claim": states, "reason": "recorded"}
+            self.calls += 1
         return {"checks": [dict(c) for c in self.checks]}
 
 

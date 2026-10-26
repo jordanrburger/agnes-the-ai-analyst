@@ -390,7 +390,7 @@ class TestFailClosedOnBigQueryExecutionFailure:
         self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
     ):
         stub_analytics = _RecordingStubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub_analytics), raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub_analytics), raising=False)
 
         def _raise(*a, **k):
             raise RuntimeError("BigQuery: access denied for policy-substituted query")
@@ -427,7 +427,7 @@ class TestFailClosedOnBigQueryExecutionFailure:
         `execute(request.sql)` -- or anything else -- is never called for
         the policied case, so it can never SUCCEED and leak rows either."""
         stub_analytics = _RecordingStubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub_analytics), raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub_analytics), raising=False)
         monkeypatch.setattr(
             "app.api.query.run_bq_query_to_arrow",
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bq down")),
@@ -441,3 +441,47 @@ class TestFailClosedOnBigQueryExecutionFailure:
         assert r.status_code == 500, r.text
         assert original_sql not in stub_analytics.fetchmany_calls
         assert stub_analytics.fetchmany_calls == []
+
+
+class TestDryRunNeverRevealsPolicySql:
+    def test_a_policied_table_withholds_the_rewritten_sql_for_the_caller_and_for_an_admin(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        def _executed(*_args, **_kwargs):
+            raise AssertionError("a dry run must not execute the statement on BigQuery")
+
+        monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _executed, raising=False)
+
+        for token in (policied_bq_invoices["team_a_token"], policied_bq_invoices["admin_token"]):
+            r = policied_bq_invoices["client"].post(
+                "/api/query",
+                json={"sql": "SELECT * FROM invoices", "dry_run": True},
+                headers=_auth(token),
+            )
+
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["dry_run"] is True
+            assert body["engine"] == "bigquery"
+            assert body["rewritten_sql"] is None
+            assert body["rewritten_sql_withheld"] == "access_policy"
+            assert "list_contains" not in r.text
+
+    def test_a_policy_body_the_service_gate_refuses_is_refused_by_the_dry_run_too(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        from src.source_access.refusals import SourceAccessRefusal
+
+        def _refused(*_args, **_kwargs):
+            raise SourceAccessRefusal("protected_in_source")
+
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", _refused)
+        headers = _auth(policied_bq_invoices["team_a_token"])
+        client = policied_bq_invoices["client"]
+
+        real = client.post("/api/query", json={"sql": "SELECT * FROM invoices"}, headers=headers)
+        dry = client.post("/api/query", json={"sql": "SELECT * FROM invoices", "dry_run": True}, headers=headers)
+
+        assert real.status_code == 403, real.text
+        assert dry.status_code == real.status_code
+        assert dry.json() == real.json()

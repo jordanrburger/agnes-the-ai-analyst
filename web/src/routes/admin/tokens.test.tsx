@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/admin/tokens'
 
@@ -126,22 +127,20 @@ describe('AdminTokensPage', () => {
     mount()
     await screen.findByText('CI token')
     expect(screen.getByText('ada@example.com')).toBeInTheDocument()
-    expect(within(rowOf('CI token')).getByText('active')).toHaveClass(
-      'status-pill',
-      'status-active',
-    )
-    expect(within(rowOf('Almost-gone token')).getByText('expiring')).toHaveClass(
-      'status-pill',
-      'status-expiring',
-    )
-    expect(within(rowOf('Dead token')).getByText('expired')).toHaveClass(
-      'status-pill',
-      'status-expired',
-    )
-    expect(within(rowOf('Pulled token')).getByText('revoked')).toHaveClass(
-      'status-pill',
-      'status-revoked',
-    )
+    expect(
+      within(rowOf('CI token')).getByText('Active', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Almost-gone token')).getByText('Expiring', {
+        selector: '.status-mark__label',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Dead token')).getByText('Expired', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Pulled token')).getByText('Revoked', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
     expect(within(rowOf('CI token')).getByText(/from 10\.0\.0\.1/)).toBeInTheDocument()
     expect(within(rowOf('Almost-gone token')).getByText('Never used')).toBeInTheDocument()
   })
@@ -322,6 +321,6 @@ describe('AdminTokensPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /auth/admin/tokens': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load tokens: boom')
-    expect(await screen.findByText('Failed to load tokens')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load tokens', 'error')
   })
 })

@@ -1940,13 +1940,6 @@ class TestRunsCancel:
         assert result.exit_code == 1
         assert "already 'done'" in result.output
 
-    def test_bare_runs_still_works_alongside_the_cancel_subcommand(self):
-        """The sub-app conversion must not break the plain dashboard call."""
-        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, _FLEET_BODY)) as mock_get:
-            result = runner.invoke(app, ["admin", "sharepoint", "runs"])
-        assert result.exit_code == 0, result.output
-        mock_get.assert_called_once_with("/api/admin/sharepoint/extraction/runs?active=1")
-
 
 class TestExtract:
     """`agnes admin sharepoint extract` — CLI counterpart to

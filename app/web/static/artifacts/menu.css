@@ -182,6 +182,7 @@ html.agnes-presenting .pubmenu { display: none; }
 }
 .pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
 .pubmenu-copy[hidden] { display: none; }
+.pubmenu-copy[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
 .pubmenu-url {
   display: block;
   width: 100%;

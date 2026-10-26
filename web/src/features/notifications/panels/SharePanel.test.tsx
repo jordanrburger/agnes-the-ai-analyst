@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestamp } from '../../../patterns'
 import { SharePanel } from './SharePanel'
 import { UNAVAILABLE_MESSAGE } from './Unavailable'
 import { NOW, Providers, currentApi, json, notification, stubApi } from './testSupport'
@@ -14,12 +15,12 @@ const ITEM = notification({
   url: 'https://reader.example.com/p/sh_9f2',
 })
 
-function renderPanel(onViewDetails = vi.fn(), onMarkRead = vi.fn()) {
-  render(
+function renderPanel(onViewDetails = vi.fn(), onMarkRead = vi.fn(), item = ITEM) {
+  const { container } = render(
     <Providers>
       <SharePanel
         api={currentApi()}
-        item={ITEM}
+        item={item}
         artifactId="art_7"
         openUrl={ITEM.url ?? null}
         now={NOW}
@@ -28,27 +29,79 @@ function renderPanel(onViewDetails = vi.fn(), onMarkRead = vi.fn()) {
       />
     </Providers>,
   )
-  return { onViewDetails, onMarkRead }
+  return { onViewDetails, onMarkRead, container }
 }
 
 describe('SharePanel', () => {
-  it('shows the title, who shared it, the role and a short preview', async () => {
+  it('says who shared what, what you can do and when it changed, with the summary', async () => {
     stubApi({
       'GET /api/artifacts/art_7': () =>
         json({
+          id: 'art_7',
           title: 'Q3 revenue plan',
           head_summary: 'Revenue by region with the forecast for next quarter.',
           updated_at: '2026-10-07T12:00:00Z',
         }),
     })
-    renderPanel()
-    expect(await screen.findByRole('heading', { name: 'Q3 revenue plan' })).toBeInTheDocument()
-    expect(screen.getByText('Jana Nováková shared this with you')).toBeInTheDocument()
+    const { container } = renderPanel()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Jana Nováková shared Q3 revenue plan with you',
+      }),
+    ).toBeInTheDocument()
+    const when = formatTimestamp('2026-10-07T12:00:00Z', { now: NOW })
+    expect(
+      screen.getByText(
+        (_, el) => el?.tagName === 'P' && el.textContent === `You can edit · updated ${when}`,
+      ),
+    ).toBeInTheDocument()
     expect(
       screen.getByText('Revenue by region with the forecast for next quarter.'),
     ).toBeInTheDocument()
-    expect(screen.getByText('Editor')).toBeInTheDocument()
-    expect(screen.getByText('yesterday')).toBeInTheDocument()
+    expect(container.querySelector('[data-kind-tile]')).not.toBeNull()
+    expect(container.querySelector('[data-artifact-cover]')).toBeNull()
+  })
+
+  it.each([
+    ['Shared with you · Jana Nováková · Commenter', 'You can comment'],
+    ['Shared with you · Jana Nováková · Reader', 'You can read'],
+  ])('words the role in %s as %s', async (body, words) => {
+    stubApi({ 'GET /api/artifacts/art_7': () => json({ id: 'art_7', title: 'Q3 revenue plan' }) })
+    renderPanel(vi.fn(), vi.fn(), notification({ ...ITEM, body }))
+    expect(await screen.findByText(words)).toBeInTheDocument()
+  })
+
+  it('shows the cover as a thumbnail when the artifact has one', async () => {
+    stubApi({
+      'GET /api/artifacts/art_7': () =>
+        json({
+          id: 'art_7',
+          title: 'Q3 revenue plan',
+          cover_url: '/api/artifacts/art_7/cover?h=abc',
+          cover_source: 'author',
+        }),
+    })
+    const { container } = renderPanel()
+    await screen.findByRole('heading', { name: 'Jana Nováková shared Q3 revenue plan with you' })
+    const cover = container.querySelector('[data-artifact-cover]')
+    expect(cover).toHaveAttribute('src', '/api/artifacts/art_7/cover?h=abc')
+    expect(container.querySelector('[data-kind-tile]')).toBeNull()
+  })
+
+  it('keeps the kind tile for a generated cover', async () => {
+    stubApi({
+      'GET /api/artifacts/art_7': () =>
+        json({
+          id: 'art_7',
+          title: 'Q3 revenue plan',
+          cover_url: '/api/artifacts/art_7/cover?h=abc',
+          cover_source: 'generated',
+        }),
+    })
+    const { container } = renderPanel()
+    await screen.findByRole('heading', { name: 'Jana Nováková shared Q3 revenue plan with you' })
+    expect(container.querySelector('[data-artifact-cover]')).toBeNull()
+    expect(container.querySelector('[data-kind-tile]')).not.toBeNull()
   })
 
   it('opens the reader in a new tab and the in-app details in the pane', async () => {

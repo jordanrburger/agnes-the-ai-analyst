@@ -1,7 +1,15 @@
 {
   "path": "/admin/news",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "News editor",
+    "chrome": "admin",
+    "guard": "news",
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

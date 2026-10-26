@@ -296,9 +296,10 @@ def redeem_verification_code(
         # UPDATE on the DuckDB connection never reached the PG-resident users table.
         from src.repositories import users_repo
 
-        _u = users_repo().get_by_email(user_email)
+        repo = users_repo()
+        _u = repo.get_by_email(user_email)
         if _u:
-            users_repo().update(id=_u["id"], slack_user_id=slack_user_id)
+            repo.rebind_slack_user_id(_u["id"], slack_user_id)
         if not _binding_backend_is_redis():
             # redis path already claimed (deleted) the code atomically above.
             conn.execute("DELETE FROM slack_binding_codes WHERE code = ?", [code])

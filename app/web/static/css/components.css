@@ -30,7 +30,7 @@
     color: var(--ds-warn-ink);
     padding: 12px 16px;
     border-radius: 8px;
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.55;
     margin: 12px 0;
 }
@@ -54,7 +54,7 @@
     color: var(--ds-info-ink);
     padding: 12px 16px;
     border-radius: 8px;
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.55;
     margin: 12px 0;
 }
@@ -82,7 +82,7 @@
     border-radius: 8px;
     padding: 14px 16px;
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-secondary);
     margin: 10px 0;
     white-space: pre-line;
@@ -91,11 +91,11 @@
     content: "What you should see";
     display: block;
     font-family: var(--ds-font);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 1px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 1px);
     color: var(--ds-text-muted);
-    text-transform: uppercase;
+    text-transform: var(--tt-label, uppercase);
     margin-bottom: 8px;
 }
 
@@ -134,22 +134,22 @@
     margin-bottom: 18px;
 }
 .setup-section-header .eyebrow {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.2px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.2px);
     color: var(--ds-primary);
     margin-bottom: 8px;
 }
 .setup-section-header .setup-heading {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--fs-28, 28px);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-primary);
     margin: 0 0 12px;
     line-height: 1.2;
 }
 .setup-section-header .lead {
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     color: var(--ds-text-secondary);
     line-height: 1.6;
     margin: 0 0 10px;
@@ -161,7 +161,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 
 /* ── Fast tooltip for `[data-tip]` ──────────────────────────────────────────
@@ -185,13 +185,13 @@
     max-width: 260px;
     padding: 6px 10px;
     border-radius: 6px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.4;
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
     letter-spacing: normal;
     text-transform: none;
-    background: var(--ds-text-primary);
-    color: var(--ds-text-inverse);
+    background: var(--ds-tip-bg, var(--ds-text-primary));
+    color: var(--ds-tip-ink, var(--ds-text-inverse));
     box-shadow: var(--ds-shadow-md);
     pointer-events: none;
     opacity: 0;
@@ -226,6 +226,48 @@
   vertical-align: -0.125em;
 }
 
+.status-mark {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.status-mark[hidden] { display: none; }
+.status-mark__label { overflow: hidden; text-overflow: ellipsis; }
+.status-mark .status-mark__shape { width: 13px; height: 13px; flex: none; vertical-align: 0; }
+.status-mark__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ds-text-secondary);
+}
+.status-mark--compact { flex: none; gap: 4px; }
+.status-mark__box {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.status-mark[data-color='info'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-info-ink); }
+.status-mark[data-color='success'] .status-mark__label { color: var(--ds-accent-success-ink); }
+.status-mark[data-color='warning'] .status-mark__label { color: var(--ds-accent-warn-ink); }
+.status-mark[data-color='warning'] .status-mark__shape { color: var(--ds-accent-warn-icon); }
+.status-mark[data-color='destructive'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-danger-ink); }
+.status-mark[data-color='neutral'] .status-mark__label { color: var(--ds-text-secondary); }
+.status-mark[data-tone='found'] .status-mark__label { color: var(--ds-text-primary); }
+.status-mark__spin { animation: status-mark-spin 1s linear infinite; }
+@keyframes status-mark-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .status-mark__spin { animation: none; }
+}
+
 /* ─────────────────────────────────────────────────────────────────────────
    Kind tag — "what kind of thing is this row".
 
@@ -258,8 +300,8 @@
     border-radius: var(--ds-radius-btn);
     background: color-mix(in srgb, var(--ds-kindtag, var(--ds-text-muted)) 8%, var(--ds-surface));
     color: var(--ds-kindtag, var(--ds-text-secondary));
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.5;
     white-space: nowrap;
 }
@@ -352,8 +394,8 @@
     padding: 9px 14px 10px;
     margin-bottom: -1px;
     font: inherit;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     text-decoration: none;
     white-space: nowrap;
     color: var(--ds-text-secondary);
@@ -392,10 +434,15 @@
     border-radius: var(--ds-radius-pill);
     background: var(--ds-accent-danger-bg);
     color: var(--ds-accent-danger-ink);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
     line-height: 1;
     font-variant-numeric: tabular-nums;
+}
+
+.tab-strip__count[data-tone='info'] {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
 }
 
 .tab-strip__item.is-active,
@@ -411,8 +458,8 @@
    takes the tab's own colour when active rather than a second accent. */
 .tab-strip__n,
 .tab-strip .fbar-seg__n {
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-muted);
 }
 .tab-strip__item.is-active .tab-strip__n,
@@ -468,7 +515,7 @@
     color: var(--ds-text-primary);
     border: 2px solid var(--ds-primary);
     border-radius: var(--ds-radius-btn);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     text-decoration: none;
     transform: translateY(-200%);
 }

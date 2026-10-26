@@ -86,13 +86,6 @@ def test_no_templates_says_so_instead_of_showing_an_empty_modal(picker_branch: s
     assert "appToast" in picker_branch
 
 
-def test_the_builder_bound_params_still_return_without_rendering(route_from_query: str) -> None:
-    """`?new=1` and `?template=<id>` end in `openBuilder`, which owns the view —
-    rendering the list first would be a visible flash of the wrong screen."""
-    assert "if (wantTemplate) { createAgent(null, wantTemplate); return true; }" in route_from_query
-    assert "if (wantNew) { createAgent(null); return true; }" in route_from_query
-
-
 def test_a_deep_link_arrival_skips_the_coach_mark(markup: str) -> None:
     """`TOURS.agents` anchors on `[data-ag-new]` and RAISES that anchor above
     the page — with the list rendering under the picker, the spotlight drew the

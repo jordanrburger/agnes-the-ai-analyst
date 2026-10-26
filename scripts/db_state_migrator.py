@@ -283,7 +283,7 @@ def _format_alembic_timeout_message(target_url: str, timeout_sec: int) -> str:
     except Exception:
         safe = "<unparseable-url>"
     return (
-        f"alembic upgrade head timed out after {timeout_sec}s "
+        f"alembic upgrade heads timed out after {timeout_sec}s "
         f"(target={safe!r}). The migration target may be unreachable, "
         f"network-partitioned, or running out of disk."
     )
@@ -312,7 +312,7 @@ def alembic_upgrade_head(target_url: str) -> None:
                 "-c",
                 str(repo_root / "alembic.ini"),
                 "upgrade",
-                "head",
+                "heads",
             ],
             capture_output=True,
             text=True,
@@ -325,7 +325,7 @@ def alembic_upgrade_head(target_url: str) -> None:
         raise RuntimeError(_format_alembic_timeout_message(target_url, ALEMBIC_UPGRADE_TIMEOUT_SEC)) from exc
     if result.returncode != 0:
         raise RuntimeError(
-            f"alembic upgrade head failed (exit {result.returncode}):\nstdout: {result.stdout}\nstderr: {result.stderr}"
+            f"alembic upgrade heads failed (exit {result.returncode}):\nstdout: {result.stdout}\nstderr: {result.stderr}"
         )
 
 
@@ -922,6 +922,7 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
     import duckdb as _duckdb
     import sqlalchemy as sa
 
+    from scripts.migrate_duckdb_to_pg.notes import NOTE_MOVE_TABLES
     from src.db_pg import Base
     from src.sql_ident import quote_ident
 
@@ -941,6 +942,8 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
             try:
                 src_count = duck_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table)}").fetchone()[0]
             except _duckdb.CatalogException:
+                if table in NOTE_MOVE_TABLES:
+                    continue
                 src_count = 0
             try:
                 with pg_engine.connect() as pg_conn:

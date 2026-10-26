@@ -14,11 +14,18 @@ by existing, because nothing here reads `page` at all.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+from typing import Any, Literal
+
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.auth.read_scope import get_read_scope
 from app.auth_context import AuthContext, build_auth_context
 from app.cursor import check_limit, raise_invalid_cursor
 from app.instance_config import get_instance_id
@@ -33,21 +40,34 @@ from app.library_model import (
     LibraryQuery,
     LibraryRowModel,
     UnsupportedLibraryQueryError,
+    _build_wire,
+    _library_child_row,
     build_library_model,
     decode_library_cursor,
 )
+from app.library_page import (
+    _LIBRARY_FACET_SEARCH_MAX,
+    _LIBRARY_FOLDER_PEEK,
+    _LIBRARY_MATCH_LIMIT,
+    DEFAULT_LEDE,
+    _entity_facet_spec,
+    _has_connected_tools,
+    _library_child_row_context,
+    add_menu_flags,
+    agents_using,
+    data_apps_nav_enabled,
+    facet_values,
+    facts_repo_if_available,
+    load_library_page,
+    project_page_row,
+    show_unverified_trust,
+)
+from src.sharepoint_access.scope import ReadScope
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/library", tags=["library"])
 
-#: The detail builder per wire kind (`app.library_model.LIBRARY_DISPATCH`'s
-#: own key vocabulary — `"agent_template"`, never the row's internal
-#: `type_key` spelling `"agent"`). Each target is `module:function`, resolved
-#: lazily (`build_library_detail`) so importing this module never pulls in
-#: every other API module's dependency graph up front. Every target is an
-#: EXISTING kind-owning module's own detail builder, extracted from its
-#: route handler where the route was the only caller — never a second,
-#: independent query over the same row (task-3 brief).
-#:
 #: `data_package` and `memory_domain` point at `app.api.stack_views` — the
 #: grant-gated, member-facing drill-down readers (`view_data_package` /
 #: `view_memory_domain`), NOT the admin-only CRUD routes in
@@ -61,10 +81,10 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 _DETAIL_BUILDERS: dict[str, str] = {
     "plugin": "app.api.marketplace:curated_detail_payload",
     "skill": "app.api.store:entity_detail_payload",
-    "agent_template": "app.api.store:entity_detail_payload",
     "data_package": "app.api.stack_views:package_detail_payload",
     "memory_domain": "app.api.stack_views:domain_detail_payload",
     "data_app": "app.api.data_apps:app_detail_payload",
+    "data_app_table": "app.services.library_app_tables:app_table_detail_payload",
     "recipe": "app.api.recipes:recipe_detail_payload",
     "files": "app.api.collections:collection_detail_payload",
     "mcp_source": "app.api.mcp_passthrough:source_detail_payload",
@@ -362,17 +382,6 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
     return detail
 
 
-#: `LibraryQuery.section` speaks the Library's internal `type_key`
-#: vocabulary (`app.library_model._SECTION_ORDER`), not the spec's wire
-#: `kind` — the two disagree for exactly one entry: an agent template's
-#: `type_key` is the ambiguous `"agent"`, overridden to the wire kind
-#: `"agent_template"` (`app.library_model._WIRE_KIND_OVERRIDES`). Reversed
-#: here so `GET /api/library/agent_template/{id}` can filter
-#: `build_library_model` down to the one section that can possibly hold it,
-#: same as every other kind does by passing its own name straight through.
-_SECTION_FOR_WIRE_KIND = {"agent_template": "agent"}
-
-
 def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> LibraryRowModel:
     """The caller's own Library row for `kind`/`item_id`, or the shared
     `_not_found()` — the SAME lookup `get_library_item` (show) and the
@@ -385,7 +394,7 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
     and a successful add/remove calls this twice (before and after
     dispatch). Acceptable for a click-rate surface; flagged here so the
     next reader does not assume otherwise."""
-    section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
+    section = kind
     try:
         # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
         # section with more rows than one API page cannot hide the very row
@@ -400,10 +409,6 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
             # caller's whole Library — including a store sweep that pages to
             # exhaustion — to answer about one id (Devin Review on #2529,
             # round 13).
-            # The row's `key` is `"<WIRE kind>:<id>"` — the same vocabulary
-            # this route speaks, not the internal section key (they differ
-            # for exactly one kind: `agent_template` sits in section
-            # `agent`).
             LibraryQuery(section=section, limit=0, only_key=f"{kind}:{item_id}"),
             conn,
         )
@@ -413,6 +418,399 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
     if match is None:
         raise _not_found()
     return match
+
+
+class LibraryPageTab(BaseModel):
+    key: str
+    label: str
+    count: int
+
+
+class LibraryPageBandLink(BaseModel):
+    href: str
+    label: str
+
+
+class LibraryRowPage(BaseModel):
+    type_key: str = ""
+    tab: str = ""
+    type_label: str = ""
+    glyph: str = ""
+    origin: str = ""
+    origin_label: str = ""
+    added_iso: str | None = None
+    owner_label: str = ""
+    ownership: str = ""
+    visibility: str = ""
+    visibility_label: str = ""
+    meta_text: str = ""
+    shareable: bool = False
+    share_type: str | None = None
+    requirement: str = "optional"
+    requirement_label: str = ""
+    tags: list[str] = Field(default_factory=list)
+    marketplace_key: str = ""
+    marketplace_label: str = ""
+    marketplace_builtin: bool = False
+    trust_level: str = ""
+    verified: bool = False
+    publisher_kind: str = ""
+    usage: dict[str, int] | None = None
+    usage_text: str = ""
+    stack_state: str = ""
+    stack_pill: str = ""
+    stack_action: str = ""
+    stack_undo: str = ""
+    stack_title: str = ""
+    stack_locked: bool = False
+    is_folder: bool = False
+    file_count: int = 0
+    children_hidden: int = 0
+    slug: str = ""
+    parent_id: str = ""
+    file_id: str = ""
+    file_name: str = ""
+    file_kind: str = ""
+    file_format: str = ""
+    format_keys: list[str] = Field(default_factory=list)
+    ingest_label: str = ""
+    own_description: str = ""
+    what_it_does: str = ""
+    try_asking: str = ""
+    skill_count: int | None = None
+    status_label: str = ""
+    entity_client: list[str] = Field(default_factory=list)
+    entity_industry: list[str] = Field(default_factory=list)
+    entity_offering: list[str] = Field(default_factory=list)
+    entity_doctype: list[str] = Field(default_factory=list)
+    match_terms: str = ""
+
+
+class LibraryAgentRef(BaseModel):
+    id: str
+    name: str
+
+
+class LibraryPageRow(BaseModel):
+    key: str
+    kind: str
+    id: str
+    backing: dict[str, str | None]
+    name: str
+    description: str = ""
+    owner: dict[str, Any]
+    sharing: dict[str, Any]
+    access: dict[str, Any]
+    detail_path: str
+    connection: dict[str, Any] | None = None
+    used_by: list[LibraryAgentRef] | None = Field(
+        default=None,
+        description="The caller's own agents that have this item attached, by name. Null for a kind an agent cannot be given.",
+    )
+    page: LibraryRowPage
+
+
+class LibraryPageSection(BaseModel):
+    key: str
+    tab: str
+    label: str
+    hint: str = ""
+    kind: str = ""
+    glyph: str = ""
+    band_link: LibraryPageBandLink | None = None
+    count: int
+    rows: list[LibraryPageRow]
+
+
+class LibraryPageDefinitions(BaseModel):
+    model_count: int = 0
+    metric_count: int = 0
+    glossary_count: int = 0
+    glossary_count_label: str = ""
+    browse_href: str = "/semantic-layer"
+
+
+class LibraryPageEntityFacet(BaseModel):
+    key: str
+    label: str
+
+
+class LibraryPageAddMenu(BaseModel):
+    source: bool
+    tools: bool
+    package: bool
+    apps: bool
+    build: bool
+    upload: bool
+    agent: bool
+
+
+class LibraryPageEmptyAction(BaseModel):
+    href: str
+    label: str
+    admin_only: bool = False
+
+
+class LibraryPageEmpty(BaseModel):
+    title: str
+    body: str
+    body_admin: str
+    actions: list[LibraryPageEmptyAction]
+
+
+class LibraryPageDestination(BaseModel):
+    key: str
+    label: str
+    h1: str
+    add_label: str
+    empty: LibraryPageEmpty | None
+    received_items: int | None = None
+
+
+class LibraryPageResponse(BaseModel):
+    tabs: list[LibraryPageTab]
+    counts: dict[str, int]
+    sections: list[LibraryPageSection]
+    definitions: LibraryPageDefinitions | None = None
+    load_errors: list[str]
+    grantable_exists: bool
+    connected: bool
+    show_unverified_trust: bool
+    entity_facets: list[LibraryPageEntityFacet]
+    knowledge_map: bool
+    add_menu: LibraryPageAddMenu
+    narrowed: bool
+    lede: str
+    destination: LibraryPageDestination | None = None
+    folder_peek: int
+    is_admin: bool
+    user_id: str
+
+
+class LibraryFolderFile(BaseModel):
+    id: str
+    name: str
+    detail_path: str
+    page: LibraryRowPage
+
+
+class LibraryFolderFilesResponse(BaseModel):
+    collection_id: str
+    slug: str
+    files: list[LibraryFolderFile]
+    total: int
+    hidden: int
+
+
+class LibraryFacetValue(BaseModel):
+    value: str
+    label: str
+    count: int
+
+
+class LibraryFacetResponse(BaseModel):
+    values: list[LibraryFacetValue]
+
+
+def _page_row(c: dict, used_by: Callable[[dict], list[dict] | None]) -> dict:
+    return {**_build_wire(c), "used_by": used_by(c), "page": project_page_row(c)}
+
+
+LibraryDestinationKey = Literal["data_packages", "memory"]
+
+
+def _destination_payload(destination: Any, user: dict) -> dict:
+    from app.web.browse_destinations import MEMORY
+
+    received = None
+    if destination.key == MEMORY.key:
+        from app.api.memory_received import received_item_count
+
+        try:
+            received = received_item_count(user)
+        except Exception:
+            logger.exception("memory destination: the received-items count is unavailable")
+    empty = (
+        {
+            "title": destination.empty_title,
+            "body": destination.empty_body,
+            "body_admin": destination.empty_body_admin,
+            "actions": [dict(action) for action in destination.empty_actions],
+        }
+        if destination.empty_title
+        else None
+    )
+    return {
+        "key": destination.key,
+        "label": destination.label,
+        "h1": destination.h1,
+        "add_label": destination.add_label.removeprefix("+ "),
+        "empty": empty,
+        "received_items": received,
+    }
+
+
+def _build_library_page(
+    user: dict,
+    request: Request,
+    conn: duckdb.DuckDBPyConnection,
+    named: LibraryDestinationKey | None = None,
+) -> dict:
+    from app.instance_config import (
+        get_agent_profiles_enabled,
+        get_library_knowledge_map_enabled,
+        get_named_browse_destinations_enabled,
+    )
+    from app.web.browse_destinations import DESTINATIONS, LIBRARY_NARROW
+
+    if named is not None:
+        if not get_named_browse_destinations_enabled():
+            raise HTTPException(status_code=404, detail="not_found")
+        destination = DESTINATIONS[named]
+    else:
+        destination = LIBRARY_NARROW if get_named_browse_destinations_enabled() else None
+    page = load_library_page(user, request, conn, destination)
+    model = page.model
+    agent_profiles_on = get_agent_profiles_enabled()
+    used_by = agents_using(str(user.get("id") or ""), enabled=agent_profiles_on)
+    sections = [
+        {
+            "key": sec["key"],
+            "tab": sec["tab"],
+            "label": sec["label"],
+            "hint": sec.get("hint") or "",
+            "kind": sec.get("kind") or "",
+            "glyph": sec.get("glyph") or "",
+            "band_link": sec.get("band_link"),
+            "count": sec["count"],
+            "rows": [_page_row(c, used_by) for c in sec["rows"]],
+        }
+        for sec in model["library_sections"]
+    ]
+    return {
+        "tabs": [{"key": t["key"], "label": t["label"], "count": t["count"]} for t in model["library_tabs"]],
+        "counts": {**model["counts"], "in_stack": page.in_stack_count},
+        "sections": sections,
+        "definitions": (model["library_definitions"] or None)
+        if named is None or destination.show_definitions
+        else None,
+        "load_errors": list(model["load_errors"]),
+        "grantable_exists": model["library_grantable_exists"],
+        "connected": _has_connected_tools(user),
+        "show_unverified_trust": show_unverified_trust(),
+        "entity_facets": [{"key": key, "label": label} for _t, key, label in _entity_facet_spec()],
+        "knowledge_map": get_library_knowledge_map_enabled(),
+        "add_menu": add_menu_flags(
+            is_admin=page.auth.is_admin,
+            destination=destination,
+            data_apps_on=data_apps_nav_enabled(),
+            agent_profiles_on=agent_profiles_on,
+        ),
+        "narrowed": destination is not None,
+        "lede": destination.lede if destination is not None else DEFAULT_LEDE,
+        "destination": _destination_payload(destination, user) if named is not None else None,
+        "folder_peek": _LIBRARY_FOLDER_PEEK,
+        "is_admin": page.auth.is_admin,
+        "user_id": str(user.get("id") or ""),
+    }
+
+
+@router.get("/page", response_model=LibraryPageResponse)
+async def get_library_page(
+    request: Request,
+    destination: LibraryDestinationKey | None = Query(None),
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The data the `/library` page renders, for the same caller and the same
+    authorization context as the server-rendered page. Interactive session
+    only: a personal access token is refused (403). `destination` narrows it
+    to a named browse destination (`/data-packages`, `/memory`) and adds that
+    page's heading, empty state and add label."""
+    return await run_in_threadpool(_build_library_page, user, request, conn, destination)
+
+
+@router.get("/folders/{collection_id}/files", response_model=LibraryFolderFilesResponse)
+def get_library_folder_files(
+    collection_id: str,
+    request: Request,
+    q: str = "",
+    limit: int | None = Query(None, ge=1),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    """Files of one collection as Library child rows: the peek when `q` is
+    empty, the matching files when it is set. 404 for a missing collection and
+    for one the caller cannot access, admins exempt."""
+    from app.auth.access import require_collection_access
+    from app.library_model import _AGENT_ADD_TOOLTIP, _AGENT_HAS, _AGENT_HAS_TOOLTIP
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    col = file_corpora_repo().get(collection_id)
+    if not col or not scope.can_read_corpus(col["id"]):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    try:
+        require_collection_access("{collection_id}")(request, user, conn)
+    except HTTPException as denied:
+        if denied.status_code == 403:
+            raise HTTPException(status_code=404, detail="collection_not_found") from None
+        raise
+
+    q_norm = (q or "").strip()
+    if q_norm:
+        size = min(limit or _LIBRARY_MATCH_LIMIT, _LIBRARY_MATCH_LIMIT)
+    else:
+        size = min(limit or _LIBRARY_FOLDER_PEEK, LIBRARY_MAX_PAGE_SIZE)
+    repo = corpus_files_repo()
+    files = repo.list_for_corpus(
+        col["id"], limit=size, q=q_norm or None, order="newest" if q_norm else "oldest", scope=scope
+    )
+    total = repo.count_for_corpus(col["id"], q=q_norm or None, scope=scope)
+
+    facts = _library_child_row_context(col, user["id"])
+    rows = []
+    for f in files:
+        child = _library_child_row(
+            f,
+            col,
+            origin=col.get("origin") or "uploaded",
+            owner_label=facts["owner_label"],
+            ownership=facts["ownership"],
+            owner_key="me" if facts["owned"] else (col.get("created_by") or ""),
+            visibility=facts["visibility"](f["id"]),
+            stack_state="in_stack" if facts["in_stack"] else "available",
+            stack_title=_AGENT_HAS_TOOLTIP if facts["in_stack"] else _AGENT_ADD_TOOLTIP,
+            stack_pill=_AGENT_HAS,
+        )
+        child["tab"] = "knowledge"
+        rows.append(
+            {
+                "id": child["id"],
+                "name": child["title"],
+                "detail_path": child["href"],
+                "page": project_page_row(child),
+            }
+        )
+    return {
+        "collection_id": col["id"],
+        "slug": col.get("slug") or "",
+        "files": rows,
+        "total": total,
+        "hidden": max(0, total - len(rows)),
+    }
+
+
+@router.get("/facets/{facet}", response_model=LibraryFacetResponse)
+def get_library_facet_values(
+    facet: str,
+    q: str = "",
+    limit: int = Query(50, ge=1, le=_LIBRARY_FACET_SEARCH_MAX),
+    user: dict = Depends(get_current_user),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    """Typed JSON alias of the `/library/facets/{facet}` typeahead."""
+    return facet_values(facts_repo_if_available(), facet, q, limit, scope)
 
 
 @router.get("/{kind}/{item_id:path}")
@@ -539,7 +937,7 @@ def _dispatch_membership(
             add_artefact(user, item_id)
         else:
             remove_artefact(user, item_id)
-    elif kind in ("skill", "agent_template"):
+    elif kind == "skill":
         from app.api.store import install_store_entity, uninstall_store_entity
 
         if adding:

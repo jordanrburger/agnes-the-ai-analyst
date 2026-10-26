@@ -44,8 +44,8 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "_bq_remote_execution_plan",
         "get_bq_access",
     ): "runs in passthrough too; resolves project id / rewrites SQL text only, executes nothing",
-    ("app/api/query.py", "run_catalog_query", "bigquery_query("): (
-        "push-down payload gated by _assert_service_bigquery_statement, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py); the ATTACH branch is gated by _assert_service_bigquery_rows, which refuses a service row BigQuery reports reading a passthrough table"
+    ("app/api/query.py", "_run_service_pushdown", "get_bq_access"): (
+        "service push-down through the jobs API, gated by _assert_service_bigquery_statement in run_catalog_query before the call, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py); the ATTACH branch is gated by _assert_service_bigquery_rows, which refuses a service row BigQuery reports reading a passthrough table"
     ),
     ("app/api/query.py", "run_catalog_query", "get_bq_access"): (
         "policied jobs-API path gated inside _execute_policied_remote_bq, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py)"
@@ -145,7 +145,7 @@ BEHAVIOUR: dict[tuple[str, str, str], tuple[str, ...]] = {
         f"{_VIEWS}::test_mcp_per_table_refuses_a_service_view_over_a_passthrough_table",
         f"{_VIEWS}::test_hybrid_main_sql_refuses_a_service_view_over_a_passthrough_table",
     ),
-    ("app/api/query.py", "run_catalog_query", "bigquery_query("): (_PUSH_DOWN, _EVERY_BRANCH),
+    ("app/api/query.py", "_run_service_pushdown", "get_bq_access"): (_PUSH_DOWN, _EVERY_BRANCH),
     ("app/api/query.py", "run_catalog_query", "get_bq_access"): (
         f"{_REFS}::test_policied_service_path_refuses_a_passthrough_table",
     ),

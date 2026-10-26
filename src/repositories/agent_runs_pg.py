@@ -36,7 +36,15 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, SUPERSEDED_BY, TERMINAL_STATUSES
+from src.agent_runs import (
+    ACTIVE_STATUSES,
+    ATTENTION_STATUSES,
+    ATTENTION_TRIGGER_KINDS,
+    STUCK_AFTER,
+    SUPERSEDED_BY,
+    TERMINAL_STATUSES,
+)
+from src.product_events.emit import record_agent_run
 from src.repositories.jobs_pg import decode_job_row
 
 logger = logging.getLogger(__name__)
@@ -44,11 +52,11 @@ logger = logging.getLogger(__name__)
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
     "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
-    "acknowledged_at, acknowledged_by, error_code, error_message, "
+    "acknowledged_at, acknowledged_by, stuck_dismissed_at, stuck_dismissed_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at, compactions, end_detail"
+    "completion_verified_at, compactions, end_detail, report_kind, headline"
 )
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
@@ -64,6 +72,7 @@ BIND_MISSING = "missing"
 BIND_DISPATCHABLE = frozenset({BIND_BOUND, BIND_SAME})
 
 _TERMINAL_SQL = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
+_ACTIVE_SQL = ", ".join(f"'{s}'" for s in sorted(ACTIVE_STATUSES))
 
 RUN_CANCELLED = "run_cancelled"
 RUN_RECORD_MISSING = "run_record_missing"
@@ -121,7 +130,7 @@ _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES)
 
 _SCRUBBED_CONTENT_SQL = (
     "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL, "
-    "end_detail = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
+    "end_detail = NULL, headline = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
 )
 
 END_WRITTEN = "written"
@@ -164,6 +173,20 @@ _ATTENTION_SQL = (
     "(SELECT 1 FROM agent_schedules s JOIN agents a ON a.id = s.agent_id "
     "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL)))"
 )
+
+_STUCK_SCOPE_SQL = (
+    f"status IN ({_ACTIVE_SQL}) AND stuck_dismissed_at IS NULL AND trigger_kind = 'schedule' "
+    "AND EXISTS (SELECT 1 FROM agent_schedules s JOIN agents a ON a.id = s.agent_id "
+    "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL) "
+    "AND NOT EXISTS (SELECT 1 FROM agent_runs n WHERE n.trigger_kind = 'schedule' "
+    "AND n.trigger_ref = agent_runs.trigger_ref AND (n.started_at, n.id) > (agent_runs.started_at, agent_runs.id))"
+)
+_STUCK_SQL = f"{_STUCK_SCOPE_SQL} AND started_at < :stuck_before"
+
+
+def _stuck_before(now: datetime | None = None) -> datetime:
+    return (now or datetime.now(UTC)) - STUCK_AFTER
+
 
 #: Bound on what this repo will actually fetch. Deliberately one more than
 #: `MAX_LIMIT`: the endpoint proves `has_more` by asking for one row beyond
@@ -269,6 +292,8 @@ def close_run_on(
     cost_usd: float | None = None,
     finished_at: datetime | None = None,
     completion_verified: bool = False,
+    report_kind: str | None = None,
+    headline: str | None = None,
 ) -> bool:
     return (
         close_run_row_on(
@@ -289,9 +314,31 @@ def close_run_on(
             cost_usd=cost_usd,
             finished_at=finished_at,
             completion_verified=completion_verified,
+            report_kind=report_kind,
+            headline=headline,
         )
         is not None
     )
+
+
+_FENCE_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
+_FENCE_JOB_ERROR_PREFIXES = ("engine_error:", "turn_failed:", "task_yielded:")
+
+
+def _is_fence_failure(error_code: str | None, error_message: str | None) -> bool:
+    if error_code in _FENCE_ERROR_CODES:
+        return True
+    return error_code == "job_failed" and str(error_message or "").startswith(_FENCE_JOB_ERROR_PREFIXES)
+
+
+def _yield_kind_on(conn: Any, run_id: str) -> str | None:
+    return conn.execute(
+        sa.text(
+            "SELECT yield_kind FROM agent_task_runs WHERE run_id = :r AND yielded_at IS NOT NULL "
+            "AND (yield_kind = 'ask' OR (yield_kind = 'deliver' AND yield_receipt IS NOT NULL))"
+        ),
+        {"r": run_id},
+    ).scalar()
 
 
 def close_run_row_on(
@@ -313,9 +360,20 @@ def close_run_row_on(
     cost_usd: float | None = None,
     finished_at: datetime | None = None,
     completion_verified: bool = False,
+    report_kind: str | None = None,
+    headline: str | None = None,
 ) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
+    fenced = status == "failed" and _is_fence_failure(error_code, error_message)
+    yield_kind = _yield_kind_on(conn, id) if fenced else None
+    yielded_on_ask = yield_kind == "ask"
+    if yield_kind is not None:
+        status = "succeeded"
+        error_code = None
+        error_message = None
+        attention_reason = None
+        report_kind = "question" if yielded_on_ask else "findings"
     res = conn.execute(
         sa.text(
             f"""
@@ -350,6 +408,8 @@ def close_run_row_on(
               tokens_cache_read = COALESCE(:tokens_cache_read, tokens_cache_read),
               tokens_cache_creation = COALESCE(:tokens_cache_creation, tokens_cache_creation),
               cost_usd = COALESCE(:cost_usd, cost_usd),
+              report_kind = COALESCE(:report_kind, report_kind),
+              headline = COALESCE(:headline, headline),
               finished_at = :finished_at,
               duration_ms = CAST(
                   EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT),
@@ -362,7 +422,9 @@ def close_run_row_on(
                 ELSE cancel_confirmed_at
               END
             WHERE id = :id AND status NOT IN ({terminal})
-            RETURNING trigger_kind, trigger_ref, started_at, status
+            RETURNING id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, owner_user_id,
+                      session_id, started_at, finished_at, status, error_code, duration_ms,
+                      tokens_input, tokens_output, cost_usd
             """
         ),
         {
@@ -382,11 +444,15 @@ def close_run_row_on(
             "cost_usd": cost_usd,
             "finished_at": done,
             "verified": bool(completion_verified),
+            "report_kind": report_kind,
+            "headline": headline,
         },
     )
     closed = res.first()
-    if closed is not None and closed.status == "succeeded":
-        _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+    if closed is not None:
+        record_agent_run(closed._mapping, conn=conn)
+        if closed.status == "succeeded" and not yielded_on_ask:
+            _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 
 
@@ -657,6 +723,11 @@ class CancelClaim:
 
 
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
+    from src.repositories.agent_pauses_pg import PAUSE_CANCELLER, is_paused_on, lock_agent_shared_on
+
+    agent_id = conn.execute(sa.text("SELECT agent_id FROM agent_runs WHERE id = :id"), {"id": run_id}).scalar()
+    if agent_id is not None:
+        lock_agent_shared_on(conn, agent_id)
     row = conn.execute(
         sa.text("SELECT status, session_id, turn_id, cancel_requested_at FROM agent_runs WHERE id = :id FOR UPDATE"),
         {"id": run_id},
@@ -664,6 +735,9 @@ def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, j
     if row is None:
         return BIND_MISSING
     if row.cancel_requested_at is not None:
+        return BIND_CANCELLED
+    if row.status not in TERMINAL_STATUSES and agent_id is not None and is_paused_on(conn, agent_id):
+        set_cancel_flag_on(conn, run_id, PAUSE_CANCELLER, datetime.now(UTC))
         return BIND_CANCELLED
     if row.status in TERMINAL_STATUSES:
         return BIND_FINISHED
@@ -737,6 +811,17 @@ class AgentRunsPgRepository:
                 turn_id=turn_id,
             )
 
+    def open_run_id_for_session(self, session_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT id FROM agent_runs WHERE session_id = :sid AND status = 'running' "
+                    "ORDER BY started_at DESC, id DESC LIMIT 1"
+                ),
+                {"sid": session_id},
+            ).first()
+        return str(row[0]) if row else None
+
     def attach_job(self, id: str, job_id: str) -> bool:
         """Bind a run to the job that will execute it; False if none bound.
 
@@ -804,6 +889,8 @@ class AgentRunsPgRepository:
         cost_usd: float | None = None,
         finished_at: datetime | None = None,
         completion_verified: bool = False,
+        report_kind: str | None = None,
+        headline: str | None = None,
     ) -> bool:
         """Record how the run ended.
 
@@ -842,6 +929,8 @@ class AgentRunsPgRepository:
                 cost_usd=cost_usd,
                 finished_at=finished_at,
                 completion_verified=completion_verified,
+                report_kind=report_kind,
+                headline=headline,
             )
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
@@ -928,7 +1017,18 @@ class AgentRunsPgRepository:
                 sa.text(f"UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by WHERE {where}"),
                 params,
             )
-        return int(res.rowcount or 0)
+            count = int(res.rowcount or 0)
+            if trigger_ref is not None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by "
+                        "WHERE acknowledged_at IS NULL AND id = (SELECT id FROM agent_runs "
+                        "WHERE owner_user_id = :o AND trigger_kind = 'schedule' AND trigger_ref = :ref "
+                        "AND status = 'failed' ORDER BY started_at DESC, id DESC LIMIT 1)"
+                    ),
+                    params,
+                )
+        return count
 
     def delete_for_agent(self, agent_id: str) -> int:
         """Drop an agent's runs — called from the agent-delete cascade, the
@@ -1233,7 +1333,7 @@ class AgentRunsPgRepository:
             )
         return int(res.rowcount or 0)
 
-    def hold_unresolved_cancel(self, run_id: str, session_id: str, turn_id: str) -> "CancelClaim | None":
+    def hold_unresolved_cancel(self, run_id: str, session_id: str, turn_id: str) -> CancelClaim | None:
         conn = self._engine.connect()
         try:
             trans = conn.begin()
@@ -1359,6 +1459,7 @@ class AgentRunsPgRepository:
         status: str | None = None,
         trigger_kind: str | None = None,
         trigger_ref: str | None = None,
+        triggered_by_user_id: str | None = None,
         limit: int = 50,
         before_started_at: datetime | None = None,
         before_id: str | None = None,
@@ -1390,6 +1491,9 @@ class AgentRunsPgRepository:
             # id spaces never to collide.
             clauses.append("trigger_ref = :trigger_ref")
             params["trigger_ref"] = trigger_ref
+        if triggered_by_user_id:
+            clauses.append("triggered_by_user_id = :triggered_by_user_id")
+            params["triggered_by_user_id"] = triggered_by_user_id
         if before_started_at is not None and before_id is not None:
             clauses.append("(started_at, id) < (:before_started_at, :before_id)")
             params["before_started_at"] = before_started_at
@@ -1407,6 +1511,53 @@ class AgentRunsPgRepository:
                 .all()
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def list_schedule_runs_in_window(
+        self,
+        agent_id: str,
+        owner_user_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """The owner's schedule runs (cadence and Run now) of one agent whose
+        finish time, or start time while still live, lies in ``[start, end)``:
+        the newest ``limit`` of them, oldest first."""
+        clauses = ["agent_id = :agent_id", "owner_user_id = :owner", "trigger_kind = 'schedule'"]
+        params: dict[str, Any] = {"agent_id": agent_id, "owner": owner_user_id, "limit": max(1, min(int(limit), 500))}
+        moment = "COALESCE(finished_at, started_at)"
+        if start is not None:
+            clauses.append(f"{moment} >= :start")
+            params["start"] = start
+        if end is not None:
+            clauses.append(f"{moment} < :end")
+            params["end"] = end
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE {' AND '.join(clauses)} "
+                        f"ORDER BY {moment} DESC, id DESC LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in reversed(rows)) if d is not None]
+
+    def next_success_id(self, trigger_ref: str, after_started_at: datetime) -> str | None:
+        """The first succeeded run of this schedule that started after
+        ``after_started_at`` — the run that cleared an earlier failure."""
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM agent_runs WHERE trigger_kind = 'schedule' AND trigger_ref = :ref "
+                    "AND status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND started_at > :after ORDER BY started_at ASC, id ASC LIMIT 1"
+                ),
+                {"ref": trigger_ref, "after": after_started_at},
+            ).scalar()
 
     def session_ids_for_trigger_kinds(self, session_ids: list[str], trigger_kinds: tuple[str, ...]) -> set[str]:
         """Which of these conversations were produced by an UNATTENDED run.
@@ -1464,6 +1615,53 @@ class AgentRunsPgRepository:
             )
         return _decode(row) if row else None
 
+    def latest_for_triggers(self, trigger_kind: str, trigger_refs: list[str]) -> dict[str, dict[str, Any]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["trigger_ref"]: _decode(r) for r in rows}
+
+    def recent_succeeded_for_triggers(
+        self, trigger_kind: str, trigger_refs: list[str], per: int = 2
+    ) -> dict[str, list[dict[str, Any]]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_COLS}, ROW_NUMBER() OVER ("
+                        "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
+                        "FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs, "per": per},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(r["trigger_ref"], []).append(_decode(r))
+        return out
+
     def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
         """The newest asking run of EVERY schedule that has one, keyed by
         schedule id — the same predicate as :meth:`list_attention_for_owner`,
@@ -1519,6 +1717,25 @@ class AgentRunsPgRepository:
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def list_recent_for_owner(
+        self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
+                        "AND trigger_kind <> 'chat' "
+                        "AND COALESCE(finished_at, started_at) >= :since "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
                 )
                 .mappings()
                 .all()
@@ -1582,6 +1799,63 @@ class AgentRunsPgRepository:
             ).all()
         return {str(r[0]): int(r[1]) for r in rows if r[0]}
 
+    def schedule_health_for_agents(self, agent_ids: list[str], *, since: datetime) -> dict[str, dict[str, Any]]:
+        wanted = sorted({a for a in agent_ids if a})
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT w.agent_id, c.runs, c.failed, l.started_at AS last_run_at, a.oldest_active_at, a.failed_unhandled, "
+                        "l.status AS last_status, f.status AS last_finished_status, "
+                        "EXISTS (SELECT 1 FROM agent_schedules ns JOIN agent_runs "
+                        "ON agent_runs.trigger_kind = 'schedule' AND agent_runs.trigger_ref = ns.id "
+                        "WHERE ns.agent_id = w.agent_id "
+                        f"AND agent_runs.status IN ({_ATTENTION_STATUSES_SQL}) AND agent_runs.acknowledged_at IS NULL "
+                        f"AND {_ATTENTION_SQL}) AS owner_notified "
+                        "FROM unnest(CAST(:ids AS text[])) AS w(agent_id) "
+                        "LEFT JOIN LATERAL (SELECT r.started_at, r.status FROM agent_runs r "
+                        "WHERE r.agent_id = w.agent_id AND r.trigger_kind = 'schedule' "
+                        "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) l ON TRUE "
+                        "LEFT JOIN LATERAL (SELECT r.status FROM agent_runs r "
+                        "WHERE r.agent_id = w.agent_id AND r.trigger_kind = 'schedule' "
+                        f"AND r.status IN ({_TERMINAL_SQL}) "
+                        "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) f ON TRUE "
+                        "LEFT JOIN LATERAL (SELECT COUNT(*) AS runs, "
+                        "COUNT(*) FILTER (WHERE r.status = 'failed') AS failed FROM agent_runs r "
+                        "WHERE r.agent_id = w.agent_id AND r.trigger_kind = 'schedule' "
+                        "AND r.started_at >= :since) c ON TRUE "
+                        f"LEFT JOIN LATERAL (SELECT MIN(lr.started_at) FILTER (WHERE lr.status IN ({_ACTIVE_SQL}) "
+                        "AND lr.stuck_dismissed_at IS NULL) "
+                        "AS oldest_active_at, BOOL_OR(lr.status = 'failed' AND lr.acknowledged_at IS NULL) "
+                        "AS failed_unhandled FROM agent_schedules s "
+                        "CROSS JOIN LATERAL (SELECT r.started_at, r.status, r.acknowledged_at, r.stuck_dismissed_at "
+                        "FROM agent_runs r "
+                        "WHERE r.trigger_kind = 'schedule' AND r.trigger_ref = s.id "
+                        "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) lr "
+                        "WHERE s.agent_id = w.agent_id) a ON TRUE "
+                        "WHERE l.started_at IS NOT NULL"
+                    ),
+                    {"ids": wanted, "since": since},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            str(r["agent_id"]): {
+                "runs": int(r["runs"] or 0),
+                "failed": int(r["failed"] or 0),
+                "last_run_at": r["last_run_at"],
+                "last_status": r["last_status"],
+                "last_finished_status": r["last_finished_status"],
+                "oldest_active_at": r["oldest_active_at"],
+                "failed_unhandled": bool(r["failed_unhandled"]),
+                "owner_notified": bool(r["owner_notified"]),
+            }
+            for r in rows
+        }
+
     def count_attention_for_owner(self, owner_user_id: str) -> int:
         """How many SCHEDULES have a run still asking for the owner — the
         rail badge's number. Distinct causes, not runs: a schedule that fails
@@ -1593,9 +1867,47 @@ class AgentRunsPgRepository:
             val = conn.execute(
                 sa.text(
                     "SELECT COUNT(DISTINCT trigger_ref) FROM agent_runs WHERE owner_user_id = :o "
-                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
-                    f"AND {_ATTENTION_SQL}"
+                    f"AND ((status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL}) OR ({_STUCK_SQL}))"
                 ),
-                {"o": owner_user_id},
+                {"o": owner_user_id, "stuck_before": _stuck_before()},
             ).scalar()
         return int(val or 0)
+
+    def stuck_by_schedule(self, owner_user_id: str | None = None) -> dict[str, dict[str, Any]]:
+        where = _STUCK_SQL + (" AND owner_user_id = :o" if owner_user_id else "")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs WHERE {where} "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ),
+                    {"o": owner_user_id, "stuck_before": _stuck_before()},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            d = _decode(r)
+            if d is not None and d.get("trigger_ref"):
+                out[d["trigger_ref"]] = d
+        return out
+
+    def dismiss_stuck(self, run_id: str, owner_user_id: str, user_id: str) -> bool:
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET stuck_dismissed_at = :now, stuck_dismissed_by = :by "
+                    f"WHERE id = :id AND owner_user_id = :o AND {_STUCK_SCOPE_SQL}"
+                ),
+                {
+                    "now": datetime.now(UTC),
+                    "by": user_id,
+                    "id": run_id,
+                    "o": owner_user_id,
+                    "stuck_before": _stuck_before(),
+                },
+            )
+        return bool(res.rowcount)

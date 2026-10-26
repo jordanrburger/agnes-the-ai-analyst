@@ -1,2 +1,0 @@
-### Added
-- **Daily check of certified queries.** A certified query that an artifact uses is re-run every day as its owner and compared with the expected result. `GET /api/certified-queries/{id}` and `agnes certified-query show` report the check as healthy, missing or lapsed (mismatch, error, overdue after 26 hours, revoked or stale). The owner is notified when the check starts failing and when it recovers. Admins can run it at once with `agnes certified-query check <id>` (`POST /api/admin/certified-queries/{id}/check`). Needs the Postgres app-state backend.

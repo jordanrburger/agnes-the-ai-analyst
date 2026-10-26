@@ -5,7 +5,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const withoutTrailingDot = (text: string) => text.replace(/[.\s]+$/, '')
 
 export const SERVER_CONFIG_LINK: ErrorLink = {
-  label: 'Open Server config',
+  label: 'Open Instance settings',
   href: '/admin/server-config',
 }
 

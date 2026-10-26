@@ -27,7 +27,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession
 from app.chat.persistence import ChatRepository
-from app.chat.types import SessionState
+from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from src.db import get_system_db
 from tests.chat_fakes import FakeHandle, _wait_until
@@ -283,6 +283,7 @@ class TestDelegationOncePerTurn:
         _seed_user("caller@test.com", "caller1")
         b_id = str(uuid.uuid4())
         _seed_agent(agent_id=b_id, owner_id="caller1", slug="b-agent")
+        mgr._repo.create_session(user_email="caller@test.com", surface=Surface.WEB, session_id="chat_a")
         a_live = _register_a_live_session(mgr, "chat_a", "caller@test.com")
         a_live.delegated_this_turn = True  # simulate "already used this turn"
 

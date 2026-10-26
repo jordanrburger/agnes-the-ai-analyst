@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ExclusiveFacetFilter,
   IndexPage,
@@ -73,7 +73,7 @@ function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
         Each is read from this server&rsquo;s environment first.{' '}
         <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can instead
         be set in the <em>Support mirror</em> section of{' '}
-        <a href="/admin/server-config">Server config</a>, and the secret in its{' '}
+        <a href="/admin/server-config">Instance settings</a>, and the secret in its{' '}
         <em>Support mirror secrets</em> card (stored in the vault, never shown again). A save there
         takes effect without a restart.
       </p>
@@ -84,14 +84,13 @@ function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
 function AdminIssuesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const { report: openId } = Route.useSearch()
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {
-    void navigate({ search: id ? { report: id } : {}, replace: true })
+    void navigate({ resetScroll: false, search: id ? { report: id } : {}, replace: true })
   }
 
   const issues = useQuery({
@@ -146,7 +145,7 @@ function AdminIssuesRoute() {
 
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
-  }, [issues.error, toast])
+  }, [issues.error])
 
   const rows = issues.data?.rows
   const showCategory =

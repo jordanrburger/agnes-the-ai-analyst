@@ -18,6 +18,12 @@ listing's own query, so it windows exactly like the rows it filters. Design rati
 Off by default. Turn it on with `session_analysis.enabled: true` in
 `instance.yaml` — see [Configuration](#configuration) below.
 
+Who reads it: facets, summaries and topics are derived from conversations, so
+with super admin mode on the page, its API routes and the CLI need Transcript
+access (the `/audit` panel needs Audit log access instead), and starting a run
+or editing the taxonomy needs admin as well. With the mode off, admins read it
+as before. See [RBAC.md](RBAC.md#super-admin-mode).
+
 ## The two corpora
 
 Facet extraction reads from two independent sources, both normalized into
@@ -46,6 +52,83 @@ before anything else happens:
   existing session-pipeline framework, so it inherits that framework's
   per-`(processor, session_file)` state, content-hash idempotency and
   `version`-bump backfill unchanged.
+
+  Only `user` and `assistant` lines (and the legacy top-level
+  `tool_use_result`) become messages. Every other line Claude Code writes
+  (`attachment`, `last-prompt`, `cost-state`, `summary`,
+  `file-history-snapshot`, …) is bookkeeping, so it never sets
+  `message_count` or `last_message_role`. A transcript with no user or
+  assistant text at all is skipped before the LLM call and stores no row. The
+  runner still marks the file processed, so it is looked at again only when
+  its content changes. Older `agnes push` clients uploaded such bookkeeping-only files,
+  and this check keeps them from being billed and counted as failed "other"
+  tasks. Migration `0288` deleted the rows they had already produced
+  (analyst, zero user turns, a last message that is neither user, assistant
+  nor tool, no memory signal or proposal evidence attached). Rows extracted before this change keep their old
+  `message_count` and `last_message_role` until the conversation is
+  re-extracted.
+
+  The analyst corpus has a second producer: Claude Code and Codex sessions
+  received over OpenTelemetry and stored in `client_sessions` /
+  `client_session_events` (see
+  [the telemetry ingest spec](superpowers/specs/2026-10-03-session-telemetry-ingest-design.md)).
+  `services/session_processors/facets_store.py` reads them. It is a third thin
+  driver: it rebuilds the transcript lines with
+  `src/session_telemetry/legacy_turns.py` (main thread only; subagent rows are
+  left out, so the transcript matches what an uploaded file holds), maps them
+  with the same `record_from_turns`, and hands the record to
+  `FacetsProcessor.analyse`, the same cache check, extraction, upsert and
+  memory capture the file driver uses. The row is `source='analyst'`, keyed
+  by the Claude Code (or Codex) session id, the same key an uploaded file of
+  that session would get.
+
+  - **Candidates.** A store session with telemetry, a usage projection
+    (`legacy_key`) and an owner, quiet for 30 minutes (`last_received_at`),
+    so an active session is not billed every tick, whose current revision
+    the ledger has not recorded. The query returns only those, oldest
+    first, so a steady stream of new sessions cannot keep an older one
+    waiting forever. Unowned sessions wait until an admin assigns their
+    client identity.
+  - **Ledger.** `session_processor_state` under the processor name
+    `facets-store`, keyed by `legacy_key`, with the fingerprint
+    `r<revision>:<owner>` and the facets `version` inside it. Any write to
+    the session bumps `revision` and re-offers it, and a prompt-version bump
+    re-offers every store session once. A re-offered revision is always
+    extracted again, even when `conversation_end` did not move: a late
+    event or a merged file can add an earlier turn without changing the
+    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    adoption clear the row through the store's own `legacy_key` cleanup.
+  - **One source per conversation.** When the store holds a session, the
+    store wins: the file driver returns a free skip for an uploaded file
+    whose own session (`telemetry_merge.own_session`) is in the store with
+    telemetry and has that very file merged in (`has_file`, and the
+    session's `legacy_key` is the file's key). A file the merge refused, for
+    example because another person's verified telemetry holds the session
+    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
+    with the file's full text. A file that lands after telemetry replaces the
+    telemetry rows' timestamps, so `conversation_end` can move by a few
+    seconds and the conversation is re-extracted once, on the merged
+    transcript. A file analysed before its telemetry arrived is likewise
+    re-extracted once by the store pass. Either way there is one row.
+  - **Budget.** Both producers run in the same `facets` tick. The store pass
+    runs first with half the attempt cap (rounded up) and a deadline at half
+    the time budget, measured from the start of the tick so its candidate
+    query counts too; the file pass gets the rest of the cap and of the
+    time. A
+    backlog in either producer cannot take the other's share: with the
+    default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
+    and the store at most 25 and 75 s. Free returns (cache hits, empty
+    records, system owners) cost no attempt in either pass.
+  - **Postgres only.** The store does not exist on a DuckDB app-state
+    instance, so the store pass and the file skip are both off there.
+  - **Purge.** Purging or retracting an uploaded transcript deletes the
+    `('analyst', <session id>)` facets, memory signals and proposal evidence
+    for the session ids its content names. A session id another transcript
+    still claims is spared, and so is one the session store holds for
+    someone other than the transcript's owner (its directory and the account
+    that resolves to, the same owner set the memory-usage purge uses). A
+    forged upload cannot erase a telemetry session's analysis, even after
+    usage retention has dropped that session's summary row.
 
 Both are scheduled — see [Scheduling](#scheduling) below.
 
@@ -147,6 +230,39 @@ its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
 the unvisited sessions unmarked and picks them up next tick.
 
+A failure the provider would return for every conversation — the model is not
+served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
+model not enabled in Vertex Model Garden), the credentials are rejected
+(`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
+per-conversation failure. The chat driver starts no further calls once it sees
+one, holds its watermark, and fails the `session-facets` job with
+`FacetsProviderRefused` (`src/session_analysis/extract.py`). A refusal or an
+unparseable answer for one conversation still advances past it.
+
+`FacetsProviderRefused` writes its message as
+`provider_refused:<kind>:<model>: <provider's words>`, where `<kind>` is
+`model_not_found`, `auth` or `quota_exhausted`, so the condition is readable
+from storage that already exists. On the chat side that is the failed job's
+`jobs.error`. On the analyst side the processor raises the same exception for
+the session, and both `POST /api/admin/run-session-processor` and the page's
+Run now copy the first such error into a `run_session_processor:facets` audit
+row as `provider_refused`.
+The analyst runner still attempts every session in the tick, so the tick stops
+early on the chat side only. `GET /api/admin/session-analysis/status` reads
+both as `last_failure` (`corpus`, `kind`, `model`, `detail`, `at`; `null` when
+healthy), and `/admin/session-analysis` shows it as an error banner naming the
+model that was requested. Chat clears on the next `session-facets` job that
+finishes `done`. Analyst clears on the next processor run that records no
+refusal.
+
+`/admin/server-config` also warns at save time when `ai.model`,
+`session_analysis.model` or `corporate_memory_v2.model` holds an id that looks
+like a Claude model (starts with `claude`, optionally after `anthropic.`) but
+matches no entry in the price table, and suggests the closest one
+(`claude-haiku-5.5` → `claude-haiku-5-5`). The save still goes through, so a
+model newer than the table is never blocked. Ids for OpenAI-compatible
+providers are not checked.
+
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
 `iter_conversations`'s `keys` — never a record's own `conversation_end`) and
@@ -159,9 +275,10 @@ Facet extraction costs one LLM call per conversation, so both drivers cache
 on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
 see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
-cache key. A driver reads the current `(thread_id -> conversation_end)` map
-for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
-one query rather than one existence check per candidate) and skips any
+cache key. The chat driver reads the stored `(conversation_end, prompt_version)`
+only for the threads of the page it is about to process
+(`SessionFacetsPgRepository.get_cache_keys(source, thread_ids)`, one query
+whose cost follows the page size, never the corpus size) and skips any
 conversation whose live `conversation_end` still matches the stored one.
 When a conversation gains a new turn, its `conversation_end` moves forward,
 the cached row no longer matches, and it is re-extracted — a genuine
@@ -185,6 +302,76 @@ Two things invalidate the whole cache, not just one conversation:
   version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
   deliberate prompt change: every existing row becomes stale project-wide
   the moment you do, and reprocessing the backlog costs real LLM money.
+
+## Probe and test conversations
+
+Some conversations are not work: a connectivity check ("are you there"), an
+echo test ("reply with exactly: OK"), a bare greeting. They are about 9% of
+the conversations on a development instance and about 4% on a customer one.
+`is_probe` (`src/session_analysis/deterministic.py`) recognises them without
+an LLM call. It is true only when all of these hold:
+
+- exactly one user message, and no tool calls or tool results;
+- no recorded error, no thumbs from the user and no external outcome;
+- the user text is at most 100 characters and, lower-cased with its
+  trailing punctuation removed, is a greeting (optionally followed by one
+  word, such as a name), a connectivity check (optionally after a greeting),
+  or "reply/respond with exactly/only/just …" followed by at most four words
+  with no question in them.
+
+The rule is deliberately conservative. A missed probe costs one small
+topic. A false positive hides a real conversation, so "hi, can you show me
+revenue by month" and "respond with only yes or no: is churn up?" are not
+probes.
+
+A probe gets no facet LLM call. Its row is stored with `is_probe = true`,
+`task_category` NULL, empty `task_label`/`task_summary` and
+`success_signal_source = 'probe'`, so the driver's cache still sees it as
+extracted. `is_probe` is the only marker. Every aggregate leaves probes
+out: the summary totals, success rate, categories, failure split,
+sentiment, source split, daily trend and the quality audit (its flags and
+drill-throughs). `GET .../summary` reports their count as `probes`, which
+the admin page shows as "Probe & test". A probe is never embedded or
+clustered: the assign job treats its row like one with no facet text and
+retracts any embedding it held from an earlier extraction.
+
+A thumb or an external outcome that arrives after extraction makes the
+conversation count again: when the late-feedback sweep decides its verdict
+from that feedback, it clears `is_probe`, matching the rule's own refusal of
+a conversation with feedback. The row still has no facet text, so the audit
+lists it as unlabelled.
+
+The flag is written at extraction, so it applies to new conversations and
+to ones re-extracted after a prompt-version bump. Rows extracted before the
+column existed keep `is_probe = false` until then: the rule needs the
+transcript, which the facet row does not keep.
+
+## Facet definitions
+
+The system prompt defines every value it asks for, from one source each in
+`src/session_analysis/record.py`: `OUTCOME_TYPE_DEFINITIONS`,
+`FAILURE_TYPE_DEFINITIONS` and `SENTIMENT_DEFINITIONS` (the enums are their
+keys, so a value cannot be added without its definition). Sentiment is judged
+only from the user's own messages after their first request:
+
+- `no_reaction` (the default, also for a reply the parser cannot read): the
+  user sent nothing after the request, or nothing evaluative. It is never
+  counted as neutral.
+- `positive`: thanks, praise, acceptance, or building on an answer approvingly.
+- `neutral`: further engaged turns with no feeling either way.
+- `negative`: the user says an answer is wrong, unhelpful or not what they
+  asked, or corrects it once.
+- `frustrated`: repeated correction, restating the same request, an escalating
+  tone, or giving up.
+
+The page's sentiment breakdown, the sentiment filter and the Audit
+"contradiction" check read multi-turn conversations only (`turn_count` of at
+least `MULTI_TURN_MIN_TURNS`, 2), where there is a reaction to read. The
+contradiction check compares the verdict with the sentiment: a success the user
+reacted to negatively or with frustration, or a failure they reacted to
+positively, unless explicit feedback or an external outcome decided the
+verdict. `estimated_satisfaction` is no longer asked for since prompt versions
+2 and 5; the column stays for older rows and new rows leave it null.
 
 ## Reconciliation: how `task_succeeded` is decided
 
@@ -280,6 +467,30 @@ repository factory), and a fabricated total would be worse than none.
 `estimated_usd` only appears when you supply `?conversations=N` yourself —
 you multiply your own known count by the reported rate.
 
+**One call per conversation depends on the response cap.** The Claude 5
+models think before they answer, and thinking tokens count against
+`max_tokens`. With the cap at 1200, 14–38% of conversations on
+agnes.keboola.dev ran out mid-thought (2026-10-15, Sonnet 5). The
+Anthropic/Vertex extractor retries a truncated response with the same
+prompt at 2× and then 4× the cap, so those conversations paid for their
+input two or three times: 1.15–1.41 calls per conversation where one was
+expected. Measured over successful replies, output ran p50 609–1004, p90
+1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+`MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
+4800, which covers the longest observed reply in one call. The cap is a
+ceiling, not a charge: only the tokens produced are billed. The backfill
+estimate prices output at 2000 tokens, above the measured p90 — not at the
+cap, which would quote every conversation at its worst case.
+
+A truncated attempt is recorded in `llm_calls` as `status="error"`,
+`error_type="LLMTruncatedError"`, `stop_reason="max_tokens"`, so retries
+show up as errors in `/admin/telemetry` instead of hiding among successful
+calls. The memory signal pass (`MAX_SIGNAL_RESPONSE_TOKENS` in
+`src/corporate_memory/signal_pass.py`) truncated 3 of 29 calls at its old
+600 cap in the same jobs; it now allows 2400. To check the rate on an instance, list a session-facets job's
+calls (`GET /api/admin/telemetry/llm-calls?job_id=<id>`) and count the
+rows per `subject_id`.
+
 ## Where the data lands
 
 `session_facets` is a Postgres-only table (Alembic migration `0122`,
@@ -303,6 +514,27 @@ endpoint answers `enabled: false` with zeroed aggregates rather than an
 error whenever the feature (or backend) isn't available, so the page shows
 an explanatory empty state instead of a red box.
 
+### Who and which agent
+
+Each row records two identities (migration `0320`), both nullable and both
+outside the cache key:
+
+- `user_id` — the internal id of the person whose conversation it is: the
+  chat session's owner, or the analyst who uploaded the session. NULL when
+  the owner resolves to no user. Every driver fills it from
+  `ConversationRecord.user_id`, so a new corpus gets it by setting that field.
+- `agent_id` — the agent profile that drove the conversation
+  (`chat_sessions.agent_id`). A chat's agent is fixed when the session is
+  created and never changes, so the value is unambiguous. NULL for a plain
+  chat with no agent profile, and always NULL for analyst sessions.
+
+The same two values travel on `ConversationRecord`, which is where memory
+capture reads them to scope a lesson to its agent. Neither changes what the
+conversation is, so neither enters `(conversation_end, prompt_version)`.
+Rows extracted before `0320` carry NULL until the conversation is
+re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
+the list to one agent.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -318,7 +550,7 @@ attributable in the `llm_calls` ledger.
 
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
-quotes), and the aggregate is served from the local `session_facets` table.
+quotes; `user_id` is an internal id, not content), and the aggregate is served from the local `session_facets` table.
 The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
 lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 `session_facets` (see [Memory signals](#memory-signals) below) and surfaced
@@ -336,14 +568,25 @@ is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
-(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
+(`SIGNALS_PROMPT_VERSION`, currently 5), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
 taught or corrected knowledge about the organization), `source_gap` (the
 assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question). The prompt also lists what is not knowledge: what the
+the open question). The personal kind `user_stated_self` is asked for only in
+the chat corpus, and only when `personal_memory_capture` is on: that run uses
+`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
+(a lasting fact about the person's own work, in words they typed, with a
+subject that names only the kind of fact). Uploaded analyst sessions never get
+it: a sample of that corpus fired it in most conversations, because briefs and
+automated prompts sit in the user's turn. Turning the switch on re-extracts
+that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
+per conversation outside the organization's cap of five), and it is never
+stored in a shared table: the facet row and the capture ledger
+(`memory_signal_captures`) leave it out, so `session_facets.knowledge_signals`
+never holds it. The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
 workspace (what is registered, synced or permitted, how the tools work), what a
 document collection, knowledge base or fact graph contains, lacks or gets wrong,
@@ -354,15 +597,18 @@ results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
 so a signal can cite which turn it came from. With the switch off, extraction
-keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
-markers. The version is part of the facet cache key, so turning the switch on
+runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
+turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
+`session_facets:v5` watermark; the analyst processor's `version` moves to 5 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
-because a signals-version row counts as current for version 1. The analyst
+because a signals-version row counts as current for version 2. A row from
+signals version 3 or 4 also counts as current for version 2 although it
+predates the version 5 definitions, so an instance that turns memory off
+keeps those rows' older sentiment until the conversation changes. The analyst
 processor declares `accepts_newer_versions`, so the runner's state check
 (`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
-file processed at a newer version as done for version 1 and does not re-offer
+file processed at a newer version as done for version 2 and does not re-offer
 it. Raising `SIGNALS_PROMPT_VERSION` re-analyzes both corpora once more on an
 instance with the switch on, and only there. Each
 `knowledge_signals` entry of an excerptable kind gets one further LLM call
@@ -376,13 +622,19 @@ holding both and a duplicate. Three more checks run in code rather than in the p
 `user_taught` or `user_corrected` signal is dropped unless its quote comes from
 a user turn; a statement is dropped when it carries a number of 10 or more that
 the excerpt does not contain (so an invented fee or range cannot be stored);
-and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is discarded
-rather than stored — it is a statement about one person, and this release has
-no hand-off to a personal-memory notebook for it yet. The remaining results
+and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is never
+stored as an organisation signal: it is a statement about one person, offered
+to that person's notebook when the conversation has an eligible owner (see the
+capture ledger below). The remaining results
 are stored in `memory_signals`, admin-only via
-`GET /api/memory/signals` or `agnes admin memory signals list`, which show only
-signals from the current signals prompt version. Storing a conversation's
-signals at a version replaces that conversation's signals from older versions. Email addresses
+`GET /api/memory/signals` or `agnes admin memory signals list` (with super admin
+mode on they need Transcript access, because a signal quotes people's words),
+which show only signals from the current signals prompt version. Storing a conversation's
+signals at a version replaces that conversation's signals from older versions;
+the same transaction re-points the proposal evidence of every older signal the
+new version finds again and withdraws the evidence of the ones it does not
+(see `docs/corporate-memory-v2.md` → *Evidence a new prompt version no longer
+supports*). Email addresses
 and phone numbers in the `statement` and `evidence_quote` are replaced with
 `[email]` / `[phone]` before storage; `pii_findings` records which kinds were
 found.
@@ -391,18 +643,104 @@ Each conversation's capture state lives in `memory_signal_captures`, keyed
 `(source, thread_id, prompt_version)`, apart from the signals themselves. A
 completed capture — including one that found nothing — records the
 `conversation_end` it covered, so a slower capture of an older state of the
-same conversation can never write over it. A run that skips or fails any
-excerptable lesson (a spent deadline, a provider error) leaves the stored set
-untouched rather than replacing it with a partial one, and marks the capture
-`pending` together with the lesson references it needs. Both drivers retry a
-pending capture from those references on a later tick without paying for the
-facet call again: the chat driver holds its watermark on the page and reports
-`signals_recaptured`; the analyst driver leaves the session unprocessed so the
-runner offers it again. After three incomplete attempts the capture is
-`abandoned` and the previous set stays. See `src/corporate_memory/capture.py`.
+same conversation can never write over it. A completed capture also keeps
+every knowledge-signal reference it was given (kind, subject and turn ids, never a quote
+or statement, never a `user_stated_self` reference, and only the kind on a
+`personal_audience` drop) with its outcome:
+`stored`, or `dropped:<reason>` when the signal pass rejected the result
+(`empty_excerpt`, `empty_statement`, `statement_too_long`,
+`unsupported_number`, `quote_too_short`, `quote_not_in_excerpt`,
+`quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
+that result, so it is logged and recorded, not retried.
+
+One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
+decides where each draft goes: organisation, organisation plus the named
+agent's lesson, an open question, the person's notebook, or nowhere. A personal
+draft never reaches the organisation. A lesson the signal pass marked
+`personal` is recorded as `dropped:personal_audience` with only its kind (no
+subject, no turn ids), and in a private conversation with an eligible owner it
+is also offered to the person through the personal signal pass and their
+notebook's gates. A conversation offers at most three statements to the
+person, its own `user_stated_self` references first. The ledger
+looks the same whether or not it became a note: what happens to a personal
+statement is recorded only in the person's own notebook signals, and
+`user_stated_self` references never enter the ledger. Personal passes run after
+every organisation reference, and not at all on a run that will be retried.
+
+Before a statement from a web chat is written to the person's notebook, the
+router looks for notes that same conversation already wrote there (by the
+in-chat `remember` tool or an earlier capture). When there are some, one
+`ClaimJudge` call (purpose `personal_capture_covered`) asks whether they already
+state it in substance, given as many of them as fit the judge's answer limit,
+closest wording first; if so, no note is written and the personal signal is
+marked consumed with its `capture_id` pointing at the closest of those notes,
+so a later read of the conversation does not offer it again. A failed check
+defers the person's remaining signals to the next run. Without a model the
+check is skipped and the note waits for the person as before.
+
+A run that skips or fails any excerptable knowledge signal (a spent deadline, a
+provider error, a capture that could not be stored) leaves the stored set untouched
+rather than replacing it with a partial one, and marks the capture `pending`
+together with the knowledge-signal references it needs. Only a failure counts as an
+attempt: a knowledge signal skipped because the tick's budget ran out leaves the attempt
+count as it was. After three failed attempts the capture is `abandoned` and the
+previous set stays. The chat driver retries pending captures at the start of
+every tick, oldest first and at most 20 per tick, wherever its walk is: the
+walk never holds its watermark for a capture, and a pending capture behind it is
+still found. The same sweep also picks up a conversation whose facets are
+stored at the signals version but which has no capture row at all (its capture
+failed before anything could be recorded), once its facets are 30 minutes old. A capture whose conversation has moved on is left for the walk to
+re-extract; one whose conversation can no longer be read counts a failed
+attempt. The tick reports the retries as `signals_recaptured`. The analyst
+driver leaves the session unprocessed so the runner offers it again. A capture
+the analyst driver cannot record, or whose state it cannot read, leaves the
+session unprocessed for the next tick; facets are always stored first, so a
+broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
 Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.
+
+## Memory usage attribution
+
+`memory_item_usage` records which corporate-memory item revisions a
+conversation was given (`delivered`) or found in a knowledge search
+(`retrieved`), keyed `(source, thread_id)` exactly like `session_facets`, so
+`MemoryItemUsagePgRepository.usage_for_item` joins usage to the facet verdict.
+Writers go through `src/corporate_memory/usage.py`, which takes the source
+explicitly.
+
+- **`chat`**: delivery is recorded when the sandbox's `km_*.md` set is
+  rendered (`app/chat/memory_rules.py`); retrieval when a chat-bound session
+  calls `GET /api/knowledge/search`.
+- **`analyst`**: `agnes pull` keeps a bounded history of the bundles it wrote
+  in `<workspace>/.claude/agnes/memory-manifest.json`. `agnes push` sends,
+  with each Claude Code upload, the bundle in effect at the transcript's first
+  timestamp as the `memory_manifest` form field. The server derives the
+  `thread_id` from the stored transcript with
+  `services.session_pipeline.lib.thread_id_of`, the same helper the facets
+  processor uses, keeps only items the caller can still receive
+  (`select_items(audience_for(user))`), and records `delivered`. `agnes
+  search` and the laptop MCP `knowledge_search` send `CLAUDE_CODE_SESSION_ID`
+  as `client_session_id`, recorded as `retrieved` under that id; Claude Code
+  names the transcript after the same id and writes it as every turn's
+  `sessionId`. A session on the workspace's private list sends no id. The id
+  is honored only on bearer-token requests (never a cookie, so a cross-site
+  GET cannot write), and an analyst thread belongs to the first user who
+  wrote it: `record(..., bind_to_user=True)` refuses rows from anyone else.
+- Codex sessions record no analyst usage: Codex reads no `.claude/rules`, so
+  `agnes push` sends no manifest for them, and the CLI sends only the Claude
+  Code session id with a search.
+- **Telemetry-only sessions get no `delivered` rows.** A Claude Code session
+  ingested through live telemetry, with no `agnes push` upload, has facets
+  under `('analyst', <session id>)` and receives `retrieved` rows from CLI
+  searches (same id), but the manifest only travels with an upload, so its
+  delivery is not attributed and Impact undercounts delivery for those users.
+- Retracting a session or purging a chat deletes its usage rows with its
+  facets and signals (`src/session_purge.py`). `DELETE
+  /api/upload/sessions/{filename}` also deletes the caller's own analyst rows
+  for the session id the filename names, and `agnes mark-private` sends it
+  even for a session it never uploaded, so `/agnes-private` erases what
+  earlier searches recorded.
 
 ## Triggering a run manually
 
@@ -423,7 +761,10 @@ first experience.
   half was not applicable.
 - **Analyst corpus**:
   `POST /api/admin/run-session-processor?processor=facets` — the same
-  parametrized entry every session-pipeline processor uses. Returns `400`
+  parametrized entry every session-pipeline processor uses. For `facets` it
+  runs the session-store pass first, then the files (see
+  [The two corpora](#the-two-corpora)); the audit row's `store` field holds
+  the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
 - **Chat corpus**: enqueue the worker job directly —
@@ -431,7 +772,7 @@ first experience.
   cleanly (a `"skipped"` result, not an error) if the feature is off, the
   chat corpus is excluded from `corpora`, or the instance is DuckDB-backed.
 
-Both routes require admin (`Depends(require_admin)`).
+Both routes require admin (`Depends(require_admin)`); with super admin mode on, `/api/admin/session-analysis/run` also needs Transcript access (`require_transcript_access`).
 
 ## Late feedback
 
@@ -543,6 +884,94 @@ Four details worth knowing:
 Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
 the only way to pick up accumulated feedback.
 
+## Recurring failures become issues
+
+Tool failures and capability gaps are platform problems, not knowledge. They
+never become a memory or skill proposal (spec §3.4). When they recur, a daily
+job files them as an issue report for the team that runs Agnes, with the
+failing conversations attached by link.
+
+- **What counts.** A failed conversation (`task_succeeded = false`) whose
+  `failure_type` is `tool_error` or `capability_gap`, ending inside the
+  window. A conversation with neither an end nor a start timestamp is left
+  out: when it was extracted says nothing about when it happened.
+- **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
+  `tool_error_count_by_name`. Both drivers fill it when they extract, from the
+  `is_error` flag on each tool call. A conversation with errors in two tools
+  counts toward both. Rows extracted before the column existed have no
+  per-tool counts: one of them counts only when it used exactly one tool.
+  An error whose tool cannot be named (`unknown`) is not clustered. A
+  `capability_gap` is keyed by the conversation's Conversation Topic id,
+  read through `session_conversation_paths`; one with no Topic is keyed
+  `unplaced`. The report names the Topic by its id, never by its name, which
+  the LLM wrote. Reports filed under the old `task_category` keys get no more
+  evidence: a recurring gap files a new report under its Topic. The model's `failure_detail` is never part of the key:
+  it is free text worded differently in every conversation and would split
+  every cluster. A tool or category name that is not a plain identifier
+  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
+  it ends up in a report that can leave the instance.
+- **Threshold.** A cluster is filed once it has at least `min_conversations`
+  failing conversations from at least `min_users` distinct users
+  (`session_facets.user_id`) within `window_days`. Rows extracted before
+  `user_id` existed have no user and cannot count toward `min_users` until
+  they are re-extracted. A cached conversation is not re-extracted just to
+  gain `tool_error_count_by_name`, so older rows that used several tools stay
+  unattributed until they change; the window moves past them within
+  `window_days`.
+- **One open issue per cluster.** `session_failure_issues` maps each cluster
+  to its issue and records the conversations already attached. While that
+  issue is open, each run adds one comment listing only the newly failing
+  conversations. After it is resolved, or the support tracker closes it to
+  replies, only conversations that ended after the close count. If they meet
+  the threshold again, a new issue is filed that names the old one. A closed
+  issue is never reopened.
+  If a run stops after filing a report but before recording it, the next run
+  finds that open report by its cluster and adopts it rather than filing
+  again. Evidence is recorded before its comment is posted, so a run that
+  stops in between loses that one comment rather than posting it twice.
+- **What the issue carries.** The tool or category, counts (conversations,
+  distinct users, window) and a link per conversation to
+  `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
+  administrator can open. It carries no user identity, no transcript text and
+  no model-written text such as `failure_detail`: the report can reach the
+  support tracker, and a model's summary of a conversation can repeat what was
+  said in it. What failed is read on the instance through the links.
+  A retracted or purged conversation has no facet row, so it is never
+  attached; one attached earlier is a dead link afterwards. Links are
+  absolute when the instance has a public URL (`server.public_url`,
+  `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
+- **Where it goes.** An `issue_reports` row created by
+  `system:session-analysis` with `source_surface = 'session_analysis'`
+  (`kind = bug` for a tool error, `request` for a capability gap). It appears
+  in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
+  is on, and the support mirror sends it and its comments to the support
+  tracker whenever `support:` is configured, the same as a report a person
+  filed. Each filing and each comment is audited as
+  `session_analysis.failure_issue.filed` /
+  `session_analysis.failure_issue.evidence_appended` with
+  `client_kind = system`.
+
+The job is `session-failure-issues` (LIGHT lane), one scheduler row at
+`daily 06:30`, registered only on Postgres while session analysis and this
+switch are both on. A run holds a Postgres advisory lock, so a second run that
+overlaps it (a manual enqueue, a reclaimed lease) skips with
+`already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
+`session_analysis.failure_issues`, read on every run and editable in
+`/admin/server-config`:
+
+| Key | Default | Bounds |
+|---|---|---|
+| `enabled` | `false` | The `session_analysis_failure_issues` switch |
+| `min_conversations` | `3` | 1-10000 |
+| `min_users` | `2` | 1-1000 |
+| `window_days` | `14` | 1-365 |
+| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
+
+**Rollout.** Off by default. It is turned on first for the internal dev
+instance only, and a week of real output (issues filed, clusters, false
+positives) decides whether the default flips. A noisy first version must not
+reach the support tracker from every instance.
+
 ## Known limitations
 
 - **A thumbs-down on a technical failure is filed as behavioral.** Rule 1
@@ -603,21 +1032,27 @@ be a regression of this idea, not an optimization of it.
 Design rationale:
 [`superpowers/specs/2026-09-16-session-analysis-clustering-design.md`](superpowers/specs/2026-09-16-session-analysis-clustering-design.md).
 
-**This requires the `agnes[embeddings]` extra — the published `-rich`
-image.** Agnes ships a self-hosted embedder (`src/ingest/embeddings.py`,
-bge-small-en-v1.5, 384-dim), but that module lives behind the `embeddings`
-extra, which pulls in `torch` and is not part of the default server image.
-Clustering additionally needs `scikit-learn` (also declared in that extra).
-On any other image, `session_analysis.clustering.enabled` can still be set
-to `true`, but every read and job reports a clean "requires
-`agnes[embeddings]`" reason rather than an error — see
-[Availability](#availability) below.
+**This requires the `agnes[embeddings]` extra, which the standard image
+ships.** Agnes has a self-hosted embedder (`src/ingest/embeddings.py`,
+bge-small-en-v1.5, 384-dim) behind the `embeddings` extra, with CPU-only
+`torch` on Linux; clustering also needs `scikit-learn` from the same extra.
+The image carries the model's weights too (`HF_HOME=/opt/agnes-models/huggingface`),
+so a worker never downloads them. A bare-metal install without the extra
+can still set `session_analysis.clustering.enabled: true`, but every read
+and job then reports a clean "requires `agnes[embeddings]`" reason rather
+than an error — see [Availability](#availability) below.
 
-Clustering is off by default, and is a **separate** gate nested under facet
-extraction: turning it on requires `session_analysis.enabled: true` as well
-as `session_analysis.clustering.enabled: true`, because an instance running
-facets on the default image needs to be able to leave clustering off
-without that reading as a misconfiguration.
+Clustering is **on by default** whenever facet extraction is on: it is a
+separate gate nested under `session_analysis.enabled`, and
+`session_analysis.clustering.enabled` defaults to `true`. The task hierarchy
+needs it (themes are built over its leaf topics) and corporate memory's
+Impact view uses the active run as its baseline. Set it to `false` to keep
+facets without topics. On an image without the extra the default costs
+nothing: every job skips, and the page and `GET /status` say why.
+
+Topic state lives in four Postgres-only tables (Alembic migration `0146`):
+`session_facet_embeddings`, `session_topic_runs`, `session_topics` and
+`session_topic_assignments`.
 
 ### Three cache tiers
 
@@ -659,14 +1094,15 @@ nested under `session_analysis:`:
 
 | Key | Default | Bounds / notes |
 |---|---|---|
-| `enabled` | `false` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate — see [above](#clustering-leaf-topics). |
-| `target_topic_size` | `200` | Clamped to `[20, 5000]`. Sizes `k`: see [How k is chosen](#how-k-is-chosen) below. |
+| `enabled` | `true` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate, on by default — see [above](#clustering-leaf-topics). |
+| `target_topic_size` | `20` | Clamped to `[20, 5000]`. The smallest conversations-per-topic a fit aims for; above it the size grows as the square root of the corpus. See [How k is chosen](#how-k-is-chosen) below. |
 | `min_topic_size` | `5` | Clamped to `[2, 100]`. A cluster smaller than this collapses into the reserved miscellaneous topic (`topic_id = 0`). |
 | `min_conversations` | `100` | Clamped to `[10, 100000]`. Below this the fit refuses and reports "not enough analysed conversations to cluster," rather than emitting a k=2 result that looks like an answer. |
 | `max_topics` | `500` | Clamped to `[2, 2000]`. Upper bound on `k` regardless of corpus size. |
 | `refit_interval_days` | `7` | Clamped to `[1, 365]`. An active run older than this is due for a refit even with no drift. |
+| `cold_refit_interval_days` | `30` | Clamped to `[1, 3650]`. Days between cold refits; see [Warm and cold refits](#warm-and-cold-refits). Editable in `/admin/server-config`, read on every assign tick and fit. |
 | `refit_drift_threshold` | `0.20` | Clamped to `[0.01, 1.0]`. Fraction of the active run's assignments placed by nearest-centroid (`assigned_by='nearest_centroid'`) rather than by the fit itself; crossing it enqueues a refit. |
-| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `MiniBatchKMeans`; the same embeddings, seed and `k` reproduce the same topics. |
+| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `KMeans`; the same embeddings, seed and `k` reproduce the same topics. |
 | `max_embed_per_run` | `2000` | Clamped to `[1, 50000]`. Per-tick cap on how many pending facet rows the assign job embeds. |
 
 `get_session_analysis_clustering_config()` (`app/instance_config.py`) is the
@@ -687,22 +1123,85 @@ clustering is enabled, same off-by-default discipline as `session-facets`.
 There is **no scheduler row for `session-topics-fit`.** The fit is
 job-chained from the end of every assign tick instead of cron'd: if there is
 no active run, the active run's `embedding_version` no longer matches the
-current `EMBEDDING_VERSION` constant, the run is older than
-`refit_interval_days`, or drift exceeds `refit_drift_threshold`, the assign
-job enqueues a fit under the **fixed** idempotency key
+current `EMBEDDING_VERSION` constant or its embedding model differs from the
+configured one (incremental assignment pauses until the refit, as for a
+version change), the run is older than
+`refit_interval_days`, the last cold refit is older than
+`cold_refit_interval_days`, or drift exceeds `refit_drift_threshold`, the
+assign job enqueues a fit under the **fixed** idempotency key
 `session-topics-fit`. The jobs table's partial unique index covers
 `status IN ('queued', 'running')`, so the fixed key dedupes against a fit
 that is already *running*, not merely one still pending — two overlapping
 assign ticks, or an operator clicking "Refit now" while an automatic fit is
 in flight, cannot spawn two concurrent KMeans runs; the click joins whatever
 is already running instead of racing it. `POST
-/api/admin/session-analysis/topics/refit` enqueues under that same key.
+/api/admin/session-analysis/topics/refit` enqueues under that same key;
+`?cold=true` asks for a cold refit, and answers `busy` instead of joining
+when a fit that is not cold is already queued or running.
+
+### Warm and cold refits
+
+A **warm refit** is the routine. It starts KMeans from the active run's
+centroids (the miscellaneous bucket excluded) and runs it once from there
+(`n_init = 1`). When the new `k` is larger, the extra centres are
+farthest-point seeds: each is the conversation farthest from every centre
+chosen so far. When it is smaller, the start is the previous topics with
+the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
+`topic_id`; a new one is numbered past the previous run's highest id. The
+age and drift triggers start warm refits.
+
+A **cold refit** starts from k-means++ with `n_init = 10` and numbers its
+topics afresh. Only a cold refit can create, split or retire topics in
+bulk, which is what keeps the first fit's clusters from locking in. A fit
+is cold when:
+
+- there is no active run, or it has no topic besides the miscellaneous one;
+- the active run's `embedding_version` or embedding model differs from the
+  current one, since its centroids are points in another vector space;
+- the last completed cold refit is older than `cold_refit_interval_days`
+  (the assign job also enqueues a fit for this alone, as `cold_refit_due`);
+- an admin asked for one (`?cold=true`).
+
+Each run records which it was in `session_topic_runs.fit_mode` (`warm` or
+`cold`; runs from before the column existed read `cold`, which is what they
+were).
+
+Measured on a synthetic 700-conversation corpus embedded with bge-small, a
+warm refit after adding 15% more conversations kept all 27 topic ids, with
+a median member overlap of 1.00, at 0.6% more inertia than a cold fit of
+the same corpus. On the two real instances in the design measurements, 100%
+of topics survived a warm refit, median member overlap was 0.96–1.00 and
+inertia rose 1.3–1.6%.
 
 ### How k is chosen
 
-`k = clamp(round(n / target_topic_size), 2, max_topics)`. At 25k
-conversations and the default `target_topic_size = 200`, that is k = 125,
-next to the reference pipeline's ~121 from a similarly-sized corpus.
+`topic_size = max(target_topic_size, round(sqrt(n)))`, then
+`k = clamp(round(n / topic_size), 2, max_topics)`. With the default
+`target_topic_size = 20` that gives k = 5 at the 100-conversation minimum,
+k = 26 at ~670 conversations and k = 158 at 25k, near the reference
+pipeline's ~121 from a similarly-sized corpus.
+
+The defaults come from a sweep over two real instances of ~670 analysed
+conversations each (dev and one customer instance, 2026-10-13). At a
+target size of 20 they gave 32–33 leaves with no slivers and 0.3–0.4% in the
+miscellaneous bucket, and the leaves were still specific tasks. At 50 they
+merged into broad areas, and the earlier default of 200 gave 3 topics. A
+fixed size of 20 would give 1,250 topics at 25k, more than anyone reviews,
+so above 400 conversations the size grows with the square root of the
+corpus instead. `min_topic_size = 5` left at most one sliver per instance at
+these sizes; at a size of 10 there were 9–18 slivers and 4–8% in
+miscellaneous. `min_conversations = 100` stays: a 50-conversation subsample
+fit 3 topics and was unstable across seeds (ARI 0.36–0.47), while at 100 the
+stability already matched the full corpus.
+
+The fit is full `KMeans` with `n_init = 10`, not `MiniBatchKMeans`. On the
+same corpora, the share of leaves keeping at least half their members across
+a refit was 0.51–0.75 for full KMeans against 0.27–0.57 for
+`MiniBatchKMeans(n_init=3)`. Full KMeans costs more on a large corpus. On
+two CPUs it took 0.1 s at 670 conversations, 2 s at 5k, 22 s at 25k and
+about 3 minutes at 100k, against seconds for mini-batch. A fit runs on the
+LIGHT lane under a heartbeat-protected lease, and only after a refit
+trigger, so this is paid once a week or on drift rather than every hour.
 
 **There is no silhouette sweep.** A sweep multiplies runtime by the
 candidate count for a score that is notoriously flat on cosine-normalized
@@ -726,6 +1225,412 @@ and surfaced on the drill-through view, because a conversation far from
 every centroid is information about the run, not a defect in the
 conversation that needs hiding.
 
+### Conversation taxonomy: durable Topics
+
+Each run's clusters are per-run. Above them sits a durable taxonomy of three
+levels, **Conversation Theme → Conversation Category → Conversation Topic**,
+stored in `session_taxonomy_nodes` (one row per node, kept across runs) with
+every change appended to `session_taxonomy_events`. Design:
+[`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.
+
+After every fit, and inside the same transaction that makes the run active,
+each cluster except the miscellaneous bucket is linked to a Topic node. A
+fit that finishes after a newer run is recorded as superseded and never
+touches the taxonomy. The link lives on the run's topic row:
+`session_topics.node_id`, `match_kind` and `match_cosine`.
+
+- **Warm refit.** A cluster that kept a previous topic id keeps that topic's
+  node (`match_kind = warm`).
+- **Every other cluster** is matched to an active or dormant Topic by
+  Hungarian assignment on centroid cosine, accepted at
+  `session_analysis.taxonomy.match_threshold` (default 0.95,
+  `match_kind = matched`). In bge-small space neighbouring clusters already
+  sit at 0.88–0.91, so a lower threshold cannot tell a match from a
+  neighbour. A matched node takes the cluster's centroid, and a dormant one
+  is `reactivated`.
+- **An unmatched cluster** becomes a new active Topic (`match_kind = new`,
+  event `created`). It is named provisionally after its medoid's
+  `task_label`, with `named_at` left empty for the naming pass. On a cold
+  refit, a cluster whose best node went to a closer cluster also records a
+  `split` event naming that node.
+- **An unmatched node** goes `dormant`, since it has no cluster in the
+  active run. When its best cluster went to another node, the event is
+  `merged` and names the survivor. `absent_cold_refits` counts consecutive
+  cold refits without a match and resets on one. At
+  `session_analysis.taxonomy.retire_after_cold_refits` (default 2) the node
+  is `retired`: it is never matched again, and its history stays readable.
+  Splits and retirements happen only on cold refits.
+
+The first fit after the taxonomy exists has no nodes, so every cluster
+becomes a new Topic. Matching makes no LLM call; naming and placement, below,
+run as a separate job after it.
+
+`session_conversation_paths` is a view with one row per analysed
+conversation. It joins the active run's assignment to its cluster, Topic,
+Category and Theme. `placement` is `placed`, `unplaced` (no Topic: the
+miscellaneous bucket, not yet assigned, or a retired Topic) or `probe`
+(never clustered). A Topic merged into another resolves to the survivor.
+`session_taxonomy_repo().placement_counts()` returns the three counts.
+
+Every reader of "what kind of work is this" goes through that view, not
+through the extracted `task_category`, which is still stored until the
+facet definitions change removes it:
+
+- `GET .../summary` returns `by_theme` and `by_category`. A conversation with
+  no Category (the miscellaneous bucket, not yet assigned, or a Topic whose
+  Category is not named yet) counts in one row with `null` ids, which the page
+  shows as "Unplaced". Probes are counted separately, as before.
+- The `category` filter on `GET .../facets`, on the sessions browser
+  (`/api/admin/sessions/list`, `/search`, `/kpis`) and on `agnes admin
+  sessions … --category` means Conversation Category, matched by id or by
+  name; `__unplaced__` selects the analysed conversations with none.
+- The audit's `unplaced` check counts the same conversations as the
+  Unplaced row: no Category, probes excluded.
+- The recurring-failure job keys a `capability_gap` by its Topic (above).
+
+Until the instance has a named Category, the taxonomy is not live: `summary`
+and `audit` answer `taxonomy: {available: false, reason}`, with the clustering
+gate's reason (clustering off, the embeddings extra missing) or the note that
+no topic refit has placed Topics in Categories yet. The page then shows one
+"No Conversation Categories yet" section in place of the Themes and
+Categories tables, with Configure when clustering is off, and the Unplaced
+audit card reads "No Conversation Categories yet". The
+`unplaced` check counts nothing then, so the review queue is not flooded with
+every conversation on an instance that has never clustered.
+
+### Naming and placement
+
+`session-taxonomy-name` runs after every completed fit (`run_fit` enqueues it
+once per run). It gives Conversation Topics their names and descriptions and
+places them under Conversation Categories and Conversation Themes. Design:
+[`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.5.
+
+- **What it names.** The Topics of the active run that an admin has not
+  pinned and that were never named, have no Category yet, or have drifted:
+  the cosine between their centroid and the centroid they were named at
+  (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
+  (default 0.92).
+- **One call per Topic.** The call sees up to 15 member conversations,
+  nearest the centroid first, each as its `task_label`, `task_summary` and
+  source, fenced as untrusted data, with every rule in the `system` channel.
+  It also sees every active Theme and Category with its description and up to
+  five Topic names under each. It returns a 3–6 word name, a description, and
+  an existing Category id or a new Category (with an existing or new Theme).
+  A drifted Topic is asked whether its name still fits, and keeps its
+  Category.
+- **Validation**, after the call:
+  - an id the call was not shown goes to the largest Category, flagged
+    `unshown_id`;
+  - a new Category or Theme whose normalized name matches an existing one,
+    or is within `SequenceMatcher` 0.85 of it, is coerced onto it;
+  - a Topic name made only of generic words, or equal to another active
+    Topic's name, gets one regenerate call. If the result still equals
+    another Topic's name, the model's own name gets a suffix (" (2)",
+    " (3)", …) that makes it unique; a generic-only name that equals no other
+    is kept. It never falls back to the medoid's `task_label`, which is one
+    person's conversation (`GENERIC_WORDS` and `disambiguate` in
+    `src/session_analysis/naming.py`).
+    A drifted Topic whose new name collides keeps its current name;
+  - at most `max_new_categories_per_run` (default 3) new Categories and
+    `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
+    the cap goes to the closest existing node, and its `moved` event records
+    `placement_capped`.
+- **First fit.** With no Category yet, every Topic is named with no
+  Category in view. Then one grouping call receives every Topic's name,
+  description and size, and returns Categories and Themes with each Topic
+  assigned once. Topics it misses get a second call; any still missing
+  stay Unplaced, with no Category, and the next naming run places them one
+  by one with the new taxonomy in view. Above
+  `induction_max_topics` (default 400) Topics are ordered by centroid
+  similarity and grouped in batches, and a final call reconciles the
+  batches' Categories. The caps do not apply to this first grouping.
+- **Waits for embeddings.** While more than `naming_backfill_threshold`
+  (default 10%) of analysed conversations lack a current embedding, the job
+  returns `held` and names nothing; the previous names stay.
+- **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
+  run, regenerations included. `0` turns naming off.
+- **Finishes later.** When a run is held, hits the call cap, has a failed
+  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  the job schedules a
+  follow-up for the same run an hour later (keyed
+  `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
+  not wait for the next fit. A follow-up for a run that is no longer active
+  does nothing.
+- **Never writes into a newer run.** Each write locks the run's row and
+  checks that it is still active, and updates only Topics the run last
+  matched. A fit that becomes active mid-job stops the job.
+- **Recorded.** A name change writes a `renamed` event, a placement a
+  `moved` event, and a new Category or Theme a `created` event, all on
+  `session_taxonomy_events`.
+
+The model is `session_analysis.taxonomy.model`, else `session_analysis.model`,
+else the `ai:` block's. Calls go through `connectors/llm` and are recorded in
+`llm_calls` as `workload="session_analysis"`, `purpose="session_taxonomy"`.
+Claude 5 models think adaptively with no request switch to turn it off, so
+the response cap is bounded instead (2,400 tokens per naming call, 8,000 per
+grouping call). The topics page still shows each cluster's provisional name;
+the page that shows the taxonomy comes in a later slice.
+
+### Taxonomy API, CLI and admin edits
+
+`app/api/admin_session_taxonomy.py` serves the taxonomy under
+`/api/admin/session-analysis/taxonomy` (Postgres-only, behind the `session_analysis_hierarchy` switch, see [The hierarchy page](#the-hierarchy-page); the reads need `require_transcript_access` and the edits and rebuilds `require_admin` as well, and with super admin mode off the right is the admin check):
+the tree, one node with its members, and the events, plus the four admin
+edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
+list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
+`admin_session_taxonomy` reads the tree, one node, or recent events, and
+returns aggregates only: a node's member conversations (per-person
+summaries) never go to an agent, since its transcript may be read by people
+other than the admin. The writes have no MCP tool: curating the taxonomy is an admin's job, not an
+agent's. Request and response shapes are in
+[`api-reference.md`](api-reference.md).
+
+Each edit runs in one transaction in `session_taxonomy_pg.py`, locks the
+nodes it touches, and writes a taxonomy event with the admin as
+`actor_user_id`. The route also writes an audit row
+(`session_analysis.taxonomy.<verb>`).
+
+- **Rename** sets `name_pinned`, and the naming job skips pinned nodes. For a
+  Topic it also resets `named_centroid`, so drift is measured from the
+  admin's naming.
+- **Move** takes a Topic to an active Category or a Category to an active
+  Theme. A Topic that has a parent is never re-placed by naming.
+- **Merge** marks the node `merged` with `merged_into_id` and moves its live
+  children to the survivor. It also re-points nodes that were merged into it
+  earlier, so `session_conversation_paths` never has to follow more than one
+  hop.
+- **Retire** clears its children's `parent_id`. A retired Topic drops out of
+  matching and its conversations are Unplaced until the next fit creates a
+  Topic for them. A retired Category's Topics keep their conversations but
+  have no Category, so those conversations are Unplaced until the next
+  naming pass places the Topics again (naming places parentless Topics).
+- **Unplaced** in the tree's `placement` means no Conversation Category, the
+  same set the Audit check and the Categories table count. It is computed
+  from the paths view's `category_id`, not its `placement` column, which
+  only knows whether a conversation has a Topic.
+- **Rebuild** queues the naming job with `{"mode": "rebuild",
+  "actor_user_id": ...}` under the fixed key `session-taxonomy-name:rebuild`.
+  It sends the named, unpinned Topics of the active run to induction with the
+  current Categories and Themes in view. Reused ids keep their node and name,
+  and new keys create nodes. Topics move to their assigned Category, and
+  unpinned Categories and Themes left empty are retired. Every change is an
+  event naming the admin. A Category or Theme the model invents but assigns
+  nothing to is not created.
+  The plan is re-checked in its write transaction: a node an admin pinned
+  or moved meanwhile is left alone, a Category or Theme is retired only if
+  it is still empty after the moves that applied, and only applied changes
+  become events. Batched induction keeps a Topic the model assigned straight
+  to an existing Category.
+- **Cold refit now** is `POST /topics/refit?cold=true` (`agnes admin
+  session-analysis taxonomy refit`). Naming follows the fit as usual.
+
+Each node on the tree and in a node read carries its `health` from
+`node_health()` over the trailing `days` (default 30), one query per level.
+The MCP tool passes it on without the node's name, for the same reason it
+hides unsettled names. Its tree view keeps a health summary (conversations,
+users, success rate, behavioural share, knowledge missing, attributed share),
+leaves out descriptions and takes an optional `level`, so a large taxonomy
+stays under the tool's output cap; a node read carries the full row.
+
+### Node health
+
+`session_taxonomy_repo().node_health(level=, since=, until=)` measures every
+live (active or dormant) node at one level over a window of conversation end
+times. It is served at `GET /api/admin/session-analysis/taxonomy/health`
+([API reference](api-reference.md)). The taxonomy tree read carries it as
+each node's `health`, beside its Impact (below); Topic Findings is a later
+slice built to read it. Design: spec §3.1.
+
+- **Membership at read time.** A conversation counts toward the Topic, and so
+  the Category and Theme, that its `session_conversation_paths` row names
+  now. Signals have no stored Topic: they reach a node through their
+  conversation, so a move or merge carries them along. Probes and
+  conversations outside every Topic count toward no node. A conversation in a
+  Topic with no Category is Unplaced: at Category and Theme level it is
+  counted under `unplaced`, so the Categories plus `unplaced` add up to the
+  Topics. A Category whose Theme was retired counts toward no Theme until it
+  is moved under one.
+- **Outcomes.** Conversations, distinct users, the success rate, failures,
+  and the behavioural share of failures: the failures whose
+  `is_technical_failure` is false. Also the count of each `failure_type`.
+- **Memory signals.** Per organisational kind (`user_taught`,
+  `user_corrected`, `source_gap`, `knowledge_missing`), counted and per
+  conversation, with `knowledge_missing` reported on its own. Only
+  session-analysis signals that are not withdrawn count. When a conversation
+  has a complete capture, only the signals of its latest complete prompt
+  version count, so a re-capture at a newer prompt version is not counted
+  twice; without one, all of its signals count. Open Knowledge Questions
+  applies the same rule. Personal signals never count.
+- **Attribution.** The share of conversations with a `memory_item_usage` row,
+  meaning a memory item was delivered or retrieved.
+- **Empty is not missing.** A node with nothing in the window is listed with
+  zero counts and `null` rates.
+
+### Topic Findings
+
+A daily, deterministic `session-topic-findings` job (no LLM calls) flags the
+Conversation Topics and Categories that need attention, from node health
+over a trailing window. Design: spec §3.5. It is off by default behind the
+`session_analysis_topic_findings` rollout switch
+(`session_analysis.findings.enabled`), needs `session_analysis` and
+clustering on, and is Postgres-only. The scheduler registers its row at
+`daily 07:00`.
+
+- **What it evaluates.** Every active Topic and every active Category,
+  over `window_days` (default 30) of conversation end times. A dormant,
+  retired or merged node is not evaluated, so a finding on it resolves.
+- **Low success.** The node's success rate sits at least
+  `low_success_gap_points` (15) percentage points below the instance's, over
+  at least `low_success_min_conversations` (20) conversations from at least
+  `low_success_min_users` (3) people, and at least
+  `low_success_min_behavioral_share` (0.6) of its failures are behavioural.
+  The instance's rate is over every analysed conversation in the window
+  that is not a probe, placed or not.
+- **Recurring missing knowledge.** At least `missing_knowledge_min_signals`
+  (3) `knowledge_missing` signals in the node's conversations, from at least
+  `missing_knowledge_min_users` (2) people.
+- **Repeated teaching.** `user_taught` plus `user_corrected` signals per
+  conversation reach `teaching_rate_multiple` (2.0) times the instance's
+  rate, from at least `teaching_min_users` (3) people who taught or
+  corrected. An instance with no teaching at all flags nothing.
+- **Signals** count the way node health counts them: session-analysis
+  signals that are not withdrawn, at the latest complete prompt version.
+  "People" for the two signal kinds means the distinct people whose
+  conversations carry the signal.
+- **Storage.** One row per finding in `session_topic_findings` (Alembic
+  revision `*_session_topic_findings`): the node, `kind`, `window_start` (the start of the window it was
+  detected in), `window_end` (the end of the latest window in which the
+  condition held), the `metrics` it was judged on and `evidence` (up to ten
+  conversation keys, newest first), both as detected, `status`,
+  `proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. At most one
+  finding per node and kind is `open` (a partial unique index).
+- **Lifecycle.** While the condition holds, each run moves the open,
+  acted-on or dismissed finding's `window_end` forward and nothing else:
+  `metrics` and `evidence` stay as detected, so no stored count changes from
+  day to day where it could be differenced to single one person out. Once the
+  condition has stayed clear for a full window, an `open` or `acted` finding
+  becomes `resolved`. A `dismissed` finding stays dismissed and keeps the
+  node quiet while the condition holds. A return opens a new finding only
+  when the job's previous successful run had already seen the condition
+  clear for a full window, so a stretch with the job off never reopens a
+  dismissed finding by itself. `acted` is set when a
+  proposal is made from a finding (the skill-proposal slice); this slice
+  never sets it.
+- **A finding changes nothing by itself.** It is read, routed and
+  dismissed; nothing is applied, proposed or filed from it here.
+
+Where findings go:
+
+- **The Improvement page** lists them on its **Topic Findings** tab (admins,
+  shown while the switch is on), open and acted-on ones apart from closed
+  ones, with Dismiss. Findings feed the Improvement Loop, so the tab sits
+  with the rest of Improvement and needs `corporate_memory_v2` on like the
+  other tabs; with memory off the job still runs and the CLI and API serve
+  the findings.
+- **Open Knowledge Questions** show each question's Conversation Topic and
+  sort questions whose Topic, or whose Topic's Category, has an open
+  recurring-missing-knowledge finding first (`topics[].finding_id`).
+- **Memory proposals** carry the Conversation Topic most of their evidence
+  conversations sit in (`topic`), and a proposal read carries the open
+  repeated-teaching findings on the Topics and Categories of its evidence
+  (`topic_findings`) as context for the reviewer: where, and how many of
+  the proposal's own conversations sit there; no rates, no counts of people,
+  no conversation keys. Every reviewer who may open the proposal sees this,
+  domain curators included, since it describes the proposal's own evidence;
+  a metric owner reading a semantic-layer finding gets neither `topic` nor
+  `topic_findings`.
+
+Surfaces: `GET /api/admin/session-analysis/taxonomy/findings` and `POST
+.../findings/{id}/dismiss` ([API reference](api-reference.md)), both `404`
+while the switch is off, `agnes admin
+session-analysis findings list|dismiss`, and the `admin_session_taxonomy`
+MCP tool with `findings=true`. The read route is audited because `evidence`
+names other people's conversations. The MCP tool returns node, kind, status
+and window only: no `metrics` and no `evidence`, so nothing that names a
+conversation, and no fresh per-window count of people, reaches an agent's
+transcript.
+
+### Impact per node
+
+Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec
+§3.2) compares conversations that used a memory item with conversations in
+the same Conversation Topics that used none. It reads the same conversation
+rows as node health (`session_taxonomy_repo().conversation_outcomes()`, one
+query over `session_conversation_paths`), so a conversation belongs to the
+durable taxonomy node its path names now, and a refit that keeps node ids
+keeps every number.
+
+- **Per node and rolled up.** `GET /api/memory/impact` lists every Topic with
+  an attributed conversation, and the same comparison per Category and
+  Theme. A node's comparison set is its unattributed conversations in Topics
+  that have an attributed one: a Category with one Topic where memory was
+  used and one where it never was compares only the first. A node with no
+  attributed conversation has no impact row on the Impact page, and zero
+  counts with `null` rates as `impact` in the taxonomy tree read
+  (`GET /api/admin/session-analysis/taxonomy`, the CLI's `taxonomy show`
+  and the MCP `admin_session_taxonomy` tool), which carries it only while
+  `corporate_memory_v2` is on.
+- **Both corpora.** Chat and analyst conversations count. A corpus is
+  attributable in a window when it is chat, or when at least one of its
+  conversations in the window has a usage row. An analyst corpus with none
+  is reported as not attributable yet (`corpora[].attributable: false`) and
+  left out of every comparison, because an instance whose analysts' CLIs
+  predate analyst attribution would otherwise count every analyst
+  conversation as one that used no item. Within an attributable analyst
+  corpus the gaps above still apply: a Codex session or a telemetry-only
+  session can use an item and be counted as unattributed.
+- **A run fitted before the taxonomy existed.** Its Topics carry no node id
+  until the next fit matches them, so the same-topic comparison falls back to
+  the run's clusters (`cluster_id` in `session_conversation_paths`) for those
+  conversations, and the per-node lists stay empty until that fit. The
+  miscellaneous bucket is never a comparison group.
+- **Probes** count toward nothing, as in node health.
+
+### The hierarchy page
+
+The `session_analysis_hierarchy` rollout switch (`session_analysis.hierarchy.enabled`,
+off by default) puts the taxonomy on the React page
+(`web/src/features/admin-session-analysis/taxonomy.tsx`). `GET /status`
+reports it as `hierarchy`, so the page reads one flag. While it is off the
+page keeps its Themes, Categories and Topics tables, and the
+parameters below and every `/taxonomy` route except `/taxonomy/findings`
+(the tree, nodes, events, health, the four edits and rebuilds) answer
+`404 session_analysis_hierarchy_disabled`, after the Transcript access check
+and before the admin check of the edits and rebuilds. The CLI's
+`taxonomy` commands and the `admin_session_taxonomy` tool read those routes,
+so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
+
+- **Overview.** Themes (with an Unplaced line), the Conversation Taxonomy
+  table and What changed replace the Categories and Topics sections. The
+  placed, Unplaced and probe counts above the table are the tree's
+  `placement`, over every analysed conversation, and are labelled "all time"
+  so they are not read as the window's. The
+  table groups Categories by Theme and nests Topics under an opened Category;
+  Categories with no live Theme and Topics with no live Category get their
+  own groups. It reads the tree with `trend=true`: four weekly windows ending
+  now, one `node_health()` call per level per week, so each node carries
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
+  health columns cover the page's 7/30/90-day window across both corpora,
+  since `node_health()` has no corpus filter. The fit facts come from the
+  tree's own `run`, plus drift and pending embeddings from `/topics` when
+  clustering is available.
+- **What changed** reads `/taxonomy/events` from the chosen date, a week ago
+  by default, as an `ActivityList` feed grouped by period.
+- **Drill-through.** `?node=<id>` opens a node in a side panel: health,
+  failure types, memory signals and the node's `impact` (while
+  `corporate_memory_v2` is on), its child nodes, up to ten member
+  conversations nearest the centre with a link to the Conversations tab
+  filtered to the node, and its own events. Rename, Move, Merge and Retire
+  sit in the panel's ⋯ menu; Rebuild and the cold refit
+  (`POST /topics/refit?cold=true`) sit in the taxonomy section's ⋯ menu.
+- **Conversations.** `/facets` takes `q`, `theme` and `topic`. `q` searches
+  `task_label` and `task_summary` case-insensitively; every
+  whitespace-separated word must appear in one of the two, only the first 8
+  words count, and `%` and `_` match themselves. Accents are not folded.
+  `theme` and `topic` take node ids and filter through
+  `session_conversation_paths`. Both paged lists use the shared `Pager`
+  through `?page=`.
+
 ### Availability
 
 Reading or acting on topics can report one of five distinct reasons rather
@@ -738,7 +1643,7 @@ operator down the wrong fix:
    failed, or the model never loaded at all. **Restart the worker** (for a
    model that never loaded, fix its weight cache or the host's egress
    first) — not the extra's fault.
-4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
+4. the `agnes[embeddings]` extra is absent — **install it**, or run the standard image, which ships it.
 5. the app-state backend is DuckDB — every read answers `available: false`
    with the reason `requires the Postgres app-state backend`, as a clean
    `200` rather than an error; both worker jobs degrade the same way (a
@@ -756,6 +1661,13 @@ operator down the wrong fix:
    is refused up front (`"skipped"`, same Postgres-backend reason) and
    `refit_available` reports it too, which is what keeps the page's button
    off rather than offering a control guaranteed to do nothing.
+
+`GET /api/admin/session-analysis/status` carries the same answer as
+`clustering: {available, reason}`, so an operator checking whether the
+feature is on sees why topics are missing without opening the Topics
+section. An instance with clustering switched on but nothing embedded and no
+run (the usual sign of a missing extra) reads `available: false` with the
+reason, never a silent `true`.
 
 States 3 and 4 look identical from `embedding_capability()` alone (it
 returns `False` for both, and it documents that a degraded model IS the
@@ -847,18 +1759,16 @@ Both gates are `_clustering_availability`, called with and without
   decide explicitly whether naming follows a refit automatically or waits
   for an operator to trigger it — this is recorded here so that call gets
   made deliberately rather than inherited by default.
-- **Embedding-model weights are fetched on first load, not baked into the
-  image.** This feature is the first *unattended* caller of `embed_texts`
-  running inside a worker (every prior caller was a request-driven admin
-  action) — `_load_model` (`src/ingest/embeddings.py`) instantiates
-  `SentenceTransformer(_MODEL_NAME)`, which downloads weights from the model
-  hub on first use when nothing is already cached locally; nothing in the
-  `-rich` image pre-bakes them. On an egress-restricted instance that
-  download fails, `embed_texts` degrades exactly like a real encode failure
-  would — the cached model latches to `False` permanently (see
-  [Availability](#availability) above) — so the gate reports "restart the
-  worker to recover" / "rebuild with the `-rich` image" for what is actually
-  a network-egress problem, not a missing extra or a dead process.
+- **Only the default model's weights are in the image.** The image
+  downloads `BAAI/bge-small-en-v1.5` at build time into `HF_HOME`, so the
+  default model loads with no network. An instance that sets
+  `AGNES_EMBED_MODEL` to another model, or a bare-metal install with an
+  empty cache, downloads weights from the Hugging Face Hub on first use. On
+  an egress-restricted host that download fails, and `embed_texts` degrades
+  exactly like a real encode failure would: the cached model latches to
+  `False` permanently (see [Availability](#availability) above). The gate
+  then reports "restart the worker to recover" for what is actually a
+  network-egress problem.
 - **Refit churn is expected during the initial backfill, not a bug.** At
   `max_embed_per_run = 2000` on a corpus of 25k conversations, drift exceeds
   the default 20% threshold on nearly every assign tick from roughly the

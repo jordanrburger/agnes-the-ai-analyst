@@ -6,15 +6,18 @@ export type MetricRow = components['schemas']['MetricCatalogRow']
 export type ApprovalPreview = components['schemas']['ApprovalPreview']
 export type ApprovalFinding = components['schemas']['ApprovalFinding']
 export type Capabilities = components['schemas']['ApprovalCapabilities']
+export type MetricWaiting = components['schemas']['MetricWaitingOut']
 
 export type ContractFields = {
   time_column: string
+  time_column_cast: '' | 'DATE' | 'TIMESTAMP'
   required_predicates: string[]
   dimensions: string[]
   grains: string[]
 }
 
-export type Contract = ContractFields & {
+export type Contract = Omit<ContractFields, 'time_column_cast'> & {
+  time_column_cast?: 'DATE' | 'TIMESTAMP'
   table: string
   aggregate: string
   timezone: string

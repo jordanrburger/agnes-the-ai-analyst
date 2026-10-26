@@ -7,7 +7,6 @@ import pytest
 
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
-from tests.db_pg._schema_replay import migrate_to_head
 
 pytestmark = pytest.mark.pg
 
@@ -33,17 +32,10 @@ def _row(*, workload: str, purpose: str, created_at: datetime, cost: float) -> d
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.llm_calls_pg import LlmCallsPgRepository
 
-    return LlmCallsPgRepository(pg_engine)
+    return LlmCallsPgRepository(pg_engine_at_head)
 
 
 def test_cost_since_sums_only_the_workload_and_purposes_inside_the_window(repo):

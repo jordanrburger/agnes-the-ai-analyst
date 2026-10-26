@@ -1694,6 +1694,72 @@ class TestScopeRemoval:
         assert remaining[0]["group_id"] == sentinel_group["id"]
 
 
+class TestConnectionRemoval:
+    def test_removing_a_connection_keeps_collections_with_files_and_drops_sync_grants(self, seeded_app):
+        from app.resource_types import ResourceType
+        from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
+        from src.repositories import resource_grants_repo, user_groups_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="removed-conn")
+        collection_ids = [
+            c.post(
+                f"{BASE}/{conn_id}/scopes",
+                json={"source_scope_id": f"drive:{name}", "display_path": name},
+                headers=_auth(token),
+            ).json()["collection_id"]
+            for name in ("Filled", "Empty")
+        ]
+        filled_id, empty_id = collection_ids
+        _add_corpus_file(filled_id)
+        sentinel_group = user_groups_repo().ensure(name="entra:removed-conn-oid", created_by=ACL_SYNC_SENTINEL)
+        admin_group = user_groups_repo().ensure(name="removed-conn-readers", created_by="admin")
+        for collection_id in collection_ids:
+            resource_grants_repo().ensure_grant(
+                sentinel_group["id"], ResourceType.COLLECTION.value, collection_id, assigned_by=ACL_SYNC_SENTINEL
+            )
+        resource_grants_repo().ensure_grant(
+            admin_group["id"], ResourceType.COLLECTION.value, filled_id, assigned_by="admin"
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{conn_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{filled_id}", headers=_auth(token)).status_code == 200
+        assert c.get(f"/api/collections/{empty_id}", headers=_auth(token)).status_code == 404
+        remaining = [
+            (g["resource_id"], g["group_id"])
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+            if g["resource_id"] in collection_ids
+        ]
+        assert remaining == [(filled_id, admin_group["id"])]
+
+    def test_removing_a_connection_keeps_a_collection_another_connection_routes_to(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        removed_id = _create_connection(c, token, name="removed-sharing-conn")
+        kept_id = _create_connection(c, token, name="kept-sharing-conn")
+        confirmed = c.post(
+            f"{BASE}/{removed_id}/scopes",
+            json={"source_scope_id": "drive:shared", "display_path": "Shared"},
+            headers=_auth(token),
+        )
+        collection_id = confirmed.json()["collection_id"]
+        kept = source_connections_repo().get(kept_id)
+        source_connections_repo().update(
+            kept_id,
+            config={**kept["config"], "scopes": [{"source_scope_id": "drive:other", "collection_id": collection_id}]},
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{removed_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{collection_id}", headers=_auth(token)).status_code == 200
+
+
 class TestUntickRetickLifecycle:
     """Tick → untick → re-tick must never breed a duplicate collection.
 
@@ -1792,7 +1858,6 @@ class TestUntickRetickLifecycle:
 
 
 class TestNoGroupWarning:
-
     def test_scope_with_no_group_grant_warns(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -3047,7 +3112,9 @@ class TestShardRerunRejectsAnUnversionedPlan:
                     "label": "part 1/1",
                     "expected": 10,
                     "exclude_prefixes": [],
-                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                    "targets": [
+                        {"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}
+                    ],
                 }
             ],
         }
@@ -6165,74 +6232,7 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
     """
 
     def test_a_slow_repo_call_does_not_delay_a_concurrent_healthz(self, seeded_app, monkeypatch):
-        import threading
-        import time
-
-        from src.repositories import source_connections_repo
-
-        conn_id = "sp-evloop-perf"
-        source_connections_repo().create(
-            id=conn_id,
-            name="Event Loop Perf Test",
-            source_type="sharepoint",
-            config={
-                "tenant_id": "t1",
-                "client_id": "c1",
-                "scopes": [{"source_scope_id": "s1", "display_path": "A", "collection_id": "col_a"}],
-            },
-        )
-
-        class _SlowFactsRepo:
-            def approximate_counts_for_collections(self, corpus_ids):
-                time.sleep(2)
-                return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
-
-        # Patched where `facts_graph_counts` resolves it from — a fresh
-        # `from src.repositories import graph_repo` on every call, so
-        # patching the factory function itself is enough.
-        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
-
-        client = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        results: dict[str, tuple[int, float]] = {}
-        start_barrier = threading.Barrier(2, timeout=5)
-
-        def _slow_request():
-            start_barrier.wait()
-            t0 = time.monotonic()
-            r = client.get(f"{BASE}/{conn_id}/facts-graph-counts", headers=_auth(token))
-            results["slow"] = (r.status_code, time.monotonic() - t0)
-
-        def _healthz_request():
-            start_barrier.wait()
-            time.sleep(0.2)  # let the slow request's DB call actually start first
-            t0 = time.monotonic()
-            r = client.get("/healthz")
-            results["healthz"] = (r.status_code, time.monotonic() - t0)
-
-        t_slow = threading.Thread(target=_slow_request)
-        t_health = threading.Thread(target=_healthz_request)
-        t_slow.start()
-        t_health.start()
-        t_slow.join(timeout=10)
-        t_health.join(timeout=10)
-
-        assert "slow" in results, "the slow request never completed"
-        assert "healthz" in results, "the healthz request never completed"
-        assert results["slow"][0] == 200, results["slow"]
-        assert results["healthz"][0] == 200, results["healthz"]
-        # The whole point: healthz must not queue up behind the slow
-        # request's DB call. A generous ceiling (well under the slow
-        # request's own 2s sleep) — if `facts_graph_counts` (or a
-        # dependency) were blocking the event loop, healthz would take
-        # close to 2s too, not ~0s.
-        assert results["healthz"][1] < 1.0, (
-            f"GET /healthz took {results['healthz'][1]:.2f}s while a slow "
-            f"facts-graph-counts request was in flight — something in that "
-            f"request's dependency chain is running on the event loop "
-            f"instead of the thread pool"
-        )
+        self._assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, 1)
 
     def test_eight_concurrent_slow_requests_still_leave_healthz_responsive(self, seeded_app, monkeypatch):
         """The production trigger was not really "a single request" — the
@@ -6243,13 +6243,17 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
         individually well-dispatched (see the test above); this proves 8 of
         them AT ONCE still leave the thread pool (200 tokens,
         AGNES_THREADPOOL_SIZE) with headroom for an unrelated `/healthz`."""
+        self._assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, 8)
+
+    @staticmethod
+    def _assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, connections):
         import threading
-        import time
 
         from src.repositories import source_connections_repo
+        from tests._wait import wait_until
 
         conn_ids = []
-        for i in range(8):
+        for i in range(connections):
             cid = f"sp-evloop-perf-{i}"
             source_connections_repo().create(
                 id=cid,
@@ -6263,42 +6267,36 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
             )
             conn_ids.append(cid)
 
-        class _SlowFactsRepo:
+        entered = []
+        release = threading.Event()
+
+        class _HeldFactsRepo:
             def approximate_counts_for_collections(self, corpus_ids):
-                time.sleep(2)
+                entered.append(corpus_ids)
+                release.wait(5)
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
-        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _HeldFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]
-        results: dict[str, tuple[int, float]] = {}
-        start_barrier = threading.Barrier(9, timeout=5)
+        results: dict[str, int] = {}
 
         def _slow_request(cid):
-            start_barrier.wait()
-            r = client.get(f"{BASE}/{cid}/facts-graph-counts", headers=_auth(token))
-            results[cid] = (r.status_code, 0.0)
-
-        def _healthz_request():
-            start_barrier.wait()
-            time.sleep(0.3)  # let the 8 slow requests' DB calls actually start first
-            t0 = time.monotonic()
-            r = client.get("/healthz")
-            results["healthz"] = (r.status_code, time.monotonic() - t0)
+            results[cid] = client.get(f"{BASE}/{cid}/facts-graph-counts", headers=_auth(token)).status_code
 
         threads = [threading.Thread(target=_slow_request, args=(cid,)) for cid in conn_ids]
-        threads.append(threading.Thread(target=_healthz_request))
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=10)
+        try:
+            for t in threads:
+                t.start()
+            wait_until(lambda: len(entered) == connections)
+            healthz = client.get("/healthz")
+            finished_while_held = dict(results)
+        finally:
+            release.set()
+            for t in threads:
+                t.join(timeout=10)
 
-        assert "healthz" in results, "the healthz request never completed"
-        assert results["healthz"][0] == 200, results["healthz"]
-        assert results["healthz"][1] < 1.0, (
-            f"GET /healthz took {results['healthz'][1]:.2f}s with 8 concurrent slow "
-            f"facts-graph-counts requests in flight"
-        )
-        for cid in conn_ids:
-            assert results.get(cid, (None,))[0] == 200, f"{cid}: {results.get(cid)}"
+        assert healthz.status_code == 200
+        assert finished_while_held == {}
+        assert results == {cid: 200 for cid in conn_ids}

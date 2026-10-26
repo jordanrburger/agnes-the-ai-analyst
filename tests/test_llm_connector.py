@@ -69,12 +69,16 @@ def _openai_response(content: str | None, finish_reason: str = "stop"):
 class TestCreateExtractor:
     """Tests for connectors.llm.factory.create_extractor."""
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"provider": "anthropic", "api_key": "sk-ant-test123"}, id="provider-anthropic"),
+            pytest.param({"anthropic_api_key": "sk-ant-legacy"}, id="legacy-anthropic-api-key"),
+        ],
+    )
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_anthropic_config(self, mock_client_cls):
-        """Anthropic provider config returns AnthropicExtractor."""
-        config = {"provider": "anthropic", "api_key": "sk-ant-test123"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
+    def test_anthropic_config(self, mock_client_cls, config):
+        assert isinstance(create_extractor(config), AnthropicExtractor)
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_openai_compat_config(self, mock_client_cls, monkeypatch):
@@ -90,13 +94,6 @@ class TestCreateExtractor:
         }
         ext = create_extractor(config)
         assert isinstance(ext, OpenAICompatExtractor)
-
-    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_legacy_config(self, mock_client_cls):
-        """Legacy config with anthropic_api_key returns AnthropicExtractor."""
-        config = {"anthropic_api_key": "sk-ant-legacy"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
 
     def test_empty_config_raises(self):
         """Empty config dict raises ValueError."""
@@ -362,7 +359,7 @@ class TestAnthropicExtractor:
         mock_sleep.assert_called_once_with(2)  # INITIAL_BACKOFF_SECONDS
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_truncation_retries_with_doubled_budget(self, mock_client_cls):
+    def test_truncation_retries_with_doubled_budget(self, mock_client_cls, caplog):
         """stop_reason='max_tokens' on first attempt retries with 2x budget."""
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
@@ -372,7 +369,14 @@ class TestAnthropicExtractor:
         mock_client.messages.create.side_effect = [truncated, success]
 
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
-        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+        with caplog.at_level(logging.INFO):
+            result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        attempts = [r for r in caplog.records if getattr(r, "event", None) == "llm_generation"]
+        assert [(r.is_error, getattr(r, "error_type", None)) for r in attempts] == [
+            (True, "LLMTruncatedError"),
+            (False, None),
+        ]
 
         assert result == {"items": ["ok"]}
         assert mock_client.messages.create.call_count == 2
@@ -401,6 +405,32 @@ class TestAnthropicExtractor:
         # Final call hit the 4x cap.
         last_kwargs = mock_client.messages.create.call_args_list[-1].kwargs
         assert last_kwargs["max_tokens"] == 4096
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_does_not_escalate_a_truncated_response(self, mock_client_cls):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.return_value = _anthropic_response('{"items": [', stop_reason="max_tokens")
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMFormatError, match="truncated"):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 1
+        assert mock_client.messages.create.call_args.kwargs["max_tokens"] == 1024
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_makes_at_most_the_given_attempts_on_transient_errors(self, mock_client_cls, _sleep):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.APITimeoutError(request=MagicMock())
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMTimeoutError):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 2
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_invalid_json_raises_format_error(self, mock_client_cls):

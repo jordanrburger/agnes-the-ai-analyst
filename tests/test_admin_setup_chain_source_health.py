@@ -20,8 +20,10 @@ def _steps(*, sources=0, sources_unhealthy=0, tables=0, packages_with_tables=0, 
         "sources": sources,
         "sources_unhealthy": sources_unhealthy,
         "tables": tables,
+        "own_tables": tables,
         "packages": packages_with_tables,
         "packages_with_tables": packages_with_tables,
+        "packages_with_own_tables": packages_with_tables,
         "unpackaged": unpackaged,
     }
     people = {"people": 1, "groups": 2, "uncovered": 0, "covered": 0}

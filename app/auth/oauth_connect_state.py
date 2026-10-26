@@ -32,7 +32,7 @@ _SALT = "mcp-oauth-connect-state"
 
 _REQUIRED_KEYS = ("source_id", "user_id", "nonce")
 
-_VALID_ORIGINS = ("connections", "admin")
+_VALID_ORIGINS = ("connections", "admin", "library", "home")
 
 
 class ConnectStateInvalid(Exception):

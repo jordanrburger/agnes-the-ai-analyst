@@ -1,5 +1,4 @@
-import { Link } from '@keboola/design'
-import { FactList, type Fact } from '../../patterns'
+import { AppLink, FactList, type Fact } from '../../patterns'
 import { definitionOf, type MetricRow } from './types'
 
 const list = (values: readonly string[] | undefined) =>
@@ -36,7 +35,11 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
     { label: 'Source', value: row.source ?? '' },
     {
       label: 'Declared by',
-      value: row.model ? <Link href={row.model.href}>{row.model.title}</Link> : 'Defined directly',
+      value: row.model ? (
+        <AppLink href={row.model.href}>{row.model.title}</AppLink>
+      ) : (
+        'Defined directly'
+      ),
     },
   ].filter((fact) => fact.value !== '')
   return (

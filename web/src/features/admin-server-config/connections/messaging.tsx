@@ -1,10 +1,10 @@
+import { Button, copyToClipboard } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
-import type { SettingsResponse } from '../api'
 import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
 interface SecretRow {
@@ -18,6 +18,7 @@ interface ServiceState {
   secrets: SecretRow[]
   minLength?: number
   settings?: { name: string; source: string }[]
+  manifests?: { http: string; socket: string }
 }
 
 interface SecretSpec {
@@ -101,7 +102,25 @@ function serviceStatus(
   return { tone: 'off', text: 'Key saved, not tested' }
 }
 
-function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicHref?: string }) {
+function CopyManifest({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  return (
+    <Button
+      variant="secondary"
+      size="small"
+      onClick={() => {
+        copyToClipboard(text).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }}
+    >
+      {copied === true ? 'Copied' : copied === false ? "Couldn't copy, try again" : label}
+    </Button>
+  )
+}
+
+function ServiceCards({ service }: { service: ServiceSpec }) {
   const queryClient = useQueryClient()
   const queryKey = ['server-config', service.queryKey]
   const state = useQuery({ queryKey, queryFn: service.load })
@@ -112,7 +131,7 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
       </p>
     )
   if (!state.data) return <Loading failed={state.isError} what={service.what.toLowerCase()} />
-  const { secrets, minLength, settings } = state.data
+  const { secrets, minLength, settings, manifests } = state.data
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const rowOf = (spec: SecretSpec): SecretRow =>
     secrets.find((r) => r.name === spec.name) ?? {
@@ -121,11 +140,12 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
       has_value: false,
     }
   const notes: ReactNode[] = [service.intro]
-  if (classicHref)
+  if (manifests)
     notes.push(
-      <a href={classicHref} target="_blank" rel="noopener">
-        Slack app manifest: open classic settings ↗
-      </a>,
+      <span className="tw:flex tw:flex-wrap tw:gap-2">
+        <CopyManifest label="Copy manifest (public address)" text={manifests.http} />
+        <CopyManifest label="Copy manifest (Socket Mode)" text={manifests.socket} />
+      </span>,
     )
   if (!service.envLocks && service.secrets.some((s) => rowOf(s).source === 'env'))
     notes.push(
@@ -218,7 +238,7 @@ function slackService(api: ApiClient): ServiceSpec {
     envLocks: true,
     envName: (name) => name,
     intro:
-      "Create the Slack app from the manifest on the classic settings page (it already has this server's address filled in), then paste its tokens here. The bot needs the bot token and the signing secret. The app token is only for Socket Mode, for servers without a public web address.",
+      "Create the Slack app from a manifest below (it already has this server's address filled in), then paste its tokens here. The bot needs the bot token and the signing secret. The app token is only for Socket Mode, for servers without a public web address.",
     secrets: [
       {
         name: 'SLACK_BOT_TOKEN',
@@ -236,7 +256,13 @@ function slackService(api: ApiClient): ServiceSpec {
         required: false,
       },
     ],
-    load: async () => ({ secrets: (await unwrap(api.GET('/api/admin/slack-secrets'))).secrets }),
+    load: async () => {
+      const data = await unwrap(api.GET('/api/admin/slack-secrets'))
+      return {
+        secrets: data.secrets,
+        manifests: { http: data.manifest_http, socket: data.manifest_socket },
+      }
+    },
     put: async (name, value) => {
       await unwrap(
         api.PUT('/api/admin/slack-secrets/{name}', { params: { path: { name } }, body: { value } }),
@@ -336,19 +362,11 @@ function supportService(api: ApiClient): ServiceSpec {
   }
 }
 
-const classicHref = (data: SettingsResponse, id: string) =>
-  data.cards.find((c) => c.card_id === id)?.href
-
 export const messagingModules: ConnectionModule[] = [
   {
     area: 'integrations',
     replaces: ['slack-secrets-section'],
-    render: ({ data, api }) => (
-      <ServiceCards
-        service={slackService(api)}
-        classicHref={classicHref(data, 'slack-secrets-section')}
-      />
-    ),
+    render: ({ api }) => <ServiceCards service={slackService(api)} />,
   },
   {
     area: 'integrations',

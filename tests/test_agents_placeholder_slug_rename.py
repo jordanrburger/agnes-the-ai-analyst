@@ -131,7 +131,7 @@ def test_marking_ready_freezes_the_address(seeded_app):
     tok = seeded_app["admin_token"]
     agent = _create_blank_draft("admin1")
     _patch(seeded_app, agent["id"], tok, name="Revenue Analyst")
-    _patch(seeded_app, agent["id"], tok, status="ready")
+    _patch(seeded_app, agent["id"], tok, status="ready", role="Answers questions")
 
     renamed = _patch(seeded_app, agent["id"], tok, name="Something Else")
     assert renamed["slug"] == "revenue-analyst"
@@ -235,8 +235,10 @@ def test_ready_agent_keeps_its_placeholder_slug(seeded_app):
     may have scripted `agnes chat agent` against it.
     """
     tok = seeded_app["admin_token"]
+    from src.repositories import agents_repo
+
     agent = _create_blank_draft("admin1")
-    _patch(seeded_app, agent["id"], tok, status="ready")
+    agents_repo().update(agent["id"], status="ready")
 
     renamed = _patch(seeded_app, agent["id"], tok, name="Revenue Analyst")
     assert renamed["slug"] == "agent"
@@ -252,12 +254,14 @@ def test_second_unnamed_draft_named_the_same_gets_a_unique_slug(seeded_app):
     assert b["slug"].startswith("revenue-analyst")
 
 
-@pytest.mark.parametrize("blank", ["", "   "])
-def test_blank_rename_does_not_move_the_slug(seeded_app, blank):
+@pytest.mark.parametrize(("blank", "status"), [("", 200), ("   ", 400)])
+def test_blank_rename_does_not_move_the_slug(seeded_app, blank, status):
     tok = seeded_app["admin_token"]
     agent = _create_blank_draft("admin1")
-    renamed = _patch(seeded_app, agent["id"], tok, name=blank)
-    assert renamed["slug"] == "agent"
+    r = seeded_app["client"].put(f"/api/v1/agents/{agent['id']}", json={"name": blank}, headers=_auth(tok))
+    assert r.status_code == status, r.text
+    got = seeded_app["client"].get(f"/api/v1/agents/{agent['id']}", headers=_auth(tok))
+    assert got.json()["slug"] == "agent"
 
 
 def test_unsluggable_rename_does_not_produce_a_duplicate_placeholder(seeded_app):

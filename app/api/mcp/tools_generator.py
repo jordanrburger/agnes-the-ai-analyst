@@ -15,6 +15,7 @@ and ``catalog`` tools from @mf's foundation.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import keyword
 import logging
 import re
@@ -23,12 +24,14 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+import anyio
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
 from mcp.types import CallToolResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
+from starlette.concurrency import run_in_threadpool
 
 from app.api.mcp_policy import (
     SourceUrlRefused,
@@ -37,9 +40,21 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
-from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, exc_summary
+from connectors.mcp.client import (
+    PerUserCredentialUnavailable,
+    ReaderCredentialRequired,
+    call_tool_async,
+    exc_summary,
+)
+from src.artifacts.action_dispatch import (
+    DispatchGuard,
+    DispatchRefused,
+    action_recheck,
+    forward_guarded,
+    prepare_guard,
+)
 from src.mcp_tool_shape import passthrough_schema_problem
-from src.mcp_tooling import passthrough_tool_result
+from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -91,6 +106,8 @@ class _AuthorizedCall:
     forward_user_id: Optional[str]
     caller_is_admin: bool
     pii_fields: Optional[List[str]]
+    reader_credential_only: bool = False
+    dispatch_guard: Optional[DispatchGuard] = None
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -148,10 +165,12 @@ def _authorize_call(
         SignInUnavailable,
         agent_call_authority,
         credential_agent_id,
+        enforce_agent_tool_arguments,
         enforce_passthrough_access,
         enforce_per_user_credential,
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
+        forward_agent_id,
     )
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -189,23 +208,34 @@ def _authorize_call(
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
     except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
         raise PassthroughRefusal(str(exc)) from exc
+    forwarded_agent_id = forward_agent_id(authority, caller_agent_id)
     try:
-        enforce_per_user_credential(live_source, forward_user_id, agent_id=caller_agent_id)
+        enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
+    try:
+        enforce_agent_tool_arguments(fresh, authority, arguments)
+    except GrantDenied as exc:
+        raise PassthroughRefusal(str(exc)) from exc
+    try:
+        guard = prepare_guard(authority, fresh, live_source, arguments, action_recheck(authority))
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
         original_name=fresh["original_name"],
-        arguments=arguments,
-        caller_agent_id=caller_agent_id,
+        arguments=guard.arguments if guard is not None else arguments,
+        caller_agent_id=forwarded_agent_id,
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
+        reader_credential_only=authority.action_mode,
+        dispatch_guard=guard,
     )
 
 
@@ -250,17 +280,36 @@ async def _forward_with_gates(
         headers=headers,
     )
     try:
-        result = await call_tool_async(
-            call.source,
-            call.original_name,
-            arguments=call.arguments,
-            caller_user_id=call.forward_user_id,
-            caller_agent_id=call.caller_agent_id,
+        result = await forward_guarded(
+            call.dispatch_guard,
+            lambda before_call: call_tool_async(
+                call.source,
+                call.original_name,
+                arguments=call.arguments,
+                caller_user_id=call.forward_user_id,
+                caller_agent_id=call.caller_agent_id,
+                **({"before_call": before_call} if before_call is not None else {}),
+                **({"reader_credential_only": True} if call.reader_credential_only else {}),
+            ),
         )
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
     except PerUserCredentialUnavailable as exc:
         raise PassthroughRefusal(credential_read_refusal(call.source)) from exc
+    except ReaderCredentialRequired as exc:
+        from app.api.mcp_policy import PerUserCredentialMissing
+
+        raise PassthroughRefusal(
+            str(
+                PerUserCredentialMissing(
+                    source_label=call.source.get("name") or call.source["id"],
+                    source_id=call.source["id"],
+                    oauth=(call.source.get("auth_method") or "").lower() == "oauth",
+                )
+            )
+        ) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
@@ -284,6 +333,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
     return passthrough_tool_result(text, data)
 
 
@@ -418,6 +468,9 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     the same "not an admin" branch. Same reason an unresolved caller is
     treated as a non-admin rather than waved through.
 
+    With super admin mode on, the audit log tools follow
+    ``require_audit_log_access`` instead.
+
     Fail-closed: any error resolving the caller's authority hides the family.
     A listing that is one group short costs tokens; one that is a group too
     long is the leak this exists to prevent. The ONE thing that cannot fail
@@ -428,7 +481,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     takes the whole listing with it.
     """
     try:
-        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
@@ -438,9 +491,15 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     try:
         from app.auth.access import is_user_admin
         from app.auth.elevation import elevation_paused
+        from app.auth.super_admin import can_read_audit_log, super_admin_mode
 
-        if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
-            return set()
+        admin = is_user_admin(caller_user_id) and not elevation_paused(caller_user_id)
+        hidden = set() if admin else set(ADMIN_TOOL_NAMES)
+        if not super_admin_mode():
+            return hidden
+        if can_read_audit_log(caller_user_id):
+            return hidden - AUDIT_LOG_TOOL_NAMES
+        return hidden | AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
     return set(ADMIN_TOOL_NAMES)
@@ -457,6 +516,19 @@ def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable
     except Exception:
         logger.exception("delegation tools/list filtering failed; hiding the delegation tools")
     return set(AGENT_DELEGATION_TOOL_NAMES)
+
+
+def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import GRAPH_TOOL_NAMES
+
+    if graph_disabled_fn is None:
+        return set()
+    try:
+        if not graph_disabled_fn():
+            return set()
+    except Exception:
+        logger.exception("graph tools/list filtering failed; hiding the graph tools")
+    return set(GRAPH_TOOL_NAMES)
 
 
 def current_admin_hidden_tool_names() -> set[str]:
@@ -503,6 +575,28 @@ def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[]
     return set(CHAT_SESSION_TOOL_NAMES)
 
 
+def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSONAL_HISTORY_TOOL_NAMES
+
+    try:
+        if caller_may_search_fn is not None and caller_may_search_fn():
+            return set()
+    except Exception:
+        logger.exception("personal-history tools/list filtering failed; hiding the conversation search")
+    return set(PERSONAL_HISTORY_TOOL_NAMES)
+
+
+def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+
+    try:
+        if caller_may_read_repository_fn is not None and caller_may_read_repository_fn():
+            return set()
+    except Exception:
+        logger.exception("knowledge repository tools/list filtering failed; hiding the repository tools")
+    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -522,6 +616,9 @@ def _foundation_visible(
     caller_may_remember_fn: Optional[Callable[[], bool]],
     admin_closed_fn: Optional[Callable[[], bool]],
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
+    caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -539,7 +636,10 @@ def _foundation_visible(
     if _admin_gate_is_closed(admin_closed_fn):
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
+    hidden |= _personal_history_hidden_tool_names(caller_may_search_fn)
+    hidden |= _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
+    hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
         return [tool for tool in all_tools if tool.name not in hidden]
     return all_tools
@@ -553,6 +653,9 @@ def install_passthrough(
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
+    caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -582,10 +685,15 @@ def install_passthrough(
 
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
-            all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
-        ) + (
-            _passthrough_tools()
-        )
+            all_tools,
+            caller_id_fn,
+            caller_may_remember_fn,
+            admin_closed_fn,
+            caller_in_artifact_chat_fn,
+            caller_graph_disabled_fn,
+            caller_may_search_fn,
+            caller_may_read_repository_fn,
+        ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
@@ -632,7 +740,14 @@ def install_passthrough(
 
         def _hide(tools: list[Any]) -> list[Any]:
             return _foundation_visible(
-                tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+                tools,
+                caller_id_fn,
+                caller_may_remember_fn,
+                admin_closed_fn,
+                caller_in_artifact_chat_fn,
+                caller_graph_disabled_fn,
+                caller_may_search_fn,
+                caller_may_read_repository_fn,
             )
 
         if isinstance(result, ListToolsResult):
@@ -695,6 +810,7 @@ def install_tool_call_audit(
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
+        caller = None
         driven_by = None
         try:
             caller = caller_id_fn() if caller_id_fn else None
@@ -707,25 +823,111 @@ def install_tool_call_audit(
         started = time.perf_counter()
         result_marker = "success"
         try:
-            return await base_call_tool(name, arguments, context)
+            result = await base_call_tool(name, arguments, context)
+            if tool_result_is_error(result):
+                result_marker = "error:tool_error"
+            return result
         except BaseException as exc:
             # Includes a cancelled call (client gone mid-tool): that is a
             # call that did not complete, and the row should say so.
             result_marker = f"error:{type(exc).__name__}"
             raise
         finally:
-            log_safe(
-                user_id=caller_user_id,
-                action="mcp.tool_call",
-                resource=f"mcp_tool:{name}",
-                params={
-                    "tool": name,
-                    "args_hash": hash_args(arguments),
-                    **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
-                },
-                result=result_marker,
-                duration_ms=int((time.perf_counter() - started) * 1000),
-            )
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            args_hash = hash_args(arguments)
+            user_agent = _user_agent_of(context)
+
+            def _record() -> None:
+                client = _current_client_name()
+                log_safe(
+                    user_id=caller_user_id,
+                    action="mcp.tool_call",
+                    resource=f"mcp_tool:{name}",
+                    params={
+                        "tool": name,
+                        "args_hash": args_hash,
+                        **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
+                        **({"client": client} if client else {}),
+                    },
+                    result=result_marker,
+                    duration_ms=duration_ms,
+                )
+                _record_tool_called(
+                    caller=caller,
+                    caller_user_id=caller_user_id,
+                    driven_by=driven_by,
+                    name=name,
+                    result_marker=result_marker,
+                    duration_ms=duration_ms,
+                    started_ns=int(started * 1_000_000_000),
+                    args_hash=args_hash,
+                    client=client,
+                    user_agent=user_agent,
+                )
+
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(_record)
 
     mcp_instance.call_tool = _audited_call_tool  # type: ignore[method-assign]
     return _audited_call_tool
+
+
+def _current_client_name() -> str | None:
+    from src.product_events.emit import current_client_name
+
+    try:
+        return current_client_name()
+    except Exception:
+        logger.debug("MCP tool-call audit: client name unavailable", exc_info=True)
+        return None
+
+
+def _user_agent_of(context: Any) -> str | None:
+    headers = _request_headers(context)
+    if headers is None:
+        return None
+    try:
+        value = headers.get("user-agent")
+        if value is None:
+            value = next((v for k, v in headers.items() if str(k).lower() == "user-agent"), None)
+    except Exception:
+        return None
+    return str(value) if value else None
+
+
+def _record_tool_called(
+    *,
+    caller: Any,
+    caller_user_id: str,
+    driven_by: str | None,
+    name: str,
+    result_marker: str,
+    duration_ms: int,
+    started_ns: int,
+    args_hash: str,
+    client: str | None,
+    user_agent: str | None,
+) -> None:
+    try:
+        from src.product_events import emit as product_events
+
+        ok = result_marker == "success"
+        product_events.record(
+            "tool.called",
+            actor=caller if caller is not None and not isinstance(caller, str) else {"id": caller_user_id},
+            tool_name=name,
+            object_id=name,
+            ok=ok,
+            error_type=None if ok else result_marker.split(":", 1)[1],
+            duration_ms=duration_ms,
+            client_kind="mcp",
+            client_name=client,
+            source_ref=("tool_call", f"{caller_user_id}:{name}:{started_ns}"),
+            attrs={
+                "args_hash": args_hash,
+                "driven_by": hashlib.sha256(str(driven_by).encode("utf-8")).hexdigest()[:16] if driven_by else None,
+                "user_agent": (user_agent or "")[:120] or None,
+            },
+        )
+    except Exception:
+        logger.warning("product events: could not record tool call %s", name, exc_info=True)

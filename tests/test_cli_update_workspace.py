@@ -151,8 +151,9 @@ def test_prune_backups_noop_when_at_or_under_cap(tmp_path):
 def test_classify_three_way(tmp_path):
     from src.initial_workspace import classify_workspace_update
 
-    base = _make_zip({"a.md": b"a1\n", "b.md": b"b1\n", "same.md": b"s\n"})
+    base = _make_zip({"a.md": b"a1\n", "b.md": b"b1\n", "same.md": b"s\n", "kept.md": b"k1\n"})
     _w(tmp_path / "a.md", b"MINE\n")  # analyst changed → backed_up
+    _w(tmp_path / "kept.md", b"MY ROWS\n")
     _w(tmp_path / "b.md", b"b1\n")  # unchanged → updated
     _w(tmp_path / "same.md", b"s\n")  # identical to new → no-op
     _w(tmp_path / "extra.txt", b"mine\n")  # not in template → preserved
@@ -162,13 +163,16 @@ def test_classify_three_way(tmp_path):
             "a.md": b"a2\n",
             "b.md": b"b2\n",
             "same.md": b"s\n",
+            "kept.md": b"k1\n",
             "c.md": b"c\n",  # new → created
         }
     )
     plan = classify_workspace_update(tmp_path, new, base)
+    assert "kept.md" not in plan.created + plan.updated + plan.backed_up
     assert plan.created == ["c.md"]
     assert plan.updated == ["b.md"]
     assert plan.backed_up == ["a.md"]
+    assert classify_workspace_update(tmp_path, new, base, reset_edits=True).backed_up == ["a.md", "kept.md"]
 
 
 def test_update_applies_three_way_with_backup(tmp_path):
@@ -208,6 +212,30 @@ def test_update_applies_three_way_with_backup(tmp_path):
     sentinel = (tmp_path / ".claude" / "init-complete").read_text()
     assert "override: true" in sentinel
     assert "template_sha: newsha" in sentinel
+
+
+def test_update_keeps_user_edit_when_template_left_file_unchanged(tmp_path):
+    from src.initial_workspace import update_workspace_from_template
+
+    base = _make_zip({"docs/projects.md": b"| example |\n", "CLAUDE.md": b"v1\n"})
+    _w(tmp_path / "docs" / "projects.md", b"| example |\n| mine |\n")
+    _w(tmp_path / "CLAUDE.md", b"v1\n")
+
+    new = _make_zip({"docs/projects.md": b"| example |\n", "CLAUDE.md": b"v2\n"})
+    result = update_workspace_from_template(
+        tmp_path,
+        new,
+        base,
+        agnes_version="9.9",
+        server_url="http://x",
+        template_source="repo",
+        template_sha="newsha",
+    )
+
+    assert result.backed_up == []
+    assert result.updated == ["CLAUDE.md"]
+    assert (tmp_path / "docs" / "projects.md").read_bytes() == b"| example |\n| mine |\n"
+    assert not list((tmp_path / "docs").glob("projects.md.bak*"))
 
 
 def test_update_without_baseline_backs_up_every_change(tmp_path):
@@ -557,7 +585,7 @@ def test_command_yes_reasserts_hooks_even_when_template_already_matches(tmp_path
 
     result = runner.invoke(update_workspace_app, ["--workspace", str(ws), "--yes"])
     assert result.exit_code == 0, result.output
-    assert "already matches" in _clean(result.output)
+    assert not list(ws.rglob("*.bak.*"))
 
     settings = json.loads((ws / ".claude" / "settings.json").read_text(encoding="utf-8"))
     allow = settings.get("permissions", {}).get("allow", [])
@@ -618,4 +646,5 @@ def test_command_already_up_to_date(tmp_path, monkeypatch):
 
     result = runner.invoke(update_workspace_app, ["--workspace", str(ws)])
     assert result.exit_code == 0, result.output
-    assert "already matches" in _clean(result.output)
+    assert (ws / "a.md").read_bytes() == b"a1\n"
+    assert not list(ws.rglob("*.bak.*"))

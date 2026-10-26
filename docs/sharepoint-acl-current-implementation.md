@@ -1,5 +1,12 @@
 # SharePoint → knowledge graph → permissions: the current implementation
 
+> **Superseded (2026-10-16).** This page describes the SharePoint code as of
+> 2026-09-25: collection-only access and the old `access_mode: mirrored`
+> mirroring (`acl_sync.py`). Document-level access has shipped since. For how
+> access is decided now, freshness and the switching runbook, read
+> [`sharepoint-document-access.md`](sharepoint-document-access.md). This page is
+> kept as a record of the earlier state; do not rely on it for current behaviour.
+
 What the code does today, end to end, for a SharePoint document from crawl to a
 graph answer — and exactly where SharePoint's own permissions do and do not
 reach. Written from the code (file:line references are to `main` as of

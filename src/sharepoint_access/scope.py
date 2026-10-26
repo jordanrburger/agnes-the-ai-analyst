@@ -1,0 +1,648 @@
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from functools import cached_property
+from typing import Any
+
+import sqlalchemy as sa
+
+from app.auth.human_caller import HumanCaller, resolve_human_caller
+from src.sharepoint_access import read_model
+from src.sharepoint_access.predicate import (
+    NO_SETS,
+    ReadableSets,
+    bound_file_exists_sql,
+    bound_file_ids_sql,
+    collection_has_bound_file_sql,
+)
+
+MAX_FILE_ID_ARRAY = 100_000
+FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
+SEARCH_WORK_MEM = "16MB"
+_RAISE_WORK_MEM = sa.text(
+    "SELECT set_config('work_mem', :rs_work_mem, true) "
+    "WHERE pg_size_bytes(current_setting('work_mem')) < pg_size_bytes(:rs_work_mem)"
+)
+
+
+_UNKNOWN = object()
+
+
+@dataclass(frozen=True)
+class Sql:
+    text: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return self.text
+
+
+_TRUE = Sql("TRUE")
+
+
+def merge_params(*parts: Sql) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for part in parts:
+        merged.update(part.params)
+    return merged
+
+
+class LazyFlag:
+    def __init__(self, resolve: Callable[[], bool]) -> None:
+        self._resolve = resolve
+        self._value: bool | None = None
+
+    def __bool__(self) -> bool:
+        if self._value is None:
+            self._value = bool(self._resolve())
+        return self._value
+
+
+@dataclass(frozen=True)
+class SharePointReader:
+    caller: HumanCaller
+
+
+def _visibility_mode() -> str:
+    from app.switches import switch_value
+
+    mode = switch_value("graph_visibility_mode")
+    return mode if mode == "all_evidence" else "any_evidence"
+
+
+def _and(*clauses: str) -> str:
+    kept = [c for c in clauses if c != "TRUE"]
+    if not kept:
+        return "TRUE"
+    return " AND ".join(kept)
+
+
+@dataclass(frozen=True, eq=False)
+class ReadScope:
+    principal: Any
+    reader: SharePointReader | None
+    sp_enforced: bool
+    bypass: bool | LazyFlag
+    conn: Any = None
+    narrow_to: frozenset[str] | None = None
+    known_readable: Any = _UNKNOWN
+    extra_corpora: frozenset[str] = frozenset()
+
+    @property
+    def sp_active(self) -> bool:
+        return self.sp_enforced and not self.bypass
+
+    @cached_property
+    def _unwidened_collection_ids(self) -> frozenset[str] | None:
+        if self.known_readable is _UNKNOWN:
+            from app.auth.access import accessible_collection_ids
+
+            ids = accessible_collection_ids(self.principal, self.conn)
+        else:
+            ids = self.known_readable
+        if ids is None:
+            return None if self.narrow_to is None else frozenset(self.narrow_to)
+        base = frozenset(ids)
+        if self.narrow_to is not None:
+            base = base & self.narrow_to
+        return base
+
+    @cached_property
+    def accessible_collection_ids(self) -> frozenset[str] | None:
+        base = self._unwidened_collection_ids
+        if self.sp_active:
+            base = self._with_readable_documents(base)
+        if base is None:
+            return None
+        return base | self.extra_corpora
+
+    @cached_property
+    def readable_sets(self) -> ReadableSets:
+        if not self.sp_active or self.reader is None:
+            return NO_SETS
+        from src.sharepoint_access.readability_cache import readable_sets_for
+
+        return readable_sets_for(self.reader.caller.user_id)
+
+    def _execute(self, query: Any, params: dict[str, Any]) -> list[Any]:
+        if self.conn is not None:
+            return list(self.conn.execute(query, params).all())
+        from src.db_pg import get_engine
+
+        with get_engine().connect() as own:
+            return list(own.execute(query, params).all())
+
+    def _with_readable_documents(self, candidates: frozenset[str] | None) -> frozenset[str]:
+        if candidates is not None and not candidates:
+            return frozenset()
+        source = (
+            "SELECT id FROM file_corpora" if candidates is None else "SELECT unnest(CAST(:rs_candidates AS text[]))"
+        )
+        params: dict[str, Any] = {"rs_candidates": sorted(candidates or ())}
+        readable = [
+            "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id ORDER BY f.corpus_id, f.path LIMIT 1) IS NULL",
+            (
+                "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint'"
+                " ORDER BY f.corpus_id LIMIT 1)"
+            ),
+        ]
+        if self.readable_sets.set_ids:
+            text, sets_params = collection_has_bound_file_sql("c.id", self.readable_sets)
+            readable.append(text)
+            params.update(sets_params)
+        query = sa.text(f"SELECT c.id FROM ({source}) AS c(id) WHERE {' OR '.join(readable)}")
+        return frozenset(row[0] for row in self._execute(query, params))
+
+    @cached_property
+    def text_withheld_collections(self) -> frozenset[str]:
+        if not self.sp_active:
+            return frozenset()
+        from src.audience_classes import text_withheld_collection_ids, tiered_collection_ids
+
+        readable = self.accessible_collection_ids
+        return text_withheld_collection_ids(self.principal, tiered_collection_ids() if readable is None else readable)
+
+    @cached_property
+    def _audience_context(self) -> tuple[list[str], list[str]]:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return [], []
+
+        from app.switches import switch_value
+        from src.audience_classes import audience_class_map, audience_classes_readable_by_caller, tiered_collection_ids
+
+        tiered_hidden = list(tiered_collection_ids()) if switch_value("acl_guarantee_mode") == "must_not" else []
+        per_collection = audience_classes_readable_by_caller(self.principal, readable)
+        class_map = audience_class_map()
+        pairs = [f"{corpus_id}:{cls}" for corpus_id, classes in per_collection.items() for cls in classes]
+        for corpus_id, classes in per_collection.items():
+            ordered = [name for name, _group_ids in class_map.get(corpus_id, [])]
+            for rank, name in enumerate(ordered):
+                if name not in classes:
+                    continue
+                pairs.extend(f"{corpus_id}:{name}>{better}" for better in ordered[:rank] if better in classes)
+            pairs.extend(f"{corpus_id}:>{name}" for name in ordered if name in classes)
+        return tiered_hidden, pairs
+
+    @property
+    def tiered_hidden(self) -> list[str]:
+        return self._audience_context[0]
+
+    @property
+    def audience_pairs(self) -> list[str]:
+        return self._audience_context[1]
+
+    @property
+    def all_evidence(self) -> bool:
+        return _visibility_mode() == "all_evidence"
+
+    @property
+    def unrestricted(self) -> bool:
+        return self.accessible_collection_ids is None and not self.sp_active
+
+    def admin_fast_path(self, caller_is_admin: bool) -> bool:
+        return caller_is_admin and (not self.sp_enforced or self.unrestricted)
+
+    @property
+    def membership_shortcuts_valid(self) -> bool:
+        return not self.sp_active
+
+    @property
+    def cache_key(self) -> tuple[Any, ...]:
+        readable = self.accessible_collection_ids
+        return (
+            None if readable is None else tuple(sorted(readable)),
+            tuple(sorted(self.audience_pairs)),
+            tuple(sorted(self.tiered_hidden)),
+            self.sp_enforced,
+            bool(self.bypass),
+            self.readable_sets.digest if self.sp_active else None,
+        )
+
+    def narrowed(self, corpus_ids) -> ReadScope:
+        wanted = frozenset(corpus_ids)
+        narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
+        return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+
+    def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
+        return dataclasses.replace(self, extra_corpora=self.extra_corpora | {corpus_id})
+
+    def can_read_corpus(self, corpus_id: str) -> bool:
+        readable = self.accessible_collection_ids
+        return readable is None or corpus_id in readable
+
+    async def can_open_folder(self, nearest_acl_set: Callable[[], Awaitable[int | None]]) -> bool:
+        if not self.sp_active:
+            return True
+        set_id = await nearest_acl_set()
+        return set_id is not None and set_id in self.readable_sets.set_ids
+
+    def folder_path(self, rel_path: str) -> dict[str, str]:
+        return {} if self.sp_active else {"path": rel_path}
+
+    def folder_result_projection(self, payload: dict[str, Any], result: dict[str, Any] | None) -> dict[str, Any]:
+        if not self.sp_active:
+            counts = None if result is None else {key: int(result.get(key) or 0) for key in FOLDER_COUNT_KEYS}
+            return {**self.folder_path(str(payload.get("rel_path") or "")), "counts": counts}
+        if result is None:
+            return {"counts": None}
+        return {"counts": self._readable_folder_counts(result), "permission_check": "waiting"}
+
+    def _readable_folder_counts(self, result: dict[str, Any]) -> dict[str, int]:
+        outcomes = result.get("file_outcomes")
+        if not isinstance(outcomes, dict):
+            return dict.fromkeys(FOLDER_COUNT_KEYS, 0)
+        ids = {key: [str(x) for x in outcomes.get(key) or []] for key in FOLDER_COUNT_KEYS}
+        files = self.readable_files("f")
+        filters = ", ".join(
+            f"count(*) FILTER (WHERE f.id = ANY(CAST(:rs_{key} AS text[])))" for key in FOLDER_COUNT_KEYS
+        )
+        row = self._execute(
+            sa.text(f"SELECT {filters} FROM {files.text} WHERE f.id = ANY(CAST(:rs_job_files AS text[]))"),
+            {
+                **files.params,
+                **{f"rs_{key}": value for key, value in ids.items()},
+                "rs_job_files": sorted({x for value in ids.values() for x in value}),
+            },
+        )[0]
+        return {key: int(value) for key, value in zip(FOLDER_COUNT_KEYS, row, strict=True)}
+
+    def _collection_clause(self, column: str) -> Sql:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return _TRUE
+        return Sql(f"{column} = ANY(:rs_readable)", {"rs_readable": sorted(readable)})
+
+    def _claim_rule(self, alias: str) -> Sql:
+        readable = self.accessible_collection_ids
+        parts: list[Sql] = []
+        if readable is not None:
+            column = f"{alias}.corpus_id"
+            audience = f"{alias}.audience"
+            parts.append(
+                Sql(
+                    f"({column} = ANY(:rs_readable) AND ("
+                    f"({audience} IS NULL AND NOT ({column} = ANY(:rs_tiered_hidden)))"
+                    f" OR (({column} || ':' || {audience}) = ANY(:rs_audience_pairs))"
+                    "))",
+                    {
+                        "rs_readable": sorted(readable),
+                        "rs_tiered_hidden": self.tiered_hidden,
+                        "rs_audience_pairs": self.audience_pairs,
+                    },
+                )
+            )
+        parts.append(self.revealed_claim_visible(alias))
+        text = _and(*(p.text for p in parts))
+        return Sql(text, merge_params(*parts))
+
+    def tune_search_connection(self, conn: Any) -> None:
+        if self.sp_enforced:
+            conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
+
+    def _readable_collection_filter(self, column: str) -> Sql:
+        readable = self._unwidened_collection_ids
+        if readable is None:
+            return _TRUE
+        return Sql(f"{column} = ANY(:rs_readable)", {"rs_readable": sorted(readable | self.extra_corpora)})
+
+    @cached_property
+    def _non_sharepoint_ids(self) -> tuple[str, ...] | None:
+        collection = self._readable_collection_filter("f.corpus_id")
+        unbound = Sql("TRUE")
+        if self.readable_sets.set_ids:
+            text, params = bound_file_exists_sql("f.id", self.readable_sets)
+            unbound = Sql(f"NOT {text}", params)
+        where = _and("f.sp_origin <> 'sharepoint'", collection.text, unbound.text)
+        query = sa.text(f"SELECT f.id FROM corpus_files f WHERE {where} LIMIT :rs_limit")
+        params = {**merge_params(collection, unbound), "rs_limit": MAX_FILE_ID_ARRAY + 1}
+        ids = tuple(row[0] for row in self._execute(query, params))
+        return None if len(ids) > MAX_FILE_ID_ARRAY else ids
+
+    @cached_property
+    def readable_file_ids(self) -> tuple[str, ...] | None:
+        if not self.sp_active:
+            return None
+        non_sharepoint = self._non_sharepoint_ids
+        if non_sharepoint is None:
+            return None
+        if not self.readable_sets.set_ids:
+            return non_sharepoint
+        room = MAX_FILE_ID_ARRAY - len(non_sharepoint)
+        text, params = bound_file_ids_sql(self.readable_sets)
+        query = sa.text(f"{text} LIMIT :rs_limit")
+        bound = tuple(row[0] for row in self._execute(query, {**params, "rs_limit": room + 1}))
+        return None if len(bound) > room else non_sharepoint + bound
+
+    def _sharepoint_rows(self, table: str, id_col: str, alias: str, clauses: list[Sql]) -> Sql:
+        ids = self.readable_file_ids
+        if ids is not None:
+            where = _and(*(c.text for c in clauses), f"rs_i.{id_col} = ANY(:rs_file_ids)")
+            return Sql(
+                f"(SELECT * FROM {table} rs_i WHERE {where}) AS {alias}",
+                {**merge_params(*clauses), "rs_file_ids": list(ids)},
+            )
+        branches: list[Sql] = []
+        if self.readable_sets.set_ids:
+            text, params = bound_file_ids_sql(self.readable_sets)
+            branches.append(Sql(f"rs_i.{id_col} IN ({text})", params))
+        non_sharepoint = self._non_sharepoint_ids
+        if non_sharepoint is None:
+            unbound = Sql("TRUE")
+            if self.readable_sets.set_ids:
+                text, params = bound_file_exists_sql("rs_n.id", self.readable_sets)
+                unbound = Sql(f"NOT {text}", params)
+            branches.append(
+                Sql(
+                    f"rs_i.{id_col} IN (SELECT rs_n.id FROM corpus_files rs_n "
+                    f"WHERE rs_n.sp_origin <> 'sharepoint' AND {unbound.text})",
+                    unbound.params,
+                )
+            )
+        elif non_sharepoint:
+            branches.append(
+                Sql(f"rs_i.{id_col} = ANY(:rs_non_sharepoint_ids)", {"rs_non_sharepoint_ids": list(non_sharepoint)})
+            )
+        if not branches:
+            return Sql(f"(SELECT * FROM {table} rs_i WHERE FALSE) AS {alias}")
+        selects = [
+            f"SELECT * FROM {table} rs_i WHERE {_and(*(c.text for c in clauses), branch.text)}" for branch in branches
+        ]
+        return Sql(f"({' UNION ALL '.join(selects)}) AS {alias}", merge_params(*clauses, *branches))
+
+    def readable_files(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        if self.sp_active:
+            return self._sharepoint_rows("corpus_files", "id", alias, [collection])
+        if collection.text == "TRUE":
+            return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
+        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+
+    def readable_chunks(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
+        if self.sp_active:
+            return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+        return self.chunks_in_readable_collections(alias)
+
+    def chunks_in_readable_collections(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
+        where = _and(collection.text, withheld.text)
+        if where == "TRUE":
+            return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
+        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
+
+    def _text_withheld_clause(self, column: str) -> Sql:
+        withheld = self.text_withheld_collections
+        if not withheld:
+            return _TRUE
+        return Sql(f"NOT ({column} = ANY(:rs_text_withheld))", {"rs_text_withheld": sorted(withheld)})
+
+    def _bound_file(self, file_id_col: str) -> Sql:
+        if not self.readable_sets.set_ids:
+            return Sql("FALSE")
+        text, params = bound_file_exists_sql(file_id_col, self.readable_sets)
+        return Sql(text, params)
+
+    def _row_file_rule(self, file_id_col: str) -> Sql:
+        if not self.sp_active:
+            return _TRUE
+        bound = self._bound_file(file_id_col)
+        non_sharepoint = (
+            f"EXISTS (SELECT 1 FROM corpus_files rs_f WHERE rs_f.id = {file_id_col} AND rs_f.sp_origin <> 'sharepoint')"
+        )
+        if bound.text == "FALSE":
+            return Sql(non_sharepoint)
+        return Sql(f"({non_sharepoint} OR {bound.text})", bound.params)
+
+    def readable_file_sources(self, alias: str) -> Sql:
+        files = self.readable_files("rs_f")
+        return Sql(
+            f"(SELECT rs_s.* FROM corpus_file_sources rs_s JOIN {files.text} ON rs_f.id = rs_s.corpus_file_id) AS {alias}",
+            dict(files.params),
+        )
+
+    def readable_claims(self, alias: str) -> Sql:
+        rule = self._claim_rule("rs_i")
+        if rule.text == "TRUE":
+            return Sql(f"(SELECT * FROM claims) AS {alias}")
+        return Sql(f"(SELECT * FROM claims rs_i WHERE {rule.text}) AS {alias}", dict(rule.params))
+
+    def claim_visible(self, alias: str) -> Sql:
+        return self._claim_rule(alias)
+
+    def revealed_claim_visible(self, alias: str) -> Sql:
+        return self._row_file_rule(f"{alias}.corpus_file_id")
+
+    def best_variant(self, alias: str) -> Sql:
+        if not any(">" in pair for pair in self.audience_pairs):
+            return _TRUE
+        readable = self.readable_claims("o")
+        return Sql(
+            f"NOT EXISTS (SELECT 1 FROM {readable.text}"
+            f" WHERE o.corpus_file_id = {alias}.corpus_file_id"
+            f" AND COALESCE(o.fact_id, o.edge_id) = COALESCE({alias}.fact_id, {alias}.edge_id)"
+            " AND o.audience IS NOT NULL"
+            f" AND ({alias}.corpus_id || ':' || COALESCE({alias}.audience, '') || '>' || o.audience)"
+            " = ANY(:rs_audience_pairs))",
+            {**readable.params, "rs_audience_pairs": self.audience_pairs},
+        )
+
+    @cached_property
+    def _legacy_alias_collections(self) -> list[str]:
+        readable = self.accessible_collection_ids or frozenset()
+        if not readable:
+            return []
+        query = sa.text(
+            "SELECT c.id FROM unnest(CAST(:rs_candidates AS text[])) AS c(id) "
+            "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin = 'sharepoint')"
+        )
+        return sorted(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+
+    def alias_visible(self, alias: str, revealed_expr: str) -> Sql:
+        readable = self.accessible_collection_ids
+        if not self.sp_active:
+            if readable is None:
+                return _TRUE
+            return Sql(
+                f"({revealed_expr} OR EXISTS ("
+                "SELECT 1 FROM node_alias_sources s "
+                f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND s.corpus_id = ANY(:rs_readable)"
+                "))",
+                {"rs_readable": sorted(readable)},
+            )
+        collection = self._collection_clause("sf.corpus_id")
+        file_rule = self.file_visible("sf")
+        return Sql(
+            "(EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+            f" AND {_and(collection.text, file_rule.text)})"
+            " OR EXISTS (SELECT 1 FROM node_alias_sources s "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+            " AND s.corpus_id = ANY(:rs_alias_collections)"
+            f" AND (EXISTS (SELECT 1 FROM claims sc WHERE sc.fact_id = {alias}.fact_id AND sc.corpus_id = s.corpus_id)"
+            " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
+            f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
+            {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
+        )
+
+    @cached_property
+    def _audience_corpora(self) -> frozenset[str]:
+        return frozenset(pair.split(":", 1)[0] for pair in self.audience_pairs)
+
+    def acl_membership_visible(self, alias: str) -> Sql:
+        readable = self.accessible_collection_ids or frozenset()
+        corpora = sorted(readable - self._audience_corpora - set(self.tiered_hidden))
+        if not corpora:
+            return Sql("FALSE")
+        return Sql(
+            f"{alias}.corpus_id = ANY(:rs_membership_corpora)"
+            f" AND ({alias}.acl_set_id = 0 OR {alias}.acl_set_id = ANY(:rs_sp_sets))",
+            {"rs_membership_corpora": corpora, "rs_sp_sets": list(self.readable_sets.set_ids)},
+        )
+
+    def fact_claim_visible(self, alias: str, fact_expr: str) -> Sql:
+        if not self.sp_active:
+            rule = self.claim_visible(alias)
+            return Sql(
+                f"EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {rule.text})",
+                rule.params,
+            )
+        membership = self.acl_membership_visible(f"{alias}_m")
+        audience = self.audience_claims_visible(alias)
+        return Sql(
+            f"(EXISTS (SELECT 1 FROM node_collection_acl_membership {alias}_m"
+            f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
+            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
+            merge_params(membership, audience),
+        )
+
+    def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool, candidates: str | None = None) -> Sql:
+        rule = self.claim_visible("ec")
+        source = (
+            "claims ec JOIN edges e ON e.id = ec.edge_id CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS ends(subject_id)"
+            if candidates is None
+            else f"{candidates} ends JOIN edges e ON (e.src = ends.subject_id OR e.dst = ends.subject_id)"
+            " JOIN claims ec ON ec.edge_id = e.id"
+        )
+        flags = (
+            f"bool_or({rule.text}) AS any_readable, bool_and({rule.text}) AS all_readable"
+            if all_evidence
+            else "TRUE AS any_readable, TRUE AS all_readable"
+        )
+        return Sql(
+            f"(SELECT ends.subject_id, {flags} FROM {source}"
+            f" WHERE {_and('TRUE' if all_evidence else rule.text, 'ec.edge_id IS NOT NULL')}"
+            " AND NOT EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge'"
+            " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"
+            f" GROUP BY ends.subject_id) AS {alias}",
+            dict(rule.params),
+        )
+
+    def audience_claims_visible(self, alias: str) -> Sql:
+        corpora = sorted((self.accessible_collection_ids or frozenset()) & self._audience_corpora)
+        if not corpora:
+            return Sql("FALSE")
+        rule = self.claim_visible(alias)
+        return Sql(
+            f"{alias}.corpus_id = ANY(:rs_audience_corpora) AND {rule.text}",
+            {**rule.params, "rs_audience_corpora": corpora},
+        )
+
+    def facet_labels(self, fact_ids_where: str) -> Sql:
+        rule = self.alias_visible("node_aliases", "FALSE") if self.sp_active else _TRUE
+        return Sql(
+            "SELECT fact_id, MIN(natural_key) AS label FROM node_aliases "
+            f"WHERE {_and(fact_ids_where, rule.text)} GROUP BY fact_id",
+            dict(rule.params),
+        )
+
+    def facet_withheld(self, fact_col: str) -> Sql:
+        if not self.sp_active:
+            return _TRUE
+        return Sql(
+            "NOT EXISTS (SELECT 1 FROM corrections fw WHERE fw.subject_kind = 'fact'"
+            f" AND fw.subject_id = {fact_col} AND fw.verdict IN ('wrong', 'restricted'))"
+        )
+
+    def revealed_with_evidence(self, revealed_expr: str, claim_filter: str) -> str:
+        sp_part = self.revealed_claim_visible("rv")
+        if sp_part.text == "TRUE":
+            return revealed_expr
+        return f"({revealed_expr} AND EXISTS (SELECT 1 FROM claims rv WHERE {claim_filter} AND {sp_part}))"
+
+    def revealed_or(self, revealed_expr: str, alias: str) -> str:
+        sp_part = self.revealed_claim_visible(alias)
+        return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
+
+    def file_visible(self, alias: str) -> Sql:
+        if not self.sp_active:
+            return _TRUE
+        bound = self._bound_file(f"{alias}.id")
+        if bound.text == "FALSE":
+            return Sql(f"{alias}.sp_origin <> 'sharepoint'")
+        return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {bound.text})", bound.params)
+
+    def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
+        if not self.sp_active:
+            return True
+        rule = self.file_visible("f")
+        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
+        params = {**rule.params, "rs_file_id": file_id}
+        if conn is not None:
+            return conn.execute(query, params).first() is not None
+        return bool(self._execute(query, params))
+
+    def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
+        if not node_ids and not edge_ids:
+            return []
+        claims = self.readable_claims("c")
+        query = sa.text(
+            f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
+            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
+        )
+        params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
+        return [(row[0], row[1]) for row in self._execute(query, params)]
+
+
+def sp_enforced_now() -> bool:
+    from src.repositories import use_pg
+
+    return read_model.current() == "document" and use_pg()
+
+
+def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
+    caller = resolve_human_caller(principal)
+    return ReadScope(
+        principal=principal,
+        reader=SharePointReader(caller) if caller is not None else None,
+        sp_enforced=sp_enforced_now(),
+        bypass=bypass,
+        conn=conn,
+    )
+
+
+def read_scope_for_user(user: Any, conn: Any = None) -> ReadScope:
+    return _build(user, conn, bypass=False)
+
+
+def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
+    from src.access_policy import is_admin_bypass
+
+    explicit_all = isinstance(principal, dict) and principal.get("credential_surface") == "all"
+    if not explicit_all:
+        return _build(principal, conn, bypass=False)
+    return _build(principal, conn, bypass=LazyFlag(lambda: is_admin_bypass(principal)))
+
+
+def file_count_scope(user: Any, conn: Any = None, readable: Any = _UNKNOWN) -> ReadScope | None:
+    if not sp_enforced_now():
+        return None
+    scope = read_scope_for_user(user, conn)
+    if readable is _UNKNOWN:
+        return scope
+    return dataclasses.replace(scope, known_readable=readable)

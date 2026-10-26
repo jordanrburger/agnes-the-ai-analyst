@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -6,7 +7,9 @@ struct ChatView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
   @ObservedObject var dashboard: ChatDashboardModel
+  @ObservedObject var agentConversations: AgentConversationsModel
   @State private var isFilesDrawerPresented = false
+  @Environment(\.controlActiveState) private var controlActiveState
 
   /// Spec 3.6: the Turn / Session / Raw column only shows with Developer
   /// mode on AND the Developer menu's "Show chat inspector" toggled on.
@@ -32,12 +35,18 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           threadHeader
-          Divider().overlay(AgnesTheme.border)
-          ChatTranscriptView(model: model, cache: cache)
+          Divider().overlay(AgnesTheme.divider)
+          ChatTranscriptView(
+            model: model, cache: cache,
+            brand: account.identity?.brand.name ?? Vocabulary.brandDefaultName)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+          ChatComposerView(model: model, app: app, account: account)
+            .frame(maxWidth: AgnesTheme.readingColumnWidth)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
         }
-        Divider().overlay(AgnesTheme.border)
-        ChatComposerView(model: model, app: app, account: account)
       }
       .frame(maxWidth: .infinity)
 
@@ -48,6 +57,14 @@ struct ChatView: View {
       }
     }
     .background(AgnesTheme.canvas)
+    .onAppear { model.setWindowKey(controlActiveState == .key) }
+    .onDisappear {
+      model.setWindowKey(false)
+      model.setTranscriptBottomVisible(false)
+    }
+    .onChange(of: controlActiveState) { _, state in
+      model.setWindowKey(state == .key)
+    }
     .task {
       // The agent list belongs to whoever renders the agent picker — since
       // the rail no longer does (finding 3), this screen owns the refresh
@@ -61,15 +78,16 @@ struct ChatView: View {
   private var threadHeader: some View {
     HStack(spacing: 10) {
       Text(threadTitle)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(1)
-      if let agentName = model.agentForCurrentConversation?.name {
+      if let agentName = model.agentForCurrentConversation?.name, agentName != threadTitle {
         Text(agentName)
           .font(.caption2.weight(.semibold))
           .padding(.horizontal, 7)
           .padding(.vertical, 3)
-          .background(AgnesTheme.actionTint, in: Capsule())
+          .foregroundStyle(AgnesTheme.selectedInk)
+          .background(AgnesTheme.assistantSoft, in: Capsule())
       }
       Spacer(minLength: 8)
       Button {
@@ -96,7 +114,12 @@ struct ChatView: View {
     .background(AgnesTheme.surface)
   }
 
-  private var threadTitle: String { currentConversationRow?.displayTitle ?? "" }
+  private var threadTitle: String {
+    if let id = model.selectedConversationID, let title = agentConversations.title(forSession: id) {
+      return title
+    }
+    return currentConversationRow?.displayTitle ?? ""
+  }
 
   private var currentConversationRow: ConversationRow? {
     guard let id = model.selectedConversationID else { return nil }
@@ -117,10 +140,10 @@ struct ChatView: View {
   private var banners: some View {
     VStack(spacing: 0) {
       if let error = model.connectionError {
-        banner(error, icon: "exclamationmark.triangle.fill", tint: .orange) { EmptyView() }
+        banner(error, icon: "exclamationmark.triangle.fill", tint: AgnesTheme.warnIcon) { EmptyView() }
       }
       if let fatal = model.currentState.lastFatal {
-        banner(fatal, icon: "bolt.slash.fill", tint: .red) {
+        banner(fatal, icon: "bolt.slash.fill", tint: AgnesTheme.dangerInk) {
           Button(Vocabulary.chatStartNewConversation) { Task { await model.startFresh() } }
             .buttonStyle(AgnesSecondaryButtonStyle())
         }
@@ -138,7 +161,7 @@ struct ChatView: View {
       if let notice = model.deletedElsewhereNotice {
         banner(notice, icon: "trash.slash", tint: AgnesTheme.textMuted) { EmptyView() }
       } else if model.currentState.executionMayContinue {
-        banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: .orange) {
+        banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: AgnesTheme.warnIcon) {
           HStack(spacing: 8) {
             Button(Vocabulary.commonCancel) { Task { await model.cancelUncertainTurn() } }
               .buttonStyle(AgnesSecondaryButtonStyle())

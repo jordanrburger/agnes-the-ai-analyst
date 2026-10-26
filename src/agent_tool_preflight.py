@@ -7,6 +7,8 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel
 
+from src.request_memo import memoized
+
 logger = logging.getLogger(__name__)
 
 REASON_TEXT = {
@@ -54,7 +56,7 @@ def _diff_owner_and_caller_views(agent: dict[str, Any], owner_id: str, caller_us
     from app.auth.access import is_user_admin
 
     caller_is_admin = is_user_admin(caller_user_id)
-    sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+    sources = memoized(("mcp_sources_by_id",), lambda: {s["id"]: s for s in mcp_sources_repo().list_all()})
     out = []
     for tool in withheld:
         source = sources.get(tool.get("source_id")) or {}
@@ -90,7 +92,12 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
         return "source_hidden"
     from app.auth.access import _user_group_ids
 
-    if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(caller_id))):
+    groups = sorted(_user_group_ids(caller_id))
+    granted_ids = memoized(
+        ("granted_tool_ids", tuple(groups)),
+        lambda: tool_registry_repo().granted_tool_ids_for_groups(groups),
+    )
+    if tool.get("tool_id") not in granted_ids:
         return "no_grant"
     return "source_hidden"
 

@@ -182,17 +182,6 @@ class TestPatch:
         assert r.status_code == 400
         assert r.json()["detail"] == "invalid_min_modified"
 
-    def test_works_regardless_of_sharepoint_enabled(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-crawl-config-disabled")
-
-        r = client.patch(
-            f"{BASE}/{conn_id}/extraction/crawl-config", json={"min_modified": "2023-12-31"}, headers=_auth(token)
-        )
-
-        assert r.status_code == 200
-
 
 class TestCrawlSchedulePatch:
     """D.16 — ``schedule`` on the SAME PATCH endpoint, with a DIFFERENT
@@ -409,7 +398,7 @@ class TestAdminUiWiring:
 
     def test_the_page_ships_the_crawl_filter_panel(self, seeded_app):
         client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
+        resp = client.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 200
         # The panel's own JS moved into an extracted static asset (perf
         # follow-up, 2026-09-03) — `read_admin_data_sources_source()`
@@ -433,7 +422,7 @@ class TestAdminUiWiring:
         exactly one place this value can be set from, and it can never
         drift from a second copy."""
         client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
+        resp = client.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 200
         source = read_admin_data_sources_source()
         assert "_extRenderCrawlFilter" in source

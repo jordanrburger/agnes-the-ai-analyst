@@ -1,0 +1,189 @@
+name: Release branch cut
+run-name: Cut ${{ inputs.version }} on its release branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version to cut, YYYY.W.P: ISO year and week of today in Europe/Prague, then the cut number in that week from 0 (e.g. 2026.44.0)'
+        type: string
+        required: true
+      commit:
+        description: "The main commit to release; empty takes main's head. It must be green in CI, Frontend gates and Release (smoke-test included)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: daily-cut
+  cancel-in-progress: false
+
+env:
+  CUT_CI_TIMEOUT_MINUTES: "120"
+  TAG_RELEASE_TIMEOUT_MINUTES: "180"
+  DISPATCH_POLL_SECONDS: "10"
+  DISPATCH_POLL_ATTEMPTS: "30"
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Pick the commit and require it green
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          C="${COMMIT:-$(git rev-parse origin/main)}"
+          [[ "$C" =~ ^[0-9a-f]{40}$ ]] || C="$(git rev-parse --verify "${C}^{commit}")"
+          git merge-base --is-ancestor "$C" origin/main || { echo "::error::$C is not on main"; exit 1; }
+          version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
+          [ "$(version_at "$C")" = "$(version_at origin/main)" ] \
+            || { echo "::error::$C is at version $(version_at "$C") but main is at $(version_at origin/main): it predates main's last cut, whose fragments it would ship again"; exit 1; }
+
+          green() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$C&status=completed&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")] | length > 0'
+          }
+          for workflow in ci.yml frontend-gates.yml; do
+            [ "$(green "$workflow")" = true ] || { echo "::error::$C has no successful $workflow run; pick a green commit"; exit 1; }
+          done
+
+          release_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$C&event=push&branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')"
+          [ -n "$release_run" ] || { echo "::error::$C has no successful Release run on main"; exit 1; }
+          smoke="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$release_run/jobs?per_page=100" \
+            --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "missing"')"
+          [ "$smoke" = success ] || { echo "::error::Release run $release_run on $C built no smoke-tested image (smoke-test $smoke), e.g. a docs-only push; pick the newest commit whose image passed smoke-test"; exit 1; }
+
+          echo "commit=$C" >> "$GITHUB_OUTPUT"
+          echo "Releasing $C (Release run $release_run, smoke-test passed)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Refuse a second cut of the week, or one an open cut blocks
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]{0,2})$ ]] \
+            || { echo "::error::$VERSION is not YYYY.W.P"; exit 1; }
+          WEEK="$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
+          BRANCH="release/$WEEK"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "::error::$BRANCH exists already: one cut from main per week; a later fix of this week is a patch on that branch (release_cut.py --patch)"
+            exit 1
+          fi
+          if ! unreconciled="$(scripts/ci/unreconciled_release_cuts.sh origin/main)"; then
+            echo "::error::$(tr '\n' ' ' <<< "$unreconciled")is released but not merged back into main; merge its back-merge PR first, so no fragment ships twice"
+            exit 1
+          fi
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number --jq '[.[].number | tostring] | join(", ")')"
+          if [ -n "$open" ]; then
+            echo "::error::release-cut PR #$open is still open; merge it first (close it only if its version was never tagged), so no fragment ships twice"
+            exit 1
+          fi
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Cut the version on the commit
+        id: cut
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$COMMIT"
+          python3 scripts/release_cut.py --version "$VERSION" --json > "$RUNNER_TEMP/plan.json"
+          if [ "$(jq -r .noop "$RUNNER_TEMP/plan.json")" = true ]; then
+            echo "::error::nothing to cut for $VERSION on $COMMIT: no changelog.d fragment and no [Unreleased] bullet"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md pyproject.toml
+          if [ -f server.json ]; then git add server.json; fi
+          if [ -f uv.lock ]; then git add uv.lock; fi
+          if [ -d changelog.d ]; then git add -A changelog.d; fi
+          git commit -m "release: ${VERSION}" --trailer "Release-Branch-Cut: v${VERSION}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Run the full CI on the cut commit
+        timeout-minutes: ${{ fromJSON(env.CUT_CI_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CUT: ${{ steps.cut.outputs.sha }}
+        run: |
+          set -euo pipefail
+          CI_BRANCH="ci/cut-v${VERSION}-autopilot"
+          git push --force origin "$CUT:refs/heads/$CI_BRANCH"
+          trap 'git push --delete origin "$CI_BRANCH" >/dev/null 2>&1 || true' EXIT
+          url="$(gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$CI_BRANCH" -f dispatch_id="cut-v${VERSION}-${GITHUB_RUN_ID}")"
+          run_id="${url##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which CI run the dispatch started (${url:-no output})"; exit 1; }
+          echo "CI on the cut commit: $url" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 30 >/dev/null || true
+          read -r conclusion head < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.conclusion) \(.head_sha)"')
+          [ "$head" = "$CUT" ] || { echo "::error::CI run $run_id tested $head, not the cut commit $CUT"; exit 1; }
+          [ "$conclusion" = success ] || { echo "::error::CI on the cut commit ended $conclusion: $url; nothing is tagged"; exit 1; }
+
+      - name: Create the release branch at the cut
+        env:
+          CUT: ${{ steps.cut.outputs.sha }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git push --atomic origin "$CUT:refs/heads/$BRANCH" "+$CUT:refs/heads/release-cut/v${VERSION}"
+          echo "Created $BRANCH and release-cut/v${VERSION} at $CUT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tag, publish and build the release
+        timeout-minutes: ${{ fromJSON(env.TAG_RELEASE_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CUT: ${{ steps.cut.outputs.sha }}
+        run: |
+          set -euo pipefail
+          url="$(gh workflow run tag-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="v${VERSION}" -f target="$CUT")"
+          run_id="${url##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which tag-release run the dispatch started (${url:-no output}); the release branch exists, so dispatch tag-release.yml with tag=v${VERSION} target=$CUT by hand"; exit 1; }
+          echo "tag-release: $url" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 30 >/dev/null || true
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .conclusion)"
+          [ "$conclusion" = success ] || { echo "::error::tag-release ended $conclusion: $url; repair it as docs/RELEASING.md describes, then open the back-merge by hand"; exit 1; }
+
+      - name: Open the back-merge to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CUT: ${{ steps.cut.outputs.sha }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+        run: |
+          set -euo pipefail
+          HEAD_BRANCH="release-cut/v${VERSION}"
+          gh label create release-cut --color 0e8a16 \
+            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
+            2>/dev/null || true
+          {
+            echo "Back-merge of the release cut of **v${VERSION}**, already tagged, built and smoke-tested from \`${BRANCH}\` (\`${CUT}\`, cut on \`${COMMIT}\`)."
+            echo
+            echo "It brings the version and the folded CHANGELOG to \`main\`, so the next cut does not ship these fragments again. Nothing in the release waits for it. \`release-cut-approve.yml\` approves it against the verified commit and starts its CI; queue it once its checks are green (auto-merge is deliberately not armed). Its merge does not tag anything again: \`tag-release.yml\` finds \`v${VERSION}\` on an ancestor."
+          } > "$RUNNER_TEMP/body.md"
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$HEAD_BRANCH" \
+            --title "release: ${VERSION}" --label release-cut --body-file "$RUNNER_TEMP/body.md")"
+          echo "Back-merge: $url" >> "$GITHUB_STEP_SUMMARY"

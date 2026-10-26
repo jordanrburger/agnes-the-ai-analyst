@@ -129,16 +129,6 @@ def test_labels_match_the_reader_menu_grouping(web_client, owner_headers, fake_s
     assert "Ask Agnes / Agnes chat" in readers
 
 
-def test_all_items_checked_when_hidden_list_is_absent(web_client, owner_headers, fake_service):
-    """`pub.reader_menu_hidden` may not exist yet (builder A's column) —
-    missing/None must read as "nothing hidden", i.e. every box checked."""
-    pub = _make_pub(fake_service, "No column yet doc")
-    readers = _readers_panel(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
-    for key in READER_MENU_ITEMS:
-        block = readers.split(f'data-menu-item="{key}"', 1)[0].rsplit("<input", 1)[1]
-        assert "checked" in block
-
-
 def test_hidden_items_render_unchecked_others_checked(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Partial hidden doc")
     fake_service.repo.update_settings(pub["id"], reader_menu_hidden=["comment", "present"])

@@ -212,3 +212,24 @@ class TestRefetchDryRun:
             headers=_CSRF_HEADERS,
         )
         assert resp.status_code == 403
+
+
+def test_profile_omits_cookie_diagnostics_when_bearer_authenticates(fresh_db):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        alice_id, alice_token = _make_user_and_session(conn, "alice@example.com")
+        _bob_id, bob_token = _make_user_and_session(conn, "bob@example.com")
+    finally:
+        conn.close()
+
+    client = _client()
+    client.cookies.set("access_token", bob_token)
+    resp = client.get("/api/me/profile", headers={"Authorization": f"Bearer {alice_token}"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["account"]["id"] == alice_id
+    assert body["session_claims"] is None
+    assert body["token_fingerprint"] is None

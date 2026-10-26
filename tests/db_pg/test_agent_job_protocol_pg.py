@@ -7,32 +7,23 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KIND = "agent_run"
 
 
 @pytest.fixture
-def env(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def env(pg_engine_at_head):
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
     from src.repositories.jobs_pg import JobsPgRepository
 
     class Env:
-        engine = pg_engine
-        repo = AgentJobProtocolPgRepository(pg_engine)
-        jobs = JobsPgRepository(pg_engine)
-        runs = AgentRunsPgRepository(pg_engine)
-        chats = ChatSessionPgRepository(pg_engine)
+        engine = pg_engine_at_head
+        repo = AgentJobProtocolPgRepository(pg_engine_at_head)
+        jobs = JobsPgRepository(pg_engine_at_head)
+        runs = AgentRunsPgRepository(pg_engine_at_head)
+        chats = ChatSessionPgRepository(pg_engine_at_head)
 
     return Env
 
@@ -471,6 +462,9 @@ def test_finalize_refuses_a_job_terminated_outside_the_protocol(env):
         ("final", {"answer": "A"}, "done", "done"),
         ("error", {"error_kind": "budget", "error_message": "cap reached"}, "failed", "failed"),
         ("interrupted", {"answer": "partial"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "server_shutdown"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "runner_gone"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "dispatch_failed"}, "failed", "unknown"),
         (None, {}, "failed", "unknown"),
     ],
 )
@@ -492,6 +486,12 @@ def test_resolve_maps_the_recorded_outcome(env, kind, fields, status, outcome):
         assert env.runs.get("run_1")["status"] == "failed"
     if kind == "error":
         assert "cap reached" in job["error"]
+    if outcome == "unknown":
+        from src.repositories.agent_job_protocol_pg import SERVER_RESTART_ERROR, UNKNOWN_OUTCOME_ERROR
+
+        restarted = fields.get("error_kind") not in ("runner_gone", "dispatch_failed")
+        assert job["error"] == (SERVER_RESTART_ERROR if restarted else UNKNOWN_OUTCOME_ERROR)
+        assert env.runs.get("run_1")["error_code"] == "outcome_unknown"
 
 
 def test_resolve_require_expired_leaves_a_live_owner_alone(env):

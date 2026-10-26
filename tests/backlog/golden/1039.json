@@ -1,6 +1,5 @@
 {
   "issue": 1039,
-  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "zs/paper-theme-rail-layout: Journey head pushes the ↻ / × buttons out of view when the \"Complete ✓\" badge is present",
   "body": ".cloud-chat-journey-head is a non-wrapping flex row (rail.css:714, duplicated at chat.css:2320) holding h3 \"Your Journey\" + the \"Complete ✓\" badge + two 20px icon buttons. It has no flex-wrap, and the h3 has no min-width:0. The panel is only as wide as the rail (left:0; right:0, rail.css:684), and a hardcoded 280px below 760px (rail.css:885).\n\nIn the complete state the badge appears and the row overflows. The panel sets overflow-y:auto, which computes overflow-x to auto as well, so the buttons are clipped past the edge — which is why \"×\" and \"↻\" were not visible at all.\n\nAlso: 20×20px (rail.css:743-746) is far below the 44px minimum touch target, on a layout that explicitly targets mobile below 760px.",
   "kind": "sub-issue",

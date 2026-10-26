@@ -273,7 +273,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 3: Update the user docs.** Add one short paragraph to `admin-guide.md`: where to enter the key; that it takes effect after the operator's apply step or the next server boot; and that the apply restarts only the Kai engine and interrupts turns running at that moment.
 
-- [ ] **Step 4: Verify the panel.** Run the template's frontend gates per CONTRIBUTING.md:278, then the `local-chat-ui` skill flow (`make local-dev`). Open `/admin/server-config`, save a fake `e2b_abc123`, and confirm the status reads "Set", that Clear works, and that an invalid value shows the 422 detail.
+- [ ] **Step 4: Verify the panel.** Run the template's frontend gates per CONTRIBUTING.md:278, then the `verify-agnes-app` skill flow (`make local-dev`). Open `/admin/server-config`, save a fake `e2b_abc123`, and confirm the status reads "Set", that Clear works, and that an invalid value shows the 422 detail.
 
 - [ ] **Step 5: Commit.** `git commit -m "feat(admin): enter the Kai engine's E2B key in server config"`
 

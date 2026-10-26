@@ -29,7 +29,7 @@ None``, which is the truth on this backend. See
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -49,6 +49,7 @@ class AgentSchedulesRepository:
         columns = [desc[0] for desc in self.conn.description]
         d = dict(zip(columns, row))
         d["response_format"] = None  # see module docstring's A3 note
+        d["timezone"] = None
         return d
 
     def _rows_to_dicts(self, rows) -> List[Dict[str, Any]]:
@@ -58,6 +59,7 @@ class AgentSchedulesRepository:
         out = [dict(zip(columns, r)) for r in rows]
         for d in out:
             d["response_format"] = None  # see module docstring's A3 note
+            d["timezone"] = None
         return out
 
     def create(
@@ -69,24 +71,35 @@ class AgentSchedulesRepository:
         prompt: str,
         enabled: bool = True,
         response_format: Optional[Dict[str, Any]] = None,
+        timezone: Optional[str] = None,
     ) -> None:
         # `response_format` has no column on this backend (module docstring's A3
         # note): refuse BEFORE the INSERT, so nothing is created that would run
         # without the schema the caller asked for.
         if response_format is not None:
             raise RequiresPostgresBackend("agent_schedules.response_format")
+        if timezone is not None:
+            raise RequiresPostgresBackend("agent_schedules.timezone")
         # last_run_at is stamped at creation so the cadence anchors here: a
         # brand-new row is NOT immediately due (is_table_due treats "never
         # run" as always-due, and an unattended agent run spends tokens — the
         # catch-up-on-create surprise a data sync tolerates is wrong for
         # agents; Devin Review on #1404). First fire = next cadence tick.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             """INSERT INTO agent_schedules
             (id, agent_id, name, schedule, prompt, enabled, last_run_at, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [id, agent_id, name, schedule, prompt, enabled, now, now, now],
         )
+
+    def create_within_cap(self, cap: int, **fields: Any) -> str:
+        if self.count_for_agent(fields["agent_id"]) >= cap:
+            return "limit"
+        if self.get_by_name(fields["agent_id"], fields["name"]) is not None:
+            return "name_taken"
+        self.create(**fields)
+        return "created"
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM agent_schedules WHERE id = ?", [id]).fetchone()
@@ -168,6 +181,9 @@ class AgentSchedulesRepository:
         if fields.get("response_format") is not None:
             raise RequiresPostgresBackend("agent_schedules.response_format")
         fields.pop("response_format", None)
+        if fields.get("timezone") is not None:
+            raise RequiresPostgresBackend("agent_schedules.timezone")
+        fields.pop("timezone", None)
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -183,7 +199,7 @@ class AgentSchedulesRepository:
             set_clauses.append("last_run_at = ?")
             params.append(reanchor_at)
         set_clauses.append("updated_at = ?")
-        params.append(datetime.now(timezone.utc))
+        params.append(datetime.now(UTC))
         params.append(id)
         self.conn.execute(
             f"UPDATE agent_schedules SET {', '.join(set_clauses)} WHERE id = ?",
@@ -238,5 +254,5 @@ class AgentSchedulesRepository:
         webhooks, not here."""
         self.conn.execute(
             "UPDATE agent_schedules SET last_status = ?, last_job_id = ?, updated_at = ? WHERE id = ?",
-            [status, job_id, datetime.now(timezone.utc), id],
+            [status, job_id, datetime.now(UTC), id],
         )

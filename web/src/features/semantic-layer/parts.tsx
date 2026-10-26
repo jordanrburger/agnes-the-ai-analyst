@@ -4,6 +4,8 @@ import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../.
 import { ProseBlock } from '../../patterns/ProseView'
 import { metricName } from './filter'
 import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { useLookNext } from '../../patterns/look'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -21,7 +23,6 @@ export function LayerSortControl({
     <div className="tw:w-36">
       <Select
         aria-label={`Sort definitions ${SORT_ITEMS.find((item) => item.value === value)?.label ?? ''}`}
-        sizing="medium"
         items={SORT_ITEMS}
         value={value}
         onValueChange={(next) => onChange(next === 'name_desc' ? 'name_desc' : 'name_asc')}
@@ -67,11 +68,7 @@ function ModelBadges({ model }: { model: LayerModel }) {
             Imported from {model.source_label}
           </Badge>
         )}
-        {invalid && (
-          <Badge variant="pill" color="red">
-            Invalid
-          </Badge>
-        )}
+        {invalid && <StatusMark tone="failed" label="Invalid" />}
       </span>
       {invalid && model.validation_errors.length > 0 && (
         <span className="tw:flex tw:flex-col">
@@ -254,27 +251,24 @@ export function ModelsEmpty({ isAdmin, canAuthor }: { isAdmin: boolean; canAutho
       ? 'Author one and an admin will review it, or ask for access to an existing model.'
       : 'Ask an admin to import or author one, or to grant you access to an existing one.'
   return (
-    <>
-      <StateView
-        state="empty"
-        message={
-          <>
-            <strong>No semantic model available</strong> {body}
-          </>
-        }
-        action={action}
-      />
-      {isAdmin && (
-        <p>
-          Or <a href="/semantic-layer/new">author a model by hand</a> — datasets, metrics and the
-          context an agent needs to read them.
+    <StateView
+      state="empty"
+      size="page"
+      title="No semantic model yet"
+      message={body}
+      action={action}
+      hint={
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {isAdmin && (
+            <>
+              Or <a href="/semantic-layer/new">author a model by hand</a>.{' '}
+            </>
+          )}
+          The <a href="/semantic-layer?tab=all_metrics">Metrics</a> tab lists every metric
+          registered here.
         </p>
-      )}
-      <p>
-        The <a href="/semantic-layer?tab=all_metrics">Metrics</a> tab lists every metric registered
-        here, document-backed or not.
-      </p>
-    </>
+      }
+    />
   )
 }
 
@@ -311,32 +305,45 @@ export const TAB_LABELS: Record<LayerTab, string> = {
   all_glossary: 'All glossary',
 }
 
-export function NothingFound({
+const NEXT_TAB_LABELS: Record<LayerTab, string> = { ...TAB_LABELS, all_glossary: 'All terms' }
+
+export function useTabLabels(): Record<LayerTab, string> {
+  return useLookNext() ? NEXT_TAB_LABELS : TAB_LABELS
+}
+
+export interface OtherTab {
+  tab: LayerTab
+  count: number
+}
+
+export function nothingFoundMessage(
+  others: OtherTab[],
+  labels: Record<LayerTab, string> = TAB_LABELS,
+): string {
+  if (others.length === 0) return 'Nothing matches that search.'
+  return `Nothing here matches — but ${others
+    .map((o) => `${o.count} in ${labels[o.tab]}`)
+    .join(' and ')}.`
+}
+
+export function JumpButtons({
   others,
   onJump,
+  labels = TAB_LABELS,
 }: {
-  others: { tab: LayerTab; count: number }[]
+  others: OtherTab[]
   onJump: (tab: LayerTab) => void
+  labels?: Record<LayerTab, string>
 }) {
-  if (others.length === 0)
-    return <StateView state="nothing_found" message="Nothing matches that search." />
-  return (
-    <StateView
-      state="nothing_found"
-      message={`Nothing here matches — but ${others
-        .map((o) => `${o.count} in ${TAB_LABELS[o.tab]}`)
-        .join(' and ')}.`}
-      action={others.map((o) => (
-        <Button
-          key={o.tab}
-          type="button"
-          variant="secondary"
-          size="small"
-          onClick={() => onJump(o.tab)}
-        >
-          Show {TAB_LABELS[o.tab]}
-        </Button>
-      ))}
-    />
-  )
+  return others.map((o) => (
+    <Button
+      key={o.tab}
+      type="button"
+      variant="secondary"
+      size="small"
+      onClick={() => onJump(o.tab)}
+    >
+      Show {labels[o.tab]}
+    </Button>
+  ))
 }

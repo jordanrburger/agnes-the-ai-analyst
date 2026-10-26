@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0299_source_gaps_off_review",
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id",
+    "0306_artifact_follows_and_events",
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks",
+    "0317_node_acl_membership",
+    "0318_private_client_sessions"
+  ],
+  "stamp": "0319_session_probe_and_fit_mode"
+}

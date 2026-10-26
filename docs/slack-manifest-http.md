@@ -29,28 +29,29 @@ features:
     home_tab_enabled: false
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
+  slash_commands:
+    - command: /agnes
+      url: "https://<your-host>/api/slack/commands"
+      description: Ask Agnes a data question
+      usage_hint: "<your question> | help"
+      should_escape: false
+    - command: /agnes-new
+      url: "https://<your-host>/api/slack/commands"
+      description: Archive your Agnes session and start fresh
+      should_escape: false
+    - command: /agnes-status
+      url: "https://<your-host>/api/slack/commands"
+      description: Show your active Agnes session count and cap
+      should_escape: false
 oauth_config:
   scopes:
     bot:
       - app_mentions:read # event: app_mention
       - chat:write # chat.postMessage / chat.postEphemeral / chat.update
+      - commands
       - im:history # event: message.im (DMs with the bot)
       - im:write # conversations.open (opening the DM channel)
       - reactions:write # reactions.add (ack emoji; degrades to a log warning)
-slash_commands:
-  - command: /agnes
-    url: "https://<your-host>/api/slack/commands"
-    description: Ask Agnes a data question
-    usage_hint: "<your question> | help"
-    should_escape: false
-  - command: /agnes-new
-    url: "https://<your-host>/api/slack/commands"
-    description: Archive your Agnes session and start fresh
-    should_escape: false
-  - command: /agnes-status
-    url: "https://<your-host>/api/slack/commands"
-    description: Show your active Agnes session count and cap
-    should_escape: false
 settings:
   event_subscriptions:
     request_url: "https://<your-host>/api/slack/events"
@@ -65,13 +66,13 @@ settings:
   token_rotation_enabled: false
 ```
 
-Slack adds the `commands` scope automatically because the manifest declares
-slash commands — you don't list it yourself.
+The `commands` scope backs the three slash commands, which live under
+`features.slash_commands` — Slack rejects a top-level `slash_commands` key.
 
-## Required environment
+## Required configuration
 
 - `SLACK_BOT_TOKEN` (`xoxb-…`)
 - `SLACK_SIGNING_SECRET`
 - `chat.slack.transport: http` in `instance.yaml` (or `SLACK_TRANSPORT=http`,
   or leave unset — `http` is the default).
-- These tokens may instead be set from the admin UI (`/admin/server-config` → Slack bot secrets), stored encrypted in the vault (`AGNES_VAULT_KEY` required). Environment variables, if present, take precedence.
+- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). The three token environment variables are not read.

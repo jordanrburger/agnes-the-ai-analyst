@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -50,9 +50,14 @@ one-line summary to their detail (what `<details>` would do in HTML), is
 chosen item filled, opening its description; arrow keys move the choice) is
 `ChoiceList` from the barrel. A table whose
 rows are edited in place and saved together (a mode per row, a name, a
-schedule only some rows use) is `EditableRows` from the barrel: `choice` and
-`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
-a clash between rows is caught before `onSubmit`; a disabled cell is sent
+schedule only some rows use) is `EditableRows` from the barrel: `choice`
+(a few options as a toggle group), `select` (a filterable option list, whose
+options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
+and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
+`select` columns that sees every row so a clash between rows is caught before
+`onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
+`removable` gives each row a Remove button and drops removed rows from the
+submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
 fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
@@ -62,18 +67,23 @@ another archetype (a settings form in a `DetailPage` section body) comes from
 (a new `recordKey` starts it over from the new record's values), `onDirtyChange`
 takes any other editor's dirty state
 and `guard`, passed once as the archetype's children, keeps the leave warning.
+A `FormPage` section whose content is another pattern rather than fields (an
+`EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
+`fields`: the section keeps its card, title and `intro`, the pattern owns its own
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
 a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
-`Markdown` call or a sanitiser of its own. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+`Markdown` call or a sanitiser of its own. Home imports `LandingPage` from `patterns/LandingPage` so other
+pages never load its stylesheet. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
 recent changes, and search
 across every area that can answer a question with a link to the right setting
 (`mode="history"` renders the full change history). `SettingsArea` is one area:
 its few essential settings on top as plain controls (choice cards, chips,
-segmented toggles, money and duration inputs, secrets, an SVG upload),
+segmented toggles, money and duration inputs, secrets, an image upload),
 connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an
@@ -94,7 +104,7 @@ in. It is the layout for a surface with a secondary sidebar: a
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
 a surface of a handful of sections people move between; not for one long page
-or two or three views of one thing (`SectionTabs`). Its story explains the rules. The other
+or two or three views of one thing (`SectionTabs` between sibling pages, `UrlTabs` inside one page; a `FormPage` takes `tabs`, D26). Its story explains the rules. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
@@ -109,7 +119,7 @@ A list splits its controls by job, one control per job, in this order:
 3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
 4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help` (it explains the page in a dialog; a docs link goes in the ⋯ `menu`).
 
-Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
+A list beside the record it opens (`SplitView`) keeps the same jobs in `ListPaneHeader`: views as a `ToggleGroup` under the title, the search under the views, Filter and Display as icon actions beside the title. Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
 
 `IndexPage` and `IndexSection` own list search: a page passes
 `search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
@@ -125,19 +135,60 @@ unless `web/ux-exemptions.json` exempts its file
 
 `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel (any button that backs out of a dialog or panel without doing anything), `danger` for a button that deletes or revokes (a row's Delete, a danger zone, the destructive Confirm), `inline` for a text-like action. Never `outline`: it is retired and the `agnes/button-variant` lint rule refuses it, along with a Cancel that is not `invisible`. Classic Jinja pages use the same mapping through `ds.button` (`secondary` is the same tinted fill, `ghost` is invisible and is what Cancel uses). The table is in `web/src/patterns/README.md` → "Which button style"; the reasoning is D23 in `frontend-decisions.md`; the live reference is `Foundations/Buttons` in Storybook.
 
-## A missing element is a pattern change
+## When nothing fits: use, compose, extend, then ask
 
-If a page needs something `web/src/patterns/` does not offer yet — a new
-column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and a row in the
-catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
-component next to the route. The catalogue row is enforced by
+A page need is met by the first of these that works:
+
+1. **Use** a catalogue pattern as it is.
+2. **Compose** it in the feature: a small part in `web/src/features/<page>/`
+   built only from patterns and `@keboola/design` components, with no native
+   elements, page CSS or restyle. A need only one page has stays here.
+3. **Extend** the pattern that already does the nearest job: a prop, slot or
+   variant, re-checking the pages built on it. It may land in the same PR as
+   the first page that needs it (D27).
+4. **Propose** a new pattern, only when the first three fail and a second page
+   needs the same thing. An agent never creates one on its own: it stops and
+   gives the person a proposal (the need, the catalogue rows it tried and why
+   each falls short, the pages that would use it, a name and props), and the
+   person decides. Creating a component file in `web/src/patterns/`, or
+   changing the shared status words, asks for their explicit approval
+   (`scripts/dev/ui_review_gate.py`).
+5. **Ask** when none of these works and only one page needs it (it cannot be
+   composed and no second page needs it): stop and give the person the same
+   proposal. They choose between a `bespoke.json` entry, a design-system
+   request, or a part in the feature they accept.
+
+A local component that re-implements what a pattern does (its own table,
+dialog, status, filter bar, row or empty state) is none of these and is never
+right. An approved new pattern lands in `web/src/patterns/` in its own PR;
+a new pattern or an extension comes with its own story and a row in the
+catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
+
+## A detail page says each thing once
+
+The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
+
+- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections don't restate it in prose, and a table row keeps its own fields (a schedule's Last run still reads "Failed · yesterday").
+- **No fact twice.** The header's one meta line is the summary (status, whose, who can use it, how many schedules); the sections below hold the detail and never repeat that line as prose. A description lives in one place, as the lead paragraph under the header, with no heading of its own.
+- **Actors get `ActorHeader`.** A record with a face and a live state (an agent) puts `ActorHeader` on top of one column (at most 640px wide); other records use `DetailPage` `header`. No eyebrow that repeats the status or the owner. Who can use the record is also its own one-line section (groups as small `ResourceChip` `kind="group"` chips, with Share).
+- **Notes with fixes.** Pass `actions` (the first is the fix) and `onDismiss`; `Note` draws the white fix button, the text actions and the ×. The heading says what happened; names and times go in the body. Several problems go in one note as a list (`items`), one row and one fix each; the × shows on hover or focus.
+- **Surfaces by role.** Open sections separated by space; a tint means something needs you; grey holds authored text; no border inside an open column or on a tint.
+- **Rows of activity** (runs, schedules, events) are `ActivityList`: the whole row opens it, one right edge, the time on the right; `table` for things with the same fields (schedules), `compact` for a short list under a row.
+- **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
+- **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
+- **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
+- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet.
+- **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
+- **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
+- **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
+- **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
+- **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
 ## Filters come from the patterns
 
@@ -156,11 +207,15 @@ design-system `Select` is not a list filter. The filter bars already in
 
 Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
-`Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
-`<textarea>`, never a `.css` import, never a new `stylesheets` entry in
+`Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
+`<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
+`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
+path and the design-system `Link` only for an external URL (it opens a new
+tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this; `web/design-system-baseline.json` holds the pages that predate
-the rule and only shrinks.
+enforce this, except which `Link` a destination gets: that one is the
+reviewer's call. `web/design-system-baseline.json` holds the pages that
+predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
 

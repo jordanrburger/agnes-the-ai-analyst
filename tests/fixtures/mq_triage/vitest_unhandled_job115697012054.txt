@@ -1,0 +1,35 @@
+2026-10-14T05:29:38.9059817Z  [32m✓[39m [30m[43m node [49m[39m src/features/wallet/api/finance-clients.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+2026-10-14T05:29:39.8064851Z  [32m✓[39m [30m[43m node [49m[39m src/patterns/catalogue-coverage.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+2026-10-14T05:29:40.5937685Z  [32m✓[39m [30m[43m node [49m[39m src/features/admin-agents/columns.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+2026-10-14T05:29:40.8375797Z  [32m✓[39m [30m[43m node [49m[39m src/features/artifacts-filters/preview.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+2026-10-14T05:29:40.9236901Z  [32m✓[39m [30m[43m node [49m[39m src/theme/spa-theme-tokens.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+2026-10-14T05:29:41.0111040Z  [32m✓[39m [30m[43m node [49m[39m src/features/certified-queries/state.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+2026-10-14T05:29:41.0919316Z  [32m✓[39m [30m[43m node [49m[39m src/features/agent-schedules/nextRunState.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+2026-10-14T05:29:41.0967258Z [31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Unhandled Errors [49m[22m[31m⎯⎯⎯⎯⎯⎯[39m
+2026-10-14T05:29:41.0973845Z [31m[1m
+2026-10-14T05:29:41.0974296Z Vitest caught 1 unhandled error during the test run.
+2026-10-14T05:29:41.0975260Z This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.[22m[39m
+2026-10-14T05:29:41.0975923Z
+2026-10-14T05:29:41.0976386Z [31m⎯⎯⎯⎯[39m[1m[41m Unhandled Rejection [49m[22m[31m⎯⎯⎯⎯⎯[39m
+2026-10-14T05:29:41.0977019Z [31m[1mReferenceError[22m: window is not defined[39m
+2026-10-14T05:29:41.0978107Z [90m [2m❯[22m resolveUpdatePriority node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:[2m1498:7[22m[39m
+2026-10-14T05:29:41.0978672Z
+2026-10-14T05:29:41.0979553Z [90m [2m❯[22m requestUpdateLane node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:[2m17840:15[22m[39m
+2026-10-14T05:29:41.0980935Z [90m [2m❯[22m dispatchSetState node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:[2m9512:14[22m[39m
+2026-10-14T05:29:41.0982725Z [90m [2m❯[22m node_modules/.pnpm/@tanstack+react-router@1.170.38_react-dom@19.3.0_react@19.3.0__react@19.3.0/node_modules/@tanstack/react-router/dist/esm/Transitioner.js:[2m19:3[22m[39m
+2026-10-14T05:29:41.0984715Z [90m [2m❯[22m Router.Transitioner.router.startTransition node_modules/.pnpm/@tanstack+react-router@1.170.38_react-dom@19.3.0_react@19.3.0__react@19.3.0/node_modules/@tanstack/react-router/dist/esm/Transitioner.js:[2m16:45[22m[39m
+2026-10-14T05:29:41.0986206Z [90m [2m❯[22m node_modules/.pnpm/@tanstack+router-core@1.171.32/node_modules/@tanstack/router-core/dist/esm/load-client.js:[2m937:33[22m[39m
+2026-10-14T05:29:41.0987226Z [90m [2m❯[22m processTicksAndRejections node:internal/process/task_queues:[2m103:5[22m[39m
+2026-10-14T05:29:41.0988406Z [90m [2m❯[22m runClientTransaction node_modules/.pnpm/@tanstack+router-core@1.171.32/node_modules/@tanstack/router-core/dist/esm/load-client.js:[2m916:2[22m[39m
+2026-10-14T05:29:41.0989805Z [90m [2m❯[22m loadClientRoute node_modules/.pnpm/@tanstack+router-core@1.171.32/node_modules/@tanstack/router-core/dist/esm/load-client.js:[2m1045:2[22m[39m
+2026-10-14T05:29:41.0990504Z
+2026-10-14T05:29:41.0991464Z [31mThis error originated in "[1msrc/routes/admin/improvement/index.test.tsx[22m" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.[39m
+2026-10-14T05:29:41.0992419Z [31m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[39m
+2026-10-14T05:29:41.0992717Z
+2026-10-14T05:29:41.0994481Z [2m Test Files [22m [1m[32m67 passed[39m[22m[90m (67)[39m
+2026-10-14T05:29:41.0994928Z [2m      Tests [22m [1m[32m738 passed[39m[22m[90m (738)[39m
+2026-10-14T05:29:41.0995326Z [2m     Errors [22m [1m[31m1 error[39m[22m
+2026-10-14T05:29:41.0995672Z [2m   Start at [22m 05:27:35
+2026-10-14T05:29:41.0996250Z [2m   Duration [22m 125.24s[2m (tests 40%, setup 25%, environment 18%, import 11%, transform 7%)[22m
+2026-10-14T05:29:41.1007056Z
+2026-10-14T05:29:41.2015788Z ##[error]Process completed with exit code 1.

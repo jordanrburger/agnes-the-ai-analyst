@@ -26,14 +26,23 @@ Nothing here writes. The two admin actions live in `app/api/admin_agents.py`.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_serializer
+
+from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
 
 logger = logging.getLogger(__name__)
 
 _PENDING_PAGE = 500
+
+
+class AdminAgentReachItem(BaseModel):
+    type: Literal["data_package", "collection", "memory_domain", "skill", "connection"]
+    name: str
+    acts_as_owner: bool = False
 
 
 class AdminAgentReach(BaseModel):
@@ -57,11 +66,13 @@ class AdminAgentReach(BaseModel):
     memory_domains: int = 0
     skills: int = 0
     connections: int = 0
+    items: list[AdminAgentReachItem] = []
 
 
 class AdminAgentShare(BaseModel):
     group_id: str | None = None
     group: str | None = None
+    is_everyone: bool = False
     requirement: str
     granted_by: str | None = None
     granted_at: str | None = None
@@ -106,6 +117,25 @@ class AdminAgentPendingShare(BaseModel):
     created_at: str | None = None
 
 
+class AdminAgentRunHealth(BaseModel):
+    """How the agent's scheduled runs have gone over the last 7 days. Counts and times only."""
+
+    state: Literal["ok", "running", "failing", "stuck"]
+    runs_7d: int = 0
+    failed_7d: int = 0
+    last_run_at: str | None = None
+    owner_notified: bool = False
+    failed: bool = False
+
+
+class AdminAgentFailure(BaseModel):
+    """The newest scheduled run that failed and is still unhandled, in plain words."""
+
+    run_id: str
+    reason: str | None = None
+    at: str | None = None
+
+
 class AdminAgentRow(BaseModel):
     id: str
     name: str
@@ -124,6 +154,29 @@ class AdminAgentRow(BaseModel):
     live_tokens: int
     tokens_known: bool
     updated_at: str | None = None
+    run_health: AdminAgentRunHealth | None = None
+    run_health_known: bool = False
+    asking: int = Field(
+        default=0,
+        description="How many of the agent's schedules have a question or approval waiting for its owner.",
+    )
+    failed: bool = Field(default=False, description="A scheduled run failed and its owner has not marked it handled.")
+    stuck: bool = Field(default=False, description="A scheduled run is still going after the stuck threshold.")
+    running: bool = Field(default=False, description="A scheduled run is going now.")
+    last_failure: AdminAgentFailure | None = Field(
+        default=None, description="Why the newest unhandled failed run failed, while `failed` is set."
+    )
+    avatar: AgentAvatarLook | None = Field(
+        default=None,
+        description="The agent's glass-bot look. Present only while the avatar switch is on.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_avatar(self, handler):
+        data = handler(self)
+        if "avatar" not in self.model_fields_set:
+            data.pop("avatar", None)
+        return data
 
 
 class AdminAgentsInventory(BaseModel):
@@ -223,10 +276,60 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     return out
 
 
+def _owner_sign_ins(agent_ids: List[str]) -> Dict[str, set[str]]:
+    from app.api.mcp_policy import uses_personal_login
+    from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo, mcp_sources_repo
+
+    try:
+        modes = agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
+        personal = {str(src["id"]) for src in mcp_sources_repo().list_all() or [] if uses_personal_login(src)}
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.warning("admin agents: connection sign-ins unreadable", exc_info=True)
+        return {}
+    return {
+        agent_id: {source for source, mode in by_source.items() if mode == "owner" and source in personal}
+        for agent_id, by_source in modes.items()
+    }
+
+
+_ACRONYMS = frozenset(
+    {
+        "ai",
+        "api",
+        "arr",
+        "bi",
+        "crm",
+        "csv",
+        "kpi",
+        "mrr",
+        "nps",
+        "pdf",
+        "q1",
+        "q2",
+        "q3",
+        "q4",
+        "roi",
+        "sql",
+        "ui",
+        "url",
+    }
+)
+_SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
+
+
+def friendly_name(name: str) -> str:
+    if not _SLUG.match(name):
+        return name
+    words = re.split(r"[-_]+", name)
+    return " ".join(
+        w.upper() if w in _ACRONYMS else w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(words)
+    )
+
+
 def _plugin_label(item_id: str) -> str:
-    """A plugin scope id is ``<marketplace>/<plugin>``; the plugin part is the
-    name a person recognises."""
-    return item_id.split("/", 1)[1] if "/" in item_id else item_id
+    return friendly_name(item_id.split("/", 1)[1] if "/" in item_id else item_id)
 
 
 def _attach_member_counts(
@@ -326,6 +429,31 @@ def _attach_share_summaries(
                 fallback(agent, req)
 
 
+def _last_failures(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    from app.chat.agent_run_cards import plain_error
+    from src.repositories import agent_runs_repo
+
+    out: dict[str, dict[str, Any]] = {}
+    for agent_id in agent_ids:
+        try:
+            runs = agent_runs_repo().list_for_agent(agent_id, trigger_kind="schedule", limit=10)
+        except Exception:
+            logger.exception("admin agents: last failure of %s could not be read", agent_id)
+            continue
+        run = next(
+            (r for r in runs if r.get("status") in ("failed", "error") and r.get("acknowledged_at") is None), None
+        )
+        if run is None:
+            continue
+        plain = plain_error(run.get("error_message") or run.get("attention_reason"), run.get("error_code"))
+        out[agent_id] = {
+            "run_id": str(run["id"]),
+            "reason": plain["text"] if plain else None,
+            "at": _iso(run.get("finished_at") or run.get("started_at")),
+        }
+    return out
+
+
 def build_inventory() -> Dict[str, Any]:
     """Rows for `/admin/agents`, plus the aggregates its strip and facets read.
 
@@ -361,6 +489,9 @@ def build_inventory() -> Dict[str, Any]:
     grants_known = True
     try:
         groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+        from src.grant_scopes import carrier_group_id
+
+        everyone_carrier = carrier_group_id()
         for g in resource_grants_repo().list_all(resource_type="agent") or []:
             # Admin writers store their id, the Access page stores their email.
             assigner = (
@@ -372,6 +503,7 @@ def build_inventory() -> Dict[str, Any]:
                 {
                     "group_id": g.get("group_id"),
                     "group": groups.get(g.get("group_id"), g.get("group_id")),
+                    "is_everyone": everyone_carrier is not None and g.get("group_id") == everyone_carrier,
                     "requirement": g.get("requirement") or "available",
                     # Same name -> email chain the history timeline uses for its
                     # actor, so one admin never reads as two different people.
@@ -439,7 +571,22 @@ def build_inventory() -> Dict[str, Any]:
         live_tokens = {}
         logger.exception("admin agents: token read failed; token counts will read as unknown")
 
+    from app.services.agent_activity import RunStates, run_health_for_agents, run_states_for_owner
+
+    found_health = run_health_for_agents([str(r["id"]) for r in raw_rows])
+    run_health = found_health or {}
+    runs = RunStates()
+    for owner_id in sorted({str(r.get("owner_user_id")) for r in raw_rows if r["id"] in run_health}):
+        run_states_for_owner(owner_id, runs)
+    failures = _last_failures(sorted(runs.failed))
     attachment_names: Dict[str, Dict[str, str]] | None = None
+    owner_sign_ins: Dict[str, set[str]] | None = None
+    looks: Dict[str, Dict[str, str]] = {}
+    if avatars_enabled():
+        try:
+            looks = looks_for_agents(raw_rows, allow_ai=False)
+        except Exception:
+            logger.warning("admin agents: avatars unavailable", exc_info=True)
     rows: List[Dict[str, Any]] = []
     for raw in raw_rows:
         knowledge, plugins = _hydrate_builder_axes(
@@ -458,11 +605,20 @@ def build_inventory() -> Dict[str, Any]:
         connection_ids = _connection_ids(scope_by_agent.get(raw["id"], []))
         reach = reach_of({**raw, "knowledge": knowledge, "plugins": plugins, "connections": connection_ids})
         reach.update(
-            knowledge_names=[], plugin_names=[], packages=0, collections=0, memory_domains=0, skills=0, connections=0
+            knowledge_names=[],
+            plugin_names=[],
+            packages=0,
+            collections=0,
+            memory_domains=0,
+            skills=0,
+            connections=0,
+            items=[],
         )
         if knowledge or plugins or connection_ids:
             if attachment_names is None:
                 attachment_names = _attachment_name_lookup()
+            if owner_sign_ins is None and connection_ids:
+                owner_sign_ins = _owner_sign_ins([str(r["id"]) for r in raw_rows])
             reach["packages"] = sum(1 for k in knowledge if str(k) in attachment_names["package"])
             reach["collections"] = sum(1 for k in knowledge if str(k) in attachment_names["collection"])
             reach["memory_domains"] = sum(1 for k in knowledge if str(k) in attachment_names["domain"])
@@ -472,9 +628,28 @@ def build_inventory() -> Dict[str, Any]:
             reach["plugin_names"] = [_plugin_label(str(p)) for p in plugins] + [
                 attachment_names["connection"].get(c, c) for c in connection_ids
             ]
+            knowledge_kinds = (("package", "data_package"), ("collection", "collection"), ("domain", "memory_domain"))
+            reach["items"] = (
+                [
+                    {"type": item_type, "name": attachment_names[kind][str(k)]}
+                    for k in knowledge
+                    for kind, item_type in knowledge_kinds
+                    if str(k) in attachment_names[kind]
+                ]
+                + [{"type": "skill", "name": _plugin_label(str(p))} for p in plugins]
+                + [
+                    {
+                        "type": "connection",
+                        "name": attachment_names["connection"].get(c, c),
+                        "acts_as_owner": c in (owner_sign_ins or {}).get(raw["id"], set()),
+                    }
+                    for c in connection_ids
+                ]
+            )
         rows.append(
             {
                 "id": raw["id"],
+                **({"avatar": looks.get(str(raw["id"]))} if looks else {}),
                 "name": raw.get("name") or raw["id"],
                 "slug": raw.get("slug"),
                 "role": raw.get("role") or "",
@@ -506,6 +681,13 @@ def build_inventory() -> Dict[str, Any]:
                 "live_tokens": live_tokens.get(raw["id"], 0),
                 "tokens_known": tokens_known,
                 "updated_at": str(raw["updated_at"]) if raw.get("updated_at") is not None else None,
+                "run_health": run_health.get(raw["id"]),
+                "run_health_known": found_health is not None,
+                "asking": runs.asking.get(raw["id"], 0),
+                "failed": raw["id"] in runs.failed,
+                "stuck": (run_health.get(raw["id"]) or {}).get("state") == "stuck",
+                "running": raw["id"] in runs.running,
+                "last_failure": failures.get(raw["id"]),
             }
         )
 
@@ -516,6 +698,9 @@ def build_inventory() -> Dict[str, Any]:
     leaver_rows = [
         r for r in rows if r["owner_state"] in ("deactivated", "missing") and (not r["is_default"] or r["live_tokens"])
     ]
+    leaver_ids = {r["id"] for r in leaver_rows}
+    rows = [r for r in rows if not r["is_default"] or r["id"] in leaver_ids]
+    rows.sort(key=lambda r: r["owner_state"] == "system")
     return {
         "rows": rows,
         "total": len(rows),
@@ -552,6 +737,7 @@ def _iso(value: Any) -> str | None:
 
 
 def build_share_history(agent_id: str) -> Dict[str, Any]:
+    from app.services.library_sharing import COVERED_BY_EVERYONE, closed_as_covered
     from src.grant_scopes import EVERYONE_TARGET_LABEL, carrier_group_id
     from src.repositories import audit_repo, share_requests_repo, use_pg, user_groups_repo, users_repo
 
@@ -616,6 +802,7 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
                         "_actor_id": r.get("decided_by"),
                         "note": r.get("note"),
                         **({"via": approval_via[r["id"]]} if kind == "approved" and r["id"] in approval_via else {}),
+                        **({"via": COVERED_BY_EVERYONE} if closed_as_covered(r) else {}),
                     }
                 )
     for kind, action in (("removed", "agent.share_removed"), ("added", "agent.share_added")):

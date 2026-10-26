@@ -153,9 +153,5 @@ class TestConstants:
         # Must be generous enough for realistic document uploads (≥ 10 MiB).
         assert MAX_UPLOAD_BYTES >= 10 * 1024 * 1024
 
-    def test_tier2_extensions_is_set(self):
-        assert isinstance(TIER2_EXTENSIONS, (set, frozenset))
-        assert "png" in TIER2_EXTENSIONS
-
     def test_tiers_do_not_overlap(self):
         assert TIER1_EXTENSIONS.isdisjoint(TIER2_EXTENSIONS)

@@ -1563,25 +1563,34 @@ class TestConcurrentPutSerialization:
 
         seq: list = []
 
-        async def task(label: str) -> None:
-            async with _hold_entity_write_lock("ent-shared"):
-                seq.append(f"{label}-in")
-                # Yield to the scheduler to give the other coroutine a
-                # chance to run if the lock isn't held.
-                await asyncio.sleep(0.01)
-                seq.append(f"{label}-out")
-
         async def driver() -> None:
-            await asyncio.gather(task("A"), task("B"))
+            a_in = asyncio.Event()
+            release_a = asyncio.Event()
+            b_waiting = asyncio.Event()
+
+            async def holder() -> None:
+                async with _hold_entity_write_lock("ent-shared"):
+                    seq.append("A-in")
+                    a_in.set()
+                    await release_a.wait()
+                    seq.append("A-out")
+
+            async def contender() -> None:
+                await a_in.wait()
+                b_waiting.set()
+                async with _hold_entity_write_lock("ent-shared"):
+                    seq.append("B-in")
+                    seq.append("B-out")
+
+            tasks = [asyncio.create_task(holder()), asyncio.create_task(contender())]
+            await b_waiting.wait()
+            assert seq == ["A-in"]
+            release_a.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
 
         asyncio.run(driver())
 
-        # Pairs must NOT interleave — one finishes entirely before
-        # the other starts.
-        assert seq in (
-            ["A-in", "A-out", "B-in", "B-out"],
-            ["B-in", "B-out", "A-in", "A-out"],
-        ), f"per-entity lock failed to serialize: seq={seq}"
+        assert seq == ["A-in", "A-out", "B-in", "B-out"]
 
     def test_per_entity_lock_does_not_serialize_across_entities(self):
         """Different entity_ids get independent locks so unrelated
@@ -1591,22 +1600,32 @@ class TestConcurrentPutSerialization:
 
         seq: list = []
 
-        async def task(label: str, entity: str) -> None:
-            async with _hold_entity_write_lock(entity):
-                seq.append(f"{label}-in")
-                await asyncio.sleep(0.01)
-                seq.append(f"{label}-out")
-
         async def driver() -> None:
-            await asyncio.gather(task("A", "ent-a"), task("B", "ent-b"))
+            a_in = asyncio.Event()
+            release_a = asyncio.Event()
+
+            async def holder() -> None:
+                async with _hold_entity_write_lock("ent-a"):
+                    seq.append("A-in")
+                    a_in.set()
+                    await release_a.wait()
+                    seq.append("A-out")
+
+            async def other_entity() -> None:
+                await a_in.wait()
+                async with _hold_entity_write_lock("ent-b"):
+                    seq.append("B-in")
+                    seq.append("B-out")
+
+            held = asyncio.create_task(holder())
+            await asyncio.wait_for(other_entity(), timeout=5)
+            assert seq == ["A-in", "B-in", "B-out"]
+            release_a.set()
+            await asyncio.wait_for(held, timeout=5)
 
         asyncio.run(driver())
 
-        # Interleaving expected: A-in, B-in, A-out, B-out (or B/A
-        # ordering depending on which coroutine the loop picks first).
-        assert seq[0] in {"A-in", "B-in"}
-        assert seq[1] in {"A-in", "B-in"}
-        assert seq[0] != seq[1], f"entities should have run in parallel — got serial: {seq}"
+        assert seq == ["A-in", "B-in", "B-out", "A-out"]
 
 
 class TestBgTaskIdempotency:
@@ -3110,3 +3129,29 @@ class TestServerSideCoverHero:
         assert r.status_code == 200
         assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
         assert 'fetchpriority="high"' in r.text
+
+
+@pytest.mark.parametrize("mode_on", [False, True])
+def test_a_paused_or_content_admin_reads_no_one_elses_private_markdown(web_client, super_admin_on, mode_on):
+    from app.auth import elevation
+
+    _, owner = _create_user(web_client, "markdown-owner@x.com")
+    response = web_client.post(
+        "/api/store/entities",
+        files={"file": ("s.zip", _make_skill_zip("privmd"), "application/zip")},
+        data={"type": "skill", "description": _OK_DESC, "access": "private"},
+        cookies=owner,
+    )
+    assert response.status_code == 201, response.text
+    eid = response.json()["id"]
+    _, admin = _create_admin(web_client, "markdown-admin@x.com")
+    if mode_on:
+        super_admin_on(["someone-else@x.com"])
+
+    def read(cookies):
+        return web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies).status_code
+
+    missing = web_client.get("/api/store/entities/no-such-entity/markdown", cookies=admin).status_code
+    assert read(owner) == 200
+    assert read(admin) == (404 if mode_on else 200)
+    assert read({**admin, elevation.ELEVATION_COOKIE: elevation.PAUSED}) == missing == 404

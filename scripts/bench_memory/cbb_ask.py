@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import hashlib
 import json
 import threading
@@ -118,7 +120,7 @@ def _usage(session_id: str | None) -> dict[str, list[list]]:
     try:
         from src.repositories import memory_item_usage_repo
 
-        rows = memory_item_usage_repo().list_for_thread("chat", session_id)
+        rows = memory_item_usage_repo().list_for_thread("chat", session_id, reader=MemoryReader.organisation())
     except Exception as exc:  # noqa: BLE001
         return {"error": [[str(exc)[:200]]]}
     out: dict[str, list[list]] = defaultdict(list)

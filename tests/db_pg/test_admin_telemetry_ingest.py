@@ -164,3 +164,71 @@ def test_assigning_and_unassigning_queue_a_projection(admin_client, stored_unass
         conn.execute(sa.text("update jobs set status = 'done' where kind = 'client-session-projection'"))
     assert admin_client.delete(f"/api/admin/telemetry/identities/{identity['id']}").status_code == 204
     assert _projection_jobs() == 2
+
+
+def test_required_overview_marks_members_without_sessions_stale(admin_client, stored_person_session_with_identity):
+    r = admin_client.post("/api/admin/groups", json={"name": "Contractors"})
+    assert r.status_code == 201, r.text
+    group_id = r.json()["id"]
+    users_repo().create(id="late1", email="late@test.com", name="Late")
+    for email in ("analyst@test.com", "late@test.com"):
+        assert admin_client.post(f"/api/admin/groups/{group_id}/members", json={"email": email}).status_code == 201
+    from app.api.tokens import CreateTokenRequest, mint_pat
+    from app.auth.pat_resolver import TELEMETRY_SCOPE
+
+    mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+    )
+    policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
+    assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200
+    r = admin_client.get("/api/admin/telemetry/required", params={"stale_after_days": 30})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [(g["name"], g["found"], g["members"]) for g in body["groups"]] == [
+        ("Contractors", True, 2),
+        ("Nobody", False, 0),
+    ]
+    by_email = {m["email"]: m for m in body["members"]}
+    assert by_email["analyst@test.com"]["stale"] is False and by_email["analyst@test.com"]["last_telemetry_at"]
+    assert by_email["analyst@test.com"]["telemetry_token"] is True
+    assert by_email["late@test.com"]["stale"] is True and by_email["late@test.com"]["last_telemetry_at"] is None
+    assert by_email["late@test.com"]["telemetry_token"] is False
+    assert body["stale_members"] == 1 and body["members"][0]["email"] == "late@test.com"
+
+
+def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import switches
+    from src.repositories import access_token_repo, audit_repo
+
+    client, admin_token = env
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    person = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    assert client.get("/api/admin/telemetry/quiet", headers=admin).status_code == 404
+    assert client.get("/api/me/telemetry", headers=person).status_code == 404
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
+    tokens = access_token_repo()
+    tokens.create(
+        id="tel1", user_id="analyst1", name="telemetry laptop", token_hash="h1", prefix="p1", scopes="telemetry"
+    )
+    tokens.create(id="cli1", user_id="analyst1", name="Agnes CLI", token_hash="h2", prefix="p2")
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("update personal_access_tokens set created_at = :at where id = 'tel1'"),
+            {"at": datetime.now(UTC) - timedelta(hours=48)},
+        )
+    tokens.mark_used("cli1")
+    assert client.get("/api/me/telemetry", headers=person).json()["quiet"] is False
+    body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
+    assert body["quiet_after_hours"] == 24 and body["token_holders"] == 1 and body["members"] == []
+    audit_repo().log(user_id="analyst1", action="session.upload", resource="session:s1", params={})
+    body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
+    assert [(m["email"], m["last_received_at"]) for m in body["members"]] == [("analyst@test.com", None)]
+    mine = client.get("/api/me/telemetry", headers=person).json()
+    assert mine["telemetry_token"] is True and mine["quiet"] is True and mine["last_received_at"] is None
+    _ingest_all("codex_basic", PERSON)
+    assert client.get("/api/admin/telemetry/quiet", headers=admin).json()["members"] == []
+    mine = client.get("/api/me/telemetry", headers=person).json()
+    assert mine["quiet"] is False and mine["last_received_at"] is not None

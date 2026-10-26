@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import base64
 import html
-import io
 import json
-import os
 import re
 import sys
 import unicodedata
@@ -13,9 +11,18 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 
 SITE = Path(__file__).resolve().parent
-PAGES = SITE.parent / "pages"
+sys.path.insert(0, str(SITE.parents[3]))
+
+from app.agnes_features.diagram import Diagram, parse_fields
+from app.agnes_features.diagram import mermaid_source as _mermaid_source
+from app.agnes_features.diagram import parse_diagram as _parse_diagram
+
+ROOT = SITE.parents[3]
+FEATURES = ROOT / "app" / "agnes_features"
+PAGES = FEATURES / "pages"
+MEDIA = FEATURES / "media.json"
 OUT = SITE / "out"
-SHOTS = SITE / "shots"
+SHOTS = ROOT / "app" / "web" / "static" / "agnes-features"
 ASSETS = SITE / "assets"
 
 BASE = "https://agnes.keboola.dev"
@@ -38,6 +45,25 @@ SLUGS = [
 ]
 FRONT = "p00-front"
 TECH = "t-technical-deep-dive"
+APP_SLUGS = {
+    "p00-front": "overview",
+    "p01-ask-agnes": "ask-agnes",
+    "p02-trusted-data": "company-data",
+    "p03-trusted-numbers": "metrics",
+    "p04-company-knowledge": "company-knowledge",
+    "p05-agents": "agents",
+    "p06-artifacts": "artifacts",
+    "p07-data-apps": "data-apps",
+    "p08-skills-and-plugins": "skills-and-plugins",
+    "p09-your-tools": "your-tools",
+    "p10-governance": "governance",
+    "p11-agent-wallet": "agent-wallet",
+    "t-technical-deep-dive": "technical",
+}
+ARTIFACT_SLUGS = {v: k for k, v in APP_SLUGS.items()}
+NEWS_PAGE = "whats-new"
+FEATURE_LINK_RE = re.compile(r"^/features(?:/([a-z0-9-]+))?(?:#([\w-]+))?$")
+CAPABILITY_KEY_RE = r"(?:\s+\[([a-z0-9_]+)\])?"
 
 BADGES = {
     "Available": "avail",
@@ -45,17 +71,33 @@ BADGES = {
     "Experimental": "exp",
 }
 BADGE_RE = "|".join(re.escape(b) for b in sorted(BADGES, key=len, reverse=True))
-CARD_RE = re.compile(r"^\*\*(.+?)\*\*\s+·\s+(" + BADGE_RE + r")\s+—\s+(.*)$", re.DOTALL)
+CARD_RE = re.compile(r"^\*\*(.+?)\*\*\s+·\s+(" + BADGE_RE + r")" + CAPABILITY_KEY_RE + r"\s+—\s+(.*)$", re.DOTALL)
 NEAR_CARD_RE = re.compile(r"^\*\*.+?\*\*\s*·\s*(" + BADGE_RE + r")")
 REQ_LABEL_RE = re.compile(r"\*\*Requires:\*\*\s*")
 REQ_PARA_RE = re.compile(r"^\*\*Requires:\*\*")
 IN_AGNES_RE = re.compile(r"^\*\*In Agnes:\*\*\s*(.*)$", re.DOTALL)
-STATUS_RE = re.compile(r"^>\s*\*\*Status:\*\*\s*(.*)$", re.DOTALL)
+STATUS_RE = re.compile(r"^>\s*\*\*Status:\*\*\s*(.*?)" + CAPABILITY_KEY_RE + r"\s*$", re.DOTALL)
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 ID_SUFFIX_RE = re.compile(r"\s*\{#([\w-]+)\}\s*$")
 LIST_RE = re.compile(r"^\s{0,3}[-*+]\s+|^\s{0,3}\d+[.)]\s+")
 DIVIDER_RE = re.compile(r"^\*?\s*Below: for builders\s*\*?$")
-SLUG_LINK_RE = re.compile(r"^((?:p\d\d-[\w-]+)|(?:t-[\w-]+)|whats-new)(?:#([\w-]+))?$")
+
+
+def parse_feature_link(href: str) -> tuple[str, str | None] | None:
+    m = FEATURE_LINK_RE.match(href)
+    if not m:
+        return None
+    app_slug, anchor = m.group(1), m.group(2)
+    if app_slug is None:
+        return FRONT, anchor
+    if app_slug == NEWS_PAGE:
+        return NEWS_PAGE, anchor
+    artifact_slug = ARTIFACT_SLUGS.get(app_slug)
+    if artifact_slug is None:
+        return None
+    return artifact_slug, anchor
+
+
 SOURCES_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 SPECIAL_FENCES = ("diagram", "screenshot", "chart")
 
@@ -336,9 +378,9 @@ class Renderer:
     def link_target(self, href: str) -> tuple[str, dict[str, str]] | None:
         if href.startswith("#"):
             return href, {"data-local": "1"}
-        m = SLUG_LINK_RE.match(href)
+        m = parse_feature_link(href)
         if m:
-            slug, anchor = m.group(1), m.group(2)
+            slug, anchor = m
             if slug == self.slug:
                 return f"#{anchor or 'top'}", {"data-local": "1"}
             url = self.links.get(slug)
@@ -349,7 +391,7 @@ class Renderer:
             return BASE + href, {"target": "_blank", "rel": "noopener"}
         if re.match(r"^https?://", href):
             return href, {"target": "_blank", "rel": "noopener"}
-        warn(f"{self.slug}.en.md: link target '{href}' is neither a page slug, an anchor nor an app path")
+        warn(f"{APP_SLUGS[self.slug]}.md: link target '{href}' is neither a page slug, an anchor nor an app path")
         return href, {}
 
     def walk_inline(self, children) -> None:
@@ -402,110 +444,24 @@ class Renderer:
         return self.md.renderer.render(tokens, self.md.options, {})
 
 
-def parse_fields(body: str) -> dict[str, str]:
-    fields: dict[str, str] = {}
-    key = None
-    for line in body.split("\n"):
-        m = re.match(r"^([a-z_]+):\s*(.*)$", line)
-        if m:
-            key = m.group(1)
-            fields[key] = m.group(2).strip()
-        elif key and line.strip():
-            fields[key] += " " + line.strip()
-    return fields
-
-
-def short_name(name: str) -> str:
-    return re.sub(r"\s*\(.*\)\s*$", "", name).strip().lower()
-
-
-def parse_diagram(f: dict[str, str], where: str) -> dict:
-    nodes = [n.strip() for n in f.get("nodes", "").split(";") if n.strip()]
-    edges = []
-    issues = []
-    lookup = {n.lower(): n for n in nodes}
-    shorts: dict[str, str] = {}
-    for n in nodes:
-        shorts.setdefault(short_name(n), n)
-
-    def resolve(ref: str) -> str:
-        r = ref.strip()
-        if r.lower() in lookup:
-            return lookup[r.lower()]
-        if r.lower() in shorts:
-            return shorts[r.lower()]
-        cands = [n for n in nodes if n.lower().startswith(r.lower())]
-        if len(cands) == 1:
-            return cands[0]
-        scored = sorted(
-            ((len(os.path.commonprefix([n.lower(), r.lower()])), n) for n in nodes),
-            reverse=True,
-        )
-        if scored and scored[0][0] >= max(10, int(0.6 * len(r))) and (len(scored) == 1 or scored[1][0] < scored[0][0]):
-            issues.append(f"edge endpoint '{r}' not in nodes; matched to '{scored[0][1]}' by prefix")
-            return scored[0][1]
-        issues.append(f"edge endpoint '{r}' not in nodes; added as its own node")
-        nodes.append(r)
-        lookup[r.lower()] = r
-        return r
-
-    for raw in f.get("edges", "").split(";"):
-        raw = raw.strip()
-        if not raw:
-            continue
-        if " -> " not in raw and "->" not in raw:
-            issues.append(f"edge '{raw}' has no '->'")
-            continue
-        a, rest = re.split(r"\s*->\s*", raw, maxsplit=1)
-        if ": " in rest:
-            b, label = rest.split(": ", 1)
-        else:
-            b, label = rest, ""
-        edges.append((resolve(a), resolve(b), label.strip()))
+def parse_diagram(fields: dict[str, str], where: str) -> dict:
+    d, issues = _parse_diagram(fields)
     for msg in issues:
         if where:
             warn(f"{where}: {msg}")
-    return {
-        "title": f.get("title", ""),
-        "kind": f.get("kind", "flow").strip(),
-        "nodes": nodes,
-        "edges": edges,
-        "caption": f.get("caption", ""),
-    }
-
-
-def mm_text(s: str) -> str:
-    return s.replace('"', "#quot;").replace("#", "#35;").replace("#35;quot;", "#quot;").replace(";", ",")
+    return {"title": d.title, "kind": d.kind, "nodes": list(d.nodes), "edges": list(d.edges), "caption": d.caption}
 
 
 def mermaid_source(d: dict) -> str:
-    ids = {n: f"n{i + 1}" for i, n in enumerate(d["nodes"])}
-    kind = d["kind"]
-    if kind == "sequence":
-        out = ["sequenceDiagram"]
-        for n in d["nodes"]:
-            out.append(f"    participant {ids[n]} as {mm_text(n)}")
-        for a, b, label in d["edges"]:
-            out.append(f"    {ids[a]}->>{ids[b]}: {mm_text(label) or ' '}")
-        return "\n".join(out)
-    direction = "TB" if kind == "layers" else "LR"
-    out = [f"flowchart {direction}"]
-    for n in d["nodes"]:
-        label = mm_text(n)
-        label = re.sub(r"\s+\(", "<br/>(", label, count=1)
-        shape = ('(["', '"])') if short_name(n) == "agnes" else ('["', '"]')
-        out.append(f"    {ids[n]}{shape[0]}{label}{shape[1]}")
-    for a, b, label in d["edges"]:
-        if label:
-            quoted = '"' + mm_text(label) + '"'
-            out.append(f"    {ids[a]} -->|{quoted}| {ids[b]}")
-        else:
-            out.append(f"    {ids[a]} --> {ids[b]}")
-    agnes = [ids[n] for n in d["nodes"] if short_name(n) == "agnes"]
-    if agnes:
-        out.append("    classDef agnes fill:#ecfdf5,stroke:#047857,stroke-width:2px,color:#064e3b")
-        out.append(f"    class {','.join(agnes)} agnes")
-    return "\n".join(out)
+    return _mermaid_source(
+        Diagram(
+            title=d["title"],
+            kind=d["kind"],
+            nodes=tuple(d["nodes"]),
+            edges=tuple(d["edges"]),
+            caption=d["caption"],
+        )
+    )
 
 
 def diagram_fallback(d: dict) -> str:
@@ -535,7 +491,7 @@ def render_diagram(fields: dict, where: str) -> str:
         )
         title, caption = d["title"], d["caption"]
         open_btn = f'<button type="button" class="dg-open" hidden data-close="{esc(t["close"])}">{esc(t["open_full"])}</button>'
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         warn(f"{where}: diagram could not be parsed ({exc}); rendered as a field list")
         title, caption = fields.get("title", ""), fields.get("caption", "")
         rows = "".join(
@@ -558,30 +514,22 @@ _IMG_CACHE: dict[str, str] = {}
 SHOW_PLACEHOLDERS = False
 
 
+def media_manifest() -> dict[tuple[str, int], str]:
+    doc = json.loads(MEDIA.read_text(encoding="utf-8"))
+    return {(e["page"], e["n"]): e["file"] for e in doc["images"]}
+
+
 def shot_image(slug: str, n: int) -> str | None:
-    for ext in ("png", "jpg", "jpeg", "webp"):
-        p = SHOTS / f"{slug}-{n}.{ext}"
-        if p.exists():
-            key = str(p)
-            if key not in _IMG_CACHE:
-                try:
-                    from PIL import Image
-                except ImportError:
-                    sys.exit(
-                        "Screenshots found in site/shots but Pillow is missing: add `--with pillow` to the uv command."
-                    )
-                src = Image.open(p)
-                if src.format == "JPEG" and src.width <= 1600:
-                    _IMG_CACHE[key] = "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode()
-                    return _IMG_CACHE[key]
-                img = src.convert("RGB")
-                if img.width > 1600:
-                    img = img.resize((1600, round(img.height * 1600 / img.width)), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                img.save(buf, "JPEG", quality=82, optimize=True, progressive=True)
-                _IMG_CACHE[key] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-            return _IMG_CACHE[key]
-    return None
+    name = media_manifest().get((APP_SLUGS[slug], n))
+    if not name:
+        return None
+    p = SHOTS / name
+    if not p.exists():
+        return None
+    key = str(p)
+    if key not in _IMG_CACHE:
+        _IMG_CACHE[key] = "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode()
+    return _IMG_CACHE[key]
 
 
 def render_screenshot(fields: dict, slug: str, n: int) -> str:
@@ -747,7 +695,7 @@ def process_lines(
                     t2 = joined(lines, a2, b2, strip_list=(kind2 == "item"))
                     m2 = CARD_RE.match(t2)
                     if m2:
-                        ctext = m2.group(3)
+                        ctext = m2.group(4)
                         parts = REQ_LABEL_RE.split(ctext, maxsplit=1)
                         requires = parts[1].strip() if len(parts) == 2 else ""
                         cards.append(
@@ -1001,9 +949,9 @@ def md_special(info: str, fields: dict) -> list[str]:
 def md_link_rewrite(text: str, slug: str, links: dict) -> str:
     def repl(m: re.Match) -> str:
         label, href = m.group(1), m.group(2)
-        sm = SLUG_LINK_RE.match(href)
+        sm = parse_feature_link(href)
         if sm:
-            target, anchor = sm.group(1), sm.group(2)
+            target, anchor = sm
             if target == slug:
                 return f"[{label}](#{anchor})" if anchor else label
             url = links.get(target)
@@ -1056,7 +1004,7 @@ def main() -> None:
     shotlist: list[dict] = []
     report = []
     for slug in SLUGS:
-        path = PAGES / f"{slug}.en.md"
+        path = PAGES / f"{APP_SLUGS[slug]}.md"
         if not path.exists():
             warn(f"{slug}: missing source; skipped")
             continue

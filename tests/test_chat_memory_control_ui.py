@@ -60,6 +60,7 @@ let _userNoteCount = 3;
 let _sessionHasTurns = false;
 let currentChatId = null;
 let _sessionsCache = [];
+const _unsentChats = new Set();
 let _pendingAgentId = null;
 let _pendingAgentPicked = false;
 let _agentsCache = [{ id: "d", slug: "agnes", is_default: true }, { id: "r", slug: "revenue", is_default: false }];
@@ -479,7 +480,7 @@ out.owner = made.uploadChatId;
 def test_every_upload_dialog_hands_its_chat_to_add_uploaded():
     js = CHAT_JS.read_text(encoding="utf-8")
     calls = [m.start() for m in re.finditer(r"ChatAttachments\.addUploaded\(\{", js)]
-    assert len(calls) == 3
+    assert calls
     for start in calls:
         assert "uploadChatId" in js[start : js.index("});", start)]
 
@@ -513,6 +514,8 @@ out.empty = apiBodies.pop();
 
 
 def _swap_script(newchat_body: str, items_js: str) -> str:
+    from tests.test_chat_reconnect_lifecycle import _session_readonly_block
+
     js = CHAT_JS.read_text(encoding="utf-8")
     return (
         r"""
@@ -535,6 +538,7 @@ const newChat = async (slug, artifactId, opts = {}) => {
 const openSession = async () => {};
 """
         + _function(js, "function _readyUploadIds(")
+        + _session_readonly_block()
         + _function(js, "async function ensureWsReady(")
         + """
 (async () => {

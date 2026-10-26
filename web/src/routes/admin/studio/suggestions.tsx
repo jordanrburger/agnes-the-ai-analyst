@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../../patterns'
 import { studioSuggestionsApi } from '../../../features/studio-suggestions/api'
 import {
@@ -57,9 +57,6 @@ function StudioSuggestionsRoute() {
   const client = useMemo(() => studioSuggestionsApi(api), [api])
   const { suggestion: targetId = '' } = Route.useSearch()
   const queryClient = useQueryClient()
-  // The Jinja twin reports through the global `window.appToast`, not a page
-  // `.toast-stack` of its own — so this page does too.
-  const toast = useAppToast()
   const [status, setStatus] = useState<SuggestionStatus>('pending')
   // One entry per write in flight, so approving one row does not disable
   // another's buttons — React Query's own `isPending` reports only the most
@@ -99,7 +96,7 @@ function StudioSuggestionsRoute() {
 
   useEffect(() => {
     if (suggestions.error) toast('Failed to load: ' + suggestions.error.message, 'error')
-  }, [suggestions.error, toast])
+  }, [suggestions.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
 

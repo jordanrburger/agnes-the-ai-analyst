@@ -9,9 +9,9 @@ Verifies that parquet_month_lock correctly:
   issues in the same month produce a Parquet file with all issues
 """
 
+import fcntl
 import json
 import threading
-import time
 from pathlib import Path
 
 import pandas as pd
@@ -20,9 +20,20 @@ import pytest
 from connectors.jira.file_lock import parquet_month_lock
 
 
+def _held(lock_path: Path) -> bool:
+    with open(lock_path, "w") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(probe, fcntl.LOCK_UN)
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Helpers for integration test
 # ---------------------------------------------------------------------------
+
 
 def _make_minimal_issue_json(issue_key: str, created_at: str) -> dict:
     """Build a minimal raw Jira JSON that passes through transform_issue()."""
@@ -79,14 +90,6 @@ def _make_minimal_issue_json(issue_key: str, created_at: str) -> dict:
 class TestBasicParquetLock:
     """Context manager acquires and releases the parquet month lock cleanly."""
 
-    def test_lock_creates_lock_file(self, tmp_path: Path) -> None:
-        output_dir = tmp_path / "parquet"
-        output_dir.mkdir()
-
-        with parquet_month_lock(output_dir, "2025-01"):
-            lock_file = output_dir / ".locks" / "parquet-2025-01.lock"
-            assert lock_file.exists(), "Lock file should exist while lock is held"
-
     def test_lock_file_persists_after_release(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
         output_dir.mkdir()
@@ -100,13 +103,15 @@ class TestBasicParquetLock:
     def test_lock_can_be_reacquired(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
         output_dir.mkdir()
+        lock_path = output_dir / ".locks" / "parquet-2025-03.lock"
 
         with parquet_month_lock(output_dir, "2025-03"):
-            pass
+            assert _held(lock_path)
+        assert not _held(lock_path)
 
-        # Should not block
         with parquet_month_lock(output_dir, "2025-03"):
-            pass
+            assert _held(lock_path)
+        assert not _held(lock_path)
 
     def test_locks_dir_created_when_missing(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
@@ -134,36 +139,42 @@ class TestConcurrentParquetLock:
     """Two threads cannot hold the same month lock simultaneously."""
 
     def test_mutual_exclusion_same_month(self, tmp_path: Path) -> None:
-        """Prove two threads locking the same month do not overlap."""
         output_dir = tmp_path / "parquet"
         output_dir.mkdir()
+        lock_path = output_dir / ".locks" / "parquet-2025-01.lock"
 
         order: list[str] = []
-        barrier = threading.Barrier(2)
+        holder_in = threading.Event()
+        release_holder = threading.Event()
 
-        def worker(name: str) -> None:
-            barrier.wait()
+        def holder() -> None:
             with parquet_month_lock(output_dir, "2025-01"):
-                order.append(f"enter:{name}")
-                time.sleep(0.1)
-                order.append(f"exit:{name}")
+                order.append("enter:A")
+                holder_in.set()
+                release_holder.wait(timeout=5)
+                order.append("exit:A")
 
-        t1 = threading.Thread(target=worker, args=("A",))
-        t2 = threading.Thread(target=worker, args=("B",))
+        def contender() -> None:
+            with parquet_month_lock(output_dir, "2025-01"):
+                order.append("enter:B")
+
+        t1 = threading.Thread(target=holder)
         t1.start()
+        assert holder_in.wait(timeout=5)
+        assert _held(lock_path)
+
+        t2 = threading.Thread(target=contender)
         t2.start()
+        assert _held(lock_path)
+        assert order == ["enter:A"]
+
+        release_holder.set()
         t1.join(timeout=5)
         t2.join(timeout=5)
 
-        assert len(order) == 4, f"Expected 4 events, got {order}"
-
-        first = order[0].split(":")[1]
-        second = order[2].split(":")[1]
-        assert order[0] == f"enter:{first}"
-        assert order[1] == f"exit:{first}"
-        assert order[2] == f"enter:{second}"
-        assert order[3] == f"exit:{second}"
-        assert first != second
+        assert not t1.is_alive() and not t2.is_alive()
+        assert order == ["enter:A", "exit:A", "enter:B"]
+        assert not _held(lock_path)
 
     def test_counter_integrity_under_contention(self, tmp_path: Path) -> None:
         """Multiple threads incrementing a shared counter must not lose updates."""
@@ -185,10 +196,7 @@ class TestConcurrentParquetLock:
                     value += 1
                     counter_file.write_text(str(value))
 
-        threads = [
-            threading.Thread(target=increment_worker)
-            for _ in range(num_threads)
-        ]
+        threads = [threading.Thread(target=increment_worker) for _ in range(num_threads)]
         for t in threads:
             t.start()
         for t in threads:
@@ -197,8 +205,7 @@ class TestConcurrentParquetLock:
         expected = num_threads * increments_per_thread
         actual = int(counter_file.read_text())
         assert actual == expected, (
-            f"Counter should be {expected} but got {actual} "
-            f"(indicates lost updates due to missing mutual exclusion)"
+            f"Counter should be {expected} but got {actual} (indicates lost updates due to missing mutual exclusion)"
         )
 
 
@@ -213,34 +220,22 @@ class TestDifferentMonthsNotBlocked:
     def test_different_months_lock_concurrently(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
         output_dir.mkdir()
+        locks_dir = output_dir / ".locks"
 
-        timings: dict[str, dict[str, float]] = {}
-        barrier = threading.Barrier(2)
+        inside: list[str] = []
 
-        def worker(month_key: str) -> None:
-            barrier.wait()
-            with parquet_month_lock(output_dir, month_key):
-                timings[month_key] = {"enter": time.monotonic()}
-                time.sleep(0.15)
-                timings[month_key]["exit"] = time.monotonic()
+        def other() -> None:
+            with parquet_month_lock(output_dir, "2025-02"):
+                inside.append("2025-02")
 
-        t1 = threading.Thread(target=worker, args=("2025-01",))
-        t2 = threading.Thread(target=worker, args=("2025-02",))
-        t1.start()
-        t2.start()
-        t1.join(timeout=5)
-        t2.join(timeout=5)
-
-        assert "2025-01" in timings and "2025-02" in timings
-
-        jan = timings["2025-01"]
-        feb = timings["2025-02"]
-
-        overlap = jan["enter"] < feb["exit"] and feb["enter"] < jan["exit"]
-        assert overlap, (
-            f"Different month locks should allow concurrent access. "
-            f"Jan: {jan}, Feb: {feb}"
-        )
+        with parquet_month_lock(output_dir, "2025-01"):
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(timeout=5)
+            assert not t.is_alive()
+            assert inside == ["2025-02"]
+            assert _held(locks_dir / "parquet-2025-01.lock")
+            assert not _held(locks_dir / "parquet-2025-02.lock")
 
     def test_separate_lock_files_created(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
@@ -306,10 +301,7 @@ class TestParquetLockIntegration:
             except Exception as e:
                 errors.append(f"Exception for {issue_key}: {e}")
 
-        threads = [
-            threading.Thread(target=transform_worker, args=(key,))
-            for key in issue_keys
-        ]
+        threads = [threading.Thread(target=transform_worker, args=(key,)) for key in issue_keys]
         for t in threads:
             t.start()
         for t in threads:
@@ -372,10 +364,7 @@ class TestParquetLockIntegration:
             except Exception as e:
                 errors.append(f"Exception for {issue_key}: {e}")
 
-        threads = [
-            threading.Thread(target=transform_worker, args=(key,))
-            for key in all_keys
-        ]
+        threads = [threading.Thread(target=transform_worker, args=(key,)) for key in all_keys]
         for t in threads:
             t.start()
         for t in threads:

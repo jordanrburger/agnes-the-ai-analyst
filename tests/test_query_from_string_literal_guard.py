@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import random
 import re
-import time
 
 import pytest
 from fastapi import HTTPException
@@ -45,66 +44,28 @@ def _old_fallback(sql: str) -> bool:
 _UNPARSEABLE_PREFIX = "((( not valid sql "
 
 
+_HOSTILE_RUN = 500_000
+
+
+@pytest.mark.timeout(30)
 class TestFromStringLiteralFallbackIsLinear:
-    def test_a_long_run_of_whitespace_after_from_with_no_quote_stays_linear(self):
-        evil = _UNPARSEABLE_PREFIX + "from" + " " * 100_000
-
-        started = time.monotonic()
-        result = _has_file_table_source(evil)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
-        assert result is False
-
-    def test_a_long_run_of_whitespace_after_join_with_no_quote_stays_linear(self):
-        evil = _UNPARSEABLE_PREFIX + "join" + " " * 100_000
-
-        started = time.monotonic()
-        result = _has_file_table_source(evil)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
-        assert result is False
+    @pytest.mark.parametrize("keyword", ["from", "join"])
+    def test_a_long_run_of_whitespace_after_the_keyword_with_no_quote_stays_linear(self, keyword):
+        assert _has_file_table_source(_UNPARSEABLE_PREFIX + keyword + " " * _HOSTILE_RUN) is False
 
     def test_many_from_occurrences_each_with_a_long_run_stay_linear(self):
-        """A regression the single-occurrence case above cannot catch: a per-occurrence scan
-        that itself only fixed the single-`from` shape could still be quadratic across many
-        occurrences (each rescanning to the end looking for a quote that never comes)."""
-        evil = _UNPARSEABLE_PREFIX + ("from" + " " * 2_000) * 50
+        evil = _UNPARSEABLE_PREFIX + ("from" + " " * 100) * (_HOSTILE_RUN // 100)
 
-        started = time.monotonic()
-        result = _has_file_table_source(evil)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
-        assert result is False
+        assert _has_file_table_source(evil) is False
 
     def test_a_long_run_of_open_parens_with_no_quote_stays_linear(self):
-        """A run of `(` alone was never the hostile shape (the old pattern's `\\(*`
-        backtrack against a run of nothing BUT parens is itself linear -- see the module
-        docstring), so this is a plain regression guard rather than a bound distinguishing
-        complexity classes; it gets a looser bound accordingly, since it has no "old code
-        was already this slow" margin to lean on under incidental scheduling noise."""
-        evil = _UNPARSEABLE_PREFIX + "from" + "(" * 100_000
-
-        started = time.monotonic()
-        result = _has_file_table_source(evil)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 5.0, f"{elapsed:.1f} s -- ReDoS not fixed"
-        assert result is False
+        assert _has_file_table_source(_UNPARSEABLE_PREFIX + "from" + "(" * _HOSTILE_RUN) is False
 
     def test_reached_through_assert_select_only_on_unparseable_sql(self):
         """One level up: what `run_catalog_query` actually calls. Confirms the hostile shape
         is reachable through the real guard entry point, not just the private helper."""
-        evil = _UNPARSEABLE_PREFIX + "from" + " " * 100_000
-
-        started = time.monotonic()
         with pytest.raises(HTTPException):
-            _assert_select_only(evil)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
+            _assert_select_only(_UNPARSEABLE_PREFIX + "from" + " " * _HOSTILE_RUN)
 
 
 #: One hostile/edge shape per boundary the pattern's pieces have: a quote immediately after

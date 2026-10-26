@@ -113,22 +113,46 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
+
+So an instance whose prod reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+with a non-empty VM `domain` (the reader-host site block has no `tls`
+directive, so Caddy's automatic HTTPS gets it a public ACME certificate
+whatever the primary site's issuer is; an explicit reader host does not stand
+in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    tls_mode       = "caddy"
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
@@ -146,7 +170,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
@@ -242,6 +267,12 @@ needs `docker compose up -d --force-recreate app` to be read.
 Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
 (copy the objects first, then change `instance.yaml`), never a setting.
+
+**Adding an `artifacts:` setting.** Declare it in `app/api/admin.py`
+`_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set) so an admin can
+change it in `/admin/server-config`, or add it to the `NOT_EDITABLE` allowlist
+in `tests/test_artifacts_config_editable.py` with the reason it stays
+file-only. That test fails on a key the resolver reads that is in neither.
 
 **Credentials.** The access key and secret key are a pair of vault rows
 (`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
@@ -635,8 +666,15 @@ to 50 queries per bundle, SQL capped at 20 000 chars. Validation
 `ATTACH`/`DETACH`/`INSTALL`/`LOAD`/`COPY`/`EXPORT DATABASE`/`IMPORT
 DATABASE`/`read_*()`/`glob()`/`parquet_scan()`/any `s3://`-style URL, so a
 future relaxation of the query route's own list can never quietly widen
-what an artifact may execute. `max_rows` defaults to 5000 and is hard-capped
-at 50 000 regardless of what the bundle asks; a `query_mode='remote'` table
+what an artifact may execute. `max_rows` is optional and hard-capped at
+50 000 regardless of what the bundle asks. An omitted `max_rows` is stored
+omitted and resolved at run time to the instance's `max_rows_per_query`, so
+it follows that setting when an admin changes it. Bundles published before
+this rule were stored with `"max_rows": 5000` written in (the old default
+was materialised into the canonical `queries.json`); they keep 5000 until
+republished without it, because rewriting them would change their
+`queries_hash` and with it the code-review binding, the data token's `qh`
+and every snapshot and cache keyed on the manifest hash. A `query_mode='remote'` table
 is refused unless the artifact's `remote_allowed` is set (a remote query
 costs money on somebody else's warehouse and a document can re-run it on
 every reader's visit). Re-validated at every run, never trusted from
@@ -786,7 +824,8 @@ on a `shared`-mode artifact behind a `public` link with no password (and
 external access allowed), an anonymous reader's document gets the
 helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
 answer it — without an `Authorization` header — with the stored snapshot,
-read-only (`can_refresh: false`; refresh and job status still need a
+read-only (`can_refresh: false` and `next_allowed_at: null`, since
+this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
@@ -817,8 +856,9 @@ half-open, and must lie within the entry's own `time_range`.
 
 `shared` mode queues an `artifacts-filtered-run` worker job under the
 artifact's data identity (`202 {run_key, result_url}`, poll `GET
-.../runs/{run_key}`); `viewer` mode runs inline as the reader and stays
-`unverified` (`viewer_mode`); a remote table stays `remote_table`. The result
+.../runs/{run_key}`); `viewer` mode runs inline as the reader and is verified like any other run
+(`verified_narrowed` when the reader's access narrowed it); a remote table
+stays `remote_table`. The result
 is cached for the artifact's refresh interval under a key made of the
 instance, artifact, query, manifest hash, approval, compiler version, data
 generation, effective principal and the canonical typed filters with resolved
@@ -873,7 +913,11 @@ For the rightful reader the answer is `state: "ready"` with the record,
 recomputed; a new number needs a new refresh.
 
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
-[Limits and usage](#limits-and-usage) for where they are set):
+[Limits and usage](#limits-and-usage) for where they are set and which are
+editable in `/admin/server-config`). A query's effective row cap is
+`max_rows_per_query` when it declares no `max_rows`, and the lower of the two
+when it does (a declared `max_rows` is at most 50000), so raising the
+instance limit lifts every query that names no limit of its own:
 
 | Limit | Default |
 |---|---|
@@ -883,10 +927,38 @@ recomputed; a new number needs a new refresh.
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
 | per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
+| queries one reader's refresh runs at once (`viewer_query_concurrency_per_reader`, 1 to 16) | 4 |
+| queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
+
+**Parallel per-reader refresh.** A per-reader (`viewer` mode) refresh runs
+its queries in parallel, under two caps. `viewer_query_concurrency_per_reader`
+bounds one reader across everything they refresh at once (two reports open
+side by side share it), and never exceeds one fewer than the per-user
+concurrent-scan limit the running process enforces
+(`api.scan.max_concurrent_per_user`, read when the process starts), so a
+reader's own scans keep a slot. With that limit at 1 there is no slot to
+spare: a refresh then runs one query at a time and uses the reader's only
+slot. A query waiting for a slot re-checks both caps at least once a second,
+so a raised cap lets it run without waiting for another query to finish.
+`viewer_query_concurrency_total` bounds every reader together in one server
+process, so ten readers opening a 16-query report run at most that many
+queries, not 40. A query that finds no free slot waits; if none frees up
+within `query_timeout_s` it does not run, and that query alone reports the
+server as busy, keeping its last good rows the way any transient failure
+does. Neither cap covers shared-mode refreshes or filtered runs.
+
+Both are editable in `/admin/server-config` (Integrations, advanced) or with
+`agnes admin config apply`, and are read on every refresh: a save applies to
+the next query that asks for a slot, with no restart. Raising them trades
+memory and CPU for speed: each running query holds its result, and a
+BigQuery or DuckDB scan its working set, in the one server process, so raise
+`viewer_query_concurrency_total` together with the machine's memory and
+cores, and lower it if the server stalls or runs out of memory under many
+readers.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
@@ -958,8 +1030,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only
@@ -977,15 +1051,32 @@ An entry may also carry `"reader_filters": ["country"]` and
   the refresh commit therefore turns the entry into a lapsed one instead of a
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
-  `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
-  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
   object of a result that is missing, or whose `result_id` differs from the
   row's, is not verified. The projection is `{status, reason, kind, metric_id,
   metric_name, approved_by_email, data_as_of, expires_at, checked_at,
-  result_id}`; raw evidence is never returned.
+  result_id, data_mode}`; raw evidence is never returned.
+  Verification follows how a number is computed, not who looks, so `shared`
+  and `viewer` entries run the same evaluator. `verified_narrowed` is set only
+  after every other check passes and the run's recorded `execution_scope` has
+  `scoped: true` (an applied access policy or row filter on a table the query
+  read, recorded conservatively). A result with no recorded scope (stored
+  before it was kept) is `unverified` `scope_unknown` until refreshed, never
+  silently `verified`. Labels: `Verified calculation · your data` (viewer),
+  `Verified calculation · shared data` (shared); a reader-chosen filter keeps
+  its own "Filtered by" note. A viewer entry's evidence lives in the reader's
+  cached result (`result_id`, bounded TTL); `GET /p/{share}/numbers` shows that
+  reader's latest cached results, or exactly the result named by `?result=`
+  (expired → explained, never recomputed; another reader's id answers like an
+  unknown one), never executes anything, and lists entries that never ran as
+  pending. The `GET /p/{share}/data` manifest carries `numbers`, the one
+  capability that gates both the reader menu's Check numbers and the
+  `<agnes-provenance>` link (switch, shared or viewer mode, verifiable entries,
+  signed-in reader).
 - **Who sees the SQL.** The compiled SQL, parameters and dependency tables
   (`verification_detail`) appear only on the inspection page and in
   authenticated `GET /api/artifacts/{id}/data[/{name}]`, the CLI and MCP
@@ -1042,14 +1133,11 @@ An entry may also carry `"reader_filters": ["country"]` and
   query or its owner changed → `lapsed` `definition_changed`; a newer
   certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
   is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
-  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`); and the
-  artifact's data identity (now and when the rows were produced) is the
-  certification's reference owner, otherwise `unverified`
-  `identity_mismatch`. A certification made by a human owner therefore does
-  not verify an artifact that runs as a service account: the check proves the
-  result as that person, and access policies can give another account other
-  rows. `shared_identity` is not a difference: it only makes BigQuery
-  passthrough tables refuse, never widens what is read. `certification_revoked`
+  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
+  execution identity is no longer compared with the certification's reference
+  owner: a different account is not a verification failure, and a run whose
+  access narrowed it is `verified_narrowed`. The ownership integrity checks
+  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
   and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
   26 hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will
@@ -1124,7 +1212,11 @@ allowlist with no author callbacks.
   by query plus canonical selection, ignores a response for an older
   selection, shows a pending card while the run is out (never new selection
   over old rows), and prints the selection echoed by the result. A query
-  that does not allow the dimension shows *Filter not applicable*; a KPI
+  that does not allow the dimension names why in the card: the manifest entry
+  carries `reader_filter_reasons` (dimension to `owner_disallowed`,
+  `not_a_contract_dimension` or `entry_not_opted_in`) and
+  `reader_time_range_reason`, derived next to `FilteredRuns._policy()`, and the
+  server still refuses what the policy does not allow; a KPI
   target that does not follow the selection says so. The chip and the
   *Check numbers* link bind to the filtered result's `result_id`
   (`/numbers?result=<id>`; the docked frame passes the id in the
@@ -1145,6 +1237,20 @@ The artifact-publisher skill documents the contract in
 through `GET /skill`.
 
 ### Viewer data: approved authors and a security check per version
+
+**Activation.** Creation sets no data mode (`none`), so a report starter has
+no data until `artifact_data_settings` selects one; the starter and the
+publisher skill recommend `viewer` and `shared` only with an explicitly chosen
+audience-covering service account. `viewer` runs on the reader's first data
+request: `GET /data/{name}` answers `409 refresh_required`, the helper follows
+it with `POST /data/refresh`. While the version's security check is pending
+the same request answers `409 code_review_pending`; the helper then polls
+`GET /data` (5 s, backing off, at most five minutes) and re-announces its
+data when the hold lifts, so panels load without a page reload. `shared`
+enqueues one deduplicated refresh (`LiveDataService.enqueue_initial_run`) when
+a published head carries queries or the mode is switched to `shared`, only if
+the audience rule holds and some query has no current snapshot; an unchanged
+manifest keeps its snapshot, a changed one is run again.
 
 In `viewer` mode each query runs as the reader and **the reader's own rows
 are handed to the author's JavaScript**. The document is sandboxed (opaque
@@ -1335,6 +1441,16 @@ data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
+**The account must read the queried tables.** Switching an artifact to
+`shared` (`PUT …/data-settings`), and publishing a version of an artifact
+that is already `shared`, also checks that the backing account can read
+every table the queries use (`can_access_table` as the account, the same
+check the refresh makes). Otherwise the write is refused with `409
+identity_cannot_read` and `tables` naming what the account cannot read,
+instead of being accepted and every refresh then failing on access. The
+fix is an admin's: grant the account a data package carrying those tables
+through one of its groups.
+
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
 `PUT …/visibility`, and an Admin's ownership transfer — carries who is not
@@ -1426,18 +1542,19 @@ readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
 places the row last rather than revealing its rank.
 
-### Personal tags
+### Personal labels (My labels)
 
-Any caller can put **private tags** on any artifact they can read — their
+Any caller can put **private labels** (the UI says "My labels"; the API and storage keep the name `tags`) on any artifact they can read — their
 own folders for keeping many artifacts in order. Nobody else sees them, the
-owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
+owner included. A label is trimmed, lower-cased, 1-40 characters, at most 20
 per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
 you cannot read is the usual `404 artifact_not_found`. Stored in
 `artifact_user_tags` (Postgres-only, migration `0156_artifact_user_tags`),
 which cascades away with the artifact or the account.
 
-- Web: the `+ tag` button on a row (autocompletes from your tags), `×` on a
-  chip to remove it, and the **My tags** sidebar as folders with counts.
+- Web: the **Add my label…** action on the bar for ticked rows (autocompletes
+  from your labels), `×` on a chip to remove it, and the **My labels** sidebar
+  as folders with counts.
 - REST: `GET /api/artifacts/tags`, `PUT /api/artifacts/{id}/tags` with
   `{tags?, add?, remove?}`, `GET /api/artifacts?tag=…`.
 - CLI: `agnes artifact tag <id> --add x --remove y [--clear]`,
@@ -1521,6 +1638,16 @@ is one more entry.
 The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
 
 ### Summaries and keywords
+
+The keywords of the served version are the artifact's **public tags**: every
+reader sees them, the list and its **Tags** facet filter by them (`topic=` in the
+list URL, `keyword=` on the API), and `head_topics` / `all_topics` are their
+normalized form. They are separate from the private **My labels**
+(`my_tags`). An Editor edits the tags of the served head with the summary
+edit below, without publishing a version (the **Tags** field on the detail
+page). A publish that sends no `keywords` inherits the served head's; an
+explicit `[]` clears them (`ArtifactsService.submit_version`). A summary is
+not inherited.
 
 Every **version** carries an optional `summary` (one or two sentences, at
 most 2000 characters) and `keywords` (at most 20, each at most 40
@@ -1627,18 +1754,46 @@ read, in order:
    `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
    tools). It is an attribute of the artifact, like its title: setting or
    clearing it publishes no version.
-2. **extracted** - the head version's own image: a `data:` URI in
-   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
-   least 400x200 px. `ArtifactsService._write_version` extracts it before the
-   version is finalized and stores it beside the version's other blobs
+2. **extracted** - an image derived from the head version's own document, set
+   when the version is written. It is the `data:` URI in
+   `<meta property="og:image">`; images elsewhere in the document never become
+   the cover, so the author stays in control of it. When the document names no
+   usable one, it is the web editor's capture of the top of the document
+   (below). `ArtifactsService._write_version` stores it before the version is
+   finalized, beside the version's other blobs
    (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
-   the version. Extraction examines at most 8 `data:` candidates and never fails
-   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+   the version (also when the publish is aborted after the blob went up).
+   Extraction examines at most 8 `data:` candidates and never fails a publish.
+   Agnes never fetches an `http(s)` image: only `data:` URIs count. The cover
+   belongs to the version: the card follows the head version, a pinned head
+   keeps its own, and a new head without one returns to the generated card,
+   never to an older screenshot.
 3. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
    It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
    input and the renderer version, so a changed input renders a new card and
    queues the stale one for deletion.
+
+**Editor capture.** With `artifact_web_editor` on, the web editor captures the
+top of the document when a person presses Publish (`web/src/features/artifact-editor/coverCapture.ts`,
+the MIT `modern-screenshot` library, loaded on demand): the editor's own page
+width, fonts and settings, cropped to 1200x630 and sent as JPEG (at most
+300 KB) in the optional `snapshot_cover` field of
+`POST /api/artifacts/working-copies/{id}/publish`. Capture runs after autosave
+has settled, on the revision being published, with editing blocked, makes one
+attempt of about 3 seconds and is skipped when it cannot be trusted: a raw HTML
+or diagram block in the crop, an open assistant proposal or quote highlight, a
+change during capture, or too large a document. Toolbar, selection, resize
+handles, placeholders and widgets are left out, and only `data:` images and the
+bundled `/static/artifacts/fonts/` files are read. In Slides mode the capture
+stops at the first page break. The server treats the field as untrusted
+optional input: the model field is unbounded so a bad value never becomes a 422, the helper accepts images up to the same 2 MiB as covers (the browser aims for 300 KB), the publish route's request body is capped at the base64 size of a 2 MiB cover plus 256 KiB (`app/middleware/artifacts_body_limit.py`, answering the usual `413`), and any problem (wrong type, too large, not an image) discards it,
+logs a reason code and the ids, never the image, and the publish still
+succeeds; a `413` makes the browser retry once without it. A valid `og:image`
+in the document wins over the capture, and a malformed one falls back to it. A
+retried publish of the same revision returns the original version and never
+replaces its cover. The screenshot shows document text, so a public cover can
+be cached by link previews on other services like any other cover.
 
 Every author and extracted image is normalised by `src/artifacts/covers.py`:
 scaled to fit and letterboxed on a colour sampled from the image edge, then
@@ -1786,6 +1941,32 @@ similar) the secret can be ignored. A webhook auto-deactivates after
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
 
+**Auth header.** A receiver that wants a credential of its own (an API key
+behind a gateway) can be given ONE extra request header, added to every
+delivery and every test send beside `x-agnes-signature`, which never changes.
+`POST /api/artifacts/{id}/webhooks` and `.../webhooks/test-url` take
+`auth_header: {name, value}` (CLI `--header "Name: value"` or `--header-stdin`;
+MCP `header_name` + `header_value`). The name is `Authorization` or
+`X-<Name>` (at most 64 characters); Agnes' own and proxy names (`x-agnes-*`,
+`x-forwarded-*`, `x-real-ip`, `x-original-url`, `x-rewrite-url`, `proxy-*`,
+`Host`, `Content-Type`, `Content-Length`, `Cookie`, `Transfer-Encoding`,
+`Connection`) are refused, as is a value that is not visible ASCII of 1 to
+4096 characters or that starts or ends with a space (`422 invalid_auth_header`,
+which never repeats the value). The value is stored encrypted with the server's
+vault key, bound to the webhook, its artifact and its URL, and is never
+returned: lists show `auth_header_name` and `auth_header_set`. With no vault key
+configured the call is `409 vault_key_not_configured` (`vault_key_invalid` when
+the key is malformed). A delivery whose header cannot be decrypted (key
+rotated, row tampered with) is not sent without it: it counts as a failed
+delivery and is retried. A webhook has no edit route, so rotating the header
+means deleting the webhook and adding a new one: the new webhook has a new
+signing secret, deliveries made in between are not replayed, and a delivery
+already in flight may still complete with the old header. Errors in test
+results and logs are generic (`connection failed`, `timed out`, `url
+refused: …`, `the receiver answered HTTP 4xx`), never the header or the
+receiver's reply. The detail page lists the header name next to the URL; it has
+no field to enter one, so use the CLI, the API or an agent.
+
 **Send test before saving.** Next to the URL field, *Send test* posts one
 signed `kinds: ["test"]` delivery to the URL you typed, before any webhook
 exists — `POST /api/artifacts/{id}/webhooks/test-url {url}` (manage; `agnes
@@ -1849,7 +2030,7 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `agnes` — the bell icon (top right) and the agent's conversation history
     (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
     until Agnes can push to you there they are disabled with the next step —
-    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    *Connect Telegram in your profile* (`/settings/notifications`), *Connect
     Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
     the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
@@ -1860,7 +2041,13 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     the instruction to copy) and *Refresh agents* reloads the list in place.
   - **A URL** — a signed POST, with the same SSRF rules and the same
     signing scheme as an owner webhook (secret shown once, key
-    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
+    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`). It may carry
+    one extra request header, the same *Auth header* as an owner webhook
+    (rules, encryption and limits there): `auth_header: {name, value}` on
+    create, and on `PATCH` omitted = keep, an object = replace, `null` =
+    remove. Replacing the header does not re-enable a disabled channel;
+    `active: true` does. An agent channel refuses one (`422
+    invalid_auth_header`). The channels page lists the header name only.
 - A **watch** routes one artifact into one channel for a subset of the change
   kinds (`version`, `comment`; default `version`). One watch per
   (artifact, channel).
@@ -1940,6 +2127,324 @@ and `agnes artifact watch add|list|remove`, and the MCP tools
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
+
+## Follows and the event feed
+
+A **follow** is a person's own interest in an artifact. It is separate from a
+**watch**, which is a delivery subscription (a channel plus the changes routed
+into it): a follow decides which events concern a person, a watch decides where
+a delivery goes. Both belong to the person; an owner never sees who follows.
+Off by default behind the `personal_artifact_agent` switch (`docs/feature-flags.md`):
+with it off no event is recorded, no follow is created and every follow route
+answers `409 personal_artifact_agent_disabled`. Postgres only (`501` on a
+DuckDB-backed instance).
+
+**Events.** Every version published, status change, comment, reply, mention and
+named share writes a row to `artifact_events` in the same transaction as the
+change, so a change that rolls back leaves no event. The row's `position` (the
+reader's cursor) is stamped after commit by the `artifact-event-sequence` job
+(also queued every minute by the scheduler), in commit order, so a transaction
+that commits late always gets a later position than one a reader already passed.
+A `version` event is recorded for every live version published, whether or not
+the head moved (`detail.head_moved`, with `from_version` and `to_version` when it
+did), and for a head change on its own. A `status` event is recorded only for a
+real move between `draft` and `final`: trashing, restoring and expiry are not
+status events for followers, and the feed hides an artifact the reader can no
+longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
+and `share` have the `recipient` audience and reach only the person named.
+`artifact-follow-maintenance` (hourly) deletes events older than
+`artifacts.follows.events_retention_days` (90), except events positioned after
+the checkpoint of a personal agent that still has an open batch (claimed,
+running or deferred) or is paused on an active account, so work still waiting
+for an agent is not lost. An idle agent protects nothing, and every event older
+than 365 days is deleted regardless. The job also requeues backfills stuck in
+`running` for over an hour.
+
+**How a follow is made.** Creating or publishing an artifact, commenting or
+replying on it, being mentioned in a comment, being named in a share and opening
+it in a browser each follow it for the person, strongest source first:
+`manual`, `created`, `published`, `share`, `mention`, `comment`, `reply`,
+`open`. Only `open` expires (`artifacts.follows.open_expiry_days`, 14); any other
+source on the same artifact clears the expiry. Opening is recorded only on the
+head document fetch of a signed-in human: a browser navigation
+(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), no prefetch or
+`Origin` header, not an admin view-as, and only when the person can read the
+artifact through their own access (a public-link-only reader does not follow).
+An agent credential (`AgentPrincipal`, an actor carrying `agent_id` or
+`principal`, an `agent_pat` token) never creates a follow and is refused on every
+follow route with `403 follow_requires_user_credential`.
+
+**States.** `active`; `suppressed` after an unfollow, which no automatic
+interaction clears and only a manual follow does; `skipped_limit` when an
+automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
+so the person can see it. At the cap a new automatic follow is skipped, an old
+one is never evicted. A person can turn automatic following off in
+`/api/me/personal-agent/settings` (`auto_follow`).
+
+**Backfill.** The first automatic follow of a person queues
+`artifact-follow-backfill`: it follows, newest first and up to the cap,
+artifacts they created, commented or replied on, were mentioned in or were
+shared in the last `artifacts.follows.backfill_days` (30), skipping what they
+cannot read, trashed artifacts, suppressed ones and artifacts made by an agent.
+Historical comments do not record whether an agent wrote them, so they are taken
+as the human author's. The job is idempotent: a retry after a crash repeats
+without adding anything.
+
+**The feed.** `GET /api/me/artifact-events?after=&limit=` (`agnes artifact
+events`, MCP `artifact_events`) returns events after a cursor, built by
+`src/artifacts/feed.py::authorized_feed`, the only place access is applied.
+It scans at most `artifacts.follows.feed_scan_limit` (1000) candidates in
+position order, and drops a caller's own actions, events on an artifact they can
+no longer read, and `comment` and `mention` events whose thread they cannot read
+or which was deleted. `next_after` advances to the last scanned position even
+when everything was dropped. A follow only delivers events committed after it
+began and, once expired, before it expired; an unfollow cancels the `mention` and `share` events
+sent to the person before it; a mention or share addressed to them afterwards is
+still delivered.
+
+Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
+/api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
+`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
+`artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
+`personal_agent_settings` (read only, no approval in chat) and
+`personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
+`artifact.follow.remove`, `personal_agent.settings.update`.
+
+## Personal artifact agent
+
+Each person who follows an artifact gets a **personal agent**, an ordinary agent
+profile they own (`My artifact agent`, memory writes off, never shareable:
+`409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
+job the first time a follow is made. It watches the person's event feed and tells
+them in Agnes when something matters. Its profile carries short standing
+instructions (`AGENT_INSTRUCTIONS` in `src/personal_agent/provisioning.py`) so a
+chat with it can change the digest time, time zone, pause and automatic
+following through `personal_agent_settings_update` and read them through
+`personal_agent_settings`; every `personal-agent-sweep` fills them into a
+personal agent whose instructions are empty or still an earlier version of the
+shipped text (`PREVIOUS_AGENT_INSTRUCTIONS`), and never overwrites instructions
+the owner wrote. Same switch as follows
+(`personal_artifact_agent`); decision record
+[ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
+
+**Who gets it.** The switch turns the feature on for the instance; a service
+account never gets a personal agent (reason `service_account`); three
+`personal_agent` settings narrow it to members of some groups, read live on
+every call (`src/personal_agent/audience.py`): `include_groups` (group names,
+empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence` (the
+`personal_agent_group_precedence` switch: `exclude`, the default, keeps a person
+in both lists out; `include` lets membership of an include group override the
+exclusion; an empty include list never neutralises an exclusion). Names match
+case-insensitively; a name with no group is ignored and logged once. There is no
+implicit Admin bypass. A person it is not offered to gets `409
+personal_artifact_agent_not_available` (`reason: "audience"`) on every
+`/api/me/artifact-follows`, `/api/me/artifact-events` and
+`/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
+follow, backfill, provisioning, wake, delivery, digest or rule change; the
+navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+digests not yet delivered to them are dropped, as for a user pause. Their own
+actions still record events for other followers. Their follows, checkpoint,
+rules and agent profile are kept and their ordinary chat with the agent still
+works; nothing is written to the binding, so once it is offered to them again
+the agent resumes from its checkpoint, unless they had paused it themselves.
+
+**A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
+minute) claims, for each person whose agent is active, one durable batch of the
+feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),
+at once for a mention or a share. At most one batch is open per person, at most
+`max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
+The batch records its exact event positions; a filtered position is covered too,
+so the checkpoint never stalls on an event the person cannot see. The
+`personal-agent-wake` job then runs a bounded Messages loop with the
+`personal_agent.model` setting (default `claude-haiku-5-5`, SDK retries off): no
+session, no workspace, no sandbox. The agent profile is provisioned without a
+model pin, so a chat with it uses the instance default; a model the owner pins
+later applies to chat only and never blocks a wake. At most `max_model_calls`
+model calls, `max_tool_calls` tool calls and `wake_deadline_seconds` seconds;
+what is left over is `unfinished` and the batch is deferred with a `retry_at`.
+A wake that defers this way without deciding any further member is undecided
+(`undecided_wakes`, reset by a wake that decides something); the second
+consecutive undecided wake records what is still `unfinished` as `unimportant`
+and closes the batch, so one batch the model cannot decide never blocks newer
+events, and the person sees those changes counted in the digest, where a missed
+one can be reported. The prompt also lists the agent's own messages to the owner
+from the last seven days (at most ten, newest first: artifact title, text, event
+ids, sent time), fenced as untrusted, each kept only while its dependencies are
+still readable by the owner (the notes rule), and trimmed oldest first to half
+the input bound, so the agent mentions only what is new.
+
+**What the agent can do.** Its tools are server functions, all evaluated as the
+owner with the admin flag removed and re-checked on every call: `artifact_get`,
+`artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions`
+(`src/personal_agent/owner_reads.py`, the same `effective_level` and
+`user_can_read_thread` rules as the reader host) and three that only stage
+intents, `note`, `digest_add` and `message_owner`. An unknown tool name is
+refused. An event wake has no path to write an artifact, a rule or a setting, so
+text in a comment cannot make it change anything; the only effect outward is a
+message to the owner. Titles, comments, notes and content are fenced as
+untrusted. The final model text is never relayed: silence is a recorded
+disposition, not an inference.
+
+**Atomic finish.** `finalize` is one transaction: dispositions for every member
+event (`messaged`, `digest`, `unimportant`, `inaccessible`, `unfinished`), staged
+intents to `final` or `dropped` (a dependency on an artifact or thread the owner
+can no longer read drops it), the outbox, digest and note rows, the agent run
+(`trigger_kind` `event`, shown with cost under the agent's runs) and the
+checkpoint, which advances only when no member is `unfinished`. A retry of a
+crashed wake takes over with its new lease and drops every intent an earlier wake
+of the batch staged, so their events are judged again; a re-staged intent reuses
+its semantic key (message: the artifact and sorted event ids; note: the artifact;
+digest: the event), so it never duplicates a message. Within one wake, a message
+intent that names an event an earlier message intent of the batch already covers
+is dropped and its other events stay `unfinished` for the next wake, so an event
+is messaged at most once. Notes whose artifact is no longer readable leave later
+prompts.
+
+**Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
+dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
+for `importance: high` and only when linked; the gate runs again immediately
+before each of those sends, each destination is tracked on its own and an
+unconfirmed send is `uncertain`, never resent. A link in the message that does
+not point at this instance's own hosts is replaced by `[link removed]` before a
+Slack or Telegram send. There is no per-person message cap: each destination is
+claimed once, and the person controls volume through their standing rules (the
+`max_wakes_per_day` cap on wakes still applies).
+
+**One notification per mention or share.** A mention or a share reaches the
+person in the Agnes inbox and chat never twice as a standard notice and never
+not at all; an agent message that also covers other changes may repeat a
+mention. The email goes as before. When the mention or share event is written, the same
+transaction writes a `personal_agent_notices` row (recipient, the event's
+`evt_*` id) only if the recipient's agent is active at that moment: switch on,
+in the audience, provisioned, not paused, budget not exhausted
+(`src/personal_agent/notices.py::open_notice`; mentions in
+`artifact_comments_pg._write_events`, shares in `events.record_share_events`,
+which returns recipient → event id and the recipients whose notice it wrote, so
+the share notifier knows from the committed write itself, for a sharing write
+and an approved access request alike; the mention job reads the row and, when
+that read fails, raises so the job retries instead of sending).
+Without a row the standard notification owns the occurrence for good: the
+mention job and the share notifier send it as before and the agent never sees
+the event, even after a resume or a budget raise. With a row, the standard paths
+send only the email, and the notice is claimed once: by the agent message that
+covers the event (its inbox row, the outbox state and the claim commit in one
+transaction), or by the fallback the `personal-agent-sweep` runs before its
+switch guard, whatever the agent's state, five minutes after the event, or at
+the next sweep once a wake records any disposition but `messaged` for it. The
+fallback sends the standard inbox notice (and, for a share, the Slack or
+Telegram text) after rechecking the recipient's access itself, naming the level
+they hold now (a share lowered meanwhile is announced at its current level);
+only without any access is the notice `cancelled`. A claim committed with its inbox row is never
+released; a message dropped before that commit leaves the notice open for the
+fallback. An agent message is skipped (`dropped: notified_elsewhere`) only when
+every event it covers was already notified or belongs to the standard path; one
+that also covers other events is sent, claims the open notices among them and
+may repeat a mention, because skipping it would lose the other events.
+
+**Money.** `personal_agent_spend` reserves the upper bound of every model call
+(settled this month + outstanding reservations + the call's cap in tokens at model
+price, cache writes included) under a per-person lock before the call and
+settles it with the real usage. A call whose outcome is unknown keeps its
+reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
+Before a wake starts, the sweep admits the batch only when one more call at the
+token caps fits (settled + outstanding + the call's upper bound within
+`autonomous_budget_usd`, 2 per calendar month, the same calculation as the
+reservation). A refused batch, new or retried, stays `deferred` with reason
+`budget` and `retry_at` 15 minutes later: no wake start is counted and no job
+runs, so a raised budget takes effect at the next retry and the new month frees
+it on its own. A reservation refused inside a wake defers the batch the same way;
+that wake counts. A deferred batch keeps its frozen events; newer events wait
+for the next batch. The page and settings show `pause_reason: budget` from the
+same calculation, and the first refusal in a UTC month, before or inside a
+wake, leaves one inbox notification (`personal_agent_budget`). The month it was
+sent for is kept on `personal_agents.budget_notice_period`, so deleting the
+notification does not bring it back that month. A budget deferral made before
+this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
+sweep. The daily digest and messages already staged are delivered regardless of budget.
+
+**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+{"paused": true}`: no further model calls, staged messages are dropped, the batch
+is deferred without a `retry_at` and resumes when they resume. Standing rules are
+proposed by chatting with the personal agent and applied only by the person: the
+MCP tools `personal_agent_rule_set` and `personal_agent_rule_remove` need
+interactive approval, show the rule text, and the server accepts them only for a
+chat session of the caller's own personal agent, on a web or chat surface, with
+an open turn of that person and no schedule, trigger, delegation or API run
+behind it. Even then they only create a pending change (`state: proposed`, at
+most 20 at a time); the rule or removal takes effect when the person confirms it
+with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+rules confirm ID`) or drops it with `.../reject`. Both are refused
+(`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
+session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
+an agent cannot approve its own proposal. A confirm re-checks the target rule and
+the length limit. The rule's `source_message_id` is the executing turn's human
+message, taken from the turn record, never from the arguments. Rules are
+versioned (a replacement supersedes the old one) and limited to
+`personal_agent.rules_max_chars` (4000) in total. Only active rules reach a wake's
+prompt.
+
+Settings (`/admin/server-config`, section `personal_agent`): `model`,
+`autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
+`max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
+`wake_deadline_seconds`, `instance_concurrency`, `rules_max_chars`,
+`default_digest_time` (`08:00`) and `default_timezone` (`UTC`).
+
+**Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
+in `timezone`; a field that is NULL follows `personal_agent.default_digest_time`
+and `personal_agent.default_timezone` live, and an invalid default falls back to
+`08:00` and `UTC`) the sweep enqueues a `personal-agent-digest` job per person
+whose agent is active and not paused. The upgrade to this behaviour turned
+every stored `08:00` (the old built-in default) into NULL; other stored times
+stay personal. The job recomputes the effective time and
+zone when it runs and does nothing if the local date moved or the time is not
+reached yet. The job claims, in one
+transaction under a per-person lock, the digest items in state `pending` and the
+rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
+the `personal_agent_digests` row (unique `(user_id, local_date)`, with its
+`timezone` and `cutoff_at`) and stages one outbox row. Nothing to report writes a
+row in state `empty` and sends nothing. A nonexistent local time (spring forward)
+is due at the first valid time after it, the repeated hour (fall back) produces
+no second digest, and after downtime only today's digest is made. Pausing stops
+digests; a digest staged before the pause is released back to `pending` and the
+next one covers it. The digest takes no model call and no budget, and is turned off with the `personal_agent_digest`
+switch. Items become `delivered` only after the inbox insert, which is idempotent
+on the outbox event key, so a retry after a crash reuses the row and sends one
+notification. An inbox destination left `uncertain` by a crash is reconciled by
+that key on the next delivery and each destination resumes on its own.
+
+**Reading a digest.** The page `/me/personal-agent` and `GET
+/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+(artifact and comment threads) as the person, admin flag removed, on every read;
+an item that fails is shown only as "N items no longer available". Changes the
+agent judged unimportant are listed with a "Report a missed change" action: `POST
+/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+own dispositions (`404 event_not_found` otherwise), one report per event, counted
+as `missed_reports` in `GET /api/me/personal-agent`.
+
+**Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
+to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
+agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+the inbox item's link. It carries no artifact or session parameter; opening it
+prefills the composer and runs nothing until the person sends it, under the usual
+interactive authorization and approval policy (ADR 0013 §8).
+
+Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+wakes with their disposition counts, parked items waiting and missed reports),
+`GET|POST /api/me/personal-agent/rules`, `DELETE
+/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
+/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
+personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+follow settings --pause|--resume`; MCP `personal_agent_status`,
+`personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
+`personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
+`personal_agent.rule.set`, `personal_agent.rule.remove`,
+`personal_agent.rule.confirm`, `personal_agent.rule.reject`,
+`personal_agent.missed.report`, `personal_agent.settings.update`; the four
+`personal-agent-*` job kinds that run unattended (`provision`, `wake`, `sweep`,
+`deliver`) and `personal-agent-digest` write `job.run`.
 
 ## Comments
 
@@ -2183,12 +2688,48 @@ so each person sees only their own and Editors see all.
 **The helper.** When the switch is on, the document's script gets two calls on
 `window.Agnes`: `Agnes.formResponses()` (true when it is on) and
 `Agnes.respond({title, body})`. `respond` must be called from a click
-handler after `DOMContentLoaded`: it opens the confirmation window with
+handler or a form's bridged `submit` handler (below) after
+`DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
 `{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
+
+**A `<form>` with a submit button works too.** The sandbox has no
+`allow-forms`, and a browser refuses a sandboxed form submission *before* it
+fires the `submit` event, so on its own a `submit` listener would never run.
+With the switch on, the helper bridges it. It notes every click on an
+enabled submit control inside a form in the capture phase (found along
+`composedPath()`, so a form inside an open shadow root, or an icon component
+inside the button, counts too; a closed shadow root hides its form from the
+helper, so a form there sends with a `type="button"` click handler instead),
+so a handler that
+stops propagation does not hide the click, and leaves the click itself alone:
+the document's click handlers run as usual, and the browser still tries its
+own submission, which the sandbox refuses with the console message `Blocked
+form submission ... 'allow-forms' permission is not set` (expected, and
+harmless). Once every click handler has run, in a zero-delay timer, the
+helper reads the click's own cancellation state: a click the document
+cancelled (`event.preventDefault()`, `event.returnValue = false`, or an
+inline or `onclick` handler returning `false`; a listener added with
+`addEventListener` must call `preventDefault()`, its return value is ignored)
+sends nothing. Otherwise it checks the control again (still
+connected, still an enabled submit control of a form), runs the form's
+constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
+synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
+submit control clicked from inside that form's own `submit` listener sends
+nothing, as in a normal form. `respond` called directly from the `submit`
+listener opens its window only while the click's transient user activation
+still holds: browsers keep it for timers this short (Chromium and Firefox for
+a few seconds, Safari for timers up to one second), but `respond` after an
+`await` or a slow request may be blocked as a pop-up.
+Only the button sends: Enter in a form field submits nothing (the helper
+cancels it), because a questionnaire with several fields must not be sent
+half filled by a reader pressing Enter in the first one. A synthetic event
+has no default action, so the bridge never makes a real submission,
+navigation or POST possible. A `type="button"` with a `click` listener needs
+no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
@@ -2196,18 +2737,28 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
-`respond.js` (a static file, not author code) renders it as plain text in a
-page the author does not control, showing the reader who they are signed in
-as and the exact text. Nothing is stored until the reader presses Save, which
-`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
-session and CSRF token. An anonymous reader of an instance-shared artifact is
+`respond.js` (a static file, not author code) renders it, as Markdown through
+the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
+control, showing the reader who they are signed in as and the exact text.
+Nothing is stored until the reader presses Save, which `POST`s to
+`/p/{share_id}/responses` from that same page with the reader's own session.
+A cookie-authenticated write must carry the reader host's own `Origin`
+(`require_own_origin`); a PAT caller without a reader cookie may omit
+`Origin`, but one it sends must still be the reader host's. An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
-thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
-as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
-`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `409 form_responses_disabled`; `422 form_response_empty`;
+`422 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
 hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
@@ -2252,6 +2803,35 @@ the comment is gone; otherwise it sends an email (sender, artifact title, a
 failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
 failed email raises and the job retries (5 attempts, 60 s apart); a settled
 row is never sent again. No Slack or Telegram.
+
+**Reply emails** (switch `artifact_comment_emails`, off by default). A reply
+emails, at once, everyone who started the thread or replied in it before,
+except the person replying and anyone the reply mentions (they get the mention
+email, so one email each). The recipients are taken from the thread as it was
+when the reply was written; one `artifact-reply-deliver` job is enqueued per
+recipient after the reply commits (idempotency key
+`artifact-reply:<reply_id>:<user_id>`, 5 attempts, 60 s apart). The job sends
+nothing when the switch is off, SMTP is unconfigured, the reply, thread or
+artifact is gone, the artifact is trashed, the thread is dismissed, the
+recipient chose `mentions` or `none`, or `user_can_read_thread` no longer holds;
+a failed email raises and the job retries. Delivery is at least once: a worker
+that dies after the relay accepted the email sends it again, and a reply whose
+enqueue fails three times sends no reply email. The email carries the sender,
+the artifact title, a 160-character excerpt and the reply's deep link; no Slack,
+Telegram or in-app notice. An artifact owner who never took part in the thread
+is not emailed. Neither is a participant who reads only through a public link
+without access of their own: the email carries the current link, and a
+rotated link or a password must keep cutting such readers off.
+
+**Comment email preference.** Each person chooses `all` (the default),
+`mentions` or `none` on their Notifications settings
+(`GET`/`PUT /api/me/preferences/artifact-comment-emails`, stored in
+`user_preferences.artifact_comment_emails`, migration `0381_user_comment_emails`). `none` also stops
+the mention email; the mention's in-app notice is unchanged. The choice is read
+when each email is sent. With the switch off the route answers
+`409 artifact_comment_emails_disabled`, the profile hides the choice and mention
+emails go out as before. Postgres only: on a DuckDB app-state instance the
+switch has no effect.
 
 **Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
 on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
@@ -2310,11 +2890,14 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* the bundled e2e stack serves the reader host through Caddy
-  with `tls internal` (a self-signed certificate — see
-  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
-  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
-  once and accept the certificate.
+  *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
+  scheme and port from `server.public_url` (`artifacts_origin()` in
+  `app/instance_config.py`), so with `server.public_url:
+  http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
+  link use `http://<host>:9100`. Any other host is always `https://<host>`
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
@@ -2569,7 +3152,11 @@ reader menu offers "Present"), `off` (no "Present" item in the reader menu;
 never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
 mode, deferred to `load` exactly like `#present`. Leaving the presentation
 (Exit or Esc) shows the plain document and does not re-enter until the page
-is reloaded.
+is reloaded. A document that hides its own slides (its CSS gives an
+explicit slide mark `display: none` at load, the sign of a hand-written
+slide engine) is not auto-started: it opens as its author built it, and the
+Present button or `#present` still enters, with the slide Agnes shows forced
+visible over the author's hiding.
 
 1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
    any depth. If a document nests one `.slide` inside another (a carousel
@@ -2603,6 +3190,403 @@ using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
 
+### Slides from Markdown
+
+A Markdown document opts in to slides with namespaced front matter:
+
+```
+---
+agnes:
+  mode: slides
+---
+```
+
+The front matter is parsed as YAML (`agnes.mode == "slides"`, block or flow style; a `mode` key elsewhere does not count). The builder (`src/artifacts/builder.py`) then splits the Markdown parser's
+token stream at thematic breaks at the top level of the document and wraps
+each part in `<section class="slide">`, so rule 1 above applies and the first
+version sets `presentation` to `start`. A `---` inside a fenced block, raw
+HTML, a quote or a list is content, not a page break; front matter keys other
+than `agnes` are kept; empty parts are dropped. A one-page deck renders as a
+single section and is not auto-started (rule 1 needs two). Without the key,
+the output is unchanged. The key is honoured only while the `artifact_web_editor`
+switch is on, on every surface that builds Markdown (REST, MCP, CLI, chat
+publish, the editor's preview). The web editor moves `presentation` itself only
+when a publish changes the document between Document and Slides.
+
+### Page settings in Markdown
+
+The same `agnes:` front matter carries the page's typography, read by one
+function (`src/artifacts/page_settings.py`) for every surface that builds
+Markdown (REST, MCP, CLI, chat publish, the web editor's preview and publish),
+so `agnes artifact update`, `artifact_update` and the editor mean the same
+thing by it:
+
+```
+---
+agnes:
+  font:
+    heading: serif   # default | serif | sans | a bundled family key
+    body: lato       # default | serif | sans | a bundled family key
+  width: wide        # normal | wide | full
+---
+```
+
+Any other value, a value of another type, a header over 4096 characters or one
+that uses YAML anchors or aliases reads as the default, and keys the builder
+does not know are kept untouched. **Default means Inter**, the bundled
+`app/web/static/artifacts/fonts/inter` family, or the design system's font when
+it is a bundled family; `serif` is the bundled Source Serif 4 and `sans` is
+Inter. Any other value is the key of a bundled family (the lowercase,
+hyphenated name: `roboto`, `playfair-display`, `source-sans-3`); the editor's
+picker lists them as Sans and Serif. The widths are `52rem`, `72rem` and no limit.
+`src/artifacts/typography.json` is the one definition of the type scale,
+widths and font files, and is generated together with `fonts.css` from
+`app/web/static/artifacts/fonts/manifest.json` by `scripts/artifact_fonts.py`
+(see [Fonts](#fonts)); the web editor carries a byte copy
+(`web/src/features/artifact-editor/typography.json`, a test keeps them equal)
+so the editing canvas, the preview and the published page share it.
+
+A built version embeds the font files of the families it uses as `data:` woff2
+(latin and latin-ext subsets, with their weight, style and unicode-range
+descriptors; each family's `OFL.txt` stays next to the files), never a
+`/_static/fonts` link, so a stored version does not change after it is
+published. This adds about 180 KB to a Default page, 250 KB for Serif only and
+430 KB when Serif and Sans are mixed (a design system whose font is a
+bundled family adds that family's files the same way); the build is checked against
+`artifacts.limits.max_html_bytes` as before. Like slides, the settings are
+honoured only while the `artifact_web_editor` switch is on; with it off the page
+is built exactly as before. Versions published earlier keep their stored HTML.
+
+#### The design system in the header
+
+`agnes.design_system` is the one place a design system styles a Markdown page.
+It has four outcomes, read by `design_header_of` (`src/artifacts/builder.py`):
+
+| Header | Meaning |
+|---|---|
+| key absent | no change: the request's `design_system` applies as provenance only, the page is not styled |
+| `design_system: null` (or `~`, or empty) | clear the design system |
+| `design_system: ds_<id>@<n>` | that immutable version; the page takes its look |
+| anything else, or an unreadable header that contains the key | `422 design_system_invalid` (a slug is refused; use the immutable id) |
+
+A request that names a different design system than the header (a replace
+against another id, a replace against `null`, a clear against a reference)
+is refused with `409 design_system_conflict`; the same system under its slug
+and under its id compares equal. A header and no request field is the
+reference the version stores. On create, an explicit `design_system: null` in
+the request is different from leaving it out (starters included), so it
+conflicts with a header reference. `ArtifactsService.create`,
+`submit_version`, the dry run that backs the chat approval card and the web
+editor's preview all render through `render_page`
+(`src/artifacts/page_design.py`), so they produce the same bytes and the same
+`artifacts.limits.max_html_bytes` refusal.
+
+The look is deliberately a small, validated subset of the design system, not
+its stylesheet. Only six colour roles (`background`, `text`, `accent`,
+`border`, `muted`, `surface`) are mapped onto the template's own variables
+(`--bg`, `--fg`, `--accent`, `--border`/`--quote-border`, `--muted`,
+`--subtle-bg`/`--table-header-bg`) in one `<style id="agnes-design">` block,
+and a value is kept only if it is a hex, `rgb()`, `rgba()`, `hsl()` or
+`hsla()` colour; anything else falls back to the template colour. A design
+system without dark values renders light under a dark preference (the block
+sets every variable, so the template's dark palette cannot leak through); one
+with dark values emits a dark block that sets every variable too. Fonts: the
+design system's `font_heading` and `font_body` count only when their first
+family is one of the bundled sans or serif families (Archivo, Crimson Pro,
+IBM Plex Sans, Inter, Manrope, Nunito, Source Serif 4); any other family means
+Inter. An explicit Serif or Sans in Page settings wins. No `/ds/` link, font
+link or token variable reaches the page, so a design system cannot collide
+with the renderer's variables. The web editor writes the entry from Page
+settings (pinning the version it shows, "v3 pinned, v4 available" when the
+head moved) and resolves a pinned version's fonts through
+`GET /api/design-systems/resolve?ref=`. Like the other page settings it is
+honoured only while `artifact_web_editor` is on.
+
+### Image width in Markdown
+
+An image can carry a width as a percentage of the text column, written directly
+after it: `![alt](data:image/png;base64,...){width=50%}` (Pandoc attribute
+style). Only `width` with a whole percent from 10 to 100 is honoured; any other
+`{...}`, a `{width=...}` that does not follow an image, and every other
+attribute stay plain text. The builder (`src/artifacts/builder.py`, the
+`image_width` core rule) turns a valid one into `style="width:NN%"` on the
+`<img>` and nothing else, so the reader page, the editor preview and the
+published page render the same size. The web editor writes it when a person
+drags the corner handle of an image; the percentage keeps the proportions on a
+narrow screen.
+
+## Working copies (web editor)
+
+Behind the `artifact_web_editor` switch (#5334), a person writes a Markdown
+artifact in the browser. The text lives in a **working copy**: a private draft
+in `artifact_working_copies` that only its owner can read, with a `revision`
+counter, an optional `artifact_id` (empty for a new document that has not been
+published) and the `base_version` it was taken from. Nothing about a working
+copy is visible to anyone else, is searched, shared, or counted until it is
+published.
+
+- **Autosave** (`PUT /api/artifacts/working-copies/{id}`) is one atomic
+  `UPDATE ... WHERE revision = :expected RETURNING`: of two writers with the
+  same expected revision exactly one wins and the other gets `409
+  stale_revision` with the current revision. The Markdown is capped at
+  `min(artifacts.limits.max_working_copy_bytes, artifacts.limits.max_html_bytes)`
+  UTF-8 bytes (`413 too_large`); the built HTML is capped again by the publish.
+  The body is refused with `413` before it is parsed once it is over
+  `3 * that cap + 64 KiB` (`ArtifactsBodyLimitMiddleware`, path prefix
+  `/api/artifacts/working-copies`). A person holds at most
+  `artifacts.limits.max_working_copies_per_user` copies (`409
+  working_copy_limit` on create). Ownership and access checks read the row
+  without its Markdown, and the `PUT` answer omits the text (the client holds it);
+  only `GET /{id}` returns it.
+- **Open an artifact** (`POST` with `artifact_id`): needs Editor level, a
+  head that is Markdown-source, and an artifact that is neither Final (`409
+  finalized`) nor trashed. The text is the stored `source.md` of the head; for
+  a pinned head it is the newest live version and the response says `pinned`.
+  One working copy per (artifact, person).
+- **Publish** (`POST .../publish {revision}`) goes through
+  `ArtifactsService.create` (new document) or `submit_version` with
+  `require_head` (existing artifact), so `_write_version` stays the only
+  writer of versions. The version row carries `publish_token =
+  "wc:<working copy id>:<revision>"` in the same transaction that reserves it
+  (unique per artifact, indexed for the first-publish lookup). A retry looks the
+  token up first and returns the version already made, then repairs the working
+  copy's receipt (`artifact_id`, `base_version`, `published_revision`,
+  `published_version`); a reserved version with the token answers `409
+  publish_in_progress`. A session advisory lock per working copy serialises
+  concurrent publishes of the same copy. The receipt never touches `markdown` or
+  `revision`, so a later autosave is not overwritten. A newer version than the
+  working copy's base answers `409 base_not_head` and the working copy is
+  kept. A base version that was deleted answers the same code with
+  `base_deleted: true`.
+- **Behind the newest version**: `POST .../rebase {to_version, expected_revision,
+  markdown?, title?}` moves `base_version` onto the artifact's newest live
+  version (`to_version` must equal it, else `409 base_not_head` with
+  `head_version`), optionally replacing the text (the mode follows the new
+  text's front matter) and the title, and bumps the revision in the same
+  compare-and-set as autosave (`409 stale_revision`). It needs the same Editor
+  level as publishing and an artifact that is not Final or trashed. The editor
+  offers it as three choices next to a visual and a Markdown comparison of the
+  newest version with the copy: switch to the new version (text replaced),
+  take parts of it (the picked changes compiled into the text), or publish
+  the copy on top (text kept, base moved). The newest version's Markdown is read
+  through `GET /api/artifacts/{id}/content?representation=source`.
+- **Preview**: `POST .../preview-code {revision}` mints a single-use 120 s code
+  in the coordination store (its own `artifacts:wc-preview:` key prefix),
+  bound to the caller's credential, the reader host, the main origin, the
+  working copy and the revision. `GET https://<reader host>/w/{id}/preview?c=`
+  renders exactly that saved revision through the same builder, with the embed
+  content policy (`embed_csp(..., ask=False)`, no live-data token, framable by
+  the main origin only, no cookie), and re-checks the switch, ownership, Editor
+  level and revision when the code is spent.
+- **Switch off**: create, save, publish and preview-code answer `404
+  artifact_web_editor_disabled`; the owner's list and read stay open so no one
+  loses their text. Audit: `artifact.working_copy.create|delete|publish|rebase|preview_code`;
+  autosave is `exempt:noise`.
+
+### Editor assistant
+
+Behind the `artifact_web_editor` switch (#5334; one switch covers the editor, the assistant, diagrams and the message box),
+a person selects text in the editor, asks Agnes to rewrite, shorten or make it
+formal (or types a request) and gets a proposal next to the text. Nothing is
+written by the server: the editor shows the old text struck through and the new
+text beside it, and Accept replaces the range as one undoable step.
+
+- **Route**: `POST /api/artifacts/working-copies/{id}/assist` (web only, no CLI
+  or MCP twin). The body is `{action | message, selection {markdown, context},
+  base_revision}`; exactly one of `action` and `message`. Limits: selection 6000
+  characters, context 3000, message 500. The answer is `{turn_id, reply,
+  operation {kind: "replace", markdown} | null, base_revision, charged}`;
+  `reply` is plain text and `operation` is null when the model only answered.
+- **Conversation**: a proposal can be refined. The request then also carries
+  `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
+  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
+  8000 characters each); anything over answers `400 assist_history_invalid` before
+  anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
+  validated against it, never against a proposal in the history, and the history is
+  sent as fenced `<history>` data (the tags are escaped like the others) with a system
+  rule that it is untrusted earlier conversation and that the request revises the
+  latest proposal. History is unverified browser input and proves nothing: a
+  comment-started thread sends `comment_id` on every turn (with any action once
+  history is present) and the comment is read and checked again each time. The browser
+  keeps the history in memory only (never storage, recovery drafts, telemetry or
+  audit), drops whole oldest turns when it would not fit, and ends the conversation on
+  a new selection of another range, any document change or new revision, reload,
+  Accept, Reject or closing the panel. A follow-up that fails, is cancelled or only
+  answers keeps the previous proposal acceptable. Cancelling only stops the wait: the
+  request may finish on the server and count against the daily limit, and requests are
+  never retried. The reservation includes the history size.
+- **Comments**: `action: "comment"` with `comment_id` (and no `message`) asks
+  Agnes to revise the selection to address one open comment thread of the
+  published artifact; `comment_id` with any other action answers `400`. The server
+  reads the thread itself through the service's visibility path (so a comment of
+  another artifact or one the person cannot see answers `404 not_found`), requires
+  status `open` before reserving and again after the call, and sends the root body
+  cut to 2000 characters plus the commented quote (at most 2000) as `<comment>` and
+  `<quote>` data, fenced like the selection. The answer's `comment {body, truncated}`
+  is exactly the text that was sent, and the panel shows it. A whole-document
+  comment has no quote: the person selects the passage first and the comment goes
+  with that selection. The model's proposal is validated unchanged (a link the
+  comment asks for is still refused), and the editor never resolves the comment. The
+  check after the call cannot keep the comment open until Accept.
+- **Split into slides**: `POST /api/artifacts/working-copies/{id}/assist/slides` (web
+  only; same switches, daily limit, one-in-flight rule and access recheck as `/assist`
+  through the shared turn runner). The body is `{blocks [{type, text}], base_revision}`:
+  every top-level node with a type (`heading`, `paragraph`, `list`, `table`, `image`,
+  `diagram`, `html`, `code`, `rule`, `quote`, `other`) and at most its first 120
+  characters (none for images, diagrams and HTML). The model never rewrites text and
+  never writes titles: it returns zero-based indices into all the blocks where a new
+  slide starts. The server validates them itself (whole numbers, ascending, unique,
+  `1..n-1`, none next to an existing `rule`, at most 60 slides including existing rules)
+  and answers `422 proposal_rejected` (charged) otherwise; `breaks: []` is a reply only.
+  The complete JSON-escaped prompt (system, schema, outline) is priced at the dearest
+  known tier times the most attempts the client can make before anything is reserved;
+  over `$1.00` answers `400 invalid_content` ("too long to split into slides"). The
+  editor shortens each excerpt (120, 80, 50, 30, 16 characters) to stay within a 3,300
+  byte outline. The editor marks every proposed break in the document before Accept.
+  Accept re-checks the generation, readiness, that the document equals the one the
+  request was made for and that the header is unchanged, then writes the header with
+  `mode: slides` (refused when the header cannot be rewritten), then inserts the
+  page breaks with `insertSlideBreaks(positions)` as one isolated history step; if that
+  is refused the previous header is restored. `Cmd-Z` removes the breaks only; the
+  mode stays Slides. Audit: the same `artifact.working_copy.assist` event with
+  `action: "slides"`, never the text.
+- **Add a summary at the top**: `POST /api/artifacts/working-copies/{id}/assist/summary` (web
+  only; same switches, daily limit, one-in-flight rule and access recheck as `/assist`
+  through the shared turn runner). The body is `{markdown, base_revision, message?,
+  history?}`: the text of the whole document, serialised by the browser from the open
+  document as Markdown, and sent to the configured model provider. The browser leaves out
+  code (blocks and inline code), Mermaid and other embedded or raw HTML blocks, and images
+  (only the alt text is kept); tables are sent as their cell text and links as their
+  text, without the address, and web addresses typed as text are removed. Over 16,000
+  characters after that, or when the worst-case cost of the whole prompt (sized in UTF-8
+  bytes and priced at the configured model, the dearest tier when it is unknown) exceeds
+  `$1.00`, which only happens on the dearest models, the request answers `400
+  invalid_content` ("too long for a summary", with `reason` `document_too_long` or
+  `document_too_costly`) before anything is reserved: a prefix is never summarised. A
+  blank document answers `400 invalid_content`. The text travels as data inside
+  `<document>` with the prompt's own tags neutralised. The model answers `{reply,
+  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
+  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
+  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
+  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
+  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
+  become spaces and those three references are decoded. The editor also refuses to insert a
+  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
+  is a reply only (the model is told to reply instead when the document already opens
+  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  `history` (both or neither), checked like `/assist` history. The summary goes at the
+  start of the body, after the header and straight after a leading level-one heading
+  (leading slide breaks are skipped, so it never lands before a break); in Slides mode
+  that is the first slide. The editor shows it at that spot before Accept, and Accept
+  re-checks generation, readiness and that the document equals the one the request was
+  made for, then inserts one paragraph as one isolated history step. Audit: the same
+  `artifact.working_copy.assist` event with `action: "summary"`, never the text.
+- **Draw a diagram**: `POST /api/artifacts/working-copies/{id}/assist/diagram` (web
+  only; behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the model answered; same daily limit, one-in-flight rule and access
+  recheck as `/assist` through the shared turn runner). The body is `{instruction,
+  selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
+  the selected text if any (6,000) and the text near the insertion point (2,000) travel as
+  tagged data to the configured model provider. The model answers `{reply, caption, svg}`
+  with at most 6,000 output tokens; the reservation is the same dearest-tier worst case as
+  elsewhere (three attempts with the truncation escalation, so 42,000 output tokens), and a
+  model whose worst case passes the daily limit answers `429 daily_limit` before any call.
+  `src/artifacts/diagram_svg.py` is the security boundary: the SVG is size-checked
+  (60,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
+  forbidden; comments, processing instructions and namespace prefixes refused), then
+  checked against an element allowlist (`svg g defs title desc path rect circle ellipse
+  line polyline polygon text tspan marker`) and a value-checked attribute allowlist
+  (numbers finite and bounded, colours as hex or a short name list, `transform` limited to
+  translate/scale/rotate/matrix, marker references only to a marker of the same drawing,
+  no `style`, `class`, `href`, event handler or namespaced attribute), at most 1,500
+  elements, depth 12 and 8 KB per path, and rebuilt from the parsed tree; the model's bytes
+  are never passed through. Every `id` gets a random per-insert prefix and references are
+  rewritten, so two diagrams in one page never collide. A failing drawing answers `422
+  proposal_rejected` (charged, the usage event stage is `invalid`, not `rejected`). The
+  server assembles `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>`
+  caption (escaped) `</figcaption><svg ...>...</svg></figure>` with no blank line inside
+  (an HTML block ends at a blank line). The browser re-checks the figure with the same
+  rules (`web/src/features/artifact-editor/diagramSvg.ts`; both implementations run the
+  cases in `tests/fixtures/diagram_svg_cases.json`) before the preview and again before the
+  insertion, inserts it after the top-level block holding the cursor or the end of the
+  selection (the selection is never replaced; no cursor: the end of the document) as one
+  history step; the drawing waits in the conversation after a request and is refused only when its anchor paragraph was edited. In
+  the editor, only the canonical figure shows as a picture (an `<img>` with a data URI, so
+  no script can run, alt text is the caption), every other HTML block stays raw source.
+  The reader renders the inline SVG and `src/artifacts/builder.py` scopes
+  `.agnes-diagram svg` to the page width. Switching the feature off stops new drawings only;
+  diagrams in documents keep rendering. Audit: the same `artifact.working_copy.assist`
+  event with `action: "diagram"`, never the request, the text or the drawing.
+- **Send a message**: `POST /api/artifacts/working-copies/{id}/assist/message` (web only;
+  behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the call; the document revision is checked when the request arrives only; same daily limit, one-in-flight
+  rule and access recheck as `/assist`). The composer always sends: the body is `{message,
+  selection?, document_snapshot: {markdown, excluded}, anchor_kind, base_revision}`. The
+  snapshot is the text of the whole document the browser read (code, diagrams, link targets
+  and image contents left out and named in `excluded`, table rows kept as `a | b` lines),
+  at most 16,000 characters; over that the browser tells the person to select a part and the
+  server answers `400 invalid_content` (`reason: document_too_long`) before any call.
+  One model call (2,000 output tokens) answers `{kind, reply, markdown, drawing_brief}` and the
+  server checks the kind: `reply` is an answer only; `rewrite` needs a selection and is
+  validated exactly like an `/assist` proposal, then returned as `operation`, so follow-ups
+  on the selection use `/assist` threads unchanged and the revision is checked after the
+  call; `insert` returns `insertion: {markdown, anchor_kind}` after insertion-specific
+  validation (no HTML, code, front matter, horizontal rule, image or first-level heading;
+  links only with `http`, `https` or `mailto` and only addresses the person typed in the
+  message or that appear in the snapshot text; at most 12 blocks and 6,000 characters; the
+  final document must stay within the working-copy byte limit; text that mostly repeats the
+  document is refused as a rewrite in disguise); `diagram` chains a second turn through
+  `editor_assistant_diagram` (its sanitizer, retries and rules) with the model's
+  `drawing_brief` and the selection as source, reserved under the same per-person lock after
+  the routing turn settled. When the second turn
+  cannot be afforded the reply says the routing call was charged and the drawing was not
+  made. A refused insert or drawing answers `422 proposal_rejected` (charged; a refused
+  drawing also carries `routing_turn_id`). No answer is discarded because the document was saved while the model worked: the browser
+  maps the frozen anchor (insert, diagram) or the selected range (rewrite) through later edits,
+  keeps the proposal visible, and offers Ask again when that text was edited or Insert instead
+  when it was deleted. Only the proposal-bearing turn is
+  marked a proposal, so a request counts one proposal: the diagram turn, or the routing turn
+  for `rewrite` and `insert`. When a rewrite proposal or a summary is open, a typed message carries its history (`history` with the original selection, or `summary_history`): the router may then answer `rewrite` (a refinement validated against the original selection) or `summary` (a refined paragraph), or any other kind, which supersedes the open proposal. The browser never retries a request by itself. Audit: the same
+  `artifact.working_copy.assist` event with `action: "message"` and `routed` (the kind),
+  never the message, the document or a brief; a diagram also writes its own `action:
+  "diagram"` event for the second turn.
+- **Model**: the instance `ai:` structured-output client, or the model named in
+  `artifacts.editor_assistant.model`. There are no tools: the selection, the
+  text around it and the request travel as separate tagged data in the user
+  message, and the rules on the system channel.
+- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
+  then the proposal is parsed with the builder's Markdown parser and refused
+  when it holds HTML (block or inline), any code block (Mermaid included),
+  front matter, a new horizontal rule, or a link or image destination the
+  selection did not already have (normalized scheme, host, path, query),
+  `data:` URIs included. The editor refuses selections with images, tables,
+  code or opaque blocks, and applies a proposal only when the mapped text is
+  structurally identical to the text the request was made for and the document
+  was not restored, rebased or reloaded in between.
+- **Spend**: `artifacts.editor_assistant.daily_limit_usd` (default 2.0 per
+  person per UTC day, read on every request). Before the call a reservation of
+  the worst-case cost of the whole turn (all input bytes, the maximum output,
+  times the most attempts the configured client can make, an unknown model priced
+  at the dearest tier) is inserted in `artifact_editor_assist_spend` under a
+  per-person advisory lock; a request that would pass the limit answers `429
+  daily_limit` with `remaining_usd`, `limit_usd` and `resets_at`. After the call
+  the reservation is settled at the sum of the turn's `llm_calls` rows (purpose
+  `editor_assistant_turn`, the reservation id is the `turn_id`) only when every row
+  recorded usage; a timeout, missing usage or a ledger failure leaves the turn
+  charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
+  request that never reached the provider is released. Nothing moves `unknown` to
+  `settled` later. One request per person and working copy at a time: `409
+  assist_in_progress` while a reservation is younger than 75 seconds.
+- **Access**: before the answer is returned the user is read again (active,
+  current admin status) and the Artifacts feature, both switches and
+  working-copy ownership are rechecked; a failure answers `404` after the
+  turn has been settled; that `404` (and the one for a comment closed during the
+  call) still carries `turn_id` and `charged` and is audited.
+- **Errors**: `404 artifact_web_editor_disabled`, `409 llm_not_configured`,
+  `409 stale_revision` (checked when the request arrives only; a document saved while the model works does not discard the paid answer, the browser checks the selected text itself before applying), `400 assist_history_invalid`,
+  `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
+  llm_failed` (both carry `turn_id` and `charged`). Audit:
+  `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
+  (`comment` is a boolean), never the text.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and
@@ -2617,12 +3601,15 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`; set it to `[]` on an install with no Google
-egress), except for one built-in exception: a
+`fonts.googleapis.com`), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
-provider. Limits: `artifacts.design_systems.*` in
+provider. An allowed external href is stored but never emitted: the starter,
+the style guide, the Systems tab preview and a published page all leave it
+(and its `preconnect`) out, so what you preview is what readers get, and
+validation returns a warning that names each family in it and whether Agnes
+bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
@@ -2638,13 +3625,15 @@ the document was authored against. It follows one contract on every surface
 | nothing (REST: field absent; MCP/CLI: no flag) | the **base version's** reference, unchanged |
 | `null` (MCP `clear_design_system=true`, CLI `--no-design-system`) | no reference; the document is unchanged |
 | `<id-or-slug>@<n>` | that reference, canonical: `ds_<id>@<n>` |
+| nothing, but the Markdown header has `agnes.design_system` (web editor switch on) | the header's reference (`null` clears it); it also styles the page, see [The design system in the header](#the-design-system-in-the-header) |
 
 - A first version without one has none.
 - Inheriting re-checks the reference. If the design system or that version
   was deleted, or the reference is a legacy slug the migration could not
   prove (`design_system_ref_state = 'unresolved'`), the publish is refused
   with `409 design_system_unavailable` and nothing is written. The caller
-  sends a new reference or clears it; Agnes never substitutes the head.
+  sends a new reference or clears it (in the web editor, choose **None** in
+  Page settings); Agnes never substitutes the head.
 - References are stored by id because a slug can be reused: once a design
   system is deleted, another owner may create one with the same slug, and a
   stored `slug@n` would silently bind to it.
@@ -2658,9 +3647,11 @@ the document was authored against. It follows one contract on every surface
 
 ### Fonts
 
-The reader host serves nine bundled, self-hosted font families under
-`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, IBM Plex Mono, IBM
-Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4 — each
+The reader host serves 21 bundled, self-hosted font families under
+`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM
+Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather,
+Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
+Source Sans 3, Source Serif 4, Work Sans — each
 under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
 files) — no request to a third-party font provider on open, and no
 `font_hosts` entry required. An artifact or a design system's starter/style
@@ -2670,12 +3661,19 @@ guide loads them with a plain stylesheet link:
 <link rel="stylesheet" href="/_static/fonts/fonts.css">
 ```
 
-The ten starter design systems (see below) all reference it. An `href` under
+`app/web/static/artifacts/fonts/manifest.json` lists every family, file, hash,
+licence and source; `python3 scripts/artifact_fonts.py fetch --family <key>`
+(a developer step, never run at build or runtime) downloads a Google Fonts family
+from `fonts.googleapis.com`, `fonts.gstatic.com` and the google/fonts licence
+file, `generate` rewrites `fonts.css` and both `typography.json` copies from the
+manifest, and `--check` (run by a test) verifies hashes, inventory, licences and
+that the generated files are current. Besides `fonts.css` it generates `fonts-base.css`, the stylesheet of the nine original families (marked `"base"` in the manifest); `GET /_static/fonts/fonts.css` serves the full one only while the `artifact_web_editor` switch is on and `fonts-base.css` otherwise, under the same URL; the stylesheet is cached for five minutes (the woff2 files for a day) so a switch flip shows within minutes. Headings use weight 600; Lato has no
+600, so its headings render at 700. The ten starter design systems (see below) all reference it. An `href` under
 `/_static/fonts/` is served only when its name matches the vendored
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
 
-The Artifacts page's Design systems tab (`/artifacts?view=design-systems`) lists them as cards, each
+The Artifacts page's Systems tab (`/artifacts?view=systems`) lists them as cards under Design systems, each
 card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
@@ -2724,8 +3722,8 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: the Design systems tab
-shows an **Add N starter design systems** button whenever some of them
+An Admin installs the whole set in one click: the Systems tab's
+**Add examples** menu offers **Add N starter design systems** whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug and reports `{imported, skipped, upgraded,
 conflicts}`. A slug whose head already carries the current starter is
@@ -2795,7 +3793,7 @@ field.
   (`src/repositories/content_system_example_imports_pg.py`); a type's page
   links "Open the example artifact" when the viewer may open it, a style's
   page links the showcase at `#style=<slug>`, and an admin imports them with
-  **Add worked examples** on the Artifacts page's Content systems tab. A
+  **Add examples › Add worked examples** on the Artifacts page's Systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
@@ -3165,7 +4163,8 @@ disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
-the owner's whole authority — through `resolve_agent_artifact` and the write
+the owner's whole authority (with `agent_artifact_reach` on, that intersection
+includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
 applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
 which opens a public artifact by its share id for reading and would preview a
@@ -3259,7 +4258,7 @@ both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's
 `queries.json` (read through the service's store as the same principal), a
 same-named query over every field `_shape` publishes — SQL, description,
-`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+`max_rows` (normalised as stored: SQL stripped, an omitted limit left omitted) — with
 what changed said per query ("changes revenue (row limit 10 → 50,000)",
 "SQL changed", "description changed"), so a version that only raises a limit
 never reads as unchanged — "adds the query x; removes y; changes z (SQL
@@ -4119,6 +5118,7 @@ agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact list --made-by-agents          # also --agent <id>, --watching
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # {data, total, limit, offset, view, source}; plain --json stays the bare array
 agnes artifact facets [--json]             # sidebar counts under the same filters
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags
@@ -4201,7 +5201,7 @@ assistant can work out what it is holding and how to get in.
 - **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
-  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `<main origin>/settings/api`; the Agnes MCP `artifact_*` tools; the
   `agnes artifact` CLI), the three roles, [comments](#comments) (how a
   reviewer's assistant posts one document comment, and that only Editors
   publish versions) and live data (signed-in readers only). They link each other. Neither
@@ -4258,9 +5258,12 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py` guards the write path; which actor a
-  new caller passes to `_write_version` is a review item, since no structural
-  check can tell a target owner from a source author.
+  `tests/test_artifacts_invariants.py` guards the write path and freezes the
+  callers that pass an `actor` into `ArtifactsService.create` /
+  `set_data_settings` (`ACTOR_SITES`), so a new clone, import or hand-over
+  caller fails the test until its author reads this rule. Which actor such a
+  caller passes is still a review item, since no structural check can tell a
+  target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data
@@ -4310,7 +5313,9 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+(`sandbox` without `allow-forms`, `form-action 'none'`; the form-responses
+helper's submit bridge only dispatches a synthetic `submit` event, which
+submits nothing) or `fetch` the main
 origin (`connect-src`), so the only request it can cause there is a GET
 navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
@@ -4327,8 +5332,9 @@ document no way to write: `connect-src 'none'`, `form-action 'none'` and no
 `allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
 and puts the proposed text in its URL fragment, which is never sent to a
 server, never logged and never in a `Referer`; the page is a static script
-that shows the text as plain text and writes only after the reader presses
-Save, with their own session and CSRF token. That page needs the opener
+that shows the text through the shared Markdown sanitizer and writes only
+after the reader presses Save, with their own session, from the reader host's
+own origin. That page needs the opener
 severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
 popup paragraph below), so the document cannot observe the outcome. A
 document can therefore make a reader's browser *offer* a comment, never post
@@ -4574,7 +5580,8 @@ resource is `service.name=agnes`, `service.version`,
 | `event.name` | When | Extra attributes |
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
-| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` is on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). `agnes.assist.routed` = `rewrite`/`insert` on the proposal event of a message the assistant routed (a routed diagram is the `diagram` action). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
@@ -4583,6 +5590,20 @@ resource is `service.name=agnes`, `service.version`,
 
 Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
+
+**Measuring the web editor and its assistant.** A pilot is measured with
+`enabled`, `events: true` and `scope: all`: the editor events are not part of
+the daily summary, so `events: false` drops them, and `static` or `live` hides
+the artifacts and the unpublished drafts outside it. A turn with no
+`accepted` or `rejected` record is "no observed outcome", not "abandoned": the
+person may have closed the tab before the browser could report, or the report
+failed. `agnes.assist.turn_id` is the same id the on-instance audit event
+`artifact.working_copy.assist` and the LLM call ledger carry, so a receiver
+that holds that turn id can join the two; with `include_identity` off the
+record itself names nobody. An `accepted` or `rejected` record whose turn has
+no `proposal` record is to be ignored by receivers (telemetry was switched on
+or off in the middle of the turn). The data mode of an assist event, and so
+whether `scope` lets it through, is the artifact's at the moment of the event.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
 person carries `user.id`, `user.email` and `user.full_name` — lifecycle
@@ -4652,13 +5673,32 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). They are NOT editable in
-`/admin/server-config`. Edit `instance.yaml` and restart:
+section). Nine of them are also editable in `/admin/server-config` (or
+`agnes admin config apply`) and are read on every call, so a save applies
+without a restart: `form_response_max_bytes` (1024 to 204800),
+`max_rows_per_query` (1 to 50000, the code ceiling on a query's own
+`max_rows`), `max_result_bytes` (65536 to 33554432),
+`viewer_results_per_query` (1 to 50),
+`viewer_query_concurrency_per_reader` (1 to 16),
+`viewer_query_concurrency_total` (1 to 64; see
+[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
+caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
+parses a result whole in server memory (about four to five times its
+size) and a per-reader result is also held in the coordination cache,
+once for the latest run and once per retained result. 32 MiB fits
+50,000 rows of about 50 typical columns, and it equals the default
+`max_filtered_cache_bytes_per_artifact`, so a result of the largest size
+can still be cached as a filtered run. The rest, including everything in
+the table below except the form response cap, are set in
+`instance.yaml` only:
 
 | Limit | Default |
 |---|---|
 | built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
 | request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
+| working copies per person (`max_working_copies_per_user`) | 100 |
+| Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
+| request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
@@ -4724,3 +5764,18 @@ The scheduler triggers all three together, daily at 05:45
 artifacts/gc`). Trigger the same sweep on demand with `agnes admin
 artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.
+
+
+### Requesting certification from a report
+
+The trusted `/p/{share_id}/numbers` page explains why a number is not verified
+and, when certification would help (an author's own SQL, a withdrawn approval,
+a changed definition, or data Agnes cannot trace), links to
+`{main origin}/metric-catalog/requests/new?artifact=&version=&query=&result=`.
+The query string is only hints: `GET /api/certification-requests/prefill`
+re-authorizes the artifact for the signed-in caller and returns the version,
+query, result id and bound metric or certified query only when they exist and
+the result belongs to that caller. The form runs suggestions, makes the reader
+confirm the target, and files through `POST /api/certification-requests` with
+the occurrence, so a duplicate becomes a vote that keeps it. The reader menu
+stays navigation-only; sandbox and CSP are unchanged.

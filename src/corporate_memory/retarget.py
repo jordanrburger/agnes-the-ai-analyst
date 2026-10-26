@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from typing import Any
 
 from src.corporate_memory.checks import request_memory_checks
@@ -31,7 +33,7 @@ def _statement(payload: dict[str, Any], override: str | None) -> str:
     return str(payload.get("new_text") or "").strip()
 
 
-def _copied_evidence(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def copied_evidence(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {field: row.get(field) for field in EVIDENCE_FIELDS}
         for row in rows
@@ -53,7 +55,7 @@ def retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None
         text = _statement(payload, statement)
         if not text:
             raise ReviewError("empty_statement", 422)
-        evidence = proposals.get(proposal_id) or {}
+        evidence = proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         created = proposals.create(
             action="create",
             subject=source["subject"],
@@ -61,7 +63,7 @@ def retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None
                 "title": source["subject"],
                 "statement": text,
                 "entities": [],
-                "audience": "all",
+                "scope": "all",
                 "domain_ids": list(dict.fromkeys(domain_ids)),
                 "conflict_item_ids": [],
                 "retargeted_from": proposal_id,
@@ -70,7 +72,7 @@ def retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None
             },
             created_by=actor_id,
             directive_findings=[f.to_dict() for f in scan_for_agent_directives(text)],
-            evidence=_copied_evidence(evidence.get("evidence") or []),
+            evidence=copied_evidence(evidence.get("evidence") or []),
             conn=conn,
         )
         proposals.mark_decided(
@@ -84,4 +86,4 @@ def retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None
             conn=conn,
         )
     request_memory_checks([created["id"]])
-    return proposals.get(created["id"]) or created
+    return proposals.get(created["id"], reader=MemoryReader.organisation()) or created

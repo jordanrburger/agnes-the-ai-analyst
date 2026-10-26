@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -64,7 +66,7 @@ def _capture(signals, thread, rows):
 
 
 def _unconsumed(signals):
-    return signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=1000)
+    return signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=1000, reader=MemoryReader.organisation())
 
 
 class Scripted:
@@ -105,8 +107,8 @@ def test_a_domain_shared_with_no_one_is_not_proposed(store):
     memory_domains_repo().ensure_seed(domain_id="md_data", slug="data", name="Data")
     _capture(signals, "c1", [_signal(0)])
     _run(Scripted(_create() | {"domain_ids": ["md_data", "md_finance"]}))
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["payload"]["domain_ids"] == ["md_finance"]
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["payload"]["domain_ids"] == ["md_finance"]
 
 
 def test_a_new_lesson_becomes_one_proposal_with_evidence_and_the_conversation_is_consumed(store):
@@ -114,14 +116,14 @@ def test_a_new_lesson_becomes_one_proposal_with_evidence_and_the_conversation_is
     _capture(signals, "c1", [_signal(0)])
     stats = _run(Scripted(_create()))
     assert (stats["created"], stats["conversations"]) == (1, 1)
-    [proposal] = proposals.list()
-    stored = proposals.get(proposal["id"])
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    stored = proposals.get(proposal["id"], reader=MemoryReader.organisation())
     assert stored["action"] == "create"
     assert stored["created_by"] == "improvement-agent"
     assert stored["payload"]["domain_ids"] == ["md_finance"]
     assert stored["evidence"][0]["thread_id"] == "c1"
     assert stored["evidence"][0]["evidence_quote"] == "bench is the is_bench flag"
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
 def test_the_same_statement_from_another_user_attaches_without_a_model_call(store):
@@ -132,15 +134,15 @@ def test_the_same_statement_from_another_user_attaches_without_a_model_call(stor
     extractor = Scripted()
     stats = _run(extractor)
     assert stats["attached"] == 1 and extractor.calls == 0
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["support_distinct_users"] == 2
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 2
 
 
 def test_the_model_can_attach_a_reworded_lesson_to_an_open_proposal(store):
     signals, proposals, _ = store
     _capture(signals, "c1", [_signal(0, user="u1")])
     _run(Scripted(_create()))
-    open_id = proposals.list()[0]["id"]
+    open_id = proposals.list(reader=MemoryReader.organisation())[0]["id"]
     _capture(signals, "c2", [_signal(0, statement="Bench = the is_bench flag on assignments.", user="u2")])
     stats = _run(
         Scripted(
@@ -156,8 +158,8 @@ def test_the_model_can_attach_a_reworded_lesson_to_an_open_proposal(store):
         )
     )
     assert stats["attached"] == 1
-    assert len(proposals.list()) == 1
-    assert proposals.get(open_id)["support_distinct_users"] == 2
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 1
+    assert proposals.get(open_id, reader=MemoryReader.organisation())["support_distinct_users"] == 2
 
 
 def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
@@ -166,18 +168,55 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     extractor = Scripted()
     stats = _run(extractor)
     assert stats["skipped"] == 2 and extractor.calls == 0
-    assert proposals.list() == []
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert proposals.list(reader=MemoryReader.organisation()) == []
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
-def test_a_source_gap_becomes_a_memory_proposal(store):
+def test_a_source_gap_lands_on_source_gaps_as_knowledge_or_as_a_fix_to_make(store):
+    signals, proposals, _ = store
+    rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
+    _capture(signals, "c1", [_signal(0, kind="source_gap")])
+    _capture(signals, "c2", [_signal(0, kind="source_gap", statement="The graph holds a duplicate client.")])
+    _capture(signals, "c3", [_signal(0, kind="source_gap", statement="The preview reads the wrong table.")])
+    _capture(signals, "c4", [_signal(0, kind="source_gap", user="u2")])
+    _capture(signals, "c5", [_signal(0, statement="Fiscal year starts in July.")])
+    extractor = Scripted(
+        _create(rule),
+        {**_create("Duplicate client."), "statement_kind": "finding"},
+        {"action": "unusable"},
+        _create("Fiscal year starts in July."),
+    )
+    stats = _run(extractor)
+    assert extractor.calls == 4 and stats["source_gaps"] == 3 and stats["held_findings"] == 0
+    assert stats["attached"] == 1 and stats["created"] == 1
+    [taught] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"][0]["signal_kind"] == "user_taught"
+    gaps = [
+        proposals.get(g["id"], reader=MemoryReader.organisation())
+        for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    ]
+    by_kind = {kind: [g for g in gaps if g["payload"]["gap_kind"] == kind] for kind in ("knowledge", "fix")}
+    [knowledge] = by_kind["knowledge"]
+    assert knowledge["status"] == "unverified"
+    assert [e["signal_kind"] for e in knowledge["evidence"]] == ["source_gap", "source_gap"]
+    assert knowledge["payload"]["statement"].endswith("is set wrongly.")
+    assert sorted(g["payload"]["statement"] for g in by_kind["fix"]) == [
+        "Duplicate client.",
+        "The preview reads the wrong table.",
+    ]
+    assert _unconsumed(signals) == []
+
+
+def test_a_lesson_taught_after_a_source_gap_with_the_same_statement_still_reaches_review(store):
     signals, proposals, _ = store
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
-    extractor = Scripted(_create())
-    stats = _run(extractor)
-    assert extractor.calls == 1 and stats["created"] == 1
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["signal_kind"] == "source_gap"
+    _run(Scripted(_create()))
+    _capture(signals, "c1", [_signal(0), _signal(1, kind="source_gap")])
+    stats = _run(Scripted(_create()))
+    assert stats["created"] == 1
+    [taught] = proposals.list(reader=MemoryReader.organisation())
+    assert [e["signal_kind"] for e in proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"]] == ["user_taught"]
+    assert len(proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())) == 1
 
 
 def test_an_update_of_an_existing_item_targets_it(store):
@@ -187,7 +226,7 @@ def test_an_update_of_an_existing_item_targets_it(store):
         title="definition of bench",
         statement="Bench means zero billable hours.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,
@@ -211,10 +250,10 @@ def test_an_update_of_an_existing_item_targets_it(store):
             }
         )
     )
-    [proposal] = proposals.list()
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
     assert (proposal["action"], proposal["target_id"]) == ("update", "mem_1")
     assert proposal["payload"]["domain_ids"] == ["md_finance"]
-    assert items.get("mem_1")["revision"] == 1
+    assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
@@ -224,7 +263,7 @@ def test_a_hallucinated_target_becomes_a_reviewable_create(store):
         title="definition of bench",
         statement="Bench means zero billable hours.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,
@@ -245,9 +284,9 @@ def test_a_hallucinated_target_becomes_a_reviewable_create(store):
         )
     )
     assert stats["fallbacks"] == 1
-    [proposal] = proposals.list()
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
     assert proposal["action"] == "create"
-    assert items.get("mem_1")["status"] == "active"
+    assert items.get("mem_1", reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_a_rate_limit_stops_the_run_without_consuming_the_conversation(store):
@@ -255,8 +294,8 @@ def test_a_rate_limit_stops_the_run_without_consuming_the_conversation(store):
     _capture(signals, "c1", [_signal(0)])
     stats = _run(Scripted(LLMRateLimitError("slow down")))
     assert stats["stopped_early"] is True
-    assert proposals.list() == []
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert proposals.list(reader=MemoryReader.organisation()) == []
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
 
 
 def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
@@ -266,8 +305,8 @@ def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
     assert first["created"] == 1 and first["stopped_early"] is True
     second = _run(Scripted(_create("The fiscal year starts in July.")))
     assert second["created"] == 1 and second["skipped"] == 1
-    assert len(proposals.list()) == 2
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 2
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
 def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store):
@@ -281,13 +320,13 @@ def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store
         prompt_version=SIGNALS_PROMPT_VERSION,
         rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
     )
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
     extractor = Scripted(_create("The fiscal year starts in July."))
     stats = _run(extractor)
     assert extractor.calls == 1
     assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
-    assert len(proposals.list()) == 2
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 2
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
 def test_a_spent_deadline_stops_before_calling_the_model(store):
@@ -298,7 +337,7 @@ def test_a_spent_deadline_stops_before_calling_the_model(store):
     extractor = Scripted()
     stats = run_improvement(extractor, deadline=time.monotonic())
     assert stats["stopped_early"] is True and extractor.calls == 0
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
 
 
 def test_nothing_is_applied_under_the_review_policy(store):
@@ -306,7 +345,7 @@ def test_nothing_is_applied_under_the_review_policy(store):
     _capture(signals, "c1", [_signal(0)])
     stats = _run(Scripted(_create()))
     assert stats["auto_applied"] == 0
-    assert items.count() == 0
+    assert items.count(reader=MemoryReader.organisation()) == 0
 
 
 def test_a_new_proposal_is_a_candidate_for_the_next_signal_in_the_same_run(store):
@@ -327,14 +366,14 @@ def test_a_new_proposal_is_a_candidate_for_the_next_signal_in_the_same_run(store
     class AttachToFirst(Scripted):
         def extract_json(self, prompt, *a, **k):
             if self.calls == 1:
-                first_id = proposals.list()[0]["id"]
+                first_id = proposals.list(reader=MemoryReader.organisation())[0]["id"]
                 assert f"[proposal {first_id}]" in prompt
                 self.replies[0] = {**attach, "target_id": first_id}
             return super().extract_json(prompt, *a, **k)
 
     stats = _run(AttachToFirst(created, attach))
     assert (stats["created"], stats["attached"]) == (1, 1)
-    assert len(proposals.list()) == 1
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 1
 
 
 def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_the_model(store, monkeypatch):
@@ -344,26 +383,63 @@ def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_
     signals, proposals, _ = store
     closed = proposals.create(
         action="create",
-        subject="definition of bench",
+        subject="churn source",
         payload={
-            "title": "definition of bench",
-            "statement": "Bench means the is_bench flag.",
+            "title": "churn source",
+            "statement": "Churn figures come from churn_monthly.",
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
         },
     )
     review.decide(closed["id"], decision="reject", actor_id=None)
     monkeypatch.setattr(
-        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm: closed["id"]
+        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm, **_: closed["id"]
     )
     _capture(signals, "c1", [_signal(0)])
     extractor = Scripted(_create())
     stats = _run(extractor)
     assert extractor.calls == 1
     assert (stats["created"], stats["attached"]) == (1, 0)
-    assert len(proposals.list()) == 2
-    assert proposals.get(closed["id"])["evidence"] == []
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 2
+    assert proposals.get(closed["id"], reader=MemoryReader.organisation())["evidence"] == []
+
+
+def test_a_reworded_lesson_whose_proposal_was_rejected_returns_only_when_new_people_teach_it_again(store):
+    from src.corporate_memory import review
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _run(Scripted(_create()))
+    [rejected] = proposals.list(reader=MemoryReader.organisation())
+    review.decide(rejected["id"], decision="reject", actor_id=None, note="Bench is not a flag here.")
+    after = datetime.now(UTC) + timedelta(hours=1)
+
+    def reteach(thread, user, end):
+        reworded = {
+            **_signal(0, statement="Bench is the is_bench flag on an assignment.", user=user),
+            "subject": "what bench means",
+        }
+        signals.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=end, prompt_version=SIGNALS_PROMPT_VERSION, rows=[reworded]
+        )
+
+    reteach("c2", "u2", T0)
+    reteach("c3", "u3", after)
+    extractor = Scripted()
+    stats = _run(extractor)
+    assert (extractor.calls, stats["matched_rejected"], stats["created"]) == (0, 2, 0)
+    assert [p["id"] for p in proposals.list(reader=MemoryReader.organisation())] == [rejected["id"]]
+    assert len(proposals.get(rejected["id"], reader=MemoryReader.organisation())["evidence"]) == 3
+    assert not _unconsumed(signals)
+
+    reteach("c4", "u4", after)
+    assert _run(Scripted(LLMRateLimitError("slow down")))["stopped_early"]
+    stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
+    assert (stats["matched_rejected"], stats["reopened_rejected"], stats["created"]) == (0, 1, 1)
+    [reopened] = [p for p in proposals.list(reader=MemoryReader.organisation()) if p["id"] != rejected["id"]]
+    assert reopened["payload"]["reopens_proposal_id"] == rejected["id"]
+    assert "Bench is not a flag here." in reopened["payload"]["reason"]
 
 
 def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(store):
@@ -372,7 +448,7 @@ def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(s
     signals, proposals, _ = store
     _capture(signals, "c1", [_signal(0, user="u1")])
     _run(Scripted(_create()))
-    target_id = proposals.list()[0]["id"]
+    target_id = proposals.list(reader=MemoryReader.organisation())[0]["id"]
     _capture(signals, "c2", [_signal(0, statement="Bench = the is_bench flag on assignments.", user="u2")])
 
     class RejectThenAttach(Scripted):
@@ -394,10 +470,10 @@ def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(s
         )
     )
     assert (stats["created"], stats["attached"], stats["fallbacks"]) == (1, 0, 1)
-    created = [p for p in proposals.list() if p["id"] != target_id]
+    created = [p for p in proposals.list(reader=MemoryReader.organisation()) if p["id"] != target_id]
     assert len(created) == 1 and created[0]["action"] == "create"
     assert created[0]["status"] == "drafted"
-    rejected = proposals.get(target_id)
+    rejected = proposals.get(target_id, reader=MemoryReader.organisation())
     assert rejected["status"] == "rejected"
     assert len(rejected["evidence"]) == 1
     assert rejected["support_distinct_users"] == 1
@@ -408,7 +484,7 @@ def test_an_account_level_model_error_fails_the_run_and_leaves_the_conversation(
     _capture(signals, "c1", [_signal(0)])
     with pytest.raises(LLMAuthError):
         _run(Scripted(LLMAuthError("revoked")))
-    assert proposals.list() == []
+    assert proposals.list(reader=MemoryReader.organisation()) == []
     assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
 
 
@@ -422,7 +498,7 @@ def test_empty_captures_cost_nothing_and_do_not_cap_the_run(store):
     assert extractor.calls == 1
     assert (stats["conversations"], stats["created"]) == (251, 1)
     assert _unconsumed(signals) == []
-    assert len(proposals.list()) == 1
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 1
 
 
 def test_a_failing_conversation_is_skipped_and_the_next_one_is_processed(store):
@@ -434,8 +510,8 @@ def test_a_failing_conversation_is_skipped_and_the_next_one_is_processed(store):
     assert stats["failed_conversations"] == 1
     assert (stats["created"], stats["conversations"]) == (1, 1)
     assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"][0]["thread_id"] == "c2"
 
 
 def test_a_spent_deadline_leaves_later_conversations_untouched(store):
@@ -453,7 +529,7 @@ def test_contact_details_in_the_signal_subject_are_masked_in_the_proposal(store)
     signals, proposals, _ = store
     _capture(signals, "c1", [{**_signal(0), "subject": "bench list from ops@example.com"}])
     _run(Scripted(_create()))
-    [proposal] = proposals.list()
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
     assert "ops@example.com" not in proposal["subject"] and "[email]" in proposal["subject"]
 
 
@@ -461,6 +537,25 @@ def test_the_run_reports_whether_retrieval_used_embeddings(store):
     signals, _, _ = store
     _capture(signals, "c1", [])
     assert _run(Scripted())["uses_embeddings"] is False
+
+
+def test_a_dismissed_source_gap_holds_back_a_reworded_gap_but_not_a_taught_lesson(store):
+    from src.corporate_memory import review
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, kind="source_gap", user="u1")])
+    _run(Scripted(_create()))
+    [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    review.decide(gap["id"], decision="reject", actor_id=None)
+    reworded = {
+        **_signal(0, statement="Bench is the is_bench flag on an assignment.", user="u2"),
+        "subject": "what bench means",
+    }
+    _capture(signals, "c2", [{**reworded, "signal_kind": "source_gap"}])
+    _capture(signals, "c3", [{**reworded, "user_id": "u3"}])
+    stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
+    assert (stats["matched_rejected"], stats["created"], stats["source_gaps"]) == (1, 1, 0)
+    assert [p["id"] for p in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())] == [gap["id"]]
 
 
 def test_a_provider_rejected_request_fails_only_its_conversation(store):
@@ -473,8 +568,8 @@ def test_a_provider_rejected_request_fails_only_its_conversation(store):
     stats = _run(extractor)
     assert (stats["failed_conversations"], stats["fallbacks"], stats["created"]) == (1, 0, 1)
     assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"][0]["thread_id"] == "c2"
 
 
 def test_failing_conversations_are_deferred_and_do_not_starve_a_later_one(store):
@@ -491,8 +586,8 @@ def test_failing_conversations_are_deferred_and_do_not_starve_a_later_one(store)
     after = {c["thread_id"]: c["updated_at"] for c in _unconsumed(signals)}
     assert sorted(after) == failing
     assert all(after[thread] > before[thread] for thread in failing)
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "healthy"
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"][0]["thread_id"] == "healthy"
 
 
 def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_lesson(store):
@@ -505,7 +600,7 @@ def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_less
     stats = _run(extractor)
     assert extractor.calls == 1
     assert (stats["created"], stats["skipped"]) == (1, 1)
-    assert len(proposals.list()) == 2
+    assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert _unconsumed(signals) == []
 
 
@@ -513,16 +608,16 @@ def test_a_team_lesson_keeps_its_audience_hint_in_the_proposal(store):
     signals, proposals, _ = store
     _capture(signals, "c1", [{**_signal(0), "audience_hint": "team"}])
     _run(Scripted(_create()))
-    [proposal] = proposals.list()
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
     assert proposal["payload"]["audience_hint"] == "team"
-    assert proposal["payload"]["audience"] == "all"
+    assert proposal["payload"]["scope"] == "all"
 
 
 def test_contact_details_in_entities_are_masked_in_the_proposal(store):
     signals, proposals, _ = store
     _capture(signals, "c1", [{**_signal(0), "entities": ["is_bench", "ops@example.com  list"]}])
     _run(Scripted(_create()))
-    [proposal] = proposals.list()
+    [proposal] = proposals.list(reader=MemoryReader.organisation())
     entities = proposal["payload"]["entities"]
     assert entities[0] == "is_bench"
     assert "ops@example.com" not in entities[1] and "[email]" in entities[1]
@@ -541,7 +636,7 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
             title=f"rule {n}",
             statement=f"Rule number {n}.",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=["md_finance"],
             provenance="proposal",
             proposal_id=None,
@@ -566,5 +661,63 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
     assert set(limits) == {None}
     assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
     assert len([c for c in candidates if c.kind == "proposal"]) == 3
-    assert len(items.list_items(limit=None)) == 3 and len(items.list_items(limit=2)) == 2
-    assert len(proposals.list(limit=None)) == 3 and len(proposals.list(limit=2)) == 2
+    assert len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3 and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
+    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+
+
+def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
+    signals, proposals, _ = store
+    from src.repositories import metric_repo
+
+    metric_repo().create(id="finance/churn", name="churn", display_name="Churn", category="finance", sql="SELECT 1")
+    metric_repo().create(id="finance/mrr", name="mrr", display_name="MRR", category="finance", sql="SELECT 1")
+    gap = {**_signal(0, kind="source_gap", statement="The churn deck still shows last year's targets."), "entities": ["Churn"]}
+    both = {**_signal(0, kind="source_gap", statement="Two figures disagree on the board deck."), "entities": ["churn", "MRR"]}
+    _capture(signals, "c1", [gap])
+    _capture(signals, "c2", [both])
+    finding = {**_create("Replace the targets."), "statement_kind": "finding"}
+    _run(Scripted(finding, {**finding, "statement": "Reconcile the two figures."}))
+    metric_ids = {
+        proposals.get(g["id"], reader=MemoryReader.organisation())["payload"]["statement"]: proposals.get(
+            g["id"], reader=MemoryReader.organisation()
+        )["payload"]["metric_id"]
+        for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    }
+    assert metric_ids == {"Replace the targets.": "finance/churn", "Reconcile the two figures.": None}
+
+
+def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_the_semantic_layer(store):
+    import hashlib
+    from datetime import UTC, datetime
+
+    import yaml
+
+    from src.repositories import semantic_model_repo
+    from src.semantic.document_validation import SPEC_VERSION
+    from tests.test_semantic_addresses import DOC
+
+    signals, proposals, _ = store
+    text = yaml.safe_dump(DOC, sort_keys=False)
+    semantic_model_repo().upsert(
+        id="git/repo-a/retail",
+        slug="retail",
+        name="retail",
+        description=None,
+        document=text,
+        document_json=DOC,
+        spec_version=SPEC_VERSION,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        source="git",
+        source_ref="repo-a",
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    fix = {**_signal(0, kind="source_gap", statement="The revenue deck shows last year's figure."), "entities": ["revenue"]}
+    rule = {**_signal(0, kind="source_gap", statement="Revenue excludes refunds."), "entities": ["revenue"]}
+    _capture(signals, "c1", [fix])
+    _capture(signals, "c2", [rule])
+    stats = _run(Scripted({**_create("Update the revenue deck."), "statement_kind": "finding"}, _create("Revenue excludes refunds.")))
+    assert stats["held_source_gaps"] == 1
+    [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"

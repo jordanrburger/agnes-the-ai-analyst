@@ -61,29 +61,6 @@ def page_source() -> str:
     return "\n".join(parts)
 
 
-def template_text() -> str:
-    """The template alone — for assertions about MARKUP, not about script."""
-    return TEMPLATE.read_text(encoding="utf-8")
-
-
-def scripts_only() -> str:
-    """Just the classic scripts the page loads, concatenated."""
-    return "\n".join(p.read_text(encoding="utf-8") for p in _LOADED if p.exists())
-
-
-def rendered_with_scripts(html: str) -> str:
-    """A FETCHED page plus the classic scripts it loads.
-
-    Some tests GET the page over a TestClient and then assert on script
-    content — which worked while the script was inline and silently stops
-    meaning anything once it moves into a file. Appending the loaded files
-    keeps those assertions honest without pretending the script is still in
-    the markup, and leaves assertions about SERVER-RENDERED values (which
-    only exist in the response) working as they were.
-    """
-    return html + "\n" + scripts_only()
-
-
 def styles_only() -> str:
     """Just the page's stylesheet.
 

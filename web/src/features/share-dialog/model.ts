@@ -1,3 +1,5 @@
+import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
+
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
 export interface ShareGroup {
@@ -21,7 +23,8 @@ export interface ShareState {
   locked_groups?: { group_id: string; name: string }[] | null
   levels?: Record<string, string> | null
   users?:
-    { user_id: string; email?: string | null; name?: string | null; level?: string | null }[] | null
+    | { user_id: string; email?: string | null; name?: string | null; level?: string | null }[]
+    | null
   audience?: string | null
   visibility?: string
 }
@@ -34,6 +37,7 @@ export interface OpenRequest {
   approvalRequired?: boolean
   draft?: boolean
   isAdmin?: boolean
+  usable?: boolean
 }
 
 export interface Model {
@@ -49,6 +53,7 @@ export interface Model {
   people: { id: string; name: string; level: string }[]
   audience: string | null
   removed: Record<string, true>
+  cleared: Record<string, true>
   added: string[]
   levels: Record<string, string>
 }
@@ -66,7 +71,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
   const lockedIds = new Set(locked.map((l) => l.id))
   const onlyShareable = (ids: string[] | undefined) =>
     (ids ?? []).filter((g) => shareable.has(g) && !lockedIds.has(g))
-  const agent = opts.resourceType === 'agent'
+  const agent = opts.resourceType === 'agent' || !!opts.usable
   const artifact = opts.resourceType === 'artifact'
   return {
     agent,
@@ -79,7 +84,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     pending: onlyShareable(state.pending_group_ids),
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
-    levelsAtOpen: { ...(state.levels ?? {}) },
+    levelsAtOpen: { ...state.levels },
     people: (state.users ?? []).map((u) => ({
       id: u.user_id,
       name: u.name || u.email || u.user_id,
@@ -87,8 +92,9 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     })),
     audience: artifact ? (state.audience ?? null) : null,
     removed: {},
+    cleared: {},
     added: [],
-    levels: { ...(state.levels ?? {}) },
+    levels: { ...state.levels },
   }
 }
 
@@ -103,7 +109,7 @@ export function isEveryoneId(m: Model, id: string): boolean {
 }
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger'
-export type Act = 'remove' | 'undo-remove' | 'undo-add' | 'ask' | 'dismiss'
+export type Act = 'remove' | 'undo-remove' | 'undo-add' | 'ask' | 'dismiss' | 'undo-dismiss'
 
 export interface Row {
   id: string
@@ -123,7 +129,7 @@ function row(r: Partial<Row> & Pick<Row, 'id' | 'kind' | 'name' | 'status' | 'to
   return { meta: '', quote: '', noReason: false, removing: false, level: null, actions: [], ...r }
 }
 
-export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => iso): Row[] {
+export function buildRows(m: Model, describeTime: (iso: string) => string = (iso) => iso): Row[] {
   const rows: Row[] = []
   const declinedBy = new Map(m.declined.map((d) => [d.group_id, d]))
   for (const id of m.added) {
@@ -157,9 +163,9 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
         kind: 'pending',
         name: groupName(m, id) || id,
         removing: gone,
-        status: gone ? 'Will be withdrawn' : 'Waiting for approval',
+        status: gone ? 'Will be withdrawn' : SHARING_PENDING,
         tone: gone ? 'neutral' : 'warn',
-        meta: gone ? 'The request is withdrawn when you save' : 'An admin reviews it',
+        meta: gone ? 'The request is withdrawn when you save' : SHARING_PENDING_HELP,
         actions: [
           gone ? { act: 'undo-remove', label: 'Undo' } : { act: 'remove', label: 'Withdraw' },
         ],
@@ -169,20 +175,36 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
   const hasIt = new Set([...m.granted, ...m.locked.map((l) => l.id)])
   for (const d of m.declined) {
     if (m.added.includes(d.group_id) || hasIt.has(d.group_id)) continue
+    const name = d.group_name || groupName(m, d.group_id) || 'A group'
+    if (m.cleared[d.group_id]) {
+      rows.push(
+        row({
+          id: d.group_id,
+          kind: 'declined',
+          name,
+          removing: true,
+          status: 'Will be cleared',
+          tone: 'neutral',
+          meta: 'Cleared from this list when you save',
+          actions: [{ act: 'undo-dismiss', label: 'Undo' }],
+        }),
+      )
+      continue
+    }
     const who = d.decided_by_name ? `Declined by ${d.decided_by_name}` : 'Declined by an admin'
     rows.push(
       row({
         id: d.group_id,
         kind: 'declined',
-        name: d.group_name || groupName(m, d.group_id) || 'A group',
+        name,
         status: 'Declined',
         tone: 'danger',
-        meta: who + (d.decided_at ? ` on ${fmtDate(d.decided_at)}` : ''),
+        meta: who + (d.decided_at ? ` · ${describeTime(d.decided_at)}` : ''),
         quote: d.note ? d.note.trim() : '',
         noReason: !d.note,
         actions: [
           ...(groupName(m, d.group_id) ? [{ act: 'ask' as const, label: 'Ask again' }] : []),
-          { act: 'dismiss' as const, label: 'Dismiss', quiet: true },
+          { act: 'dismiss' as const, label: 'Got it', quiet: true },
         ],
       }),
     )
@@ -260,6 +282,7 @@ export interface Changes {
   removes: number
   withdraws: number
   levels: number
+  clears: number
 }
 
 export function changes(m: Model): Changes {
@@ -276,7 +299,17 @@ export function changes(m: Model): Changes {
     removes: removedGranted.length,
     withdraws: withdrawn.length,
     levels: levelChanges.length,
+    clears: clearedDeclines(m).length,
   }
+}
+
+export function clearedDeclines(m: Model): string[] {
+  return m.declined.map((d) => d.group_id).filter((g) => m.cleared[g] && !m.added.includes(g))
+}
+
+export function needsSharingSave(m: Model): boolean {
+  const c = changes(m)
+  return c.asks + c.gives + c.removes + c.withdraws + c.levels > 0
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -299,20 +332,36 @@ export interface Summary {
   saveLabel: string
 }
 
-export function changeSummary(m: Model): Summary {
-  const c = changes(m)
-  const everyoneAdded = m.added.some((g) => isEveryoneId(m, g))
-  const others = m.added.length - (everyoneAdded ? 1 : 0)
-  const whom = [
-    ...(everyoneAdded ? ['Everyone'] : []),
+export function audienceWords(m: Model, ids: string[]): string {
+  const everyone = ids.some((g) => isEveryoneId(m, g))
+  const others = ids.length - (everyone ? 1 : 0)
+  return [
+    ...(everyone ? ['Everyone'] : []),
     ...(others ? [plural(others, 'group', 'groups')] : []),
   ].join(' and ')
+}
+
+export function audienceCount(m: Model): string {
+  const shared = [...m.granted.filter((g) => !m.removed[g]), ...m.locked.map((g) => g.id)]
+  const waiting = m.pending.filter((g) => !m.removed[g])
+  return [
+    shared.length ? audienceWords(m, shared) : null,
+    waiting.length ? `${audienceWords(m, waiting)} ${SHARING_PENDING.toLowerCase()}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function changeSummary(m: Model): Summary {
+  const c = changes(m)
+  const whom = audienceWords(m, m.added)
   const parts: string[] = []
   if (c.asks) parts.push(`asks an admin about ${whom}`)
   if (c.gives) parts.push(`gives ${whom} access`)
   if (c.removes) parts.push(`removes ${plural(c.removes, 'group', 'groups')}`)
   if (c.withdraws) parts.push(`withdraws ${plural(c.withdraws, 'request', 'requests')}`)
   if (c.levels) parts.push(`changes access for ${plural(c.levels, 'group', 'groups')}`)
+  if (c.clears) parts.push(`clears ${plural(c.clears, 'decline', 'declines')}`)
   const dirty = parts.length > 0
   let text = dirty ? `Saving ${joinNames(parts)}.` : 'No changes yet.'
   if (c.asks) text += " You'll get a notification when an admin decides."
@@ -353,6 +402,12 @@ export function applyAct(m: Model, act: Act, id: string): Model {
     return { ...m, removed }
   }
   if (act === 'undo-add') return { ...m, added: m.added.filter((g) => g !== id) }
+  if (act === 'dismiss') return { ...m, cleared: { ...m.cleared, [id]: true } }
+  if (act === 'undo-dismiss') {
+    const cleared = { ...m.cleared }
+    delete cleared[id]
+    return { ...m, cleared }
+  }
   if (act === 'ask') return m.added.includes(id) ? m : { ...m, added: [...m.added, id] }
   return m
 }
@@ -367,15 +422,24 @@ export function noteLines(opts: OpenRequest): { text: string; warn?: boolean }[]
     {
       text:
         "Members can chat with it and see how it's set up, but not change it. It answers each of them with their own access, limited to what you attached." +
-        (opts.approvalRequired ? ' Approval also covers later changes.' : ''),
+        (opts.approvalRequired ? " Later edits don't need a new approval." : ''),
     },
   ]
-  if (opts.draft)
-    lines.push({
-      warn: true,
-      text: 'This agent is still a draft. People you share it with will see it as a draft.',
-    })
+  if (opts.draft) lines.push({ text: 'Saving shares it and marks it ready.' })
   return lines
+}
+
+export function needsMarkReady(opts: OpenRequest, m: Model): boolean {
+  return opts.resourceType === 'agent' && !!opts.draft && m.added.length > 0
+}
+
+export function notReadyToPublish(e: unknown): boolean {
+  const detail = e && typeof e === 'object' ? (e as { detail?: unknown }).detail : undefined
+  return (
+    !!detail &&
+    typeof detail === 'object' &&
+    (detail as { code?: unknown }).code === 'agent_not_ready_to_publish'
+  )
 }
 
 export function friendlySaveError(status: number, detail: unknown): string {
@@ -388,6 +452,8 @@ export function friendlySaveError(status: number, detail: unknown): string {
         ? (detail as { error: string }).error
         : ''
   if (code === 'group_not_shareable') return "You can only share with groups you're in."
+  if (code === 'agent_not_ready')
+    return 'Mark this agent ready before you share it with anyone new.'
   if (status === 403) return "You can't change sharing for this agent."
   if (status === 409 && typeof detail === 'string' && /\s/.test(detail) && /[a-z]/i.test(detail))
     return detail
@@ -403,8 +469,8 @@ export function savedToast(
   withdrawn: string[],
   nameOf: (id: string) => string,
 ): string {
-  if (opts.resourceType !== 'agent') {
-    if (queued) return 'Share requested — waiting for admin approval'
+  if (opts.resourceType !== 'agent' && !opts.usable) {
+    if (queued) return `Share requested. ${SHARING_PENDING}.`
     if (withdrawn.length && !added.length && !removed.length)
       return withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn'
     return state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated'

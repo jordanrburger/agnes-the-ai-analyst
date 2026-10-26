@@ -344,6 +344,26 @@ class TestJsonLogin:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "password_change_required"
 
+    def test_must_change_password_blocks_token_endpoint(self, app_client, fresh_db):
+        pw = "seeded-pass-xyz"
+        _seed_user(
+            "forced-token@test.com",
+            password_hash=_ph().hash(pw),
+            must_change_password=True,
+        )
+        resp = app_client.post(
+            "/auth/token",
+            json={"email": "forced-token@test.com", "password": pw},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "password_change_required"
+
+        wrong = app_client.post(
+            "/auth/token",
+            json={"email": "forced-token@test.com", "password": "wrong-pass"},
+        )
+        assert wrong.status_code == 401
+
     def test_wrong_password_still_401(self, app_client, fresh_db):
         _seed_user("wrong@test.com", password_hash=_ph().hash("correct-pass"))
         resp = app_client.post(
@@ -408,27 +428,6 @@ class TestWebLogin:
         # A reset_token must have been minted in the DB.
         user = _get_user("web-forced@test.com")
         assert user["reset_token"] is not None
-
-    def test_forced_rotation_reset_page_explains_itself(self, app_client, fresh_db):
-        """`reason=must_change` renders the forced-rotation copy; a plain
-        reset link keeps the generic 'you asked for this' wording."""
-        pw = "seeded-web-pass-2"
-        _seed_user(
-            "web-forced2@test.com",
-            password_hash=_ph().hash(pw),
-            must_change_password=True,
-        )
-        resp = app_client.post(
-            "/auth/password/login/web",
-            data={"email": "web-forced2@test.com", "password": pw},
-        )
-        forced = app_client.get(resp.headers["location"])
-        assert forced.status_code == 200
-        assert "one-time password" in forced.text
-
-        plain = app_client.get("/auth/password/reset?email=web-forced2@test.com&token=whatever")
-        assert plain.status_code == 200
-        assert "one-time password" not in plain.text
 
     def test_must_change_wrong_password_no_redirect(self, app_client, fresh_db):
         """Wrong password must still 302 to error page, not 303 to reset."""

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -7,6 +9,9 @@ from dataclasses import dataclass
 MAX_CANDIDATES = 8
 MIN_LEXICAL_SCORE = 0.1
 MIN_EMBEDDING_SCORE = 0.35
+SAME_LESSON_LEXICAL = 0.3
+SAME_LESSON_EMBEDDING = 0.80
+REJECTED_CANDIDATE_LIMIT = 1000
 _WORD = re.compile(r"\w{3,}")
 _STOP = frozenset(
     {
@@ -99,20 +104,45 @@ class CandidateIndex:
             self._vectors = None
             self._embed = None
 
-    def rank(self, query: str, k: int = MAX_CANDIDATES) -> list[tuple[Candidate, float]]:
-        if not self._candidates:
-            return []
-        scored: list[tuple[Candidate, float]] | None = None
-        if self._vectors is not None and self._embed is not None:
+    def replace(self, candidate: Candidate) -> None:
+        kept = [i for i, c in enumerate(self._candidates) if (c.kind, c.id) != (candidate.kind, candidate.id)]
+        self._candidates = [self._candidates[i] for i in kept]
+        if self._vectors is not None:
+            self._vectors = [self._vectors[i] for i in kept]
+        self.add(candidate)
+
+    def _scores(self, query: str) -> tuple[list[tuple[Candidate, float]], bool]:
+        if self._candidates and self._vectors is not None and self._embed is not None:
             query_vector = self._embed([query])
             if query_vector:
-                pairs = [(c, _dot(query_vector[0], v)) for c, v in zip(self._candidates, self._vectors, strict=False)]
-                scored = [(c, s) for c, s in pairs if s >= MIN_EMBEDDING_SCORE]
-        if scored is None:
-            scored = [(c, lexical_score(query, c.text)) for c in self._candidates]
-            scored = [(c, s) for c, s in scored if s >= MIN_LEXICAL_SCORE]
-        scored.sort(key=lambda pair: (-pair[1], pair[0].id))
-        return scored[:k]
+                vectors = zip(self._candidates, self._vectors, strict=False)
+                return [(c, _dot(query_vector[0], v)) for c, v in vectors], True
+        return [(c, lexical_score(query, c.text)) for c in self._candidates], False
+
+    def rank_scored(self, query: str, k: int = MAX_CANDIDATES) -> tuple[list[tuple[Candidate, float]], bool]:
+        pairs, embedded = self._scores(query)
+        floor = MIN_EMBEDDING_SCORE if embedded else MIN_LEXICAL_SCORE
+        scored = sorted(((c, s) for c, s in pairs if s >= floor), key=lambda pair: (-pair[1], pair[0].id))
+        return scored[:k], embedded
+
+    def rank(self, query: str, k: int = MAX_CANDIDATES) -> list[tuple[Candidate, float]]:
+        return self.rank_scored(query, k)[0]
+
+    def same_lesson(self, query: str) -> tuple[Candidate, float, bool] | None:
+        ranked, embedded = self.rank_scored(query, k=1)
+        floor = SAME_LESSON_EMBEDDING if embedded else SAME_LESSON_LEXICAL
+        return (*ranked[0], embedded) if ranked and ranked[0][1] >= floor else None
+
+
+def _proposal_candidate(proposal: dict) -> Candidate:
+    payload = proposal.get("payload") or {}
+    return Candidate(
+        "proposal",
+        proposal["id"],
+        str(payload.get("title") or proposal["subject"]),
+        str(payload.get("statement") or ""),
+        tuple(payload.get("domain_ids") or []),
+    )
 
 
 def load_candidates() -> list[Candidate]:
@@ -121,21 +151,20 @@ def load_candidates() -> list[Candidate]:
 
     out = [
         Candidate("item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]))
-        for i in memory_items_repo().list_items(status="active", limit=None)
+        for i in memory_items_repo().list_items(status="active", limit=None, reader=MemoryReader.organisation())
     ]
     for status in OPEN_STATUSES:
-        for proposal in improvement_proposals_repo().list(status=status, limit=None):
-            payload = proposal.get("payload") or {}
-            out.append(
-                Candidate(
-                    "proposal",
-                    proposal["id"],
-                    str(payload.get("title") or proposal["subject"]),
-                    str(payload.get("statement") or ""),
-                    tuple(payload.get("domain_ids") or []),
-                )
-            )
+        out.extend(_proposal_candidate(p) for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation()))
     return out
+
+
+def load_rejected_candidates(
+    limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory"
+) -> list[Candidate]:
+    from src.repositories import improvement_proposals_repo
+
+    rows = improvement_proposals_repo().rejected_lessons(limit=limit, target_kind=target_kind, reader=MemoryReader.organisation())
+    return [_proposal_candidate(p) for p in rows]
 
 
 def default_embedder() -> Embedder | None:

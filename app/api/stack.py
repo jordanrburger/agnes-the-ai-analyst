@@ -40,6 +40,8 @@ from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.services.stack_resolver import StackResolver
+from src.sharepoint_access import turn_marks
+from src.sharepoint_access.scope import read_scope_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +361,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     SAME service function in-process for the `files` kind, never
     re-implementing the ``can_access_collection`` RBAC check."""
     _reject_co_session(user)
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.services.artefact_access import (
         build_artefact_access_context,
         collection_visibility,
@@ -371,7 +373,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     col = file_corpora_repo().get(corpus_id)
     if not col:
         raise HTTPException(status_code=404, detail="artefact_not_found")
-    if not can_access_collection(uid, corpus_id):
+    if not can_user_access_collection(user, corpus_id):
         raise HTTPException(status_code=403, detail="no_access")
 
     user_stack_subscriptions_repo().subscribe(uid, ResourceType.COLLECTION.value, corpus_id)
@@ -387,13 +389,14 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
 
     cf_repo = corpus_files_repo()
     try:
-        files = cf_repo.list_for_corpus(corpus_id)
+        files = cf_repo.list_for_corpus(corpus_id, scope=read_scope_for_request(user))
     except Exception:
         files = []
     file_count = len(files)
     first_file = None
     if file_count == 1:
         f0 = files[0]
+        turn_marks.note_files([f0.get("id")])
         first_file = {
             "filename": f0.get("filename"),
             "file_type": f0.get("file_type"),

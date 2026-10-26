@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.bench_memory import report
 from scripts.bench_memory.items import Item, Question
 from scripts.bench_memory.run import Settings, verdict_key
@@ -63,6 +65,8 @@ def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_pat
         _row("q2", "single-hop", False, question="What did Ben paint?"),
         _row("q3", "adversarial", True, abstention=True),
     ]
+    rows[0]["strict"] = {"correct": False, "label": "NO", "reasoning": ""}
+    rows[1]["strict"] = {"correct": False, "label": "NO", "reasoning": ""}
     _write(settings.run_dir / "b1" / "judged.jsonl", rows)
     _write(
         settings.run_dir / "b1" / "diagnosis.jsonl",
@@ -76,6 +80,8 @@ def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_pat
     locomo = result["arms"]["b1"]["locomo"]
     assert locomo["headline"]["n"] == 2
     assert locomo["headline"]["j"] == 50.0
+    assert locomo["headline"]["strict"] == 0.0 and locomo["headline"]["strict_n"] == 2
+    assert locomo["by_kind"]["adversarial"]["strict"] is None
     assert locomo["by_kind"]["adversarial"]["j"] == 100.0
     assert locomo["by_subject"]["about the notebook owner"]["j"] == 100.0
     assert locomo["by_subject"]["about the conversation partner"]["j"] == 0.0
@@ -89,6 +95,9 @@ def test_interval_brackets_the_accuracy() -> None:
     rows = [_row(f"q{i}", "single-hop", i % 2 == 0) for i in range(40)]
     low, high = report._interval(rows)
     assert low <= 50.0 <= high
+
+    by_conversation = [{**row, "item_id": f"conv-{row['j']['correct']}"} for row in rows]
+    assert report._interval(by_conversation) == [0.0, 100.0]
 
 
 def test_item_directories_stay_inside_the_run_directory(tmp_path: Path) -> None:
@@ -111,7 +120,7 @@ def test_only_rows_from_the_current_notebook_are_reported(tmp_path: Path) -> Non
         dataset="locomo",
         item_id="conv-x",
         sessions=(),
-        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        questions=(Question("q2", "What did Ana adopt?", "a cat", "single-hop", "today"),),
         owner="Ana",
         partner="Ben",
     )
@@ -182,3 +191,154 @@ def test_a_judge_error_in_this_run_is_not_counted_as_a_decline(tmp_path: Path, m
     result = report._vs_previous(settings, {"b1": [_row("q1", "single-hop", True), failed]})
     assert result["arms"]["b1"]["locomo"]["n"] == 1
     assert result["arms"]["b1"]["locomo"]["delta"] == 0.0
+
+
+def test_judge_audit_is_blind_and_scores_both_judges_against_the_auditor(tmp_path: Path) -> None:
+    import csv
+
+    from scripts.bench_memory import audit
+
+    rows = [_row(f"q{i}", "single-hop", i < 6) for i in range(10)]
+    for i, row in enumerate(rows):
+        row["strict"] = {"correct": i < 3, "label": "YES" if i < 3 else "NO", "reasoning": ""}
+    rows.append(_row("q10", "adversarial", True, abstention=True) | {"strict": None})
+    rows = [row | {"notebook_id": "current"} for row in rows]
+    rows.append(rows[0] | {"question_id": "q99", "notebook_id": "an earlier ingest"})
+    _write(tmp_path / "b1" / "judged.jsonl", rows)
+    meta = tmp_path / "b1" / "items" / "locomo" / "conv-x" / "notebook.json"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(json.dumps({"notebook_id": "current"}))
+    assert "q99" not in {r["question_id"] for r in audit._candidates(tmp_path)}
+
+    sheet = audit.sample(tmp_path, tmp_path / "audit", n=4, seed=0)
+    filled = list(csv.DictReader(sheet.open()))
+    assert set(filled[0]) == set(audit.SHEET_FIELDS)
+    key = {r["audit_id"]: r for r in map(json.loads, (tmp_path / "audit" / audit.KEY).read_text().splitlines())}
+    assert sum(r["j"] != r["strict"] for r in key.values()) == 2
+    for row in filled:
+        row["human"] = "c" if key[int(row["audit_id"])]["strict"] else "w"
+    with sheet.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=audit.SHEET_FIELDS)
+        writer.writeheader()
+        writer.writerows(filled)
+
+    result = audit.score(tmp_path / "audit")
+    assert result["audited"] == 4
+    assert result["strict"]["agree"] == 100.0
+    assert result["j"]["accepted_wrong"] == 2
+
+
+def test_a_failed_strict_judge_keeps_the_j_verdict() -> None:
+    from scripts.bench_memory.run import locomo_verdicts
+
+    class Judge:
+        def extract_json(self, prompt: str, **kwargs: object) -> dict:
+            if kwargs["schema_name"] == "verdict":
+                raise TimeoutError("strict judge timed out")
+            return {"label": "CORRECT", "reasoning": "same pet"}
+
+    judged = _row("q1", "single-hop", True) | locomo_verdicts(Judge(), _row("q1", "single-hop", True))
+    assert judged["j"]["label"] == "CORRECT"
+    assert judged["strict"]["label"] == "ERROR"
+    assert report._score([judged])["j"] == 100.0 and report._score([judged])["strict_errors"] == 1
+
+
+def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(tmp_path: Path, monkeypatch) -> None:
+    import anthropic
+    import httpx
+
+    from scripts.bench_memory import run
+    from scripts.bench_memory.refusal import ProviderRefused
+
+    usage_limit = {
+        "type": "error",
+        "error": {
+            "type": "invalid_request_error",
+            "message": "You have reached your specified workspace API usage limits. "
+            "You will regain access on 2026-11-01 at 00:00 UTC.",
+        },
+    }
+    outcomes = iter(["ok", "ok", "limit", "ok"])
+    requests: list[str] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if next(outcomes, "limit") == "limit":
+            return httpx.Response(400, json=usage_limit)
+        text = json.dumps({"answer": "a cat", "verdict": "yes"})
+        return httpx.Response(
+            200,
+            json={
+                "id": f"msg_{len(requests)}",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [{"type": "text", "text": text}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    real_client = anthropic.Anthropic
+    monkeypatch.setattr(
+        anthropic,
+        "Anthropic",
+        lambda api_key: real_client(
+            api_key=api_key, max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(provider))
+        ),
+    )
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    questions = tuple(
+        Question(f"q{i}", "What did Ana adopt?", "a cat", "single-session-user", "2023/05/20") for i in range(6)
+    )
+    items = [Item(dataset="longmemeval", item_id="lme-1", sessions=(), questions=questions)]
+    settings = _settings(tmp_path)
+
+    with pytest.raises(ProviderRefused, match="usage limits"):
+        run.answer(settings, items, "a0")
+    answers = run.read_jsonl(settings.run_dir / "a0" / "answers.jsonl")
+    assert [r["question_id"] for r in answers] == ["q0", "q1"]
+    assert not any(r["error"] for r in answers)
+    assert len(requests) == 3
+
+    with pytest.raises(ProviderRefused, match="usage limits"):
+        run.judge(settings, "a0")
+    assert [r["question_id"] for r in run.read_jsonl(settings.run_dir / "a0" / "judged.jsonl")] == ["q0"]
+
+    headline = report.build(settings, items, None)["arms"]["a0"]["longmemeval"]["headline"]
+    assert headline["j"] is None
+    assert report._cell(headline) == "incomplete (5 of 6 errored)"
+
+
+def test_notes_are_paired_against_keyword_search_on_the_questions_both_answered() -> None:
+    search = [_row(f"q{i}", "single-hop", True) for i in range(30)] + [_row("adv", "adversarial", True, abstention=True)]
+    failed = {**_row("q0", "single-hop", False), "j": {"correct": False, "label": "ERROR", "reasoning": ""}}
+    notes = [failed] + [_row(f"q{i}", "single-hop", i % 3 == 0) for i in range(1, 30)] + [_row("only-notes", "single-hop", True)]
+    result = report.vs_keyword_search({"a2": search, "b1": notes})
+    locomo = result["b1"]["locomo"]
+    assert locomo["n"] == 29
+    assert locomo["keyword_search"] == 100.0 and locomo["notes"] == 31.0
+    assert locomo["delta"] == -69.0 and locomo["beyond_chance"] is True
+    assert locomo["ci95"][1] < 0
+    level = report.vs_keyword_search({"a2": search, "b1": search})["b1"]["locomo"]
+    assert level["delta"] == 0.0 and level["beyond_chance"] is False
+
+
+@pytest.mark.parametrize(("b2_partner_correct", "met"), [(False, False), (True, True)])
+def test_capture_bar_compares_b2_with_b1i_as_shares_of_the_whole_history(
+    tmp_path: Path, b2_partner_correct: bool, met: bool
+) -> None:
+    settings = _settings(tmp_path)
+    item = Item(dataset="locomo", item_id="conv-x", sessions=(), questions=(), owner="Ana", partner="Ben")
+    partner = "When did Ben paint?"
+    arms = {"a1": (True, True), "b1i": (True, False), "b2": (True, b2_partner_correct)}
+    for arm, (owner_correct, partner_correct) in arms.items():
+        rows = [_row("q1", "single-hop", owner_correct), _row("q2", "temporal", partner_correct, question=partner)]
+        _write(settings.run_dir / arm / "judged.jsonl", rows)
+    bar = report.build(settings, [item], None)["capture_bar"]
+    assert bar["share"]["b1i"] == 50.0
+    assert bar["share"]["met"] is True
+    assert bar["partner"]["met"] is met and bar["time"]["met"] is met
+    assert bar["met"] is met

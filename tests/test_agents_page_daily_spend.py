@@ -89,7 +89,7 @@ def test_page_embeds_the_daily_cap_and_the_viewers_spend(seeded_app):
     # $5 / $25 per MTok) is exactly $7.50: the cap, reached.
     _spend_tokens(ANALYST_EMAIL, 1_000_000, 100_000)
 
-    resp = client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
+    resp = client.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
     assert _today_utc(_limits(resp.text)) == {"daily_cap_usd": 7.5, "spent_today_usd": 7.5, "limit_reached": True}
@@ -103,7 +103,7 @@ def test_the_page_and_the_send_gate_agree_on_what_was_spent(seeded_app):
     config = _chat_state(client, 7.5)
     _spend_tokens(ANALYST_EMAIL, 1_000_000, 100_000)
 
-    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+    limits = _limits(client.get("/agents/build", headers=_auth(seeded_app["analyst_token"])).text)
     assert limits["limit_reached"] is True
 
     with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
@@ -119,7 +119,7 @@ def test_cents_rounded_up_to_the_cap_are_not_reported_as_reached(seeded_app):
     config = _chat_state(client, 7.5)
     _spend_tokens(ANALYST_EMAIL, 1_499_200, 0)  # 1 499 200 x $5/MTok = $7.496
 
-    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+    limits = _limits(client.get("/agents/build", headers=_auth(seeded_app["analyst_token"])).text)
 
     assert limits["spent_today_usd"] == 7.5
     assert limits["limit_reached"] is False
@@ -132,7 +132,7 @@ def test_spend_is_the_viewers_own(seeded_app):
     _chat_state(client, 7.5)
     _spend_tokens("someone-else@test.com", 1_000_000, 100_000)
 
-    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+    limits = _limits(client.get("/agents/build", headers=_auth(seeded_app["analyst_token"])).text)
 
     assert _today_utc(limits) == {"daily_cap_usd": 7.5, "spent_today_usd": 0.0, "limit_reached": False}
 
@@ -148,7 +148,7 @@ def test_a_disabled_cap_reads_as_no_limit_and_is_not_metered(seeded_app, monkeyp
     client = seeded_app["client"]
     _chat_state(client, 0)
 
-    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+    limits = _limits(client.get("/agents/build", headers=_auth(seeded_app["analyst_token"])).text)
 
     assert limits == {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
 
@@ -164,7 +164,7 @@ def test_an_unreadable_counter_still_renders_the_page(seeded_app, monkeypatch):
     client = seeded_app["client"]
     _chat_state(client, 7.5)
 
-    resp = client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
+    resp = client.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
     assert _limits(resp.text) == {"daily_cap_usd": 7.5, "spent_today_usd": None, "limit_reached": None, "as_of": None}
@@ -177,7 +177,7 @@ def test_a_chat_config_without_the_cap_leaves_the_readout_out(seeded_app):
     client = seeded_app["client"]
     client.app.state.chat_config = SimpleNamespace(enabled=True)
 
-    resp = client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
+    resp = client.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
     assert _limits(resp.text) is None
@@ -208,6 +208,6 @@ def test_a_read_that_straddles_midnight_is_dated_to_the_earlier_day(seeded_app, 
     client = seeded_app["client"]
     _chat_state(client, 7.5)
 
-    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+    limits = _limits(client.get("/agents/build", headers=_auth(seeded_app["analyst_token"])).text)
 
     assert limits["as_of"].startswith("2026-09-29T23:59:59")

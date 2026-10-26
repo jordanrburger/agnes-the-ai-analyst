@@ -46,65 +46,20 @@ from __future__ import annotations
 import json
 import logging
 import random
-import re
 import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-import httpx
+from src.product_events.sink import CONTROL_CHARS_RE, InvalidHeaders, post_json, validate_headers
 
 logger = logging.getLogger(__name__)
-
-#: Cap on how much of the collector's response body we read. The body is
-#: only ever parsed for an OTLP ``partialSuccess`` (see
-#: :func:`parse_partial_success`), which is small; anything larger is
-#: truncated and then simply fails to parse as JSON.
-_MAX_RESPONSE_BYTES_READ = 8 * 1024
 
 #: Longest collector ``errorMessage`` kept in the telemetry state.
 MAX_REJECTION_MESSAGE_CHARS = 300
 
 #: The vault row auth headers for a send are read from.
 VAULT_HEADERS_KEY = "artifacts/usage_telemetry_headers"
-
-#: RFC 7230 `token` — the grammar an HTTP header *name* must match.
-_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
-
-#: C0 controls (incl. CR/LF/NUL) plus DEL — never legal in a header name or
-#: value; a value containing these is exactly the CRLF-injection /
-#: error-message-echoes-the-secret shape this module guards against.
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-#: Printable ASCII with no leading or trailing space. An HTTP client that
-#: refuses a value quotes it in its own error (``requests`` does for a leading
-#: space, e.g. a pasted ``%20Bearer ...``), and the OTLP SDK logs that error.
-_HEADER_VALUE_RE = re.compile(r"(?:[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?)?")
-
-
-class InvalidHeaders(ValueError):
-    """A header name/value failed :func:`validate_headers`.
-
-    The message is ALWAYS the fixed, generic text below — never the
-    checked key or value — so this exception is safe to surface directly
-    in an API response or an audit/log line.
-    """
-
-    def __init__(self, reason: str = "invalid auth header in vault") -> None:
-        super().__init__(reason)
-
-
-def validate_headers(headers: dict[str, str]) -> None:
-    """Raise :class:`InvalidHeaders` when any header name is not an HTTP
-    token or any value is not printable ASCII without leading or trailing
-    space. Never echoes the checked key or value — see the module docstring."""
-    for key, value in headers.items():
-        if not _HEADER_NAME_RE.match(key) or _CONTROL_CHARS_RE.search(key):
-            raise InvalidHeaders()
-        if not isinstance(value, str) or not _HEADER_VALUE_RE.fullmatch(value):
-            raise InvalidHeaders()
-
 
 # ---------------------------------------------------------------------------
 # OTLP payload
@@ -346,7 +301,7 @@ def _rejection_error(rejected: int, message: str | None, headers: dict[str, str]
     text = f"the collector rejected {rejected} record(s)"
     if not message:
         return text
-    clean = _CONTROL_CHARS_RE.sub(" ", message)
+    clean = CONTROL_CHARS_RE.sub(" ", message)
     for value in headers.values():
         if len(value) >= 4:
             clean = clean.replace(value, "[redacted]")
@@ -356,70 +311,7 @@ def _rejection_error(rejected: int, message: str | None, headers: dict[str, str]
 
 
 def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> tuple[int, bytes]:
-    """Resolve-and-pin ``url`` (module docstring C10 — see
-    ``app.chat.webhook_delivery``) and POST ``payload`` with ``headers``
-    added on top of ``Content-Type``/``Host``. No redirects, a bounded
-    response read, the timeout ``app.chat.webhook_delivery._delivery_
-    timeout_s()`` resolves (no separate usage-telemetry timeout setting).
-    Returns ``(status_code, body_prefix)``: at most
-    :data:`_MAX_RESPONSE_BYTES_READ` bytes of the body.
-    Raises ``ValueError`` when the URL is refused (bad scheme,
-    private/forbidden address); raises :class:`InvalidHeaders` (never the
-    library's own exception text — see module docstring) when ``headers``
-    is unsafe to send, either because :func:`validate_headers` catches it
-    up front or because the underlying HTTP client refuses to build the
-    request over it (``httpx.LocalProtocolError``/``UnicodeEncodeError``,
-    the two shapes h11's own header validation raises through httpx); lets
-    any other transport error propagate to the caller.
-    """
-    from app.chat.webhook_delivery import _delivery_timeout_s, _host_header, _pinned_url, validate_and_resolve
-
-    # Re-validate immediately before use — see module docstring. A row
-    # written before this check existed, or a defect elsewhere, must not
-    # reach the HTTP client with unsafe header text.
-    validate_headers(headers)
-
-    pinned_ip = validate_and_resolve(url)
-    parsed = urlparse(url)
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    request_headers = {"Host": _host_header(parsed), "Content-Type": "application/json"}
-    # Vault headers are applied AFTER the fixed ones so an operator cannot
-    # accidentally clobber Host/Content-Type via a header they configure.
-    for key, value in headers.items():
-        if key.lower() in ("host", "content-type"):
-            continue
-        request_headers[key] = value
-    target_url = _pinned_url(url, pinned_ip)
-    timeout_s = _delivery_timeout_s()
-    deadline = time.monotonic() + timeout_s
-    try:
-        with (
-            httpx.Client(timeout=timeout_s, trust_env=False) as client,
-            client.stream(
-                "POST",
-                target_url,
-                content=body,
-                headers=request_headers,
-                extensions={"sni_hostname": parsed.hostname},
-                follow_redirects=False,
-            ) as resp,
-        ):
-            status = resp.status_code
-            read = 0
-            chunks: list[bytes] = []
-            for chunk in resp.iter_bytes():
-                chunks.append(chunk)
-                read += len(chunk)
-                if read >= _MAX_RESPONSE_BYTES_READ:
-                    break
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"usage-telemetry response body exceeded the {timeout_s:.1f}s send deadline")
-    except (httpx.LocalProtocolError, UnicodeEncodeError):
-        # h11/httpx's own header validation rejected something
-        # `validate_headers` above did not anticipate. Their exception text
-        # quotes the offending header verbatim — never let it propagate.
-        raise InvalidHeaders() from None
-    return status, b"".join(chunks)[:_MAX_RESPONSE_BYTES_READ]
+    return post_json(url, headers, payload)
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +325,7 @@ EVENT_SHARING = "agnes.artifact.sharing"
 EVENT_LIFECYCLE = "agnes.artifact.lifecycle"
 EVENT_DATA_REFRESH = "agnes.artifact.data_refresh"
 EVENT_DAILY = "agnes.artifact.usage.daily"
+EVENT_ASSIST = "agnes.artifact.assist"
 
 #: The short human-readable ``body`` each record carries (spec §2 Records).
 _BODIES: dict[str, str] = {
@@ -443,6 +336,7 @@ _BODIES: dict[str, str] = {
     EVENT_LIFECYCLE: "artifact lifecycle changed",
     EVENT_DATA_REFRESH: "artifact live data refreshed",
     EVENT_DAILY: "artifact daily usage",
+    EVENT_ASSIST: "editor assistant turn",
 }
 
 #: Events the daily summary counts from the outbox, with the action (if any)
@@ -578,6 +472,7 @@ def emit(
     actor: Any = None,
     attributes: dict[str, Any] | None = None,
     conn: Any = None,
+    strict: bool = False,
 ) -> str | None:
     """Queue one usage event for ``artifact`` (a row dict or an id); returns
     the outbox id, or ``None`` when nothing was written.
@@ -592,10 +487,16 @@ def emit(
     unique reader, so it carries no ``_user`` and no identity) or
     ``anonymous`` (never any identity).
 
+    ``artifact=None`` is accepted only for :data:`EVENT_ASSIST` (a working copy
+    of a not-yet-published artifact): the record carries no ``agnes.artifact.*``
+    attribute and counts as data mode ``none`` (``static``) for the scope filter.
+
     With ``conn`` the event is written in the caller's transaction, under a
     SAVEPOINT, so it commits or rolls back with the triggering write while
     its own failure cannot abort it. Never raises: a hook must not break
-    the request it rides on.
+    the request it rides on, unless ``strict`` is set: then an error while
+    recording is re-raised (the skip paths still return ``None``), so a caller
+    that writes in the same transaction can roll back with it.
     """
     try:
         cfg = _telemetry_config()
@@ -604,20 +505,23 @@ def emit(
         record_only = not cfg.get("events", True)
         if record_only and not _counts_toward_daily(event_name, attributes):
             return None
-        row = _artifact_row(artifact)
+        artifactless = artifact is None and event_name == EVENT_ASSIST
+        row = {} if artifactless else _artifact_row(artifact)
         if row is None:
             return None
         data_mode = str(row.get("data_mode") or "none")
         if not in_scope(cfg.get("scope"), data_mode):
             return None
-        attrs: dict[str, Any] = {
-            "event.name": event_name,
-            "agnes.event.id": str(uuid4()),
-            "agnes.artifact.id": str(row["id"]),
-            "agnes.artifact.data_mode": data_mode,
-            "agnes.artifact.live_data": data_mode != "none",
-            "agnes.artifact.status": row.get("status"),
-        }
+        attrs: dict[str, Any] = {"event.name": event_name, "agnes.event.id": str(uuid4())}
+        if not artifactless:
+            attrs.update(
+                {
+                    "agnes.artifact.id": str(row["id"]),
+                    "agnes.artifact.data_mode": data_mode,
+                    "agnes.artifact.live_data": data_mode != "none",
+                    "agnes.artifact.status": row.get("status"),
+                }
+            )
         attrs.update({k: v for k, v in (attributes or {}).items() if v is not None})
         user_id = _actor_user_id(actor)
         human = user_id is not None and is_human(actor)
@@ -635,7 +539,7 @@ def emit(
         repo = _repo()
         common = {
             "event_name": event_name,
-            "artifact_id": str(row["id"]),
+            "artifact_id": None if artifactless else str(row["id"]),
             "data_mode": data_mode,
             "occurred_at": datetime.now(UTC),
             "attributes": attrs,
@@ -651,6 +555,8 @@ def emit(
                 return repo.append_usage_event(conn, **common)
         return repo.append_usage_event(None, **common)
     except Exception:
+        if strict:
+            raise
         logger.warning("usage telemetry: could not record %s", event_name, exc_info=True)
         return None
 

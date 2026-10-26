@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 import pydantic_core
@@ -954,6 +954,10 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "admin_data_app_transfer": "Update App Owner",
+    "admin_data_apps_gc": "List Or Delete Idle Apps",
+    "directory_person": "Read A Person's Place In The Directory",
+    "directory_unit": "Read A Unit Of The Directory",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
@@ -983,6 +987,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_list": "List Purchased Access I Can Use",
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
+    "post_to_conversation": "Report To A Person's Conversation",
+    "task_continue": "Open Or Continue A Task For A Subject",
+    "agent_task_list": "List My Agent's Tasks",
+    "ask_contact": "Ask A Contact A Question About My Task",
+    "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
     "apify_call_actor": "Run An Apify Actor",
@@ -991,6 +1000,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
+    "agent_schedule_propose": "Propose A Recurring Run For The Owner",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
@@ -1023,6 +1033,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
     "data_app_git_credential": "Get Data App Git Credential",
@@ -1031,9 +1042,20 @@ TITLE_OVERRIDES: dict[str, str] = {
     "store_status": "Get Store Submission Status",
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
+    "admin_session_taxonomy": "Read The Conversation Taxonomy",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
+    "data_app_usage": "Get Data App Usage",
+    "data_app_query_cost": "Get Data App Query Cost",
+    "data_app_secret_unset": "Remove Data App Secret",
+    "data_app_readiness": "Check Data App Readiness",
+    "data_app_stop": "Stop Data App",
+    "data_app_file_put": "Upload Data App File",
+    "data_app_deployment_rollback": "Deploy Earlier Data App Version (Rollback)",
+    "data_app_deployment_approve": "Approve Data App Deployment",
+    "data_app_deployment_note": "Set Data App Deployment Note",
+    "data_app_deployment_unapprove": "Remove Data App Deployment Approval",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
     "graph_claims": "Get Node Claims",
@@ -1145,6 +1167,219 @@ def progressive_tool(
     return tool
 
 
+DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
+MIN_PASSTHROUGH_MAX_CHARS = 1_000
+
+
+def passthrough_max_chars() -> int:
+    from app.instance_config import get_value
+    from app.switches import switch_value
+
+    if not switch_value("mcp_passthrough_cap"):
+        return 0
+    try:
+        configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
+    except (TypeError, ValueError):
+        return DEFAULT_PASSTHROUGH_MAX_CHARS
+    return max(configured, MIN_PASSTHROUGH_MAX_CHARS)
+
+
+def _largest_list_key(payload: Any) -> str | None:
+    if isinstance(payload, list):
+        return ""
+    if not isinstance(payload, dict):
+        return None
+    lists = {k: v for k, v in payload.items() if isinstance(v, list) and v}
+    return max(lists, key=lambda k: len(json.dumps(lists[k], default=str))) if lists else None
+
+
+def _with_kept_items(payload: Any, key: str, kept: list) -> Any:
+    return kept if key == "" else {**payload, key: kept}
+
+
+def _shorten_listing(
+    payload: Any, cap: int, note_for: Callable[[int, int], str], wrapper: str | None = None
+) -> tuple[str, Any, int, int] | None:
+    key = _largest_list_key(payload)
+    if key is None:
+        return None
+    items = payload if key == "" else payload[key]
+    total = len(items)
+
+    def render(kept: int) -> tuple[str, Any]:
+        candidate = _with_kept_items(payload, key, items[:kept])
+        return json.dumps(candidate, ensure_ascii=False, default=str) + note_for(kept, total), candidate
+
+    def wrapped_fits(candidate: Any) -> bool:
+        if wrapper is None:
+            return True
+        wrapped = {wrapper: json.dumps(candidate, ensure_ascii=False, default=str)}
+        return len(json.dumps(wrapped, ensure_ascii=False)) <= cap
+
+    whole = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(whole) <= cap and wrapped_fits(payload):
+        return whole, payload, total, total
+    lo, hi = 0, total - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        text, candidate = render(mid)
+        if len(text) <= cap and wrapped_fits(candidate):
+            lo = mid
+        else:
+            hi = mid - 1
+    text, candidate = render(lo)
+    if lo == 0 or len(text) > cap or not wrapped_fits(candidate):
+        return None
+    return text, candidate, lo, total
+
+
+def _wire_size(text: str, data: Any) -> int:
+    if data is None:
+        return len(text)
+    try:
+        return max(len(text), len(json.dumps(data, ensure_ascii=False, default=str)))
+    except (TypeError, ValueError):
+        return len(text)
+
+
+def _serialize(data: Any) -> str | None:
+    try:
+        return json.dumps(data, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return None
+
+
+def _wrapper_key(text: str, data: Any) -> str | None:
+    if isinstance(data, dict) and len(data) == 1:
+        key, value = next(iter(data.items()))
+        if isinstance(value, str) and value == text:
+            return key
+    return None
+
+
+def _text_is_the_payload(text: str, data: Any) -> bool:
+    if data is None:
+        return True
+    try:
+        return json.loads(text) == data
+    except ValueError:
+        return False
+
+
+def _fit_with_note(text: str, note: str, cap: int) -> str:
+    return (text if len(text) + len(note) <= cap else text[: max(0, cap - len(note))]) + note
+
+
+def cap_passthrough_result(text: str, data: Any, *, tool_name: str) -> tuple[str, Any]:
+    cap = passthrough_max_chars()
+    if cap <= 0:
+        return text, data
+    wrapper = _wrapper_key(text, data)
+    if _wire_size(text, data) <= cap:
+        return text, data
+    size = len(text) if wrapper else _wire_size(text, data)
+    next_step = (
+        "List only identifiers or names first, then request detail for the specific ids needed. "
+        "Narrow the request (a filter, a smaller page, specific ids) to see the rest."
+    )
+
+    def listing_note(kept: int, total: int) -> str:
+        return (
+            f"\n\n[{tool_name}: showing {kept:,} of {total:,} items; the full result was {size:,} characters "
+            f"and the limit is {cap:,}. {next_step}]"
+        )
+
+    cut_note = (
+        f"\n\n[{tool_name}: result shortened from {size:,} to {cap:,} characters before reaching "
+        "the model. Narrow the request (a smaller page, a section, specific ids) to see the rest.]"
+    )
+
+    if wrapper or _text_is_the_payload(text, data):
+        payload = None if wrapper else data
+        if not isinstance(payload, (dict, list)):
+            try:
+                payload = json.loads(text)
+            except ValueError:
+                payload = None
+        shortened = _shorten_listing(payload, cap, listing_note, wrapper) if isinstance(payload, (dict, list)) else None
+        if shortened is not None and wrapper:
+            return shortened[0], {wrapper: json.dumps(shortened[1], ensure_ascii=False, default=str)}
+        if shortened is not None:
+            return shortened[0], (shortened[1] if data is not None else None)
+        return _fit_with_note(text, cut_note, cap), None
+
+    serialized = _serialize(data)
+    data_oversized = serialized is None or len(serialized) > cap
+    if not data_oversized and len(text) <= cap:
+        return text, data
+    if not data_oversized:
+        return _fit_with_note(text, cut_note, cap), data
+    if isinstance(data, (dict, list)):
+        for share in (4, 8, 16, 0):
+            summary = text[: cap // share] if share else ""
+            shortened = _shorten_listing(data, cap - len(summary) - 2, listing_note)
+            if shortened is not None:
+                return (f"{summary}\n\n{shortened[0]}" if summary else shortened[0]), shortened[1]
+    return _fit_with_note(f"{text}\n\n{serialized}" if serialized else text, cut_note, cap), None
+
+
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+def _payload_is_error(payload: Mapping) -> bool:
+    return bool(payload.get("error") or payload.get("is_error") or payload.get("isError"))
+
+
+def tool_result_is_error(result: Any) -> bool:
+    if isinstance(result, Mapping):
+        return _payload_is_error(result)
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
+        return True
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, Mapping):
+        return _payload_is_error(structured)
+    content = getattr(result, "content", None)
+    if not isinstance(content, list) or len(content) != 1:
+        return False
+    text = getattr(content[0], "text", None)
+    if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(payload, Mapping) and _payload_is_error(payload)
+
+
+_EVERYONE_SENTINEL = "everyone"
+
+
+def require_path_segment(value: object, label: str = "value") -> str:
+    raw = "" if value is None else str(value)
+    if not raw.strip():
+        raise ValueError(f"{label} must not be empty")
+    if "/" in raw or "\\" in raw or ".." in raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        raise ValueError(f"{label} {raw!r} is not valid: no slashes, '..', spaces or control characters")
+    return raw
+
+
+def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
+    by_id = {g["id"] for g in available}
+    by_name = {g["name"].lower(): g["id"] for g in available}
+    resolved: list[str] = []
+    unknown: list[str] = []
+    for raw in names:
+        if raw in by_id:
+            resolved.append(raw)
+        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+            resolved.append(_EVERYONE_SENTINEL)
+        elif raw.lower() in by_name:
+            resolved.append(by_name[raw.lower()])
+        else:
+            unknown.append(raw)
+    if unknown:
+        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+    return resolved

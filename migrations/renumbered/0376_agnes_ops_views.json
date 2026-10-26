@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0376_org_snapshot",
+    "0377_directory_attributes",
+    "0378_users_managed_by"
+  ],
+  "stamp": "0379_agnes_ops_views"
+}

@@ -12,8 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 def _sha(v: str) -> str:
     # OAuth codes/tokens are stored hashed at rest (audit M4).
@@ -38,15 +36,8 @@ def _make_duckdb_repo(tmp_path):
     return OAuthClientsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -58,7 +49,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     backend = request.param
     if backend == "duckdb":
         repo, conn = _make_duckdb_repo(tmp_path)
@@ -66,7 +57,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -157,7 +149,19 @@ def test_delete_auth_code(repo):
 
 
 def test_delete_auth_code_idempotent(repo):
-    repo.delete_auth_code("never-existed")  # must not raise
+    repo.upsert_client(client_id="c1", redirect_uris=["https://x.example/cb"])
+    repo.save_auth_code(
+        code="keep-me",
+        client_id="c1",
+        scopes=[],
+        code_challenge="ch",
+        redirect_uri="https://x.example/cb",
+        redirect_uri_provided_explicitly=False,
+        expires_at=time.time() + 300,
+        subject="u1",
+    )
+    assert repo.delete_auth_code("never-existed") is None
+    assert repo.get_auth_code("keep-me")["subject"] == "u1"
 
 
 def test_save_and_get_access_token(repo):
@@ -175,10 +179,13 @@ def test_save_and_get_access_token(repo):
     assert row["client_id"] == "c1"
     assert row["scopes"] == ["read", "write"]
     assert row["subject"] == "user-id-2"
+    assert repo.get_access_token_by_hash(_sha("tok-abc")) == row
+    assert repo.get_access_token_by_hash("tok-abc") is None
 
 
 def test_get_access_token_missing_returns_none(repo):
     assert repo.get_access_token("nope") is None
+    assert repo.get_access_token_by_hash(_sha("nope")) is None
 
 
 def test_revoke_access_token(repo):

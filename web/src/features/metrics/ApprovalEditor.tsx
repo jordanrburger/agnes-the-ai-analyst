@@ -1,16 +1,7 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  ToggleGroup,
-} from '@keboola/design'
+import { Alert, Button, Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { ConfirmAction, FactList, Note } from '../../patterns'
+import { ConfirmAction, FactList, Note, Timestamp } from '../../patterns'
 import type { metricsApi } from './api'
 import { StateBadge } from './columns'
 import { contractOf, draftFrom, fieldsOf, sameDraft, type Draft } from './draft'
@@ -25,13 +16,19 @@ import {
   declaredTimeGrains,
   differingFields,
   findingsFor,
-  fmtTime,
   FIELD_LABELS,
   GRAINS,
   previewChanges,
   unplacedFindings,
 } from './state'
-import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, EditorMetric } from './types'
+import type {
+  ApprovalBlock,
+  ApprovalFinding,
+  ApprovalPreview,
+  ContractFields,
+  EditorMetric,
+} from './types'
+import { Segmented } from '../../patterns/Segmented'
 
 type Client = ReturnType<typeof metricsApi>
 
@@ -53,6 +50,12 @@ interface Problem {
   ownerRequired: boolean
   changes: string[] | null
 }
+
+const CAST_ITEMS = [
+  { value: 'none', label: 'No conversion' },
+  { value: 'DATE', label: 'Text to date' },
+  { value: 'TIMESTAMP', label: 'Text to timestamp' },
+]
 
 const NO_PROBLEM: Problem = { findings: [], message: null, ownerRequired: false, changes: null }
 
@@ -76,6 +79,7 @@ function initialDraft(
   const fields = saved ??
     asContractFields(preview.contract) ?? {
       time_column: '',
+      time_column_cast: '',
       required_predicates: [],
       dimensions: [],
       grains: [],
@@ -83,6 +87,15 @@ function initialDraft(
   const grains =
     saved === null && fields.grains.length === 0 ? declaredTimeGrains(declaredGrain) : fields.grains
   return draftFrom({ ...fields, grains }, approval.max_age_s ?? DEFAULT_MAX_AGE_S)
+}
+
+function timeCheckFields(draft: Draft): ContractFields {
+  const fields = fieldsOf(draft)
+  return {
+    ...fields,
+    required_predicates: fields.required_predicates.filter((text) => text !== ''),
+    dimensions: fields.dimensions.filter((text) => text !== ''),
+  }
 }
 
 function FieldProblems({ messages }: { messages: string[] }) {
@@ -112,6 +125,8 @@ export function ApprovalEditor({
   const [revokeOpen, setRevokeOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [draftFindings, setDraftFindings] = useState<ApprovalFinding[] | null>(null)
+  const [invalidTimeCount, setInvalidTimeCount] = useState<number | null | undefined>(undefined)
 
   const dirty = !sameDraft(draft, start) || predicatesDirty || dimensionsDirty
   const report = useRef(onDirtyChange)
@@ -120,6 +135,31 @@ export function ApprovalEditor({
     report.current(dirty)
   }, [dirty])
   useEffect(() => () => report.current(false), [])
+
+  const cast = draft.time_column_cast
+  const timeCheckKey = JSON.stringify(timeCheckFields(draft))
+  const definitionHash = preview.metric_definition_hash
+  useEffect(() => {
+    setInvalidTimeCount(undefined)
+    setDraftFindings(null)
+    let current = true
+    const timer = setTimeout(() => {
+      client
+        .previewDraft(metric.id, JSON.parse(timeCheckKey) as ContractFields)
+        .then((fresh) => {
+          if (!current) return
+          setDraftFindings(fresh.findings)
+          if (cast) setInvalidTimeCount(fresh.invalid_time_count ?? null)
+        })
+        .catch(() => {
+          if (current && cast) setInvalidTimeCount(null)
+        })
+    }, 400)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [cast, client, metric.id, timeCheckKey, definitionHash])
 
   const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)
@@ -236,7 +276,7 @@ export function ApprovalEditor({
   }
 
   const findings = problem.findings
-  const previewFindings = preview.findings
+  const previewFindings = draftFindings ?? preview.findings
   const unplaced = unplacedFindings(findings)
 
   return (
@@ -247,7 +287,7 @@ export function ApprovalEditor({
           <FactList
             facts={[
               { label: 'State', value: <StateBadge state={approval.state} /> },
-              { label: 'Approved at', value: fmtTime(approval.approved_at) },
+              { label: 'Approved at', value: <Timestamp value={approval.approved_at} /> },
               { label: 'Approved by', value: approverLabel(approval) },
               {
                 label: 'Admin override',
@@ -311,8 +351,35 @@ export function ApprovalEditor({
               <FieldProblems messages={findingsFor(findings, 'time_column')} />
             </FormGroup>
             <FormGroup>
+              <Label>Convert text to date</Label>
+              <Select
+                aria-label="Convert text to date"
+                items={CAST_ITEMS}
+                value={draft.time_column_cast || 'none'}
+                disabled={busy}
+                onValueChange={(value) =>
+                  set({
+                    time_column_cast: value === 'none' ? '' : (value as Draft['time_column_cast']),
+                  })
+                }
+              />
+              <FormGroup.Help>
+                Needed when the time column is stored as text. Values that cannot be converted are
+                left out of the numbers and keep them from being verified.
+              </FormGroup.Help>
+              {cast && invalidTimeCount !== undefined && (
+                <div role="status">
+                  <Note tone={invalidTimeCount ? 'warn' : 'neutral'}>
+                    {invalidTimeCount === null
+                      ? 'The unconvertible values could not be counted.'
+                      : `Values that cannot be converted: ${invalidTimeCount}`}
+                  </Note>
+                </div>
+              )}
+            </FormGroup>
+            <FormGroup>
               <Label>{`Grains${flag('grains')}`}</Label>
-              <ToggleGroup
+              <Segmented
                 type="multiple"
                 size="small"
                 aria-label="Grains"
@@ -321,11 +388,11 @@ export function ApprovalEditor({
                 onValueChange={(next) => set({ grains: GRAINS.filter((g) => next.includes(g)) })}
               >
                 {GRAINS.map((grain) => (
-                  <ToggleGroup.Item key={grain} value={grain}>
+                  <Segmented.Item key={grain} value={grain}>
                     {grain}
-                  </ToggleGroup.Item>
+                  </Segmented.Item>
                 ))}
-              </ToggleGroup>
+              </Segmented>
               <FormGroup.Help>
                 {draft.grains.length > 0
                   ? `Selected: ${draft.grains.join(', ')}. Readers can break this number down by these time periods.`
@@ -378,7 +445,6 @@ export function ApprovalEditor({
               </FormGroup.Help>
               <Select
                 aria-label="Maximum age of a number"
-                sizing="medium"
                 items={ageItems(draft.maxAgeS)}
                 value={String(draft.maxAgeS)}
                 disabled={busy}

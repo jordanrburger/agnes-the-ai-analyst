@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
-from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
 fakeredis = pytest.importorskip("fakeredis")
+_basefakesocket = pytest.importorskip("fakeredis._basefakesocket")
 
 
 # ---------------------------------------------------------------------------
@@ -70,11 +70,18 @@ def test_on_cache_invalidate_drops_local_caches_for_table_scope():
 def test_on_cache_invalidate_ignores_garbage_message():
     """An unparseable / unknown-scope message must never raise — it's a
     best-effort cross-process hint, not a request the caller waits on."""
+    from app.api import v2_catalog, v2_schema
     from app.main import _on_cache_invalidate
+
+    v2_catalog._table_rows_cache.set("all", ["kept_row"])
+    v2_schema._schema_cache.set("orders", {"columns": ["kept"]})
 
     _on_cache_invalidate("not json")
     _on_cache_invalidate(json.dumps({"scope": "bogus"}))
     _on_cache_invalidate(json.dumps({"scope": "table"}))  # missing "table"
+
+    assert v2_catalog._table_rows_cache.get("all") == ["kept_row"]
+    assert v2_schema._schema_cache.get("orders") == {"columns": ["kept"]}
 
 
 def test_invalidate_for_table_no_echo_loop(monkeypatch):
@@ -155,6 +162,18 @@ def redis_coordination(monkeypatch):
     coordination_factory.reset_coordination_for_tests()
 
 
+@pytest.fixture
+def advance_redis_clock(monkeypatch):
+    offset = [0.0]
+    real_time = _basefakesocket.time.time
+    monkeypatch.setattr(_basefakesocket, "time", SimpleNamespace(time=lambda: real_time() + offset[0]))
+
+    def advance(seconds: float) -> None:
+        offset[0] += seconds
+
+    return advance
+
+
 # ---------------------------------------------------------------------------
 # 3a: CLI-auth codes via coordination KV (redis mode)
 # ---------------------------------------------------------------------------
@@ -178,12 +197,15 @@ def test_cli_auth_code_single_use_via_kv_redis(redis_coordination):
     assert second is None
 
 
-def test_cli_auth_code_ttl_expiry_via_kv_redis(redis_coordination, monkeypatch):
+def test_cli_auth_code_ttl_expiry_via_kv_redis(redis_coordination, advance_redis_clock):
     from app.api import cli_auth
 
-    monkeypatch.setattr(cli_auth, "_CODE_TTL", timedelta(seconds=1))
+    ttl_s = cli_auth._CODE_TTL.total_seconds()
     cli_auth._create_cli_auth_code(None, "hash4", "user-4", "user4@example.com")
-    time.sleep(1.3)
+    cli_auth._create_cli_auth_code(None, "hash4-live", "user-4", "user4@example.com")
+    advance_redis_clock(ttl_s - 1)
+    assert cli_auth._consume_cli_auth_code(None, "hash4-live") == {"user_id": "user-4", "email": "user4@example.com"}
+    advance_redis_clock(2)
     assert cli_auth._consume_cli_auth_code(None, "hash4") is None
 
 
@@ -210,19 +232,24 @@ def test_cli_auth_http_round_trip_via_kv_redis(seeded_app, redis_coordination):
     client = seeded_app["client"]
     token = seeded_app["admin_token"]
 
+    from tests._pkce import new_pkce, start_body
+
+    verifier, challenge = new_pkce()
     r = client.post(
         "/cli/auth/start",
-        json={"port": 54322, "state": "s" * 24},
+        json=start_body(challenge, port=54322),
         headers={"Authorization": f"Bearer {token}"},
     )
     assert r.status_code == 200, r.text
     q = parse_qs(urlparse(r.json()["redirect_url"]).query)
     code = q["code"][0]
 
-    first = client.post("/cli/auth/exchange", json={"code": code})
+    assert client.post("/cli/auth/exchange", json={"code": code}).status_code == 400
+
+    first = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
     assert first.status_code == 200, first.text
 
-    second = client.post("/cli/auth/exchange", json={"code": code})
+    second = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
     assert second.status_code == 400
 
 
@@ -281,15 +308,17 @@ def test_slack_binding_wrong_code_via_kv_redis(redis_coordination):
     assert redeem_verification_code(conn, user_email="c@example.com", code="000000") is False
 
 
-def test_slack_binding_ttl_expiry_via_kv_redis(redis_coordination, monkeypatch):
+def test_slack_binding_ttl_expiry_via_kv_redis(redis_coordination, advance_redis_clock):
     import duckdb
 
     import services.slack_bot.binding as binding_mod
 
-    monkeypatch.setattr(binding_mod, "_CODE_TTL_SECONDS", 1)
     conn = duckdb.connect(":memory:")
     code = binding_mod.issue_verification_code(conn, slack_user_id="U_REDIS_4")
-    time.sleep(1.3)
+    live_code = binding_mod.issue_verification_code(conn, slack_user_id="U_REDIS_4_LIVE")
+    advance_redis_clock(binding_mod._CODE_TTL_SECONDS - 1)
+    assert binding_mod.redeem_verification_code(conn, user_email="d2@example.com", code=live_code) is True
+    advance_redis_clock(2)
     assert binding_mod.redeem_verification_code(conn, user_email="d@example.com", code=code) is False
 
 

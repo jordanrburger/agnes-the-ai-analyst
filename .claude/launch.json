@@ -36,6 +36,36 @@
       "port": 9000
     },
     {
+      "name": "agnes-verify",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        ".claude/skills/verify-agnes-app/scripts/launch.sh"
+      ],
+      "port": 9100
+    },
+    {
+      "name": "agnes-verify-real-auth",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "AGNES_VERIFY_AUTH=real",
+        "bash",
+        ".claude/skills/verify-agnes-app/scripts/launch.sh"
+      ],
+      "port": 9100
+    },
+    {
+      "name": "agnes-verify-chat",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "AGNES_CHAT_PROVIDER=kai-agent",
+        "AGNES_CHAT_KAI_AGENT_URL=http://127.0.0.1:3000",
+        "KAI_HOST_JWT_SECRET=local-dev-secret",
+        "bash",
+        ".claude/skills/verify-agnes-app/scripts/launch.sh"
+      ],
+      "port": 9100
+    },
+    {
       "name": "agnes-web-dev",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": [

@@ -21,6 +21,8 @@ plus the length cap this call site has always enforced (#2664).
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from src.url_safety import EXTERNAL_HTTP, classify
 
 #: Longest ``external_url`` accepted. Comfortably above any real app URL and
@@ -52,3 +54,15 @@ def safe_external_url(value: str) -> str:
     """
     v = (value or "").strip()
     return v if is_safe_external_url(v) else ""
+
+
+def is_safe_operator_link_url(value: str) -> bool:
+    if not is_safe_external_url(value):
+        return False
+    if any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        return parts.username is None and parts.password is None and "@" not in parts.netloc
+    except ValueError:
+        return False

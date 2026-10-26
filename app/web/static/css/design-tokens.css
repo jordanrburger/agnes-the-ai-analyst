@@ -17,6 +17,24 @@
  * surface.
  */
 
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: swap;
+    src: url(../artifacts/fonts/inter/inter-normal-400-800-latin-ext.woff2) format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: swap;
+    src: url(../artifacts/fonts/inter/inter-normal-400-800-latin.woff2) format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
     /* Native form controls (inputs/selects/textareas) + scrollbars render in
        the light UA palette; `[data-theme="dark"]` below flips this to `dark`
@@ -29,6 +47,7 @@
     --ds-primary: #2ea877;          /* brand-dark green */
     --ds-primary-dark: #1f8a5e;     /* hover/active */
     --ds-primary-light: #e6f9f0;    /* mint tint */
+    --ds-primary-tint: color-mix(in srgb, var(--ds-primary) 10%, transparent);
     /* Label colour ON --ds-primary. White for every theme shipped here, which
        is why `.btn-primary` hardcoded it — but an operator brand states its own
        `primaryForeground`, and a brand with a light primary needs dark ink or
@@ -83,6 +102,8 @@
     --ds-surface-sunken: #eaeef2;
     --ds-border: #e4e7ee;
     --ds-border-light: #f0f2f6;
+    --ds-logo-plate-light: #ffffff;
+    --ds-logo-plate-dark: #141a30;
 
     /* Text — primary / secondary / muted on light surfaces. Primary
        is near-black for body copy; muted is for chrome (timestamps,
@@ -250,13 +271,16 @@
     --ds-radius-md: var(--radius-md, 8px);
     --ds-radius-lg: var(--radius-lg, 10px);
     --ds-radius-xl: 16px;
-    --ds-radius-card: var(--ds-radius-lg);
+    --ds-radius-card: 12px;
     --ds-radius-2xl: 24px;
 
     --ds-surface-raised: var(--ds-surface);
+    --ds-surface-float: var(--ds-surface);
+    --ds-border-float: var(--ds-border);
     --ds-divider: var(--ds-border-light);
     --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
     --ds-scrim: rgba(15, 23, 42, 0.55);
+    --ds-shadow-color: var(--ds-text-primary);
 
     --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 5.5%, transparent);
     --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 9.5%, transparent);
@@ -266,6 +290,7 @@
     --ds-state-selected-line: var(--ds-primary);
     --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     --ds-disabled-opacity: 0.5;
+    --ds-provisional-opacity: 0.72;
 }
 
 :root[data-theme="dark"] {
@@ -342,6 +367,17 @@
        --ds-resource-app-* like every sibling. */
     --ds-kind-app: #1f6b32;
     --ds-kind-app-soft: #e7f2ea;
+    --ds-kind-table: var(--ds-kind-data);
+    --ds-kind-table-soft: var(--ds-kind-data-soft);
+    --ds-kind-connection: var(--ds-kind-plugin);
+    --ds-kind-connection-soft: var(--ds-kind-plugin-soft);
+    --ds-kind-collection: var(--ds-kind-library);
+    --ds-kind-collection-soft: var(--ds-kind-library-soft);
+    --ds-kind-metric: var(--ds-text-secondary);
+    --ds-kind-metric-soft: var(--ds-surface-dim);
+    --ds-kind-page: var(--ds-kind-recipe);
+    --ds-kind-page-soft: var(--ds-kind-recipe-soft);
+    --ds-kind-page-mark: var(--ds-kind-recipe-mark, var(--ds-kind-recipe));
 
     --ds-agnes: #047857;
     --ds-agnes-soft: #ecfdf5;
@@ -514,6 +550,25 @@
     --ds-resource-recipe-line: color-mix(in srgb, var(--ds-resource-recipe-ink) 38%, var(--ds-surface));
 }
 
+:root[data-theme="dark"] {
+    --ds-kind-data: var(--ds-resource-data-ink);
+    --ds-kind-data-soft: color-mix(in srgb, var(--ds-kind-data) 16%, var(--ds-surface));
+    --ds-kind-plugin: #c4a5f5;
+    --ds-kind-plugin-soft: color-mix(in srgb, var(--ds-kind-plugin) 16%, var(--ds-surface));
+    --ds-kind-memory: #d9a66b;
+    --ds-kind-memory-soft: color-mix(in srgb, var(--ds-kind-memory) 16%, var(--ds-surface));
+    --ds-kind-library: var(--ds-resource-plugin-ink);
+    --ds-kind-library-soft: color-mix(in srgb, var(--ds-kind-library) 16%, var(--ds-surface));
+    --ds-kind-recipe: #f08bc4;
+    --ds-kind-recipe-soft: color-mix(in srgb, var(--ds-kind-recipe) 16%, var(--ds-surface));
+    --ds-kind-skill: #4fd1a5;
+    --ds-kind-skill-soft: color-mix(in srgb, var(--ds-kind-skill) 16%, var(--ds-surface));
+    --ds-kind-agent: #a78bfa;
+    --ds-kind-agent-soft: color-mix(in srgb, var(--ds-kind-agent) 16%, var(--ds-surface));
+    --ds-kind-app: var(--ds-resource-app-ink);
+    --ds-kind-app-soft: color-mix(in srgb, var(--ds-kind-app) 16%, var(--ds-surface));
+}
+
 /* ─── Theme: paper ─────────────────────────────────────────────────
    Activated by `<html data-theme="paper">`. The prototype-derived
    look (issue #896): warm paper canvas, white panels, one confident
@@ -533,15 +588,16 @@
                                   sky-600 #0284c7 measured 4.1:1 and failed)
      --ds-primary-dark  #075985 → 7.6:1 ✓ (hover, accent text) */
 :root[data-theme="paper"] {
-    /* Brand — sky blue. Sky is the app's primary color under paper;
-       hover darkens (see .btn skin in paper-skin.css), soft tint + hairline
-       for selected states. Kept in lockstep with --ds-assistant so the whole app
-       and the assistant read as one sky-blue identity. */
-    --ds-primary: #0369a1;
-    --ds-primary-dark: #075985;
-    --ds-primary-light: #e0f2fe;
+    --ds-primary: #2b4292;
+    --ds-primary-dark: #1c2f79;
+    --ds-primary-light: #eff3ff;
+    --ds-primary-tint: var(--ds-primary-light);
     --ds-primary-ink: #ffffff;
-    --ds-brand-accent: #7dd3fc;
+    --ds-brand-accent: #60a5fa;
+    --ds-assistant: #2b4292;
+    --ds-assistant-dark: #1c2f79;
+    --ds-assistant-soft: #eff3ff;
+    --ds-assistant-line: #c6d4f6;
     /* NB: --ds-agnes stays emerald (defined globally) — it's the Agnes
        *platform* green kept for the "connect to Agnes" banners + AI
        Connector page. Assistant/chat surfaces use --ds-assistant (sky) explicitly. */
@@ -580,21 +636,27 @@
     --ds-kind-recipe-soft: var(--ds-resource-recipe-soft);
     --ds-kind-app: var(--ds-resource-app-ink);
     --ds-kind-app-soft: var(--ds-resource-app-soft);
+    --ds-kind-table: var(--ds-resource-data-ink);
+    --ds-kind-table-soft: var(--ds-resource-data-soft);
+    --ds-kind-connection: var(--ds-resource-plugin-ink);
+    --ds-kind-connection-soft: var(--ds-resource-plugin-soft);
+    --ds-kind-collection: var(--ds-resource-collection-ink);
+    --ds-kind-collection-soft: var(--ds-resource-collection-soft);
 
     /* Surfaces — page canvas is a cool paper grey; panels are white.
        The dim variant is the inset/wash surface (table headers,
        segmented controls, code chips). */
-    --ds-bg: #f3f6fa;
+    --ds-bg: #fafbfc;
     --ds-surface: #ffffff;
     --ds-surface-dim: #f5f7fb;
     --ds-surface-sunken: #eaeef2;
-    --ds-border: #e2e8f0;
-    --ds-border-light: #edf2f8;
+    --ds-border: #eaecf0;
+    --ds-border-light: #f2f4f7;
 
     /* Text — slate ink hierarchy. */
-    --ds-text-primary: #0f172a;
-    --ds-text-secondary: #475569;
-    --ds-text-muted: #5c6b80;
+    --ds-text-primary: #101828;
+    --ds-text-secondary: #475467;
+    --ds-text-muted: #5d6679;
     --ds-text-disabled: #94a3b8;
 
     /* Hero — the `--ds-hero-*` family stays DARK under paper: /home's
@@ -642,9 +704,9 @@
 
     /* Shadows — calm, cool-tinted; cards lift on hover instead of
        resting heavy. */
-    --ds-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --ds-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
     --ds-shadow-md: 0 8px 20px rgba(0, 0, 0, 0.06);
-    --ds-shadow-lg: 0 12px 34px rgba(37, 99, 235, 0.08);
+    --ds-shadow-lg: 0 8px 24px rgba(16, 24, 40, 0.08);
 
     /* Typography — Inter-first. Falls back to the system stack when
        Inter isn't installed. */
@@ -653,10 +715,10 @@
     /* Legacy compat shims — flip the style-custom.css family so the
        header, footer, and not-yet-migrated pages re-skin together
        (same pattern as the dark theme). */
-    --primary: #0369a1;
-    --primary-dark: #075985;
-    --primary-light: rgba(3, 105, 161, 0.1);
-    --brand-accent: #7dd3fc;
+    --primary: #2b4292;
+    --primary-dark: #1c2f79;
+    --primary-light: var(--ds-primary-light);
+    --brand-accent: #60a5fa;
     --hero-bg: #ffffff;
     --hero-ink: #111827;
     --background: var(--ds-bg);
@@ -749,6 +811,12 @@
     --ds-kind-recipe-soft: var(--ds-resource-recipe-soft);
     --ds-kind-app: var(--ds-resource-app-ink);
     --ds-kind-app-soft: var(--ds-resource-app-soft);
+    --ds-kind-table: var(--ds-resource-data-ink);
+    --ds-kind-table-soft: var(--ds-resource-data-soft);
+    --ds-kind-connection: var(--ds-resource-plugin-ink);
+    --ds-kind-connection-soft: var(--ds-resource-plugin-soft);
+    --ds-kind-collection: var(--ds-resource-collection-ink);
+    --ds-kind-collection-soft: var(--ds-resource-collection-soft);
 }
 
 /* ─── Theme: dark ──────────────────────────────────────────────────
@@ -902,4 +970,124 @@
     --ds-warn-bg: var(--ds-accent-warn-bg);
     --ds-warn-ink: var(--ds-accent-warn-ink);
     --ds-warn-line: var(--ds-accent-warn-line);
+}
+
+:root[data-theme="paper"] {
+    --ds-kind-data: #06808e;
+    --ds-kind-data-soft: #e8fafc;
+    --ds-kind-data-mark: color-mix(in srgb, #13bccf 60%, #06808e);
+    --ds-kind-table: #06808e;
+    --ds-kind-table-soft: #e8fafc;
+    --ds-kind-table-mark: color-mix(in srgb, #13bccf 60%, #06808e);
+    --ds-kind-skill: #7260cc;
+    --ds-kind-skill-soft: #f5f5ff;
+    --ds-kind-skill-mark: color-mix(in srgb, #7247f0 60%, #7260cc);
+    --ds-kind-plugin: #3e6fd1;
+    --ds-kind-plugin-soft: #f1f6ff;
+    --ds-kind-plugin-mark: color-mix(in srgb, #2f74ff 60%, #3e6fd1);
+    --ds-kind-connection: #3e6fd1;
+    --ds-kind-connection-soft: #f1f6ff;
+    --ds-kind-connection-mark: color-mix(in srgb, #2f74ff 60%, #3e6fd1);
+    --ds-kind-app: #098464;
+    --ds-kind-app-soft: #e8fbf3;
+    --ds-kind-app-mark: color-mix(in srgb, #1fd3a3 60%, #098464);
+    --ds-kind-file: #b66005;
+    --ds-kind-file-soft: #fef5e7;
+    --ds-kind-file-mark: color-mix(in srgb, #f59e0b 60%, #b66005);
+    --ds-kind-library: #b66005;
+    --ds-kind-library-soft: #fef5e7;
+    --ds-kind-library-mark: color-mix(in srgb, #f59e0b 60%, #b66005);
+    --ds-kind-collection: #b66005;
+    --ds-kind-collection-soft: #fef5e7;
+    --ds-kind-collection-mark: color-mix(in srgb, #f59e0b 60%, #b66005);
+    --ds-kind-agent: #2b4292;
+    --ds-kind-agent-soft: #eff3ff;
+    --ds-kind-agent-mark: color-mix(in srgb, #3a55b1 60%, #2b4292);
+    --ds-kind-memory: #8f55bb;
+    --ds-kind-memory-soft: #f9f3ff;
+    --ds-kind-memory-mark: color-mix(in srgb, #b25df0 60%, #8f55bb);
+    --ds-kind-recipe: #007ac1;
+    --ds-kind-recipe-soft: #eef7ff;
+    --ds-kind-recipe-mark: color-mix(in srgb, #1b9cf0 60%, #007ac1);
+}
+
+:root[data-theme="dark"],
+:root[data-theme="dark"][data-theme-variant="paper"] {
+    --ds-kind-data: #ade2ea;
+    --ds-kind-data-soft: color-mix(in srgb, #13bccf 20%, var(--ds-surface));
+    --ds-kind-data-mark: #ade2ea;
+    --ds-kind-table: #ade2ea;
+    --ds-kind-table-soft: color-mix(in srgb, #13bccf 20%, var(--ds-surface));
+    --ds-kind-table-mark: #ade2ea;
+    --ds-kind-skill: #d4d2fe;
+    --ds-kind-skill-soft: color-mix(in srgb, #7247f0 20%, var(--ds-surface));
+    --ds-kind-skill-mark: #d4d2fe;
+    --ds-kind-plugin: #c3d8fe;
+    --ds-kind-plugin-soft: color-mix(in srgb, #2f74ff 20%, var(--ds-surface));
+    --ds-kind-plugin-mark: #c3d8fe;
+    --ds-kind-connection: #c3d8fe;
+    --ds-kind-connection-soft: color-mix(in srgb, #2f74ff 20%, var(--ds-surface));
+    --ds-kind-connection-mark: #c3d8fe;
+    --ds-kind-app: #ace7cf;
+    --ds-kind-app-soft: color-mix(in srgb, #1fd3a3 20%, var(--ds-surface));
+    --ds-kind-app-mark: #ace7cf;
+    --ds-kind-file: #ffe3a1;
+    --ds-kind-file-soft: color-mix(in srgb, #f59e0b 20%, var(--ds-surface));
+    --ds-kind-file-mark: #ffe3a1;
+    --ds-kind-library: #ffe3a1;
+    --ds-kind-library-soft: color-mix(in srgb, #f59e0b 20%, var(--ds-surface));
+    --ds-kind-library-mark: #ffe3a1;
+    --ds-kind-collection: #ffe3a1;
+    --ds-kind-collection-soft: color-mix(in srgb, #f59e0b 20%, var(--ds-surface));
+    --ds-kind-collection-mark: #ffe3a1;
+    --ds-kind-agent: #bdcdf6;
+    --ds-kind-agent-soft: color-mix(in srgb, #3a55b1 22%, var(--ds-surface));
+    --ds-kind-agent-mark: #bdcdf6;
+    --ds-kind-memory: #e5cbfe;
+    --ds-kind-memory-soft: color-mix(in srgb, #b25df0 20%, var(--ds-surface));
+    --ds-kind-memory-mark: #e5cbfe;
+    --ds-kind-recipe: #b6ddfe;
+    --ds-kind-recipe-soft: color-mix(in srgb, #1b9cf0 20%, var(--ds-surface));
+    --ds-kind-recipe-mark: #b6ddfe;
+}
+
+:root {
+    --ds-fs-micro: 11px;
+    --ds-fs-caption: 12px;
+    --ds-fs-small: 13px;
+    --ds-fs-body: 14px;
+    --ds-fs-lead: 16px;
+    --ds-fs-title-3: 18px;
+    --ds-fs-title-2: 20px;
+    --ds-fs-title-1: 28px;
+    --ds-fs-display: 36px;
+    --ds-fs-hero: 48px;
+    --ds-fw-regular: 400;
+    --ds-fw-medium: 500;
+    --ds-fw-semibold: 600;
+}
+
+:root {
+    --ds-mask: #000;
+    --ds-glass-light: #fff;
+    --ds-glass-dark: #000;
+    --ds-ai-blue: #2f6bff;
+    --ds-ai-violet: #8a5cff;
+    --ds-ai-gradient: linear-gradient(95deg, #2f6bff 0%, #6a5cff 55%, #a35cff 100%);
+    --ds-aurora:
+        radial-gradient(60% 80% at 78% 18%, rgba(138, 92, 255, 0.16) 0%, transparent 62%),
+        radial-gradient(55% 70% at 18% 0%, rgba(47, 107, 255, 0.14) 0%, transparent 60%),
+        radial-gradient(40% 50% at 55% 100%, rgba(97, 228, 255, 0.10) 0%, transparent 70%);
+    --ds-glow: 0 18px 48px -12px rgba(80, 92, 255, 0.35);
+}
+
+:root[data-theme="dark"] {
+    --ds-ai-blue: #5b8cff;
+    --ds-ai-violet: #a07bff;
+    --ds-ai-gradient: linear-gradient(95deg, #6f9bff 0%, #8a7bff 55%, #b98aff 100%);
+    --ds-aurora:
+        radial-gradient(60% 80% at 78% 18%, rgba(138, 92, 255, 0.22) 0%, transparent 62%),
+        radial-gradient(55% 70% at 18% 0%, rgba(47, 107, 255, 0.20) 0%, transparent 60%),
+        radial-gradient(40% 50% at 55% 100%, rgba(97, 228, 255, 0.08) 0%, transparent 70%);
+    --ds-glow: 0 18px 56px -12px rgba(91, 140, 255, 0.45);
 }

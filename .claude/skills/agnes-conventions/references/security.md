@@ -47,7 +47,10 @@ CSP does not block inline handlers. Never assign `marked.parse(x)` (or any
 untrusted string) to `innerHTML` directly.
 
 - ✅ `el.innerHTML = renderMarkdownSafe(text)` (chat.js — parses into an inert
-  `<template>`, strips dangerous tags/attrs + unsafe URL schemes).
+  `<template>`, strips dangerous tags/attrs + unsafe URL schemes). It wraps
+  `window.AgnesMarkdown.render` in `app/web/static/js/components/markdown_safe.js`,
+  the one markdown-to-HTML sanitizer in the web app; the builders' rows use it
+  too. Call it rather than adding a second sanitizer copy.
 - ✅ For plain text, `el.textContent = value`.
 - ❌ `el.innerHTML = marked.parse(x)`, or building HTML by interpolating
   untrusted values into a template string assigned to `innerHTML`.
@@ -143,7 +146,7 @@ Two layers, always both:
 
 Applies to curator plugin names (`src/marketplace_asset_mirror.py` does the
 `relative_to` containment) and any
-caller-supplied path opened by a service (Telegram `send_photo`).
+caller-supplied path opened by a service.
 
 ## 7. Secrets never on argv or in URLs (F7, F13, F14)
 

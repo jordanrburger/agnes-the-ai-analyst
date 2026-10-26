@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
+import { formatTimestamp } from '../../../patterns'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
@@ -24,14 +25,6 @@ beforeEach(() => {
   handlers.clear()
   calls.length = 0
   window.localStorage.clear()
-  // The page reports through app.js's floating toast; render its message into
-  // the document so assertions read it the way a person would.
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    const el = document.createElement('div')
-    el.setAttribute('data-app-toast', opts.kind ?? 'info')
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -43,7 +36,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  document.querySelectorAll('[data-app-toast]').forEach((el) => el.remove())
 })
 
 const ACTIVE_AGENT = {
@@ -57,12 +49,21 @@ const ACTIVE_AGENT = {
   owner_email: 'ada@example.com',
   owner_name: 'Ada',
   owner_state: 'active',
-  reach: { kind: 'narrowed', knowledge: 2, plugins: 1, knowledge_names: [], plugin_names: [] },
+  reach: {
+    kind: 'narrowed',
+    knowledge: 2,
+    plugins: 1,
+    knowledge_names: [],
+    plugin_names: [],
+    packages: 2,
+    skills: 1,
+  },
   pending_shares: [],
   shares: [{ group_id: 'g1', group: 'Finance', requirement: 'available' }],
   shares_known: true,
   live_tokens: 0,
   tokens_known: true,
+  run_health_known: true,
   updated_at: null,
 }
 const LEAVER_AGENT = {
@@ -172,13 +173,12 @@ describe('AdminAgentsPage', () => {
     expect(screen.getByText('2 agents · 2 owners')).toBeInTheDocument()
     const active = within(rowOf('Revenue helper'))
     expect(active.getByRole('link', { name: 'Ada' })).toHaveAttribute('href', '/admin/users/u1')
-    expect(active.getByText('Narrowed')).toBeInTheDocument()
-    expect(active.getByText(/2 sources, 1 skill or connection/)).toBeInTheDocument()
+    expect(active.getByText('Only what Ada attached: 2 data sources, 1 skill')).toBeInTheDocument()
     expect(active.getByRole('link', { name: 'Finance' })).toHaveAttribute('href', '/admin/access')
     expect(active.queryByRole('button', { name: 'Revoke tokens' })).toBeNull()
     const leaver = within(rowOf('Churn digger'))
     expect(leaver.getByText('Deactivated')).toBeInTheDocument()
-    expect(leaver.getByText('Everything the owner has')).toBeInTheDocument()
+    expect(leaver.getByText('Everything Bob can reach')).toBeInTheDocument()
     expect(leaver.getByRole('link', { name: '2' })).toHaveAttribute(
       'href',
       '/admin/tokens?user=bob%40example.com',
@@ -216,6 +216,7 @@ describe('AdminAgentsPage', () => {
     await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
     await userEvent.click(screen.getByRole('button', { name: /^State/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Unavailable' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Ready' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByText('State:')).toBeInTheDocument()
@@ -270,7 +271,12 @@ describe('AdminAgentsPage', () => {
   it('deletes an agent after confirmation', async () => {
     mount({ 'DELETE /api/admin/agents/a1': () => new Response(null, { status: 204 }) })
     await screen.findByText('Revenue helper')
-    await userEvent.click(within(rowOf('Revenue helper')).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(
+      within(rowOf('Revenue helper')).getByRole('button', {
+        name: 'More actions for “Revenue helper”',
+      }),
+    )
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Delete “Revenue helper”?')).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }))
@@ -278,14 +284,252 @@ describe('AdminAgentsPage', () => {
     expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/agents/a1')).toBe(true)
   })
 
+  it("transfers a leaver's agent to a colleague picked by name", async () => {
+    let sent: unknown = null
+    mount({
+      'GET /api/users': () =>
+        json([{ id: 'u9', email: 'cyril@example.com', name: 'Cyril Dvorak', role: 'analyst' }]),
+      'POST /api/admin/agents/a2/transfer-ownership': async (req) => {
+        sent = await req.json()
+        return json({
+          agent_id: 'a2',
+          owner_id: 'u9',
+          owner_name: 'Cyril Dvorak',
+          slug: 'churn-digger',
+          previous_owner_id: 'u2',
+          revoked_tokens: 2,
+          shared_groups: 0,
+        })
+      },
+    })
+    await screen.findByText('Churn digger')
+    await userEvent.click(
+      within(rowOf('Churn digger')).getByRole('button', {
+        name: 'More actions for “Churn digger”',
+      }),
+    )
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Transfer ownership…' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Transfer “Churn digger”?')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Transfer' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByRole('combobox'), 'cyr')
+    await userEvent.click(await screen.findByRole('option', { name: /Cyril Dvorak/ }))
+    expect(
+      within(dialog).getByText('Its 2 live agent tokens stop working. Cyril can make new ones.'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
+    await screen.findByText('“Churn digger” now belongs to Cyril Dvorak.')
+    expect(sent).toEqual({ new_owner_user_id: 'u9' })
+  })
+
   it('reports a failed delete and keeps the agent', async () => {
     mount({ 'DELETE /api/admin/agents/a1': () => json({ detail: 'agent is busy' }, 409) })
     await screen.findByText('Revenue helper')
-    await userEvent.click(within(rowOf('Revenue helper')).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(
+      within(rowOf('Revenue helper')).getByRole('button', {
+        name: 'More actions for “Revenue helper”',
+      }),
+    )
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }))
     await screen.findByText('Could not delete the agent: agent is busy')
     expect(screen.getByText('Revenue helper')).toBeInTheDocument()
+  })
+
+  describe('one vocabulary with /agents', () => {
+    const DEFAULT_AGENT = {
+      ...ACTIVE_AGENT,
+      id: 'a9',
+      name: 'Default',
+      slug: 'default',
+      role: '',
+      is_default: true,
+      reach: { kind: 'all', knowledge: 0, plugins: 0, knowledge_names: [], plugin_names: [] },
+      shares: [],
+    }
+    const health = (state: string, attention = 0) => ({
+      state,
+      runs_7d: 6,
+      failed_7d: state === 'failing' ? 2 : 0,
+      last_run_at: '2026-10-11T08:00:00Z',
+      owner_notified: attention > 0,
+      failed: state === 'failing',
+    })
+    const inventory = (rows: unknown[]) => ({
+      'GET /api/admin/agents': () => json({ ...INVENTORY, rows, total: rows.length }),
+    })
+
+    it('names the built-in agent after the instance', async () => {
+      mount(inventory([DEFAULT_AGENT, ACTIVE_AGENT]))
+      expect(await screen.findByRole('button', { name: 'Open “Agnes”' })).toBeInTheDocument()
+      expect(screen.queryByText('Default')).toBeNull()
+      expect(screen.queryByText(/The plain chat/)).toBeNull()
+      expect(
+        within(rowOf('Agnes')).getByText('Built in · every chat starts here'),
+      ).toBeInTheDocument()
+    })
+
+    it('shows run status in the /agents words and keeps a settled agent quiet', async () => {
+      mount(
+        inventory([
+          { ...ACTIVE_AGENT, run_health: health('ok') },
+          { ...LEAVER_AGENT, run_health: health('failing'), failed: true },
+          {
+            ...PENDING_AGENT,
+            status: 'ready',
+            pending_shares: [],
+            run_health: health('stuck', 1),
+            asking: 1,
+            failed: true,
+            stuck: true,
+          },
+        ]),
+      )
+      await screen.findByText('Revenue helper')
+      expect(within(rowOf('Revenue helper')).queryByText('Ready')).toBeNull()
+      expect(within(rowOf('Churn digger')).getByText('Failed')).toBeInTheDocument()
+      expect(within(rowOf('Pipeline notes')).getByText('Needs owner')).toBeInTheDocument()
+    })
+
+    it('says the built-in agent stays with the account in body text, not as a number column', async () => {
+      mount(inventory([DEFAULT_AGENT, ACTIVE_AGENT]))
+      const note = await screen.findByText('Built in · stays with the account')
+      expect(note.closest('td')).not.toHaveClass('num')
+    })
+
+    it('does not call an agent Failed once its owner marked the failure handled', async () => {
+      mount(inventory([{ ...LEAVER_AGENT, run_health: { ...health('failing'), failed: false } }]))
+      await screen.findByText('Churn digger')
+      expect(within(rowOf('Churn digger')).queryByText('Failed')).toBeNull()
+    })
+
+    it('shows no status where run outcomes are not recorded', async () => {
+      mount(inventory([{ ...ACTIVE_AGENT, run_health: null, run_health_known: false }]))
+      await userEvent.click(await screen.findByRole('button', { name: 'Open “Revenue helper”' }))
+      const panel = await screen.findByRole('dialog', { name: 'Revenue helper' })
+      expect(within(panel).getByText('Owned by Ada')).toBeInTheDocument()
+      expect(within(panel).queryByText(/Ready/)).toBeNull()
+    })
+
+    it('puts Draft on a draft’s role line and keeps its status slot for run health', async () => {
+      mount(
+        inventory([
+          { ...PENDING_AGENT, pending_shares: [], run_health: null },
+          { ...PENDING_AGENT, id: 'a4', name: 'Bare draft', role: '', pending_shares: [] },
+          {
+            ...PENDING_AGENT,
+            id: 'a5',
+            name: 'Failing draft',
+            pending_shares: [],
+            run_health: health('failing'),
+            failed: true,
+          },
+        ]),
+      )
+      await screen.findByText('Pipeline notes')
+      expect(
+        within(rowOf('Pipeline notes')).getByText('Draft · Keeps pipeline notes'),
+      ).toBeInTheDocument()
+      expect(rowOf('Pipeline notes').querySelector('.status-mark')).toBeNull()
+      expect(within(rowOf('Bare draft')).getByText('Draft')).toBeInTheDocument()
+      expect(rowOf('Failing draft').querySelector('.status-mark')).toHaveTextContent('Failed')
+    })
+
+    it('says it could not open a linked built-in agent, which the list leaves out', async () => {
+      mount(inventory([ACTIVE_AGENT]), `${PAGE}#agent-a9`)
+      await screen.findByText('Revenue helper')
+      expect(
+        await screen.findByText("We couldn't open that agent. It may have been deleted."),
+      ).toBeInTheDocument()
+    })
+
+    it('says so when a linked agent is not on the instance', async () => {
+      mount({}, `${PAGE}#agent-gone`)
+      await screen.findByText('Revenue helper')
+      expect(
+        await screen.findByText("We couldn't open that agent. It may have been deleted."),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Revenue helper' })).toBeNull()
+    })
+
+    it('keeps Delete behind the row menu, never as a visible button', async () => {
+      mount()
+      await screen.findByText('Revenue helper')
+      expect(within(rowOf('Revenue helper')).queryByRole('button', { name: 'Delete' })).toBeNull()
+    })
+
+    it('shows what an agent reaches as resource chips grouped like /agents', async () => {
+      mount(
+        inventory([
+          {
+            ...ACTIVE_AGENT,
+            reach: {
+              ...ACTIVE_AGENT.reach,
+              tables_mode: 'all',
+              plugins_mode: 'selected',
+              connections_mode: 'selected',
+              memory_mode: 'selected',
+              items: [
+                { type: 'collection', name: 'Close checklist' },
+                { type: 'skill', name: 'sql-helper' },
+                { type: 'connection', name: 'Keboola' },
+              ],
+            },
+          },
+        ]),
+      )
+      await screen.findByText('Revenue helper')
+      handlers.set('GET /api/admin/agents/a1/sharing-history', () =>
+        json({ agent_id: 'a1', approvals_enabled: true, events: [] }),
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Open “Revenue helper”' }))
+      const panel = await screen.findByRole('dialog', { name: 'Revenue helper' })
+      expect(within(panel).getByRole('list', { name: 'Data packages' })).toHaveTextContent(
+        'All Ada can reach',
+      )
+      expect(within(panel).getByRole('list', { name: 'Files' })).toHaveTextContent(
+        'Close checklist',
+      )
+      expect(within(panel).getByRole('list', { name: 'Skills' })).toHaveTextContent('sql-helper')
+      expect(within(panel).getByRole('list', { name: 'Connections' })).toHaveTextContent('Keboola')
+      expect(within(panel).queryByRole('list', { name: 'Memory' })).toBeNull()
+      expect(within(panel).getByText('Data: anything Ada can reach')).toBeInTheDocument()
+      expect(within(panel).getByText('Files and skills: Ada’s access')).toBeInTheDocument()
+      expect(within(panel).getByText('Connections: sign in as you')).toBeInTheDocument()
+    })
+
+    it('shows a connection that uses the owner’s account as a calm chip with one sentence', async () => {
+      mount(
+        inventory([
+          {
+            ...ACTIVE_AGENT,
+            reach: {
+              ...ACTIVE_AGENT.reach,
+              tables_mode: 'selected',
+              plugins_mode: 'selected',
+              connections_mode: 'selected',
+              memory_mode: 'selected',
+              items: [{ type: 'connection', name: 'Keboola', acts_as_owner: true }],
+            },
+          },
+        ]),
+      )
+      handlers.set('GET /api/admin/agents/a1/sharing-history', () =>
+        json({ agent_id: 'a1', approvals_enabled: true, events: [] }),
+      )
+      await userEvent.click(await screen.findByRole('button', { name: 'Open “Revenue helper”' }))
+      const panel = await screen.findByRole('dialog', { name: 'Revenue helper' })
+      expect(within(panel).getByRole('list', { name: 'Connections' })).toHaveTextContent(
+        'Keboolaas Ada',
+      )
+      expect(
+        within(panel).getByText(
+          'Keboola uses Ada’s account: anything you change through this agent happens under Ada’s account.',
+        ),
+      ).toBeInTheDocument()
+      expect(within(panel).getByText('Connections: Ada’s access')).toBeInTheDocument()
+    })
   })
 
   describe('share requests', () => {
@@ -352,14 +596,13 @@ describe('AdminAgentsPage', () => {
       mount(withPending)
       await screen.findByText('Pipeline notes')
       const row = within(rowOf('Pipeline notes'))
-      expect(row.getByRole('link', { name: 'Share pending' })).toHaveAttribute(
-        'href',
-        '/admin/agents/requests#request-r1',
-      )
+      const chip = row.getByRole('link', { name: /^Waiting for approval/ })
+      expect(chip).toHaveAttribute('href', '/admin/agents/requests#request-r1')
+      expect(chip).toHaveAttribute('title', expect.stringContaining('Finance'))
       expect(row.queryByTestId('pending-request')).toBeNull()
       expect(row.queryByRole('button', { name: /^Approve/ })).toBeNull()
       expect(row.queryByRole('button', { name: /^Decline/ })).toBeNull()
-      expect(within(rowOf('Revenue helper')).queryByText('Share pending')).toBeNull()
+      expect(within(rowOf('Revenue helper')).queryByText(/^Waiting for approval/)).toBeNull()
     })
 
     describe('side panel', () => {
@@ -495,12 +738,14 @@ describe('AdminAgentsPage', () => {
         const panel = await openPanel()
         await within(panel).findByText('Admin declined sharing with Everyone')
         expect(within(panel).getByText('“Too broad”')).toBeInTheDocument()
-        expect(within(panel).getByText(/6 Oct 2026, \d\d:\d\d/)).toBeInTheDocument()
+        expect(within(panel).getByText(formatTimestamp('2026-10-06T14:05:00Z'))).toBeInTheDocument()
         expect(within(panel).getByText('Admin approved sharing with Sales')).toBeInTheDocument()
         expect(within(panel).queryByText(/Granted on the Access page/)).toBeNull()
         expect(within(panel).getAllByText(/on the Access page/).length).toBeGreaterThan(0)
         expect(within(panel).getByText('Dana asked to share with Finance')).toBeInTheDocument()
-        expect(within(panel).getByText('Waiting')).toBeInTheDocument()
+        expect(
+          within(panel).getByText('Dana asked to share with Finance').closest('li'),
+        ).toHaveTextContent('Waiting for approval')
         expect(
           within(panel).getByText('Dana withdrew the request for Marketing'),
         ).toBeInTheDocument()

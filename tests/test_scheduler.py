@@ -334,54 +334,51 @@ class TestRunLoopParallelism:
     PR #232 review fix replaces the `for-loop + synchronous _call_api` with
     a `ThreadPoolExecutor.submit` per due job."""
 
-    def test_in_flight_skip_prevents_duplicate_launches(self, monkeypatch):
+    def test_in_flight_skip_prevents_duplicate_launches(self, monkeypatch, tmp_path):
         """When a previous tick's job hasn't returned yet, the next tick
         must NOT submit it again — otherwise a 10-min run during which
         20 ticks fire would queue 20 duplicate POSTs against the same
         processor (the admin endpoint's per-processor lock would 409 most
         of them, but they'd still be wasted requests + audit-log noise)."""
         import threading
-        import time as _time
         from services.scheduler import __main__ as sched
 
-        # Single job that takes ~0.3s. Tick is 0.05s. Without in_flight
-        # protection we'd see >5 launches per the run loop's tick budget.
+        release = threading.Event()
         call_count = {"n": 0}
         call_count_lock = threading.Lock()
 
-        def slow_call(*a, **kw):
+        def blocked_call(*a, **kw):
             with call_count_lock:
                 call_count["n"] += 1
-            _time.sleep(0.3)
+            release.wait(5)
             return True
 
-        monkeypatch.setattr(sched, "_call_api", slow_call)
-        # Force a single short-cadence job + short tick.
+        ticks: list[int] = []
+
+        def due_until_sixth_tick(*a, **kw):
+            ticks.append(1)
+            if len(ticks) < 6:
+                return True
+            sched._running = False
+            release.set()
+            return False
+
+        monkeypatch.setattr(sched, "_call_api", blocked_call)
         monkeypatch.setattr(
             sched,
             "build_jobs",
             lambda: [("test-job", "every 1m", "/api/test", "POST", 60)],
         )
         monkeypatch.setattr(sched, "resolved_tick_seconds", lambda: 0)
-        # Always-due so the in_flight check is what gates the second launch.
-        monkeypatch.setattr(sched, "is_table_due", lambda *a, **kw: True)
+        monkeypatch.setattr(sched, "resolved_startup_grace_seconds", lambda: 0)
+        monkeypatch.setattr(sched, "_LAST_RUN_PATH", tmp_path / "scheduler_last_run.json")
+        monkeypatch.setattr(sched, "is_table_due", due_until_sixth_tick)
 
-        # Kill the run loop after 0.4s — long enough for ≥5 ticks under
-        # the 0s tick budget, short enough that the job (0.3s) hasn't
-        # finished its first invocation yet.
         sched._running = True
-
-        def _kill():
-            _time.sleep(0.4)
-            sched._running = False
-
-        threading.Thread(target=_kill, daemon=True).start()
         sched.run()
 
-        # Without in_flight: ≥5 launches. With: exactly 1 (or maybe 2 if
-        # the first one finished mid-tick — both are correct, the bug is
-        # ≥5).
-        assert call_count["n"] <= 2, f"in_flight protection failed; {call_count['n']} launches"
+        assert len(ticks) == 6
+        assert call_count["n"] == 1, f"in_flight protection failed; {call_count['n']} launches"
 
 
 # ---------------------------------------------------------------------------
@@ -656,6 +653,26 @@ class TestNextDueAtPendingSlot:
     def test_a_slot_already_taken_today_is_not_pending(self) -> None:
         last = NOW.replace(hour=7, minute=0, second=30).isoformat()
         assert next_due_at("cron 0 7 * * *", last, now=NOW) == (NOW + timedelta(days=1)).replace(hour=7, minute=0)
+
+    def test_a_missed_slot_reports_when_it_was_due(self) -> None:
+        last = (NOW - timedelta(days=1)).replace(hour=7, minute=0, second=30).isoformat()
+        due = NOW.replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("cron 0 7 * * *", last, now=NOW, report_missed=True) == due
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == due
+
+    def test_several_missed_slots_report_the_first(self) -> None:
+        last = (NOW - timedelta(days=3)).replace(hour=7, minute=0, second=30).isoformat()
+        first_missed = (NOW - timedelta(days=2)).replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == first_missed
+
+    def test_a_daily_slot_missed_yesterday_is_late_before_todays_slot(self) -> None:
+        early = NOW.replace(hour=6)
+        last = (early - timedelta(days=3)).replace(hour=8, minute=0, second=30).isoformat()
+        first_missed = (early - timedelta(days=2)).replace(hour=8, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 08:00", last, now=early, report_missed=True) == first_missed
+
+    def test_a_schedule_that_never_ran_is_still_due_now(self) -> None:
+        assert next_due_at("daily 07:00", None, now=NOW, report_missed=True) == NOW
 
 
 class TestNextDueAtUnsupported:

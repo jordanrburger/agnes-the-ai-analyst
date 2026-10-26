@@ -28,6 +28,7 @@ from app.api.artifacts_models import (
 )
 from app.artifacts.access import human_id
 from app.auth.access import require_admin
+from app.auth.super_admin import guard_protected_account, require_super_admin
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
@@ -85,7 +86,7 @@ def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
 # ``password_hash``, which is what keeps the stored hash out of the response.
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin), repo: Any = Depends(_repo)
 ) -> dict:
     """Hand an artifact to another user (spec §1 API, Ownership transfer).
 
@@ -111,6 +112,7 @@ def transfer_ownership(
         pub = repo.get(artifact_id)
         if pub is None:
             raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+        guard_protected_account(str(pub.get("owner_user_id") or ""), user)
         if users_repo().get_by_id(new_owner) is None:
             raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
         remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
@@ -211,12 +213,16 @@ class CodeReviewModelTestBody(BaseModel):
 
 
 @router.get("/code-review/models", response_model=CodeReviewModelsResponse)
-def code_review_models(user: Any = Depends(require_admin)) -> dict:
+def code_review_models(via: Literal["ai", "chat"] = "ai", user: Any = Depends(require_admin)) -> dict:
     """``{provider, default_model, current_model, models: [{id, label}],
     source}`` — live from the provider where it can list its models,
-    otherwise (Vertex, or a failed listing) ``source: "curated"``."""
+    otherwise (Vertex, or a failed listing) ``source: "curated"``.
+    ``via=chat`` lists what the chat model access (``chat.llm``) can call
+    instead of the ``ai:`` block."""
     from src.artifacts import code_review
 
+    if via == "chat":
+        return code_review.available_chat_models()
     return code_review.available_models()
 
 
@@ -288,7 +294,7 @@ def get_summaries_settings(user: Any = Depends(require_admin)) -> dict:
 
 
 @router.put("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
-def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_admin)) -> dict:
+def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_super_admin)) -> dict:
     """Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
     in the writable overlay). Live: the publish path and the job read the
     switch per call. ``409 field_locked_by_deployment`` when an env var pins it."""

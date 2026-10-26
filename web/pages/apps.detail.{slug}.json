@@ -1,25 +1,22 @@
 {
   "path": "/apps/detail/{slug}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
-    "title": "Data app",
+    "spa": true,
+    "title": "App",
     "chrome": "app",
     "admin": false,
-    "entity": "data_app"
+    "entity": "data_app",
+    "detail_back": "data_app",
+    "legacy": false,
+    "guard": "data_apps"
   },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/data_app_detail.html"
-      ],
-      "react": [
-        "web/src/routes/apps/detail.$slug.tsx",
-        "web/src/features/data-app-detail/"
-      ]
-    },
-    "shared": []
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "data-app",
+    "settleMs": 1500
   }
 }

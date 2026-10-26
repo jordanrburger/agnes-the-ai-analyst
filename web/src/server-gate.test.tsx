@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
-import { handoff } from './routes/__root'
+import { handoff, shellSection } from './routes/__root'
 
 // The pilot: a screen the bundle has. Each case hands the router its own route
 // list, so the served flag here is the test's, not web/spa-routes.json's.
@@ -26,13 +26,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mountAt(path: string, routes: Bootstrap['routes']) {
+function mountAt(path: string, routes: Bootstrap['routes'], extra: Partial<Bootstrap> = {}) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'tok',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes,
+    ...extra,
   }
   const router = createAppRouter(
     bootstrap,
@@ -46,6 +47,24 @@ function mountAt(path: string, routes: Bootstrap['routes']) {
     </QueryClientProvider>,
   )
 }
+
+describe('a feature switched off on the instance', () => {
+  it('shows the calm off page in place of the screen', async () => {
+    mountAt(PILOT, [{ path: PILOT, spa: true }], {
+      feature_off: {
+        name: 'Knowledge digests',
+        what: 'Regular summaries.',
+        setting_href: '/admin/server-config/knowledge#setting-x',
+      },
+    })
+    expect(await screen.findByText('Knowledge digests isn’t turned on here')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Turn on' })).toHaveAttribute(
+      'href',
+      '/admin/server-config/knowledge#setting-x',
+    )
+    expect(screen.queryByRole('heading', { name: 'Knowledge digests' })).toBeNull()
+  })
+})
 
 describe('the server’s route list decides what the bundle renders', () => {
   it('hands a spa: false path to the server even though the bundle has the screen', async () => {
@@ -87,5 +106,35 @@ describe('the server’s route list decides what the bundle renders', () => {
     ])
 
     await waitFor(() => expect(go).toHaveBeenCalledWith('/admin/data-packages/new'))
+  })
+})
+
+describe('moving to another section', () => {
+  it('loads the page from the server so the shell around it is that section’s', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    const bootstrap: Bootstrap = {
+      user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+      csrf_token: 'tok',
+      instance: { name: 'Agnes', brand: 'Agnes' },
+      route: '/agents',
+      routes: [{ path: PILOT, spa: true }],
+    }
+    const router = createAppRouter(
+      bootstrap,
+      createApiClient('tok', 'http://localhost'),
+      createMemoryHistory({ initialEntries: [PILOT] }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(go).toHaveBeenCalledWith(PILOT))
+  })
+
+  it('keeps moves inside one section in the app', () => {
+    expect(shellSection('/library?view=data')).toBe(shellSection('/library'))
+    expect(shellSection('/admin/agents/requests')).toBe('admin/agents')
+    expect(shellSection('/admin/access')).not.toBe(shellSection('/admin/agents'))
   })
 })

@@ -63,7 +63,15 @@ DISTRIBUTED_SECTIONS: frozenset[str] = frozenset({"connectors"})
 # tests/test_config_overlay_env_refs.py fails when the two drift.
 _NON_CREDENTIAL_NAMES: frozenset[str] = frozenset(
     {s.config_keys[-1].lower() for s in SWITCHES if s.kind in ("bool", "int", "float") and s.config_keys}
-    | {"max_session_tokens"}
+    | {
+        "max_session_tokens",
+        "max_input_tokens",
+        "max_output_tokens",
+        "bundle_token_budget",
+        "rules_budget_tokens",
+        "credential_refresh_days",
+        "credential_expiry_warning_days",
+    }
 )
 
 

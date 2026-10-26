@@ -3,6 +3,7 @@ import {
   FactList,
   IndexBody,
   KindGlyph,
+  StatusMark,
   type Column,
   type DetailSection,
   type Fact,
@@ -41,12 +42,14 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
 }
 
 function tableCell(t: OverviewTable) {
+  const label = t.display_name || t.name
+  const code = label === t.name ? t.bucket : t.id
   return (
     <>
-      <strong>{t.name}</strong>
-      {t.bucket && (
+      <strong>{label}</strong>
+      {code && (
         <div className="apd-bucket">
-          <code>{t.bucket}</code>
+          <code>{code}</code>
         </div>
       )}
       {t.missing && <div className="apd-missing">no longer in the table registry</div>}
@@ -169,7 +172,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
             <div className="apd-delivery" id="apd-delivery">
               {deliveryLines(sharing, overview.delivery).map((line, i) => (
                 <div className="apd-d-line" key={i}>
-                  <span className={`apd-dot apd-dot--${line.kind}`} />
+                  {line.kind === 'stale' && <StatusMark tone="needs-you" bare />}
                   <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
                 </div>
               ))}

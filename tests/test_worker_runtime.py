@@ -19,6 +19,9 @@ import time
 import pytest
 
 from app.api import health_probes
+from tests._wait import wait_until
+
+_HANG_GUARD_S = 20.0
 
 
 @pytest.fixture(autouse=True)
@@ -122,6 +125,22 @@ class _PerCallJobsRepo:
 
     def __getattr__(self, name):
         return getattr(self.repo, name)
+
+
+def _watch_drain(monkeypatch) -> tuple[dict, threading.Event]:
+    from app.worker import runtime
+
+    seen: dict = {}
+    draining = threading.Event()
+    real_drain = runtime._drain_in_flight
+
+    async def _recording_drain(in_flight, worker_id, **kwargs):
+        seen.update(in_flight)
+        draining.set()
+        await real_drain(in_flight, worker_id, **kwargs)
+
+    monkeypatch.setattr(runtime, "_drain_in_flight", _recording_drain)
+    return seen, draining
 
 
 # ---------------------------------------------------------------------------
@@ -358,22 +377,26 @@ def test_heavy_lane_serializes_while_light_lane_proceeds_concurrently(worker_db)
     from src.repositories import jobs_repo
 
     lock = threading.Lock()
-    heavy_state = {"n": 0, "peak": 0}
-    heavy_intervals: list[tuple[float, float]] = []
-    light_started_at: list[float] = []
+    heavy_state = {"n": 0, "peak": 0, "done": 0}
+    heavy_in_flight_when_light_ran: list[int] = []
+    heavy_started = threading.Event()
+    light_ran = threading.Event()
 
     def heavy_handler(payload: dict) -> None:
-        start = time.monotonic()
         with lock:
             heavy_state["n"] += 1
             heavy_state["peak"] = max(heavy_state["peak"], heavy_state["n"])
-        time.sleep(0.4)
+        heavy_started.set()
+        light_ran.wait(timeout=10)
         with lock:
             heavy_state["n"] -= 1
-        heavy_intervals.append((start, time.monotonic()))
+            heavy_state["done"] += 1
 
     def light_handler(payload: dict) -> None:
-        light_started_at.append(time.monotonic())
+        heavy_started.wait(timeout=10)
+        with lock:
+            heavy_in_flight_when_light_ran.append(heavy_state["n"])
+        light_ran.set()
 
     register_kind(JobKind(name="heavy_test", handler=heavy_handler, lane=HEAVY_LANE, lease_seconds=30))
     register_kind(JobKind(name="light_test", handler=light_handler, lane=LIGHT_LANE, lease_seconds=30))
@@ -381,23 +404,17 @@ def test_heavy_lane_serializes_while_light_lane_proceeds_concurrently(worker_db)
     repo = jobs_repo()
     repo.enqueue("heavy_test", {})
     repo.enqueue("heavy_test", {})
-    repo.enqueue("light_test", {})
+    light = repo.enqueue("light_test", {})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 1.3))
+    def all_done() -> bool:
+        return len(repo.list(kind="heavy_test", status="done")) == 2 and repo.get(light["id"])["status"] == "done"
+
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0, until=all_done))
 
     assert heavy_state["peak"] == 1, "heavy lane ran more than one job concurrently"
-    assert len(heavy_intervals) == 2, f"expected both heavy jobs to complete, got {heavy_intervals}"
-    assert light_started_at, "light lane never ran"
-    light_t = light_started_at[0]
-    heavy_all_done_at = max(end for _, end in heavy_intervals)
-    assert light_t < heavy_all_done_at, (
-        f"light job (t={light_t}) ran only after ALL heavy work finished (t={heavy_all_done_at}) "
-        f"— light lane appears to be serialized behind the heavy lane instead of running concurrently "
-        f"(heavy intervals: {heavy_intervals})"
-    )
-
-    done_heavy = repo.list(kind="heavy_test", status="done")
-    assert len(done_heavy) == 2
+    assert heavy_state["done"] == 2
+    assert heavy_in_flight_when_light_ran == [1], "light job must run while a heavy job is still in flight"
+    assert len(repo.list(kind="heavy_test", status="done")) == 2
 
 
 def test_extraction_lane_runs_two_connections_concurrently_and_dedups_same_connection(worker_db, monkeypatch):
@@ -417,18 +434,17 @@ def test_extraction_lane_runs_two_connections_concurrently_and_dedups_same_conne
     from src.repositories import jobs_repo
 
     lock = threading.Lock()
-    state = {"n": 0, "peak": 0}
-    intervals: list[tuple[float, float]] = []
+    state = {"n": 0, "peak": 0, "done": 0}
+    both_running = threading.Barrier(2, timeout=10)
 
     def handler(payload: dict) -> None:
-        start = time.monotonic()
         with lock:
             state["n"] += 1
             state["peak"] = max(state["peak"], state["n"])
-        time.sleep(0.4)
+        both_running.wait()
         with lock:
             state["n"] -= 1
-        intervals.append((start, time.monotonic()))
+            state["done"] += 1
 
     register_kind(JobKind(name="extraction_test", handler=handler, lane=EXTRACTION_LANE, lease_seconds=30))
 
@@ -443,13 +459,19 @@ def test_extraction_lane_runs_two_connections_concurrently_and_dedups_same_conne
     assert dedup["deduped"] is True
     assert dedup["id"] == job_a["id"]
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 1.3))
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0,
+            until=lambda: len(repo.list(kind="extraction_test", status="done")) == 2,
+        )
+    )
 
     assert state["peak"] == 2, (
         f"expected the two different-connection jobs to run concurrently across the two extraction "
         f"slots, got peak concurrency {state['peak']}"
     )
-    assert len(intervals) == 2, f"expected both distinct-connection jobs to complete, got {intervals}"
+    assert state["done"] == 2
 
     all_extraction_jobs = repo.list(kind="extraction_test")
     assert len(all_extraction_jobs) == 2, "the dedup enqueue must not have created a third row for connection A"
@@ -577,23 +599,29 @@ def test_non_transient_error_still_finalizes_even_when_kind_opts_in(worker_db):
     assert row["finished_at"] is not None
 
 
-def test_graceful_cancel_mid_poll_returns_promptly(worker_db):
+def test_graceful_cancel_mid_poll_returns_promptly(worker_db, monkeypatch):
     """No kinds registered => every lane sits idle in its poll sleep.
     Cancelling must not wait out the (long) poll interval."""
-    from app.worker.runtime import worker_loop
+    from app.worker import runtime
 
-    async def _timed_drive() -> float:
-        start = time.monotonic()
-        task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=5.0))
-        await asyncio.sleep(0.1)
+    real_kinds_for_lane = runtime._kinds_for_lane
+
+    async def _drive() -> None:
+        polling = asyncio.Event()
+
+        def _recording_kinds_for_lane(lane):
+            polling.set()
+            return real_kinds_for_lane(lane)
+
+        monkeypatch.setattr(runtime, "_kinds_for_lane", _recording_kinds_for_lane)
+        task = asyncio.create_task(runtime.worker_loop(worker_id="test-worker", poll_interval_s=3600.0))
+        await asyncio.wait_for(polling.wait(), timeout=5)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await task
-        assert task.done()
-        return time.monotonic() - start
+            await asyncio.wait_for(task, timeout=5)
+        assert task.cancelled()
 
-    elapsed = asyncio.run(_timed_drive())
-    assert elapsed < 1.0, f"cancel took {elapsed:.2f}s to take effect against a 5s poll interval"
+    asyncio.run(_drive())
 
 
 def test_lane_slot_survives_transient_claim_next_failure(worker_db, monkeypatch):
@@ -689,13 +717,14 @@ def test_shutdown_drain_waits_for_in_flight_handler_and_finalizes(worker_db, mon
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
+    drained, draining = _watch_drain(monkeypatch)
 
     started = threading.Event()
 
     def slow_handler(payload: dict) -> None:
         started.set()
-        time.sleep(0.4)
+        draining.wait(timeout=_HANG_GUARD_S)
 
     register_kind(JobKind(name="slow_test", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=30))
     repo = jobs_repo()
@@ -703,10 +732,7 @@ def test_shutdown_drain_waits_for_in_flight_handler_and_finalizes(worker_db, mon
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -714,6 +740,7 @@ def test_shutdown_drain_waits_for_in_flight_handler_and_finalizes(worker_db, mon
 
     asyncio.run(_drive())
 
+    assert list(drained) == [job["id"]], "the in-flight handler must have been handed to the shutdown drain"
     row = repo.get(job["id"])
     assert row["status"] == "done", "in-flight handler must be finalized (not abandoned) by the shutdown drain"
     assert row["finished_at"] is not None
@@ -730,14 +757,15 @@ def test_shutdown_drain_notifies_webhooks_for_agent_response(worker_db, monkeypa
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
     calls = _patch_webhook_notify(monkeypatch)
+    drained, draining = _watch_drain(monkeypatch)
 
     started = threading.Event()
 
     def slow_handler(payload: dict) -> dict:
         started.set()
-        time.sleep(0.4)
+        draining.wait(timeout=_HANG_GUARD_S)
         return {"answer": "hi"}
 
     register_kind(JobKind(name="agent_response", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=30))
@@ -746,16 +774,14 @@ def test_shutdown_drain_notifies_webhooks_for_agent_response(worker_db, monkeypa
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
     asyncio.run(_drive())
 
+    assert list(drained) == [job["id"]]
     assert repo.get(job["id"])["status"] == "done"
     assert calls == [("agent-1", job["id"], "completed")]
 
@@ -771,6 +797,7 @@ def test_shutdown_drain_times_out_and_abandons_slow_handler(worker_db, monkeypat
     from src.repositories import jobs_repo
 
     monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "0.2")
+    drained, _ = _watch_drain(monkeypatch)
 
     started = threading.Event()
     release = threading.Event()
@@ -780,34 +807,26 @@ def test_shutdown_drain_times_out_and_abandons_slow_handler(worker_db, monkeypat
         # Held open past the drain timeout; released once the test has
         # observed the timeout behavior so the (non-daemon) thread doesn't
         # block interpreter shutdown.
-        release.wait(timeout=5)
+        release.wait(timeout=30)
 
     register_kind(JobKind(name="very_slow_test", handler=very_slow_handler, lane=LIGHT_LANE, lease_seconds=30))
     repo = jobs_repo()
     job = repo.enqueue("very_slow_test", {})
 
-    async def _drive() -> float:
+    async def _drive() -> bool:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
-        start = time.monotonic()
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
         assert task.done()
-        elapsed = time.monotonic() - start
-        # Release the abandoned handler thread while the loop is still
-        # running so its (harmless) completion callback has somewhere to
-        # land, then give the loop one more tick to process it.
+        handler_future = drained[job["id"]].handler_future
+        still_running_when_loop_returned = not handler_future.done()
         release.set()
-        await asyncio.sleep(0.05)
-        return elapsed
+        await asyncio.wait_for(handler_future, timeout=5)
+        return still_running_when_loop_returned
 
-    elapsed = asyncio.run(_drive())
-
-    assert elapsed < 1.5, f"drain should give up around the 0.2s configured timeout, took {elapsed:.2f}s"
+    assert asyncio.run(_drive()) is True, "drain must give up on the handler instead of waiting for it to finish"
     row = repo.get(job["id"])
     assert row["status"] == "running", "abandoned in-flight job must NOT be finalized by a timed-out drain"
 
@@ -851,16 +870,13 @@ def test_shutdown_drain_timeout_cancels_abandoned_heartbeat(worker_db, monkeypat
 
     async def _drive() -> None:
         task = asyncio.create_task(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
         assert task.done()
         release.set()
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(captured["entries"][job["id"]].handler_future, timeout=5)
 
     asyncio.run(_drive())
 
@@ -887,14 +903,14 @@ def test_shutdown_drain_finalization_error_does_not_escape_worker_loop(worker_db
     from src.repositories import jobs_repo
     from src.repositories.jobs import JobsRepository
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
+    drained, draining = _watch_drain(monkeypatch)
 
     started = threading.Event()
-    finish = threading.Event()
 
     def quick_handler(payload: dict) -> None:
         started.set()
-        finish.wait(timeout=5)
+        draining.wait(timeout=_HANG_GUARD_S)
 
     register_kind(JobKind(name="finalize_boom_test", handler=quick_handler, lane=LIGHT_LANE, lease_seconds=30))
     repo = jobs_repo()
@@ -907,14 +923,8 @@ def test_shutdown_drain_finalization_error_does_not_escape_worker_loop(worker_db
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
-        # Let the handler finish while the drain is waiting on it, so it
-        # lands in `_done` and the drain takes the complete() path.
-        finish.set()
         # If the fix regresses, the complete() RuntimeError raised inside
         # the drain's `finally` block replaces the CancelledError as what
         # propagates out of worker_loop, so this suppress would NOT catch
@@ -927,6 +937,7 @@ def test_shutdown_drain_finalization_error_does_not_escape_worker_loop(worker_db
 
     asyncio.run(_drive())
 
+    assert list(drained) == [job["id"]]
     row = repo.get(job["id"])
     assert row["status"] == "running", "job whose complete() raised must not end up falsely marked done"
 
@@ -969,10 +980,17 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
     from src.repositories import jobs_repo
 
     lease_seconds = 1  # heartbeat every max(1/3, 0.5) = 0.5s
-    handler_duration_s = 1.5  # 1.5x the lease's own nominal length
+    renewals_outliving_the_lease = 3
+    leases_seen: list = []
+
+    def lease_renewed_past_its_own_length() -> bool:
+        row = jobs_repo().get(job["id"])
+        if row["lease_expires_at"] not in leases_seen:
+            leases_seen.append(row["lease_expires_at"])
+        return len(leases_seen) > renewals_outliving_the_lease
 
     def slow_handler(payload: dict) -> None:
-        time.sleep(handler_duration_s)
+        wait_until(lease_renewed_past_its_own_length, timeout=10)
 
     register_kind(
         JobKind(name="slow_short_lease_test", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=lease_seconds)
@@ -981,15 +999,65 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
     repo = jobs_repo()
     job = repo.enqueue("slow_short_lease_test", {})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 2.2))
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0,
+            until=_job_reached(repo, job["id"], status="done"),
+        )
+    )
 
     row = repo.get(job["id"])
+    assert len(leases_seen) == renewals_outliving_the_lease + 1
     assert row["status"] == "done", (
         f"expected the handler to complete normally despite outliving its own lease_seconds "
-        f"({lease_seconds}s < {handler_duration_s}s handler duration) — got status={row['status']!r}; "
+        f"({lease_seconds}s, renewed {renewals_outliving_the_lease} times) — got status={row['status']!r}; "
         f"a short lease must be kept alive by the heartbeat, not treated as a run-time ceiling"
     )
     assert row["attempts"] == 1, "job was claimed more than once — the heartbeat failed to keep the lease alive"
+
+
+def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(worker_db, monkeypatch):
+    from datetime import timedelta
+
+    from app.worker import runtime as runtime_mod
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+
+    lease_calls: list[tuple] = []
+    seen: dict = {}
+
+    class LeaseRecordingRepo(_PerCallJobsRepo):
+        def claim_next(self, **kwargs):
+            claimed = self.repo.claim_next(**kwargs)
+            if claimed is not None:
+                lease_calls.append(("claim", kwargs["lease_seconds"]))
+            return claimed
+
+        def heartbeat(self, job_id, worker_id, lease_token, lease_seconds=120):
+            extended = self.repo.heartbeat(job_id, worker_id, lease_token, lease_seconds)
+            lease_calls.append(("heartbeat", lease_seconds, extended))
+            return extended
+
+    monkeypatch.setattr(runtime_mod, "_jobs_repo", lambda: LeaseRecordingRepo())
+
+    def handler(payload: dict) -> None:
+        row = LeaseRecordingRepo().repo.list(kind="short_lease_test")[0]
+        seen["persisted_lease"] = row["lease_expires_at"] - row["started_at"]
+        seen["lease_calls"] = list(lease_calls)
+
+    register_kind(JobKind(name="long_lease_test", handler=handler, lane=LIGHT_LANE, lease_seconds=1800))
+    register_kind(JobKind(name="short_lease_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
+    LeaseRecordingRepo().repo.enqueue("short_lease_test", {})
+
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2, until=lambda: "lease_calls" in seen
+        )
+    )
+
+    assert seen["lease_calls"] == [("claim", 1800), ("heartbeat", 30, True)]
+    assert seen["persisted_lease"] < timedelta(seconds=1800)
 
 
 def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_resurrect_it(worker_db):
@@ -1018,20 +1086,22 @@ def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_re
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    handler_duration_s = 1.2
+    started = threading.Event()
+    release = threading.Event()
 
     def slow_handler(payload: dict) -> None:
-        time.sleep(handler_duration_s)
+        started.set()
+        release.wait(timeout=10)
 
     register_kind(JobKind(name="stuck_then_cancelled_test", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=60))
 
     repo = jobs_repo()
     job = repo.enqueue("stuck_then_cancelled_test", {})
+    late_complete_landed = _job_outcome_recorded("stuck_then_cancelled_test")
 
     async def _claim_cancel_and_let_finish() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        # Give the lane slot time to claim the job and start the handler.
-        await asyncio.sleep(0.3)
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         claimed = repo.get(job["id"])
         assert claimed["status"] == "running", "test setup bug: the job was never claimed before cancel"
         lease_token_at_cancel = claimed["lease_token"]
@@ -1045,7 +1115,8 @@ def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_re
 
         # Let the "stuck" handler thread actually finish and the runtime's
         # own complete() call land — this is the exact race being guarded.
-        await asyncio.sleep(handler_duration_s + 0.5)
+        release.set()
+        await asyncio.to_thread(wait_until, late_complete_landed, 10)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -1529,12 +1600,16 @@ def test_finalize_extraction_run_for_job_swallows_requires_postgres_backend(monk
     from app.worker import runtime as runtime_mod
     from src.repositories import RequiresPostgresBackend
 
+    reached: list = []
+
     def _raise():
+        reached.append("extraction_runs")
         raise RequiresPostgresBackend("extraction_runs")
 
     monkeypatch.setattr("src.repositories.extraction_runs_repo", _raise)
 
-    runtime_mod._finalize_extraction_run_for_job("job-1", "corpus-extraction", "boom")  # must not raise
+    assert runtime_mod._finalize_extraction_run_for_job("job-1", "corpus-extraction", "boom") is None
+    assert reached == ["extraction_runs"]
 
 
 # ---------------------------------------------------------------------------
@@ -1664,13 +1739,11 @@ def test_worker_loop_lane_active_reflects_busy_heavy_lane(worker_db):
 
     baseline = _metric_value("agnes_worker_lane_active", lane=HEAVY_LANE) or 0.0
     baseline_running = _metric_value("agnes_jobs_running", kind="metrics_lane_active", lane=HEAVY_LANE) or 0.0
+    finished = _job_outcome_recorded("metrics_lane_active")
 
     async def _drive():
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        deadline = time.monotonic() + 2.0
-        while not started.is_set() and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
 
         # While the handler is blocked mid-flight, the lane must show busy.
         assert _metric_value("agnes_worker_lane_active", lane=HEAVY_LANE) == baseline + 1.0
@@ -1679,10 +1752,7 @@ def test_worker_loop_lane_active_reflects_busy_heavy_lane(worker_db):
         )
 
         release.set()
-        # Give the handler + finalization a moment to complete, then cancel.
-        deadline = time.monotonic() + 2.0
-        while repo.get(job["id"])["status"] == "running" and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
+        await asyncio.to_thread(wait_until, finished, 5)
 
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -1773,7 +1843,7 @@ def test_cancelled_worker_poll_waits_for_inflight_claim(worker_db, monkeypatch):
 
     async def drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(claim_started.wait, 5), "claim_next never started"
+        assert await asyncio.to_thread(claim_started.wait, _HANG_GUARD_S), "claim_next never started"
         task.cancel()
         asyncio.get_running_loop().call_later(0.2, release_claim.set)
         with contextlib.suppress(asyncio.CancelledError):

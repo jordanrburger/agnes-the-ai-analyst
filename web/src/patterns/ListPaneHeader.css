@@ -1,0 +1,149 @@
+.list-pane-header {
+  --lph-edge: 18px;
+  --lph-icon-inset: 8px;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding-bottom: 4px;
+}
+
+.list-pane-header[data-phone] {
+  --lph-icon-inset: 14px;
+}
+
+.list-pane-header__bar {
+  display: flex;
+  box-sizing: border-box;
+  min-height: 32px;
+  align-items: center;
+  gap: 4px;
+  padding: 14px calc(var(--lph-edge) - var(--lph-icon-inset)) 0 var(--lph-edge);
+}
+
+.list-pane-header__bar[data-phone] {
+  padding-top: 8px;
+}
+
+.list-pane-header .list-pane-header__title {
+  flex: 0 0 auto;
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--fs-18, 18px);
+  font-weight: var(--fw-650, 650);
+  letter-spacing: -0.01em;
+  line-height: 24px;
+}
+
+.list-pane-header__actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-left: auto;
+}
+
+.list-pane-header__bar[data-phone] button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.list-pane-header__views {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 12px var(--lph-edge) 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.list-pane-header__views::-webkit-scrollbar {
+  display: none;
+}
+
+.list-pane-header__views[data-fill] > * {
+  flex: 1 0 auto;
+  width: 100%;
+  min-width: max-content;
+}
+
+.list-pane-header__views[data-fill] > * > * {
+  flex: 1 0 auto;
+}
+
+.list-pane-header__views[data-fade-end] {
+  mask-image: linear-gradient(to right, black calc(100% - 40px), transparent);
+}
+
+.list-pane-header__views[data-fade-start] {
+  mask-image: linear-gradient(to left, black calc(100% - 40px), transparent);
+}
+
+.list-pane-header__views[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 40px,
+    black calc(100% - 40px),
+    transparent
+  );
+}
+
+.list-pane-header__views[data-phone][data-fade-end] {
+  mask-image: linear-gradient(
+    to right,
+    black calc(100% - 120px),
+    rgb(0 0 0 / 35%) calc(100% - 48px),
+    transparent calc(100% - 12px)
+  );
+}
+
+.list-pane-header__views[data-phone][data-fade-start] {
+  mask-image: linear-gradient(
+    to left,
+    black calc(100% - 120px),
+    rgb(0 0 0 / 35%) calc(100% - 48px),
+    transparent calc(100% - 12px)
+  );
+}
+
+.list-pane-header__views[data-phone][data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 12px,
+    rgb(0 0 0 / 35%) 48px,
+    black 120px,
+    black calc(100% - 120px),
+    rgb(0 0 0 / 35%) calc(100% - 48px),
+    transparent calc(100% - 12px)
+  );
+}
+
+.list-pane-header__view {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.list-pane-header__count {
+  margin-left: 5px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-500, 500);
+}
+
+.list-pane-header__dot {
+  width: 5px;
+  height: 5px;
+  align-self: center;
+  margin-left: 6px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-primary);
+}
+
+.list-pane-header__search {
+  padding: 0 var(--lph-edge) 8px;
+}
+
+.list-pane-header__search input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
+}

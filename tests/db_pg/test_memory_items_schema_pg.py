@@ -37,7 +37,7 @@ def test_the_migration_creates_the_item_and_proposal_tables(pg_engine_with_schem
         "title",
         "statement",
         "entities",
-        "audience",
+        "scope",
         "proposal_id",
         "created_by",
         "created_at",

@@ -1,0 +1,9 @@
+2026-10-13T19:13:43.3227699Z -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2026-10-13T19:13:43.3228943Z ------------ generated xml file: /home/runner/work/_temp/junit.xml -------------
+2026-10-13T19:13:43.3230089Z =========================== short test summary info ============================
+2026-10-13T19:13:43.3232538Z FAILED tests/test_ingest_convert_image_disclosure.py::TestDiscloseImagePlaceholdersIsLinear::test_an_unclosed_slide_comment_followed_by_whitespace_stays_linear[mixed] - AssertionError: 4x the input took 8.7x the time (0.9 ms -> 7.4 ms); linear is ~4x, quadratic ~16x
+2026-10-13T19:13:43.3235100Z assert 8.670465697816963 < 8.0
+2026-10-13T19:13:43.3235971Z !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+2026-10-13T19:13:43.3237106Z !!!!!!!!!!!! xdist.dsession.Interrupted: stopping after 1 failures !!!!!!!!!!!!!
+2026-10-13T19:13:43.3238323Z ====== 1 failed, 2598 passed, 62 skipped, 6 warnings in 379.66s (0:06:19) ======
+2026-10-13T19:13:43.4933968Z ##[error]Process completed with exit code 2.

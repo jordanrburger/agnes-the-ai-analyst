@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.session_analysis.deterministic import compute_deterministic
+from src.session_analysis.deterministic import compute_deterministic, is_probe
 from src.session_analysis.record import ConversationRecord, Message
 
 
@@ -121,3 +121,52 @@ def test_completion_check_matches_whole_words_not_suffixes(text, expected):
     from src.session_analysis.deterministic import _final_message_complete
 
     assert _final_message_complete(text) is expected
+
+
+def _single_turn(text, **overrides):
+    return _record(messages=(Message("user", text), Message("assistant", "OK.")), **overrides)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hi",
+        "Hello there!",
+        "hey agnes",
+        "Ahoj",
+        "Are you there?",
+        "hi, are you there?",
+        "is this working",
+        "testing 1 2 3",
+        "ping",
+        "Reply with exactly: OK",
+        "Reply with exactly the word PONG.",
+        '"hello"',
+    ],
+)
+def test_is_probe_flags_greetings_echo_and_connectivity_checks(text):
+    assert is_probe(_single_turn(text)) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hi, can you show me revenue by month",
+        "hello how many orders do we have",
+        "test the snapshot for orders",
+        "Respond with only yes or no: is churn up?",
+        "reply with exactly: the quick brown fox jumps over",
+        "what is our MRR?",
+        "hi " + "x" * 120,
+    ],
+)
+def test_is_probe_leaves_real_requests_alone(text):
+    assert is_probe(_single_turn(text)) is False
+
+
+def test_is_probe_requires_a_single_turn_with_no_tools_feedback_or_error():
+    assert is_probe(_single_turn("hi", tool_call_count=1, tool_names=("query",))) is False
+    assert is_probe(_single_turn("hi", explicit_feedback_rating=-1)) is False
+    assert is_probe(_single_turn("hi", last_run_status="error")) is False
+    two_turns = _record(messages=(Message("user", "hi"), Message("assistant", "Hello."), Message("user", "hi")))
+    assert is_probe(two_turns) is False

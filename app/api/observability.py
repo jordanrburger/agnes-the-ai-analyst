@@ -13,15 +13,18 @@ needs that didn't exist yet:
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.api.activity import _audit_read
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_audit_log_access
 
 from src.repositories import (
     audit_repo,
@@ -30,6 +33,42 @@ from src.repositories import (
 )
 
 router = APIRouter(prefix="/api/admin/observability", tags=["observability"])
+
+
+class FacetValueCount(BaseModel):
+    value: Optional[str] = None
+    count: int
+
+
+class FacetUserCount(BaseModel):
+    id: str
+    label: str
+    count: int
+
+
+class ObservabilityFacetsResponse(BaseModel):
+    window_minutes: int
+    users: list[FacetUserCount]
+    actions: list[FacetValueCount]
+    results: list[FacetValueCount]
+    result_classes: list[FacetValueCount]
+    resources: list[FacetValueCount]
+    resource_prefixes: list[FacetValueCount]
+    sources: list[FacetValueCount]
+
+
+class ObservabilityKpisResponse(BaseModel):
+    window_minutes: int
+    events_total: int
+    active_users: int
+    errors: int
+    error_rate: float
+    p95_duration_ms: Optional[int] = None
+    duration_coverage: float
+
+
+class ObservabilityViewsResponse(BaseModel):
+    views: list[dict[str, Any]]
 
 
 # ---------------------------------------------------------------------------
@@ -47,7 +86,17 @@ def _window_since(since_minutes: int) -> datetime:
     return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
 
 
-@router.get("/facets")
+def _user_labels(user_ids: list[str]) -> dict[str, str]:
+    info = users_repo().get_info_by_ids(user_ids)
+    names: dict[str, str] = {}
+    for uid in user_ids:
+        row = info.get(uid) or {}
+        names[uid] = (row.get("name") or "").strip() or row.get("email") or uid
+    taken = Counter(names.values())
+    return {uid: f"{name} · {uid[:8]}" if taken[name] > 1 else name for uid, name in names.items()}
+
+
+@router.get("/facets", response_model=ObservabilityFacetsResponse)
 def facets(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: Optional[str] = None,
@@ -63,7 +112,7 @@ def facets(
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",
     ),
     include_self_reads: bool = Query(default=False),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return the distinct facet values present across the unified timeline
@@ -98,9 +147,7 @@ def facets(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    # The facets 'users' bucket carries ids + counts only; resolve readable
-    # labels here, reproducing the old COALESCE(email, user_id).
-    emails = users_repo().get_by_ids([u["id"] for u in data["users"]])
+    labels = _user_labels([u["id"] for u in data["users"]])
 
     # Reuse the Activity Center's own self-read mechanism (action=
     # 'activity.read', deduped) so this row is covered by the exact same
@@ -124,7 +171,7 @@ def facets(
     )
     return {
         "window_minutes": since_minutes,
-        "users": [{"id": u["id"], "label": emails.get(u["id"]) or u["id"], "count": u["count"]} for u in data["users"]],
+        "users": [{"id": u["id"], "label": labels[u["id"]], "count": u["count"]} for u in data["users"]],
         "actions": data["actions"],
         "results": data["results"],
         "result_classes": data["result_classes"],
@@ -144,7 +191,7 @@ def facets(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=ObservabilityKpisResponse)
 def kpis(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: Optional[str] = None,
@@ -160,7 +207,7 @@ def kpis(
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",
     ),
     include_self_reads: bool = Query(default=False),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """KPIs for the top-bar cards — same filter surface as the (unified)
@@ -223,9 +270,9 @@ def kpis(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/views")
+@router.get("/views", response_model=ObservabilityViewsResponse)
 def list_views(
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""
@@ -236,6 +283,7 @@ def list_views(
 def save_view(
     payload: dict[str, Any] = Body(...),
     user: dict = Depends(require_admin),
+    _audit_log: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""
@@ -280,6 +328,7 @@ def save_view(
 def delete_view(
     view_id: str,
     user: dict = Depends(require_admin),
+    _audit_log: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     user_id = user.get("id") or ""

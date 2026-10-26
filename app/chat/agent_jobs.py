@@ -109,6 +109,21 @@ def after_terminal(job_id: str) -> None:
     except Exception:
         logger.warning("agent job %s: attention notify failed (non-fatal)", job_id, exc_info=True)
     try:
+        from app.services.agent_attention_notify import resolve_after_success
+
+        resolve_after_success(job_id)
+    except Exception:
+        logger.warning("agent job %s: resolving attention failed (non-fatal)", job_id, exc_info=True)
+    try:
+        from src.repositories import use_pg
+
+        if use_pg():
+            from src.agent_tasks.commands import settle_for_job
+
+            settle_for_job(job_id)
+    except Exception:
+        logger.warning("agent job %s: settling its task failed (non-fatal)", job_id, exc_info=True)
+    try:
         from app.coordination.factory import coordination
 
         coordination().publish(job_channel(job_id), "terminal")
@@ -125,6 +140,15 @@ def _run_terms(job: Mapping[str, Any], status: str, *, result: dict | None, erro
         logger.warning("agent job %s: could not build the run close (non-fatal)", job.get("id"), exc_info=True)
         terms = None
     return terms if terms is not None else (None, None)
+
+
+def _without_run_report(result: dict | None) -> dict | None:
+    answer = result.get("answer") if result else None
+    if not isinstance(answer, str):
+        return result
+    from app.chat.sources import strip_run_report_block
+
+    return {**result, "answer": strip_run_report_block(answer)}
 
 
 def finalize_job(
@@ -144,7 +168,7 @@ def finalize_job(
         job["id"],
         generation,
         status,
-        result=result,
+        result=_without_run_report(result),
         error=error,
         run_status=run_status,
         run_fields=run_fields,
@@ -298,6 +322,16 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
         except Exception:
             logger.warning("agent-job-sweep: reconciling %s failed", row.get("job_id"), exc_info=True)
             counts["errors"] += 1
+    try:
+        from src.repositories import agent_pauses_repo
+
+        counts["paused_flagged"] = int(agent_pauses_repo().flag_runs_of_paused_agents())
+        from app.chat.agent_run_cancel import stop_turns_of_paused_agents
+
+        counts["paused_turns_stopped"] = stop_turns_of_paused_agents()
+    except Exception:
+        logger.warning("agent-job-sweep: flagging runs of paused agents failed", exc_info=True)
+        counts["errors"] += 1
     try:
         from app.chat.agent_run_cancel import retry_unconfirmed
 

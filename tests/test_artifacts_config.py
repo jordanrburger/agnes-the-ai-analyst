@@ -41,6 +41,8 @@ def test_artifacts_config_defaults(monkeypatch):
         "summaries_llm_enabled": False,
         "summaries_suggest_per_minute": 10,
         "summaries_suggest_timeout_seconds": 60,
+        "editor_assistant_model": None,
+        "editor_assistant_daily_limit_usd": 2.0,
         "code_review_enabled": True,
         "code_review_model": None,
         "code_review_timeout_seconds": 120,
@@ -291,3 +293,21 @@ def test_an_invalid_env_value_does_not_override_the_yaml(monkeypatch):
     _yaml_block(monkeypatch, {"external_access": "deny"})
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "maybe")
     assert ic.artifacts_config()["external_access"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("host", "public_url", "expected"),
+    [
+        ("hub.agnes.example.com", "http://127.0.0.1:9100", "https://hub.agnes.example.com"),
+        ("artifacts.localhost.example.com", "http://127.0.0.1:9100", "https://artifacts.localhost.example.com"),
+        ("evillocalhost", "http://127.0.0.1:9100", "https://evillocalhost"),
+        ("localhost", "http://127.0.0.1:9100", "http://localhost:9100"),
+        ("localhost", "http://localhost:9100", "https://localhost"),
+        ("artifacts.localhost", "http://artifacts.localhost:9100", "https://artifacts.localhost"),
+        ("artifacts.localhost", "http://127.0.0.1:9100", "http://artifacts.localhost:9100"),
+        ("", "http://127.0.0.1:9100", ""),
+    ],
+)
+def test_artifacts_origin_keeps_https_except_for_a_loopback_only_host(monkeypatch, host, public_url, expected):
+    monkeypatch.setattr(ic, "get_public_url", lambda: public_url)
+    assert ic.artifacts_origin(host) == expected

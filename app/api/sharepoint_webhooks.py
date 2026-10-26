@@ -55,6 +55,8 @@ from starlette.background import BackgroundTask
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
+from connectors.sharepoint.access.webhook_route import dispatch_generation, partition_by_management, route_directory
+from connectors.sharepoint.webhook_secret import webhook_secret
 from src.audit_helpers import log_safe
 from src.repositories import source_connections_repo
 
@@ -146,9 +148,10 @@ def _verified_notifications(notifications: List[Any], secret: str) -> List[Dict[
 @router.post("/sharepoint/{connection_id}")
 async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Response:
     """Graph validation handshake + change-notification delivery — see the
-    module docstring for the full contract. Always ``200``/``202``/``413``;
-    never a status that reveals whether ``connection_id`` names a real
-    SharePoint connection or a configured secret."""
+    module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+    when a notification that passed the ``clientState`` check could not be
+    recorded (Graph retries it); never a status that reveals whether
+    ``connection_id`` names a real SharePoint connection or a configured secret."""
     validation_token = request.query_params.get("validationToken")
     if validation_token is not None:
         # Handshake only — no body read, no connection lookup, no side
@@ -167,11 +170,21 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
         notifications = []
 
     row = await run_in_threadpool(_sharepoint_connection, connection_id)
-    secret = (row.get("config") or {}).get("webhook_secret") if row else None
+    secret = await run_in_threadpool(webhook_secret, connection_id) if row else None
 
     if row is not None and notifications and secret:
         verified = _verified_notifications(notifications, secret)
         if verified:
+            try:
+                verified = await _route_directory(connection_id, verified)
+            except Exception:
+                logger.exception("sharepoint webhook: directory routing for connection %s failed", connection_id)
+                return JSONResponse({"status": "retry"}, status_code=503)
+            if not verified:
+                return JSONResponse({"status": "accepted"}, status_code=202)
+            verified = await _dispatch_managed(row, connection_id, verified)
+            if not verified:
+                return JSONResponse({"status": "accepted"}, status_code=202)
             return JSONResponse(
                 {"status": "accepted"},
                 status_code=202,
@@ -198,6 +211,59 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
             )
 
     return JSONResponse({"status": "accepted"}, status_code=202)
+
+
+async def _route_directory(connection_id: str, verified: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    handled, rest, outcome = await run_in_threadpool(route_directory, connection_id, verified)
+    if not handled:
+        return rest
+    await run_in_threadpool(
+        log_safe,
+        user_id=None,
+        action="webhook.sharepoint_received",
+        resource=f"source_connection:{connection_id}",
+        params={
+            "notification_count": len(handled),
+            "subscription_ids": _bounded_strings(handled, "subscriptionId"),
+            "resources": _bounded_strings(handled, "resource"),
+            "change_types": _bounded_strings(handled, "changeType"),
+            "decision": "directory",
+            **outcome,
+        },
+    )
+    return rest
+
+
+async def _dispatch_managed(
+    row: Dict[str, Any], connection_id: str, verified: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    drive_of = [change_scope.notification_drive_id(row, n) for n in verified]
+    drive_ids = [d for d in dict.fromkeys(drive_of) if d is not None]
+    managed, _legacy = await run_in_threadpool(partition_by_management, connection_id, drive_ids)
+    if not managed:
+        return verified
+    try:
+        dispatched = await run_in_threadpool(dispatch_generation, connection_id, managed)
+    except Exception:
+        logger.exception("sharepoint webhook: generation dispatch for connection %s failed", connection_id)
+        return verified
+    handled = [n for n, d in zip(verified, drive_of) if d in managed]
+    await run_in_threadpool(
+        log_safe,
+        user_id=None,
+        action="webhook.sharepoint_received",
+        resource=f"source_connection:{connection_id}",
+        params={
+            "notification_count": len(handled),
+            "subscription_ids": _bounded_strings(handled, "subscriptionId"),
+            "resources": _bounded_strings(handled, "resource"),
+            "change_types": _bounded_strings(handled, "changeType"),
+            "decision": "generation",
+            "drive_ids": [d[:_AUDIT_FIELD_MAX_CHARS] for d in managed[:_AUDIT_LIST_MAX_ITEMS]],
+            "requested_gens": [d["requested_gen"] for d in dispatched["drives"]][:_AUDIT_LIST_MAX_ITEMS],
+        },
+    )
+    return [n for n, d in zip(verified, drive_of) if d not in managed]
 
 
 def _bounded_strings(notifications: List[Dict[str, Any]], field: str) -> List[str]:

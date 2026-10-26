@@ -19,7 +19,7 @@ PAGES = [
 ]
 
 
-def _groups(query: str, **state) -> list[dict]:
+def _groups(query: str, look: str = "", **state) -> list[dict]:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -27,12 +27,19 @@ def _groups(query: str, **state) -> list[dict]:
     st.update(state)
     script = (
         "global.window = global;\n"
+        + (
+            "global.document = {documentElement: {dataset: {look: "
+            + json.dumps(look)
+            + "}}, getElementById: () => null};\n"
+            if look
+            else ""
+        )
         + SEARCH_JS.read_text(encoding="utf-8")
         + "\nconst out = window.AgnesSearch.buildGroups("
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask, where: r.where}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -251,9 +258,13 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
     pages = PAGES + [
         {"label": "API tokens", "href": "/me/profile#tokens", "where": "Account", "keywords": "", "sub": ""},
         {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
+        {"label": "Access keys", "href": "/keys", "where": "Page", "keywords": "tokens", "sub": ""},
     ]
     admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Page"
     assert admin["rows"][0]["href"] == "/admin/tokens"
+    nxt = next(g for g in _groups("tokens", look="next", admin=True, pages=pages) if g["label"] == "Places")
+    assert {row["href"]: row["where"] for row in nxt["rows"]}["/keys"] == "Go to"
     app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
     assert app["rows"][0]["href"] == "/me/profile#tokens"
 
@@ -290,9 +301,9 @@ def test_library_shortcuts_are_the_sections_this_person_has():
 
 
 def test_the_typed_question_sits_above_the_results():
-    groups = _groups("ser", pages=PAGES + [{"label": "Server config", "href": "/admin/server-config", "where": "Admin", "keywords": "", "sub": ""}])
-    assert groups[0]["typed"] and groups[0]["rows"][0]["title"] == "ser"
-    assert _first_row(groups)["title"] == "Server config", "Enter still opens the best match"
+    groups = _groups("inst", pages=PAGES + [{"label": "Instance settings", "href": "/admin/server-config", "where": "Admin", "keywords": "", "sub": ""}])
+    assert groups[0]["typed"] and groups[0]["rows"][0]["title"] == "inst"
+    assert _first_row(groups)["title"] == "Instance settings", "Enter still opens the best match"
     src = SEARCH_JS.read_text(encoding="utf-8")
     assert "groups[0].typed && !groups[0].lead && rows.length > 1 ? 1 : 0" in src
     assert "agnes-search-pinned" not in src

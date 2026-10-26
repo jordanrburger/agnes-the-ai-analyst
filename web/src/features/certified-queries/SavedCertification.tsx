@@ -1,9 +1,10 @@
-import { CodeBlock, FactList, Note, type Fact } from '../../patterns'
+import type { ReactNode } from 'react'
+import { CodeBlock, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { StateBadge } from './columns'
-import { fmtTime, staleReason, toleranceText } from './state'
+import { staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
 
-function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): string {
+function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): ReactNode {
   if (!check.last_check_at) return 'Not checked yet'
   const outcome =
     check.status === 'ok'
@@ -11,7 +12,11 @@ function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): string
       : check.status === 'mismatch'
         ? 'Result differs'
         : 'Failed to run'
-  return `${outcome} at ${fmtTime(check.last_check_at)}`
+  return (
+    <>
+      {outcome} <Timestamp value={check.last_check_at} />
+    </>
+  )
 }
 
 export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
@@ -29,7 +34,7 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
           ? `${certification.certified_by_email ?? certification.certified_by} (admin, on the owner’s behalf)`
           : (certification.certified_by_email ?? certification.certified_by ?? ''),
       },
-      { label: 'Certified at', value: fmtTime(certification.certified_at) },
+      { label: 'Certified at', value: <Timestamp value={certification.certified_at} /> },
     )
   }
   const { check } = row
@@ -37,9 +42,11 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
     facts.push({ label: 'Last check', value: checkOutcome(check) })
     facts.push({
       label: 'Next scheduled sweep',
-      value: check.next_sweep_at
-        ? fmtTime(check.next_sweep_at)
-        : 'Not checked automatically: no artifact uses this query.',
+      value: check.next_sweep_at ? (
+        <Timestamp value={check.next_sweep_at} />
+      ) : (
+        'Not checked automatically: no artifact uses this query.'
+      ),
     })
   }
   return (

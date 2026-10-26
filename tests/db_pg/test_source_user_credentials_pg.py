@@ -6,22 +6,15 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONN = "bigquery"
 
 
 @pytest.fixture
-def repo(pg_engine, monkeypatch):
+def repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for uid in ("u1", "u2"):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"),
@@ -30,7 +23,7 @@ def repo(pg_engine, monkeypatch):
 
     from src.repositories.source_user_credentials_pg import SourceUserCredentialsPgRepository
 
-    return SourceUserCredentialsPgRepository(pg_engine)
+    return SourceUserCredentialsPgRepository(pg_engine_at_head)
 
 
 def _save(repo, uid="u1", access="at-1", refresh="rt-1"):
@@ -125,9 +118,9 @@ def test_mark_expired_with_stale_generation_spares_a_reconnect(repo):
     assert repo.get(CONN, "u1")["status"] == "expired"
 
 
-def test_tokens_are_ciphertext_at_rest(repo, pg_engine):
+def test_tokens_are_ciphertext_at_rest(repo, pg_engine_at_head):
     _save(repo)
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         a, r = conn.execute(sa.text("SELECT access_token_enc, refresh_token_enc FROM source_user_credentials")).one()
     assert b"at-1" not in bytes(a) and b"rt-1" not in bytes(r)
 
@@ -148,15 +141,15 @@ def test_delete_returns_count(repo):
     assert repo.get(CONN, "u1") is None
 
 
-def test_undecryptable_ciphertext_reads_as_absent(repo, pg_engine):
+def test_undecryptable_ciphertext_reads_as_absent(repo, pg_engine_at_head):
     _save(repo)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE source_user_credentials SET access_token_enc = :b"), {"b": b"not-a-fernet-token"})
     assert repo.get(CONN, "u1") is None
 
 
-def test_user_delete_cascades(repo, pg_engine):
+def test_user_delete_cascades(repo, pg_engine_at_head):
     _save(repo)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
     assert repo.get(CONN, "u1") is None

@@ -31,13 +31,18 @@ routes above.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -55,9 +60,8 @@ from src.repositories import (
 )
 from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import (
-    MAX_RESPONSE_TOKENS,
-    SIGNALS_MAX_RESPONSE_TOKENS,
     extract_facets,
+    parse_provider_refusal,
 )
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
@@ -77,6 +81,308 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-analysis"])
 
+
+class DailyTrendRow(BaseModel):
+    day: str | None
+    total: int
+    succeeded: int
+
+
+class Breakdown(BaseModel):
+    total: int
+    succeeded: int
+    tokens: int
+    cost: float
+    tool_errors: int
+
+
+class ThemeRow(Breakdown):
+    theme_id: str | None
+    theme_name: str | None
+
+
+class CategoryRow(ThemeRow):
+    category_id: str | None
+    category_name: str | None
+
+
+class TaxonomyAvailability(BaseModel):
+    available: bool
+    reason: str | None
+
+
+class FailureTypeRow(BaseModel):
+    failure_type: str | None
+    total: int
+
+
+class SentimentRow(BaseModel):
+    user_sentiment: str | None
+    total: int
+
+
+class SourceRow(BaseModel):
+    source: str | None
+    total: int
+    succeeded: int
+
+
+class SessionAnalysisSummary(BaseModel):
+    enabled: bool
+    days: int
+    by_day: list[DailyTrendRow]
+    total: int
+    succeeded: int
+    technical_failures: int
+    behavioral_failures: int
+    probes: int
+    taxonomy: TaxonomyAvailability
+    by_theme: list[ThemeRow]
+    by_category: list[CategoryRow]
+    by_failure_type: list[FailureTypeRow]
+    by_sentiment: list[SentimentRow]
+    by_source: list[SourceRow]
+
+
+FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
+
+
+class FacetRow(BaseModel):
+    source: str
+    thread_id: str
+    user_id: str | None = None
+    agent_id: str | None = None
+    conversation_start: datetime | None = None
+    conversation_end: datetime | None = None
+    extracted_at: datetime | None = None
+    model: str | None = None
+    prompt_version: int | None = None
+    conversation_language: str | None = None
+    contains_code: bool = False
+    tools_used: list[str] | None = None
+    tool_count_by_name: dict[str, int] | None = None
+    knowledge_signals: list[Any] | None = None
+    tool_error_count: int = 0
+    last_message_role: str | None = None
+    assistant_responded_after_last_tool: bool = True
+    final_assistant_message_complete: bool = True
+    is_very_short_conversation: bool = False
+    is_very_long_conversation: bool = False
+    abandonment_risk_score: float = 0.0
+    is_probe: bool = False
+    task_summary: str | None = None
+    task_label: str | None = None
+    placement: str | None = None
+    topic_id: str | None = None
+    topic_name: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    theme_id: str | None = None
+    theme_name: str | None = None
+    outcome_type: str | None = None
+    improvement_suggestion: str | None = None
+    conversation_completed: bool = False
+    user_acknowledgment: bool = False
+    follow_up_question: bool = False
+    task_completed: bool = False
+    estimated_satisfaction: int | None = None
+    user_sentiment: str | None = None
+    task_success_confidence: float | None = None
+    explicit_feedback: str | None = None
+    llm_failure_type: str | None = None
+    llm_failure_detail: str | None = None
+    feedback_seen_at: datetime | None = None
+    task_succeeded: bool = False
+    failure_type: str | None = None
+    failure_detail: str | None = None
+    failure_category: str | None = None
+    is_technical_failure: bool = False
+    success_signal_source: str | None = None
+    turn_count: int | None = None
+    message_count: int | None = None
+    tool_call_count: int | None = None
+    total_tokens: int | None = None
+    total_cost: float | None = None
+    flags: list[FacetFlag] = []
+
+
+class FacetPage(BaseModel):
+    rows: list[FacetRow]
+    total: int
+    limit: int
+    offset: int
+
+
+class SessionAnalysisAudit(BaseModel):
+    enabled: bool
+    days: int
+    total: int
+    low_confidence: int
+    contradictions: int
+    unplaced: int
+    unlabelled: int
+    verdict_only: int
+    flagged: int
+    low_confidence_below: float
+    taxonomy: TaxonomyAvailability
+
+
+class ToolUsageRow(BaseModel):
+    tool: str | None
+    calls: int
+
+
+class ToolUsage(BaseModel):
+    rows: list[ToolUsageRow]
+
+
+class ClusteringAvailability(BaseModel):
+    available: bool
+    reason: str | None
+
+
+class FacetsFailure(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    kind: Literal["model_not_found", "auth", "quota_exhausted"]
+    model: str
+    detail: str
+    at: str | None
+
+
+class SessionAnalysisStatus(BaseModel):
+    enabled: bool
+    clustering: ClusteringAvailability
+    corpora: list[str]
+    interval_minutes: int | None
+    interval_label: str | None
+    max_conversations_per_run: int | None
+    max_concurrent: int | None
+    model: str
+    analyzed_count: int
+    last_analyst_run: str | None
+    last_failure: FacetsFailure | None
+    hierarchy: bool = False
+
+
+class RunCorpusDetail(BaseModel):
+    corpus: str
+    reason: str | None = None
+    stats: dict[str, Any] | None = None
+
+
+class RunResult(BaseModel):
+    started: list[str]
+    detail: list[RunCorpusDetail]
+
+
+class BackfillEstimate(BaseModel):
+    enabled: bool
+    model: str
+    per_conversation_usd: float
+    analyzed_count: int
+    estimated_usd: float | None
+
+
+class PromptDisclosure(BaseModel):
+    prompt_version: int
+    system_prompt: str
+    task_categories: list[str]
+    outcome_types: list[str]
+    failure_types: list[str]
+    sentiments: list[str]
+
+
+class FaithfulExtraction(BaseModel):
+    state: Literal["faithful"]
+    row: FacetRow
+    transcript: str
+    prompt_version: int
+
+
+class StaleExtraction(BaseModel):
+    state: Literal["stale"]
+    row: FacetRow
+    current_prompt_version: int
+
+
+class GoneExtraction(BaseModel):
+    state: Literal["gone"]
+    row: FacetRow
+
+
+ExtractionDisclosure = FaithfulExtraction | StaleExtraction | GoneExtraction
+
+
+class ReextractResult(BaseModel):
+    row: FacetRow | None
+
+
+class TopicRun(BaseModel):
+    id: str
+    created_at: datetime | None = None
+    completed_at: datetime | None = None
+    status: str
+    algorithm: str | None = None
+    k: int | None = None
+    n_conversations: int | None = None
+    random_seed: int | None = None
+    n_init: int | None = None
+    embedding_model: str | None = None
+    embedding_version: int | None = None
+    mean_distance: float | None = None
+    error: str | None = None
+    fit_mode: Literal["warm", "cold"] | None = None
+
+
+class Topic(BaseModel):
+    run_id: str
+    topic_id: int
+    size: int
+    mean_distance: float | None = None
+    medoid_source: str | None = None
+    medoid_thread_id: str | None = None
+    provisional_name: str | None = None
+    is_misc: bool = False
+    by_source: dict[str, int] = {}
+
+
+class TopicDrift(BaseModel):
+    total: int
+    incremental: int
+
+
+class TopicsOverview(BaseModel):
+    available: bool
+    reason: str | None
+    refit_available: bool
+    refit_reason: str | None
+    run: TopicRun | None
+    topics: list[Topic]
+    drift: TopicDrift
+    pending_embeddings: int
+
+
+class TopicConversation(BaseModel):
+    source: str
+    thread_id: str
+    distance: float | None = None
+    assigned_by: str | None = None
+    task_label: str | None = None
+    task_summary: str | None = None
+    task_succeeded: bool | None = None
+    conversation_start: datetime | None = None
+
+
+class TopicConversations(BaseModel):
+    topic_id: int
+    conversations: list[TopicConversation]
+    reason: str | None
+
+
+class RefitResult(BaseModel):
+    status: Literal["enqueued", "skipped", "busy"]
+    reason: str | None
+
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
@@ -87,10 +393,6 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: under-quoted a real backlog by ~10% ($0.00441 actual against $0.004
 #: quoted) — wrong in the direction that matters.
 #:
-#: Output is a TRUE bound: `MAX_RESPONSE_TOKENS` is the cap the extractor
-#: passes to the model, so no single response can be priced short. Taken from
-#: that constant rather than restated, so the two cannot drift apart.
-#:
 #: Input is EMPIRICAL and deliberately above the measured ceiling, not a
 #: proven bound — `MAX_TRANSCRIPT_CHARS` caps characters, and chars-to-tokens
 #: has no fixed ratio, so token-dense content can sit higher than anything
@@ -100,9 +402,9 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: max, with short conversations around 1236. Re-measure rather than re-guess
 #: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
-_EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+_EST_OUTPUT_TOKENS = 2000
 _EST_SIGNALS_INPUT_TOKENS = 3500
-_EST_SIGNALS_OUTPUT_TOKENS = SIGNALS_MAX_RESPONSE_TOKENS
+_EST_SIGNALS_OUTPUT_TOKENS = 2000
 
 
 def _estimate_token_shape() -> tuple[int, int]:
@@ -216,16 +518,85 @@ def _resolved_model(cfg: dict | None) -> str:
     return pinned or "unknown"
 
 
+_RECENT_FACETS_JOBS = 5
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, str) and value:
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _chat_failure() -> dict | None:
+    try:
+        recent = jobs_repo().list(kind="session-facets", limit=_RECENT_FACETS_JOBS)
+    except Exception:
+        logger.debug("session-analysis: could not read recent session-facets jobs", exc_info=True)
+        return None
+    for job in recent:
+        if job.get("status") == "done":
+            return None
+        if not job.get("error"):
+            continue
+        refusal = parse_provider_refusal(job["error"])
+        if refusal is None:
+            return None
+        return {**refusal, "corpus": "chat", "at": _iso(job.get("finished_at") or job.get("started_at"))}
+    return None
+
+
+def _analyst_failure() -> dict | None:
+    try:
+        from src.repositories import audit_repo
+
+        rows = audit_repo().query_actions(["run_session_processor:facets"], limit=1)
+    except Exception:
+        logger.debug("session-analysis: could not read the last analyst processor run", exc_info=True)
+        return None
+    if not rows:
+        return None
+    params = rows[0].get("params") or {}
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except ValueError:
+            return None
+    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _last_failure() -> dict | None:
+    failures = [f for f in (_chat_failure(), _analyst_failure()) if f is not None]
+    return max(failures, key=lambda f: f["at"] or "") if failures else None
+
+
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
     return session_facets_repo()
 
 
-@router.get("/summary")
+def _taxonomy(repo: Any) -> dict:
+    if repo.taxonomy_live():
+        return {"available": True, "reason": None}
+    _cfg, reason = _clustering_availability(needs_embedder=False)
+    return {
+        "available": False,
+        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+    }
+
+
+@router.get("/summary", response_model=SessionAnalysisSummary)
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Aggregates for the admin page.
 
@@ -251,13 +622,17 @@ def summary(
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
+    return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
-    category: str | None = Query(default=None),
+    category: str | None = Query(
+        default=None,
+        description="Conversation Category, matched by id or name; `__unplaced__` selects analysed "
+        "conversations with none.",
+    ),
     succeeded: bool | None = Query(default=None),
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
@@ -268,14 +643,37 @@ def facets(
         description="One conversation by id — what the sessions browser deep-links to when an "
         "operator clicks a verdict there and wants the rest of the facets.",
     ),
+    agent_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="Only conversations driven by this agent profile (`agents.id`).",
+    ),
     flag: str | None = Query(
         default=None,
-        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
         description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
     ),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Text search over `task_label` and `task_summary`: case-insensitive, every "
+        "whitespace-separated word must appear in one of the two (the first 8 words count). Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    theme: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations whose path reaches this Conversation Theme id. Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    topic: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One page of analysed conversations, newest first.
 
@@ -283,6 +681,8 @@ def facets(
     20 of 137" — without it the page cannot tell a full last page from a
     truncated one, and cannot page at all.
     """
+    q = q.strip() if q else None
+    refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
     since = _since(days) if days else None
     repo = _repo()
     filters = {
@@ -294,6 +694,10 @@ def facets(
         "since": since,
         "flag": flag,
         "thread_id": thread_id,
+        "agent_id": agent_id,
+        "q": q or None,
+        "theme": theme,
+        "topic": topic,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -304,11 +708,11 @@ def facets(
     }
 
 
-@router.get("/audit")
+@router.get("/audit", response_model=SessionAnalysisAudit)
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
 ) -> dict:
     """Stage-1 quality checks: can these numbers be trusted?
 
@@ -325,24 +729,25 @@ def audit(
     cfg = get_session_analysis_config()
     repo = _repo()
     result = repo.audit(since=_since(days), source=source)
+    result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
     return result
 
 
-@router.get("/tools")
+@router.get("/tools", response_model=ToolUsage)
 def tools(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
     limit: int = Query(default=12, ge=1, le=50),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
-@router.get("/status")
-def status(_user: dict = Depends(require_admin)) -> dict:
+@router.get("/status", response_model=SessionAnalysisStatus)
+def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
 
     Deliberately separate from ``/summary``: that answers "what are the
@@ -355,15 +760,20 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     repo = _repo()
     last_run = None
     try:
+        from services.session_processors.facets_store import LEDGER_NAME
         from src.repositories import session_processor_state_repo
 
-        last_run = session_processor_state_repo().max_processed_at("facets")
+        state = session_processor_state_repo()
+        runs = [state.max_processed_at(name) for name in ("facets", LEDGER_NAME)]
+        last_run = max((run for run in runs if run is not None), default=None)
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
     interval_minutes = (cfg or {}).get("interval_minutes")
+    clustering_cfg, clustering_reason = _clustering_availability()
     return {
         "enabled": cfg is not None,
+        "clustering": {"available": clustering_cfg is not None, "reason": clustering_reason},
         "corpora": list((cfg or {}).get("corpora") or []),
         "interval_minutes": interval_minutes,
         # The same words the operator typed into `session_analysis.interval`,
@@ -375,10 +785,12 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
+        "last_failure": _last_failure(),
+        "hierarchy": hierarchy_enabled(),
     }
 
 
-@router.post("/run")
+@router.post("/run", response_model=RunResult)
 def run_now(
     corpus: str = Query(
         default="both",
@@ -386,6 +798,7 @@ def run_now(
         description="Which corpus to process now.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Process a batch now, without waiting for (or restarting) the scheduler.
 
@@ -410,9 +823,13 @@ def run_now(
         if "analyst" not in cfg["corpora"]:
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
-            from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
-            from services.session_pipeline.runner import run_processor
+            from app.api.admin import (
+                _get_processor_run_lock,
+                _session_processor_max_per_run,
+                record_session_processor_run,
+            )
             from services.session_processors.facets import build_facets_processor
+            from services.session_processors.facets_store import run_facets_tick
 
             # Share the generic endpoint's lock. Without it a manual run and
             # the scheduled one can overlap and extract the same pending
@@ -441,7 +858,8 @@ def run_now(
                         )
                         if isinstance(c, int) and c > 0
                     ]
-                    stats = run_processor(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    stats = run_facets_tick(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    record_session_processor_run(_user, "facets", stats)
                     started.append("analyst")
                     skipped.append(
                         {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
@@ -484,7 +902,7 @@ def run_now(
     return {"started": started, "detail": skipped}
 
 
-@router.post("/backfill/estimate")
+@router.post("/backfill/estimate", response_model=BackfillEstimate)
 def backfill_estimate(
     conversations: int | None = Query(
         default=None,
@@ -493,6 +911,7 @@ def backfill_estimate(
         "Omit to get the per-conversation rate without a fabricated total.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Report what a backfill would cost per conversation. Spends nothing.
 
@@ -521,8 +940,8 @@ def backfill_estimate(
     }
 
 
-@router.get("/prompt-disclosure")
-def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+@router.get("/prompt-disclosure", response_model=PromptDisclosure)
+def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     """What actually produced these numbers: the live system prompt and the
     four closed vocabularies the model chooses from (design TEAG-37).
 
@@ -538,11 +957,14 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     always answered with the base generation would show the wrong live
     prompt on every instance with memory enabled.
     """
+    from src.corporate_memory.personal_capture import personal_capture_on
+
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     return {
         "prompt_version": version,
-        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -575,6 +997,20 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
     return None
 
 
+def _store_record(thread_id: str) -> ConversationRecord | None:
+    if not _use_pg():
+        return None
+    from services.session_processors.facets_store import record_from_store
+    from src.repositories import client_sessions_repo
+
+    store = client_sessions_repo()
+    for client in ("claude_code", "codex"):
+        session = store.find(client, thread_id)
+        if session and session["has_telemetry"]:
+            return record_from_store(session, store.events(session["id"]))
+    return None
+
+
 def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
@@ -589,9 +1025,13 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
 
     from app.api.admin_sessions import _resolve_session_target
     from services.session_pipeline.lib import parse_jsonl
+    from services.session_pipeline.runner import resolve_user_id
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
+    stored = _store_record(thread_id)
+    if stored is not None:
+        return stored
     repo = usage_repo()
     filters = {"since": _dt(1970, 1, 1, tzinfo=UTC), "q": thread_id}
     rows = repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
@@ -602,13 +1042,13 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
         basename = session_file.rsplit("/", 1)[-1]
         username = row.get("username") or session_file.rsplit("/", 1)[0]
         try:
-            _dir, path = _resolve_session_target(username, basename)
+            dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
         turns = parse_jsonl(path)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
     return None
 
 
@@ -682,11 +1122,11 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
     return extractor, model
 
 
-@router.get("/facets/{source}/{thread_id}/extraction")
+@router.get("/facets/{source}/{thread_id}/extraction", response_model=ExtractionDisclosure)
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -719,7 +1159,9 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    current_version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
+    )
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
     transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
@@ -731,11 +1173,18 @@ def extraction(
     }
 
 
-@router.post("/facets/{source}/{thread_id}/reextract")
+def _personal_signals(source: str, knowledge_signals: bool) -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return knowledge_signals and source == "chat" and personal_capture_on()
+
+
+@router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
 def reextract(
     source: str,
     thread_id: str,
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
 
@@ -763,15 +1212,24 @@ def reextract(
         )
 
     extractor, model = _build_extractor(cfg)
+    knowledge_signals = get_memory_config() is not None
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        personal_signals=_personal_signals(source, knowledge_signals),
     )
     repo = _repo()
-    repo.upsert(facets.to_row())
+    if not repo.upsert(facets.to_row()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "the stored facets for this conversation state come from a newer prompt version, "
+                "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
+            ),
+        )
     return {"row": _facet_row(source, thread_id)}
 
 
@@ -840,9 +1298,9 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
         if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
+            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
+        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only
@@ -882,8 +1340,8 @@ def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
     }
 
 
-@router.get("/topics")
-def get_topics(_user: dict = Depends(require_admin)) -> dict:
+@router.get("/topics", response_model=TopicsOverview)
+def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
 
     Answers with ``available: false`` and zeroed fields rather than an error
@@ -949,11 +1407,11 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
     }
 
 
-@router.get("/topics/{topic_id}")
+@router.get("/topics/{topic_id}", response_model=TopicConversations)
 def get_topic_conversations(
     topic_id: int,
     limit: int = Query(default=50, ge=1, le=200),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Members of one topic, most representative (nearest centroid) first."""
     _cfg, reason = _clustering_availability()
@@ -979,9 +1437,18 @@ def get_topic_conversations(
     }
 
 
-@router.post("/topics/refit")
-def refit_topics(_user: dict = Depends(require_admin)) -> dict:
+@router.post("/topics/refit", response_model=RefitResult)
+def refit_topics(
+    cold: bool = Query(default=False),
+    _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
+
+    A fit normally starts from the active run's topics (a warm refit), so they
+    stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+    cold request that lands while another fit is already queued or running
+    answers ``busy`` rather than joining it, since that fit may be warm.
 
     Sharing the key means clicking this during an automatic fit joins that
     run rather than racing a second KMeans over the same corpus — the jobs
@@ -998,5 +1465,8 @@ def refit_topics(_user: dict = Depends(require_admin)) -> dict:
     if reason is not None:
         return {"status": "skipped", "reason": reason}
 
-    jobs_repo().enqueue("session-topics-fit", {"reason": "admin_requested"}, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    payload = {"reason": "admin_requested", "mode": "cold"} if cold else {"reason": "admin_requested"}
+    job = jobs_repo().enqueue("session-topics-fit", payload, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    if cold and job is not None and job.get("deduped") and (job.get("payload_json") or {}).get("mode") != "cold":
+        return {"status": "busy", "reason": "a fit is already queued or running; ask for a cold refit when it finishes"}
     return {"status": "enqueued", "reason": None}

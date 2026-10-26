@@ -34,8 +34,8 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.remote_engines import (
+    NameReferences,
     mask_backticks,
-    name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
 )
@@ -446,7 +446,7 @@ def guardrail_inputs(
     # Every matching row is recorded, not de-duplicated by physical target:
     # two registry rows may alias the same Unity Catalog table under different
     # names, and the rewriter needs an entry for each name.
-    sql_lower_masked = mask_backticks(sql_lower)
+    references = NameReferences(mask_backticks(sql_lower))
     name_lookups: List[Tuple[str, str, str, str]] = []
     for r in rows:
         name = r.get("name")
@@ -454,7 +454,7 @@ def guardrail_inputs(
             continue
         if accessible is not None and r.get("id") not in accessible:
             continue
-        if name_reference_re(str(name).lower()).search(sql_lower_masked):
+        if str(name).lower() in references:
             catalog, schema, table = row_target(r, default_catalog)
             name_lookups.append((str(name), catalog, schema, table))
 

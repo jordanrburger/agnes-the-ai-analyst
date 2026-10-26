@@ -1,0 +1,277 @@
+import { ApiError } from './errors'
+
+type Info = Record<string, unknown>
+type Message = string | ((info: Info) => string)
+
+const NAME_RULES =
+  'use letters, digits and underscores, start with a letter or underscore, and keep it to 64 characters or fewer'
+const RELOAD = 'Reload the page and try again.'
+
+function formatBytes(value: unknown): string {
+  const bytes = Number(value)
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let size = bytes
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit += 1
+  }
+  const digits = unit === 0 || size >= 10 ? 0 : 1
+  return `${size.toFixed(digits)} ${units[unit]}`
+}
+
+function reservedName(info: Info): string {
+  const name = typeof info.name === 'string' ? info.name : ''
+  return !name || name.toUpperCase().startsWith('AGNES_')
+    ? 'Names starting with AGNES_ are reserved by the platform. Pick another name.'
+    : 'That name is reserved by the platform. Pick another name.'
+}
+
+function joined(value: unknown): string {
+  return Array.isArray(value) ? value.join(', ') : ''
+}
+
+const FILES_UNAVAILABLE_BY_REASON: Record<string, string> = {
+  object_store_not_configured:
+    'File storage is not set up on this instance. Ask an admin to configure it in Server config, Data apps.',
+  gcs_unavailable:
+    "File storage could not reach Google Cloud Storage. Ask an admin to check the instance's service account access to the bucket.",
+  local_root_invalid:
+    'The folder for app files is not usable. Ask an admin to check the files location in Server config, Data apps.',
+}
+
+export function filesUnavailableMessage(reason: unknown): string {
+  return (
+    (typeof reason === 'string' ? FILES_UNAVAILABLE_BY_REASON[reason] : undefined) ??
+    'File storage is not available on this instance right now. Ask an admin to check it in Server config, Data apps.'
+  )
+}
+
+const MESSAGES: Record<string, Message> = {
+  slug_exists: 'An app with this slug already exists. Pick another slug.',
+  invalid_slug:
+    'Use 2 to 40 lowercase letters, digits and hyphens for the slug, not starting or ending with a hyphen.',
+  reserved_slug: 'That slug is reserved by the platform. Pick another slug.',
+  slug_not_cookie_safe: 'That slug cannot be used in an app address. Pick a shorter, simpler slug.',
+  app_quota_exceeded:
+    'You have reached the number of apps you can create. Delete an app you no longer need, or ask an admin to raise the limit.',
+  create_in_progress: 'This app is still being created. Wait a moment and try again.',
+  operation_in_progress: 'Another operation on this app is still running. Try again in a moment.',
+  data_apps_disabled: 'Data apps are not turned on for this instance. Ask an admin to enable them.',
+  data_app_not_found:
+    'This app no longer exists, or you no longer have access to it. Go back to the list of apps.',
+  linked_app_not_hosted:
+    'This app runs outside Agnes, so deploying, stopping and logs do not apply to it.',
+  linked_app_has_no_runtime: 'This app runs outside Agnes, so hosting settings do not apply to it.',
+  external_url_required: 'Enter the address of the external app.',
+  invalid_external_url: 'Enter a full http(s) address for the external app.',
+  external_url_requires_linked: 'An address can only be set on a linked app.',
+  invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
+  nothing_to_update: 'There is nothing to save yet. Change something first.',
+  owner_cannot_author: 'The owner of an app does not need to be added as an author.',
+  not_a_draft: 'This action only applies to a draft.',
+  parent_is_draft: 'A draft cannot have its own drafts. Create the draft from the main app.',
+  invalid_branch: 'That branch name cannot be used. Pick a simpler branch name.',
+  parent_has_no_main:
+    "This app has no code yet. Push your code to the app's git repository first, then create the draft.",
+  deploy_empty_repo:
+    "This app has no code yet. Push your code to the app's git repository first, then deploy again. The Data apps guide shows how to get the git address and credentials.",
+  dev_requires_draft: 'A development deploy is only available for a draft.',
+  deploy_check_failed: 'The deploy check found a problem with the app. Fix it and deploy again.',
+  deploy_check_unavailable_external_repo:
+    'The deploy check cannot run for an app from an external repository.',
+  app_failed_to_start:
+    'The app was deployed but did not start. Open the logs to see why, fix it and deploy again.',
+  runner_unavailable:
+    'The app runner is not reachable right now. Try again in a moment, or ask an admin.',
+  runner_error:
+    'The app runner reported a problem. Try again in a moment; if it keeps failing, ask an admin to check the runner.',
+  invalid_name: (info) =>
+    typeof info.message === 'string' && info.message
+      ? info.message
+      : `Use 1 to ${Number(info.max_length) || 100} characters for the name.`,
+  invalid_description: (info) =>
+    `Keep the description to ${Number(info.max_length) || 500} characters or fewer.`,
+  invalid_sleep_mode: (info) => {
+    const valid = joined(info.valid)
+    return valid ? `Choose a sleep mode: ${valid}.` : 'Choose a valid sleep mode.'
+  },
+  invalid_deploy_mode: (info) => {
+    const valid = joined(info.valid)
+    return valid ? `Choose a deploy mode: ${valid}.` : 'Choose a valid deploy mode.'
+  },
+  invalid_sha: 'That commit id is not valid. Use 4 to 64 hexadecimal characters.',
+  invalid_data_package_ids: (info) => {
+    const unknown = joined(info.unknown)
+    const duplicates = joined(info.duplicates)
+    if (unknown && duplicates)
+      return `Some data packages do not exist (${unknown}) and some are listed twice (${duplicates}).`
+    if (unknown) return `Some data packages do not exist: ${unknown}. Pick packages from the list.`
+    if (duplicates) return `Each data package can be listed once. Listed twice: ${duplicates}.`
+    return 'Pick data packages from the list.'
+  },
+  env_unset_conflict: (info) => {
+    const names = joined(info.names)
+    return names
+      ? `You cannot set and remove the same variable in one save: ${names}.`
+      : 'You cannot set and remove the same variable in one save.'
+  },
+  idempotency_key_conflict:
+    'That idempotency key was already used with different rows. Use a new key.',
+  invalid_app_size: 'Pick one of the available sizes: xsmall, small, medium or large.',
+  admin_required_for_app_size:
+    'Only an admin can change the size of an app. Ask an admin to do it.',
+  idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
+  invalid_env_name: `Variable names ${NAME_RULES}.`,
+  reserved_env_name: reservedName,
+  env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',
+  too_many_env_vars: 'This app has reached its limit of 64 variables. Remove one first.',
+  invalid_secret_name: `Secret names ${NAME_RULES}.`,
+  reserved_secret_name: reservedName,
+  secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
+  too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
+  secrets_unreadable:
+    'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',
+  vault_key_not_configured:
+    'Secrets cannot be stored because this instance has no encryption key set up. Ask an admin to configure it.',
+  deployment_not_found:
+    'That deployment no longer exists. Reload the page to see the current list.',
+  rollback_target_not_approved:
+    'That deployment has not been approved for production yet. Approve it first, then roll back to it.',
+  rollback_target_not_prod: 'You can only roll back to a production deployment.',
+  rollback_target_not_deployed:
+    'That deployment never reached a running state, so it cannot be restored. Pick another one.',
+  rollback_sha_unavailable:
+    'The code of that deployment is no longer in the app repository, so it cannot be restored. Pick another deployment.',
+  approve_target_already_final: 'That deployment is already approved.',
+  unapprove_target_not_approved: 'That deployment is not approved, so there is nothing to revoke.',
+  invalid_note: 'Keep the note to 500 characters or fewer.',
+  approve_target_not_succeeded: 'Only a deployment that succeeded can be approved.',
+  external_repo_sha_unsupported:
+    'An app from an external repository always deploys its latest commit, so it cannot be rolled back.',
+  prod_on_draft: 'A draft cannot be promoted or rolled back this way. Deploy it again instead.',
+  broad_share_needs_confirmation:
+    'This app is shared broadly, so this change needs your confirmation. Retry and confirm when asked.',
+  recipient_missing_package_grant:
+    'Some people you share with have no access to the data this app uses. Grant them access first, or retry and confirm when asked.',
+  data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
+  object_store_error: 'The file storage did not accept the request. Try again in a moment.',
+  file_not_found: 'That file no longer exists. Reload the page to see the current files.',
+  file_locked: 'That file is being changed by someone else. Try again in a moment.',
+  empty_file: 'That file is empty. Choose a file with content.',
+  file_too_large: (info) => {
+    const limit = formatBytes(info.max_bytes)
+    return limit
+      ? `That file is larger than the limit of ${limit}. Choose a smaller file.`
+      : 'That file is larger than the per-file limit. Choose a smaller file.'
+  },
+  files_quota_exceeded: (info) => {
+    const limit = Number(info.limit)
+    if (info.quota === 'files' && Number.isFinite(limit))
+      return `This app has reached its limit of ${limit} files. Delete a file first.`
+    const size = formatBytes(info.limit)
+    return size
+      ? `This app has reached its storage limit of ${size}. Delete a file first.`
+      : 'This app has reached its file storage limit. Delete a file first.'
+  },
+  content_type_not_allowed: (info) => {
+    const allowed = Array.isArray(info.allowed) ? info.allowed.join(', ') : ''
+    return allowed
+      ? `That file type is not allowed. Allowed types: ${allowed}.`
+      : 'That file type is not allowed. Choose a different file.'
+  },
+  content_type_mismatch:
+    'The content of that file does not match its type. Check the file and choose it again.',
+  invalid_path:
+    'That file path is not valid. Use letters, digits, dots, dashes and underscores, with at most 16 folders.',
+  service_token_cannot_delete: 'This credential cannot delete files. Use your own sign-in instead.',
+  requires_postgres_backend:
+    'This feature needs the Postgres app-state backend, which this instance does not use. Ask an admin.',
+  resource_not_found: 'That item no longer exists, or you no longer have access to it.',
+  resource_not_shareable: 'This cannot be shared.',
+  group_not_shareable: 'You cannot share with that group. Pick another one.',
+  unknown_user: 'No one with that email exists on this instance. Check the address.',
+  invalid_level: 'Pick a valid access level.',
+  collaborator_needs_confirmation:
+    "This app runs with its owner's data access, so a collaborator could read and show anything the owner can reach. Retry and confirm when asked.",
+  collaborator_cannot_change_data_identity:
+    'Only the app owner or an admin can change whose data the app reads.',
+  collaborator_cannot_change_data_packages:
+    "Only the app owner or an admin can change the data packages an app that reads the owner's data is built on.",
+  owner_cannot_collaborate: 'The owner already has full control of the app.',
+  unknown_group: 'No group with that name exists.',
+  group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
+  draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
+  forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
+}
+
+const CODE_SHAPE = /^[a-z][a-z0-9_]*$/
+
+function parseJsonObject(text: string): Info | undefined {
+  if (!text.startsWith('{')) return undefined
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Info)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function leadingCode(text: string): string | undefined {
+  const lead = text.split(':')[0]?.trim() ?? ''
+  return CODE_SHAPE.test(lead) ? lead : undefined
+}
+
+function inspect(error: unknown): { code?: string; info: Info; text: string } {
+  const text = error instanceof Error ? error.message : ''
+  const raw = error instanceof ApiError ? error.detail : undefined
+  const object = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Info) : undefined
+  const info = object ?? parseJsonObject(text) ?? {}
+  if (typeof info.error === 'string') return { code: info.error, info, text }
+  const source = typeof raw === 'string' ? raw : text
+  return { code: leadingCode(source), info, text: source }
+}
+
+export function apiErrorCode(error: unknown): string | undefined {
+  return inspect(error).code
+}
+
+function statusMessage(status: number): string {
+  if (status === 401) return 'Your session has expired. Sign in again and retry.'
+  if (status === 403) return 'You do not have permission to do that. Ask the owner or an admin.'
+  if (status === 404) return 'That no longer exists. Reload the page to see what is current.'
+  if (status === 409)
+    return 'That conflicts with the current state of the app. Reload the page and try again.'
+  if (status === 413) return 'That is too large for the server to accept.'
+  if (status === 429) return 'Too many requests in a short time. Wait a moment and try again.'
+  if (status >= 500) return `Something went wrong on the server. ${RELOAD}`
+  return 'The server did not accept that. Check what you entered and try again.'
+}
+
+const NETWORK_FAILURE = `Could not reach the server. Check your connection. ${RELOAD}`
+
+export function humanError(error: unknown): string {
+  if (!(error instanceof Error)) return `Something went wrong. ${RELOAD}`
+  if (!(error instanceof ApiError)) {
+    if (error instanceof TypeError) return NETWORK_FAILURE
+    return CODE_SHAPE.test(error.message) ? `Something went wrong. ${RELOAD}` : error.message
+  }
+  const { code, info, text } = inspect(error)
+  if (code) {
+    const known = MESSAGES[code]
+    if (known) return typeof known === 'function' ? known(info) : known
+  }
+  if (text.startsWith('idle_timeout_s must be between'))
+    return MESSAGES.idle_timeout_range as string
+  if (Array.isArray(error.detail)) {
+    const first = error.detail[0] as { msg?: unknown } | undefined
+    if (typeof first?.msg === 'string') return first.msg
+  }
+  if (!code && text && !text.startsWith('HTTP ') && !text.startsWith('{') && /\s/.test(text))
+    return text
+  return statusMessage(error.status)
+}

@@ -34,8 +34,6 @@ def notified(monkeypatch):
 
 @pytest.fixture
 def env(state_backend, seeded_app_both, notified):
-    if state_backend != "pg":
-        pytest.skip("Artifacts are Postgres-only (A3 ratchet)")
     from src.repositories import users_repo
 
     tokens = {}
@@ -63,6 +61,7 @@ def _ask(env, who="req1", message="please", share_id=None):
     )
 
 
+@pytest.mark.pg_only
 def test_create_201_then_200_same_id(env, notified):
     first = _ask(env)
     assert first.status_code == 201, first.text
@@ -72,11 +71,13 @@ def test_create_201_then_200_same_id(env, notified):
     assert notified["owner"] == [first.json()["id"]]
 
 
+@pytest.mark.pg_only
 def test_create_response_has_no_title_or_owner(env):
     body = _ask(env).text
     assert "Secret Plan" not in body and env["pid"] not in body and "analyst" not in body.lower()
 
 
+@pytest.mark.pg_only
 def test_create_404_for_no_artifact_trashed_rotated(env):
     assert _ask(env, share_id="nope-nope").status_code == 404
     c = env["c"]
@@ -90,26 +91,38 @@ def test_create_404_for_no_artifact_trashed_rotated(env):
     assert _ask(env, share_id=other["share_id"]).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_typed_errors_never_500(env):
     assert _ask(env, message="x" * 1001).status_code == 422
     assert _ask(env, message="x" * 1001).json()["detail"]["error"] == "message_too_long"
     created = _ask(env)
     rid = created.json()["id"]
-    assert env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"]).status_code == 200
+    assert (
+        env["c"]
+        .post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"])
+        .status_code
+        == 200
+    )
     again = _ask(env)
     assert again.status_code == 409 and again.json()["detail"]["error"] == "request_declined_recently"
-    closed = env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
+    closed = env["c"].post(
+        f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"]
+    )
     assert closed.status_code == 409 and closed.json()["detail"]["error"] == "request_closed"
 
 
+@pytest.mark.pg_only
 def test_quota_is_typed_429(env, monkeypatch):
     monkeypatch.setattr("src.artifacts.access_requests.REQUESTER_DAILY_QUOTA", 0)
     r = _ask(env)
     assert r.status_code == 429 and r.json()["detail"]["error"] == "quota_exceeded"
 
 
+@pytest.mark.pg_only
 def test_agent_credential_rejected_403(env, seeded_app_both):
-    token = create_access_token("req1", "req1@test.com", extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    token = mint_mcp_oauth_token("req1", "req1@test.com")
     r = env["c"].post(
         "/api/artifacts/access-requests", json={"share_id": env["sid"], "message": ""}, headers=_auth(token)
     )
@@ -121,15 +134,19 @@ def test_agent_credential_rejected_403(env, seeded_app_both):
     )
 
 
+@pytest.mark.pg_only
 def test_unauthenticated_rejected(env):
     assert env["c"].post("/api/artifacts/access-requests", json={"share_id": env["sid"]}).status_code == 401
 
 
+@pytest.mark.pg_only
 def test_view_as_cannot_request_or_decide(env, monkeypatch):
     rid = _ask(env).json()["id"]
     monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: object())
     assert _ask(env, "req2").status_code == 404
-    decided = env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
+    decided = env["c"].post(
+        f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"]
+    )
     assert decided.status_code == 403
     assert env["c"].get("/api/artifacts/access-requests", headers=env["owner"]).status_code == 403
     assert (
@@ -140,6 +157,7 @@ def test_view_as_cannot_request_or_decide(env, monkeypatch):
     )
 
 
+@pytest.mark.pg_only
 def test_disabled_feature_404(env, monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
     r = _ask(env)
@@ -147,11 +165,13 @@ def test_disabled_feature_404(env, monkeypatch):
     assert env["c"].get("/api/artifacts/access-requests", headers=env["owner"]).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_route_is_not_swallowed_by_artifact_id_route(env):
     r = env["c"].get("/api/artifacts/access-requests", headers=env["owner"])
     assert r.status_code == 200 and r.json() == {"items": []}
 
 
+@pytest.mark.pg_only
 def test_list_requires_owner_or_admin(env):
     rid = _ask(env).json()["id"]
     listing = env["c"].get("/api/artifacts/access-requests", headers=env["owner"])
@@ -165,6 +185,7 @@ def test_list_requires_owner_or_admin(env):
     assert scoped.status_code == 404
 
 
+@pytest.mark.pg_only
 def test_decide_by_stranger_is_404(env):
     rid = _ask(env).json()["id"]
     for verb in ("approve", "decline"):
@@ -172,9 +193,15 @@ def test_decide_by_stranger_is_404(env):
             f"/api/artifacts/access-requests/{rid}/decision", json={"decision": verb}, headers=env["req"]["req2"]
         )
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found"
-    assert env["c"].post("/api/artifacts/access-requests/nope/decision", json={"decision": "approve"}, headers=env["owner"]).status_code == 404
+    assert (
+        env["c"]
+        .post("/api/artifacts/access-requests/nope/decision", json={"decision": "approve"}, headers=env["owner"])
+        .status_code
+        == 404
+    )
 
 
+@pytest.mark.pg_only
 def test_decision_must_be_approve_or_decline(env):
     rid = _ask(env).json()["id"]
     for body in ({"decision": "delete"}, {}):
@@ -182,11 +209,14 @@ def test_decision_must_be_approve_or_decline(env):
         assert r.status_code == 422
 
 
+@pytest.mark.pg_only
 def test_approve_flow_then_requester_can_read(env, notified):
     c = env["c"]
     rid = _ask(env).json()["id"]
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 404
-    approved = c.post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
+    approved = c.post(
+        f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"]
+    )
     assert approved.status_code == 200, approved.text
     body = approved.json()
     assert body["status"] == "approved" and body["granted_level"] == "read" and body["artifact_id"] == env["pid"]
@@ -199,6 +229,7 @@ def test_approve_flow_then_requester_can_read(env, notified):
     assert notified["grantees"] == [env["pid"]]
 
 
+@pytest.mark.pg_only
 def test_decline_then_mine_state_declined(env, notified):
     c = env["c"]
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
@@ -208,7 +239,9 @@ def test_decline_then_mine_state_declined(env, notified):
     rid = _ask(env).json()["id"]
     pending = c.get(mine_url, headers=env["req"]["req1"]).json()
     assert pending["state"] == "pending" and pending["request"]["id"] == rid
-    declined = c.post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"])
+    declined = c.post(
+        f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"]
+    )
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
     after = c.get(mine_url, headers=env["req"]["req1"]).json()
     assert after["state"] == "declined" and after["request"]["id"] == rid
@@ -216,12 +249,14 @@ def test_decline_then_mine_state_declined(env, notified):
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_mine_404_for_unknown_or_rotated_link(env):
     c = env["c"]
     assert c.get("/api/artifacts/access-requests/mine?share_id=nope", headers=env["req"]["req1"]).status_code == 404
     assert c.get("/api/artifacts/access-requests/mine", headers=env["req"]["req1"]).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_audit_rows_carry_ids_never_the_message(env):
     from src.repositories import audit_repo
 
@@ -238,6 +273,7 @@ def test_audit_rows_carry_ids_never_the_message(env):
     assert "very private words" not in repr(rows)
 
 
+@pytest.mark.pg_only
 def test_cookie_post_from_another_origin_is_rejected(env):
     c = env["c"]
     cookie_token = env["req"]["req1"]["Authorization"].split(" ", 1)[1]
@@ -276,6 +312,7 @@ def test_duckdb_501(state_backend, seeded_app_both):
         assert r.json()["error"] == "requires_postgres_backend"
 
 
+@pytest.mark.pg_only
 def test_mine_exposes_reader_url_only_for_has_access(env):
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     form = env["c"].get(mine_url, headers=env["req"]["req1"])

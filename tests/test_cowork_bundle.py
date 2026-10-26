@@ -185,29 +185,15 @@ class TestPatCannotMintCoworkBundle:
         assert resp.status_code == 403, resp.text
         assert resp.json()["detail"]["code"] == "interactive_session_required"
 
-    def test_session_token_can_still_generate_bundle(self, seeded_app):
-        """Sibling to the refusal above — the ordinary browser-session flow
-        (the only real caller of this endpoint today) must keep working."""
-        c = seeded_app["client"]
-        resp = c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-
 
 class TestListAndRevoke:
-    def test_list_returns_generated_tokens(self, seeded_app):
+    def test_revoke_removes_token_and_disarms_bundle_pat(self, seeded_app):
         c = seeded_app["client"]
-        c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))
-
-        resp = c.get("/api/user/setup-tokens", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        tokens = resp.json()
-        assert len(tokens) >= 1
-        assert "id" in tokens[0]
-        assert "expires_at" in tokens[0]
-
-    def test_revoke_removes_token(self, seeded_app):
-        c = seeded_app["client"]
-        c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))
+        bundle_resp = c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))
+        zf = zipfile.ZipFile(io.BytesIO(bundle_resp.content))
+        bundle_name = next(n for n in zf.namelist() if n.endswith("/agnes-bundle.json"))
+        bundle_pat = json.loads(zf.read(bundle_name))["access_token"]
+        assert c.get("/api/user/setup-tokens", headers=_auth(bundle_pat)).status_code == 200
 
         tokens_before = c.get("/api/user/setup-tokens", headers=_auth(seeded_app["analyst_token"])).json()
         assert len(tokens_before) >= 1
@@ -218,6 +204,7 @@ class TestListAndRevoke:
 
         tokens_after = c.get("/api/user/setup-tokens", headers=_auth(seeded_app["analyst_token"])).json()
         assert all(t["id"] != token_id for t in tokens_after)
+        assert c.get("/api/user/setup-tokens", headers=_auth(bundle_pat)).status_code == 401
 
     def test_cannot_revoke_other_users_token(self, seeded_app):
         c = seeded_app["client"]

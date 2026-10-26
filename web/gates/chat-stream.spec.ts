@@ -295,6 +295,7 @@ test.describe('chat streaming render: bounded re-parse and re-paint', () => {
   test('with the kill switch off the previous painter still paints the same answer', async ({
     page,
   }) => {
+    test.slow()
     // The switch exists so an operator can fall back if a streamed answer ever renders wrongly
     // under sealing; a fallback that had rotted would be worse than none. No ratchet here — the
     // whole point of the old painter is that it is quadratic — only the identity of the output,

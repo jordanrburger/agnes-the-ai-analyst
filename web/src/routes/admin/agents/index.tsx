@@ -2,7 +2,7 @@ import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import {
   ConfirmAction,
   IndexPage,
@@ -14,11 +14,16 @@ import {
 } from '../../../patterns'
 import { adminAgentsApi } from '../../../features/admin-agents/api'
 import { withRequestCount } from '../../../features/agent-sharing/api'
+import { useWaitingRequestCount } from '../../../features/agent-sharing/TemplateShareRequests'
 import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
+import { TransferDialog } from '../../../features/admin-agents/TransferDialog'
+import type { OwnerChoice } from '../../../features/owner-picker/OwnerPicker'
 import {
   agentColumns,
   AGENT_FACETS,
+  AGENT_ACTIONS_COLUMN,
   agentRowActions,
+  agentName,
   agentRowClassName,
   headCount,
   LEAVER_FACET_KEY,
@@ -32,7 +37,7 @@ import {
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
 
 const SUBTITLE =
-  "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
+  "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
 
 const QUERY_KEY = ['admin-agents'] as const
 const LEAVERS_ONLY: FacetSelection = { [LEAVER_FACET_KEY]: [LEAVER_FACET_VALUE] }
@@ -94,7 +99,7 @@ function AdminAgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
@@ -105,11 +110,13 @@ function AdminAgentsRoute() {
   })
   const [openId, setOpenId] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
+  const [transferring, setTransferring] = useState<AdminAgentRow | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
 
   const q = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
+  const requestCount = useWaitingRequestCount(client, api)
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   useEffect(() => {
@@ -138,6 +145,7 @@ function AdminAgentsRoute() {
     if (!targetId || deepLinked === targetId || !q.data) return
     setDeepLinked(targetId)
     if (q.data.rows.some((r) => r.id === targetId)) setOpenId(targetId)
+    else toast("We couldn't open that agent. It may have been deleted.", 'warning')
   }, [targetId, deepLinked, q.data])
 
   const settle = (row: AdminAgentRow) => {
@@ -157,6 +165,22 @@ function AdminAgentsRoute() {
       return invalidate()
     },
     onError: (e: Error) => toast('Could not revoke the tokens: ' + e.message, 'error'),
+  })
+
+  const transfer = useMutation({
+    onMutate: ({ row }: { row: AdminAgentRow; owner: OwnerChoice }) => beginWrite(row.id),
+    onSettled: (_result, _error, { row }) => {
+      endWrite(row.id)
+      setTransferring((current) => (current?.id === row.id ? null : current))
+    },
+    mutationFn: ({ row, owner }: { row: AdminAgentRow; owner: OwnerChoice }) =>
+      client.transfer(row.id, owner.id),
+    onSuccess: (result, { row, owner }) => {
+      const moved = result.slug !== row.slug ? ` Its address is now ${result.slug}.` : ''
+      toast(`“${agentName(row, brand)}” now belongs to ${owner.label}.${moved}`, 'success')
+      return invalidate()
+    },
+    onError: (e: Error) => toast('Could not transfer the agent: ' + e.message, 'error'),
   })
 
   const remove = useMutation({
@@ -183,10 +207,7 @@ function AdminAgentsRoute() {
       header={{ eyebrow: 'Content', title: 'Agents', subtitle: SUBTITLE }}
       tabs={
         <SectionTabs
-          items={withRequestCount(
-            sectionTabsFor(bootstrap, '/admin/agents'),
-            q.data?.pending_total,
-          )}
+          items={withRequestCount(sectionTabsFor(bootstrap, '/admin/agents'), requestCount)}
         />
       }
       notice={
@@ -236,7 +257,7 @@ function AdminAgentsRoute() {
             placeholder: 'Search agents, owners…',
             value: term,
             onChange: setTerm,
-            searchText: agentSearchText,
+            searchText: (row) => agentSearchText(row, brand),
           }}
           facets={{
             label: 'Filter agents',
@@ -256,22 +277,24 @@ function AdminAgentsRoute() {
               }
             />
           }
-          nothingFound={
-            <StateView state="nothing_found" message="No agents match these filters." />
-          }
+          nothingFound="No agents match these filters."
           body={{
             columns: agentColumns({
               onOpen: (row) => setOpenId(row.id),
+              brand,
             }),
             rowKey: (r) => r.id,
             rowClassName: (r) => agentRowClassName(r, targetId),
             rowActions: (r) =>
               agentRowActions(r, {
                 onRevoke: (row) => setPending({ kind: 'revoke', row }),
+                onTransfer: (row) => setTransferring(row),
                 onDelete: (row) => setPending({ kind: 'delete', row }),
                 busy: (row) => writing.includes(row.id),
+                brand,
               }),
             pinnedActions: true,
+            actionsColumn: AGENT_ACTIONS_COLUMN,
             messages: {
               loading: 'Loading agents…',
               empty: '',
@@ -290,7 +313,21 @@ function AdminAgentsRoute() {
         onCancel={() => setPending(null)}
         onConfirm={confirm}
       />
-      <AgentPanel row={openRow} history={history} onClose={() => setOpenId(null)} />
+      <TransferDialog
+        api={api}
+        row={transferring}
+        agentName={transferring ? agentName(transferring, brand) : ''}
+        busy={transferring !== null && writing.includes(transferring.id)}
+        onCancel={() => setTransferring(null)}
+        onConfirm={(row, owner) => transfer.mutate({ row, owner })}
+      />
+      <AgentPanel
+        row={openRow}
+        brand={brand}
+        history={history}
+        viewerId={bootstrap.user.id}
+        onClose={() => setOpenId(null)}
+      />
     </IndexPage>
   )
 }

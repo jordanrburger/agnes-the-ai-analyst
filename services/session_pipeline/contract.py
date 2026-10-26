@@ -32,6 +32,7 @@ class ProcessorResult:
     not load-bearing for the framework's correctness."""
 
     items_count: int = 0
+    free: bool = False
 
 
 @runtime_checkable

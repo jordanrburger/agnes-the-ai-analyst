@@ -1,0 +1,2285 @@
+{
+  "version": 1,
+  "notes": "Parity ledger of the macOS desktop app against the end-user web app. reviewed_through_sha is the main commit whose changes were fully triaged; scripts/dev/desktop_parity.py check lists what landed after it, and .claude/skills/macos-desktop-parity/SKILL.md is the loop that advances it. current is what a user of the desktop gets today (native, browser = opens the web, missing); intent is where the feature should end up (native, browser, out_of_scope). A feature whose current differs from its intent always has a gap, and only such a feature has one.",
+  "reviewed_through_sha": "c9d266ecc02e8961f3d93adab3b13c14b8833427",
+  "features": [
+    {
+      "id": "account.cli_contract",
+      "title": "Sign-in state, capabilities and the CLI contract",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "whoami",
+          "auth status",
+          "auth login",
+          "auth logout"
+        ],
+        "paths": [
+          "cli/client.py",
+          "app/api/me.py",
+          "app/auth_context.py",
+          "cli/commands/auth.py",
+          "cli/commands/status.py"
+        ],
+        "vocabulary": [
+          "desktop.sign_in",
+          "desktop.sign_out",
+          "desktop.signed_out_lede"
+        ],
+        "keywords": [
+          "agnes whoami",
+          "can_agent_conversations",
+          "can_chat_channels",
+          "can_notifications",
+          "can_artifacts"
+        ]
+      },
+      "evidence": "clients/macos/README.md: CLI contract, Capabilities, Minimum CLI version"
+    },
+    {
+      "id": "auth.sign_in_pages",
+      "title": "Sign-in, sign-out and password pages",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "login",
+          "login.email",
+          "login.password",
+          "auth.logout",
+          "auth.password.reset",
+          "auth.password.setup",
+          "cli.auth.start"
+        ],
+        "keywords": [
+          "SSO",
+          "sign-in",
+          "sign in"
+        ]
+      },
+      "evidence": "Sign in runs agnes auth login, which completes in the browser (clients/macos/README.md: What it demonstrates, account controls)"
+    },
+    {
+      "id": "rail.new_chat",
+      "title": "New chat",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "new-chat",
+          "/chat"
+        ],
+        "paths": [
+          "app/web/templates/_app_rail.html"
+        ],
+        "vocabulary": [
+          "rail.new_chat"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift primary(): new-chat row"
+    },
+    {
+      "id": "rail.search",
+      "title": "Rail search",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-search-trigger",
+          "agnes-search",
+          "agnes-search-asks",
+          "agnes-search-pages",
+          "global-search"
+        ],
+        "cli": [
+          "search"
+        ],
+        "paths": [
+          "app/web/static/js/global_search.js"
+        ],
+        "vocabulary": [
+          "search.",
+          "rail.search",
+          "rail.search_placeholder"
+        ],
+        "keywords": [
+          "rail search",
+          "command palette"
+        ]
+      },
+      "evidence": "Views/SearchPopoverView.swift: grouped agnes search results opening natively or in the browser",
+      "note": "The web search box also jumps to pages and offers quick asks; the desktop popover searches content only. Compare at the next review."
+    },
+    {
+      "id": "rail.agents_section",
+      "title": "Agents section of the rail (main conversations, unread marks, topics disclosure)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-agents",
+          "agent-conversation-list"
+        ],
+        "cli": [
+          "chat conversations"
+        ],
+        "switches": [
+          "agent_conversations"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.agents",
+          "rail.agent_conversations_error",
+          "rail.personal_agent",
+          "rail.unread"
+        ]
+      },
+      "evidence": "PR #4794; clients/macos/README.md: Agent conversations; PR #4805 replaced the empty-state note with placeholder rows and hides an empty section",
+      "retired_sources": {
+        "vocabulary": [
+          "rail.no_agent_conversations"
+        ]
+      }
+    },
+    {
+      "id": "rail.channels_section",
+      "title": "Channels section of the rail",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-channels",
+          "channel-list"
+        ],
+        "cli": [
+          "channel rail"
+        ],
+        "switches": [
+          "chat_channels"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.channel*",
+          "rail.new_channel"
+        ]
+      },
+      "evidence": "PR #4798; clients/macos/README.md: Channels; PR #4805 replaced the empty-state note with placeholder rows and hides an empty section",
+      "retired_sources": {
+        "vocabulary": [
+          "rail.no_channels"
+        ]
+      }
+    },
+    {
+      "id": "rail.chats_section",
+      "title": "Chats section of the rail (pinned, recent, view all)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-chats",
+          "nav-chats",
+          "/chats",
+          "chat-list",
+          "pinned-chat-list"
+        ],
+        "cli": [
+          "chat sessions"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.chats",
+          "rail.chats_heading",
+          "rail.pinned",
+          "rail.recent",
+          "rail.view_all_chats",
+          "rail.no_conversations",
+          "rail.conversations_error"
+        ]
+      },
+      "evidence": "Views/RailView.swift; clients/macos/README.md: Chats"
+    },
+    {
+      "id": "rail.getting_started",
+      "title": "Getting started card",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-getstarted-toggle",
+          "rail-setupchain-toggle",
+          "chat-journey",
+          "railGetStarted",
+          "railSetupChain",
+          "rail-show-setup"
+        ],
+        "switches": [
+          "onboarding"
+        ],
+        "openapi": [
+          "GET /api/chat/journey"
+        ],
+        "paths": [
+          "app/web/static/js/rail_setupchain.js",
+          "app/web/static/js/chat_onboarding.js"
+        ],
+        "vocabulary": [
+          "rail.getting_started"
+        ]
+      },
+      "evidence": "Views/RailView.swift showsOnboardingCard; its steps open the browser (README: Browser and deferred surfaces)"
+    },
+    {
+      "id": "onboarding.restart",
+      "title": "Start over onboarding",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-restart-onboarding"
+        ],
+        "openapi": [
+          "PUT /api/chat/journey"
+        ]
+      },
+      "evidence": "clients/macos/README.md: Browser and deferred surfaces, Deferred"
+    },
+    {
+      "id": "help.report_problem",
+      "title": "Report a problem",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "rail-report-issue"
+        ],
+        "cli": [
+          "issue"
+        ],
+        "switches": [
+          "issue_reports"
+        ],
+        "paths": [
+          "app/api/support.py",
+          "app/services/support_sender.py"
+        ],
+        "keywords": [
+          "Report a problem",
+          "issue report",
+          "support"
+        ]
+      },
+      "evidence": "The web help menu opens a report dialog; the desktop account menu only links My reports"
+    },
+    {
+      "id": "help.keyboard_shortcuts",
+      "title": "Keyboard shortcuts dialog",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "rail": [
+          "rail-shortcuts-open"
+        ]
+      },
+      "evidence": "The desktop's shortcuts are the macOS menu bar's; the web dialog lists web-only keys"
+    },
+    {
+      "id": "chat.conversation",
+      "title": "Chat conversation (stream, steps, Stop, Ask again, resume)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "chat"
+        ],
+        "cli": [
+          "chat",
+          "chat transcript",
+          "chat stop"
+        ],
+        "switches": [
+          "chat"
+        ],
+        "paths": [
+          "app/web/templates/chat.html",
+          "app/web/static/js/chat.js",
+          "cli/commands/chat.py",
+          "cli/commands/chat_jsonl.py",
+          "docs/cli-chat-jsonl.md",
+          "app/api/agent_sessions.py",
+          "app/api/agent_sse.py"
+        ],
+        "vocabulary": [
+          "chat."
+        ],
+        "keywords": [
+          "agnes chat",
+          "--jsonl",
+          "web chat",
+          "chat answer",
+          "message box",
+          "welcome screen",
+          "chat link",
+          "chat agent picker"
+        ]
+      },
+      "evidence": "clients/macos/README.md: Chat"
+    },
+    {
+      "id": "chat.cards",
+      "title": "Approval and question cards",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "switches": [
+          "chat_approvals"
+        ],
+        "paths": [
+          "app/web/static/js/chat.js"
+        ],
+        "vocabulary": [
+          "chat.approval_*",
+          "chat.question*",
+          "chat.card_*"
+        ],
+        "keywords": [
+          "approval card",
+          "question card",
+          "APPROVAL_REQUEST",
+          "QUESTION_REQUEST"
+        ]
+      },
+      "evidence": "clients/macos/README.md: Approval and question cards"
+    },
+    {
+      "id": "chat.files",
+      "title": "Uploads and the Files drawer",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "chat upload",
+          "chat sessions files download"
+        ],
+        "paths": [
+          "app/web/static/js/chat.js"
+        ],
+        "vocabulary": [
+          "chat.files*",
+          "chat.attach_file",
+          "chat.upload_*"
+        ]
+      },
+      "evidence": "Views/ChatFilesDrawerView.swift; README: Chat"
+    },
+    {
+      "id": "chat.suggestions",
+      "title": "Suggestion rows on the empty chat",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "chat suggestions"
+        ],
+        "paths": [
+          "app/web/static/js/suggested_questions.js"
+        ],
+        "vocabulary": [
+          "chat.suggest*",
+          "chat.greeting_*"
+        ]
+      },
+      "evidence": "Views/ChatEmptyStateView.swift"
+    },
+    {
+      "id": "chat.sources",
+      "title": "Sources chips, assumptions and follow-ups",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "paths": [
+          "app/web/static/js/chat_citation_panel.js"
+        ],
+        "vocabulary": [
+          "chat.sources_*",
+          "chat.assumptions_*",
+          "chat.origin_*",
+          "chat.claim_*"
+        ]
+      },
+      "evidence": "Models/SourcesTrailer.swift, Models/NextActionsTrailer.swift"
+    },
+    {
+      "id": "chat.skills_menu",
+      "title": "The / skills menu in the composer",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "chat skills"
+        ],
+        "openapi": [
+          "GET /api/chat/skills"
+        ]
+      },
+      "evidence": "clients/macos/README.md: Browser and deferred surfaces, Deferred"
+    },
+    {
+      "id": "chat.memory_capture",
+      "title": "Remembered line with Undo and Edit when a chat records a standing instruction",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "switches": [
+          "standing_instructions"
+        ],
+        "cli": [
+          "agent instructions undo",
+          "agent instructions edit"
+        ],
+        "keywords": [
+          "Remembered"
+        ]
+      },
+      "evidence": "app/user_docs/standing-instructions.md: the web chat shows Remembered with Undo and Edit; the desktop transcript has no equivalent"
+    },
+    {
+      "id": "chat.agent_panel",
+      "title": "Agent panel from a conversation (About, Schedules, Instructions)",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "openapi": [
+          "GET /api/v1/agents/{agent_id}/panel"
+        ],
+        "paths": [
+          "web/src/features/agent-panel/",
+          "web/src/islands/agent-panel/"
+        ],
+        "keywords": [
+          "agent panel"
+        ]
+      },
+      "evidence": "The web opens the panel from the agent's name in chat.html; the desktop offers the same instructions only from the Agents page Details sheet"
+    },
+    {
+      "id": "chat.data_overview",
+      "title": "Data overview handed to a new chat",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "switches": [
+          "chat_data_overview"
+        ],
+        "docs": [
+          "chat-data-overview"
+        ],
+        "paths": [
+          "app/chat/data_overview.py",
+          "app/chat/data_overview_source.py"
+        ]
+      },
+      "evidence": "Server-side at conversation start; every client gets it, the desktop's agnes chat sessions included"
+    },
+    {
+      "id": "chat.user_memory",
+      "title": "What Agnes remembers",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.memories"
+        ],
+        "rail": [
+          "/me/memories"
+        ],
+        "switches": [
+          "chat_user_memory"
+        ],
+        "docs": [
+          "chat-memory"
+        ],
+        "vocabulary": [
+          "menu.what_agnes_remembers",
+          "paths.memories"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu: memories"
+    },
+    {
+      "id": "chats.list",
+      "title": "Chats page (every conversation, archive filter, pin, rename, archive, delete)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "chats"
+        ],
+        "cli": [
+          "chat sessions",
+          "chat sessions pin",
+          "chat sessions unpin",
+          "chat sessions rename",
+          "chat sessions archive",
+          "chat sessions unarchive",
+          "chat sessions delete"
+        ],
+        "docs": [
+          "chats"
+        ],
+        "vocabulary": [
+          "chats."
+        ],
+        "keywords": [
+          "Chats page"
+        ]
+      },
+      "evidence": "Views/ChatsView.swift; README: What it demonstrates"
+    },
+    {
+      "id": "agents.browse",
+      "title": "Agents page (bands, cards, Chat, Details)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "agents"
+        ],
+        "rail": [
+          "nav-agents",
+          "/agents"
+        ],
+        "cli": [
+          "agent list",
+          "agent usage"
+        ],
+        "switches": [
+          "agent_profiles"
+        ],
+        "docs": [
+          "agents"
+        ],
+        "paths": [
+          "app/web/templates/agents.html"
+        ],
+        "vocabulary": [
+          "agents.",
+          "rail.agents"
+        ]
+      },
+      "evidence": "Views/AgentsView.swift; README: What it demonstrates"
+    },
+    {
+      "id": "agents.main_conversation",
+      "title": "Main conversation with an agent",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "chat conversations",
+          "chat conversation read"
+        ],
+        "switches": [
+          "agent_conversations"
+        ],
+        "docs": [
+          "agent-conversations"
+        ],
+        "openapi": [
+          "/api/v1/agent-conversations*",
+          "/api/v1/agents/{agent_id}/conversation*"
+        ],
+        "paths": [
+          "app/api/agent_conversations.py"
+        ],
+        "vocabulary": [
+          "agents.topic_main_conversation"
+        ]
+      },
+      "evidence": "PR #4794; README: Agent conversations"
+    },
+    {
+      "id": "agents.topics",
+      "title": "Topics with an agent (open, rename, close, reopen, unread)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "chat topic",
+          "chat topics"
+        ],
+        "switches": [
+          "agent_topics"
+        ],
+        "docs": [
+          "agent-topics"
+        ],
+        "openapi": [
+          "/api/v1/agents/{agent_id}/topics*"
+        ],
+        "paths": [
+          "app/api/agent_topics.py"
+        ],
+        "vocabulary": [
+          "rail.all_topics",
+          "rail.all_topics_heading",
+          "rail.close_topic",
+          "rail.create_topic",
+          "rail.new_topic",
+          "rail.rename_topic",
+          "rail.reopen_topic",
+          "rail.open_topics",
+          "rail.closed_topics",
+          "agents.topic_untitled"
+        ],
+        "keywords": [
+          "agent topic",
+          "agent topics"
+        ]
+      },
+      "evidence": "PR #4794; README: What it demonstrates, Agents rail section"
+    },
+    {
+      "id": "agents.standing_instructions",
+      "title": "Your standing instructions for an agent",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "agent instructions"
+        ],
+        "switches": [
+          "standing_instructions"
+        ],
+        "docs": [
+          "standing-instructions"
+        ],
+        "openapi": [
+          "/api/v1/agents/{agent_id}/standing-instructions*"
+        ],
+        "paths": [
+          "web/src/features/agent-panel/InstructionsTab.tsx"
+        ],
+        "vocabulary": [
+          "agents.instruction*"
+        ],
+        "keywords": [
+          "standing instruction",
+          "standing instructions"
+        ]
+      },
+      "evidence": "Views/AgentDetailSheet.swift: add, edit, remove, undo"
+    },
+    {
+      "id": "agents.personal_agent_instructions",
+      "title": "Standing instructions of your personal artifact agent",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "me.personal-agent"
+        ],
+        "switches": [
+          "personal_artifact_agent",
+          "standing_instructions"
+        ],
+        "paths": [
+          "web/src/features/personal-agent/StandingInstructions.tsx",
+          "web/src/features/personal-agent/standing.ts"
+        ]
+      },
+      "evidence": "The web lists them on /me/personal-agent; the desktop marks the personal agent in the rail but offers no Details sheet for it"
+    },
+    {
+      "id": "agents.personal_agent_settings",
+      "title": "Your artifact agent page",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.personal-agent"
+        ],
+        "switches": [
+          "personal_artifact_agent",
+          "personal_agent_digest"
+        ],
+        "cli": [
+          "personal-agent"
+        ],
+        "vocabulary": [
+          "menu.your_artifact_agent",
+          "paths.personal_agent"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu: personal-agent"
+    },
+    {
+      "id": "agents.builder",
+      "title": "Agent builder, New agent and Delete",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "cli": [
+          "agent create",
+          "agent update",
+          "agent delete"
+        ],
+        "paths": [
+          "app/web/templates/agents.html"
+        ],
+        "vocabulary": [
+          "agents.new",
+          "agents.edit",
+          "agents.delete",
+          "paths.agents_new",
+          "desktop.manage_agent"
+        ],
+        "keywords": [
+          "agent builder",
+          "agent template",
+          "agent templates",
+          "Agent API",
+          "Spending",
+          "spending budget",
+          "instruction artifact"
+        ]
+      },
+      "evidence": "The server refuses PATs for these (README: Browser and deferred surfaces)"
+    },
+    {
+      "id": "agents.schedules",
+      "title": "Agent schedules, webhooks, runs and memory",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "agents.schedules"
+        ],
+        "cli": [
+          "agent schedule",
+          "agent runs",
+          "agent webhooks",
+          "agent memory"
+        ],
+        "vocabulary": [
+          "agents.open_schedules",
+          "agents.schedules_heading",
+          "agents.schedules_lede"
+        ],
+        "keywords": [
+          "agent schedule",
+          "agent schedules",
+          "scheduled run",
+          "schedule",
+          "webhook"
+        ]
+      },
+      "evidence": "Agents Details sheet: Open schedules and runs (/agents?open=<id>)"
+    },
+    {
+      "id": "agents.voice_calls",
+      "title": "Calling an agent",
+      "current": "missing",
+      "intent": "browser",
+      "sources": {
+        "cli": [
+          "agent voice-settings"
+        ],
+        "switches": [
+          "voice_calls"
+        ],
+        "docs": [
+          "voice-calls"
+        ],
+        "paths": [
+          "src/voice/"
+        ],
+        "keywords": [
+          "voice",
+          "phone call",
+          "Twilio"
+        ]
+      },
+      "evidence": "app/user_docs/voice-calls.md: the call starts from the agent's card in the browser; the desktop Agents card has no Call action"
+    },
+    {
+      "id": "inbox",
+      "title": "Inbox (Needs you, Updates, counts, mark read)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "inbox",
+          "notifications"
+        ],
+        "rail": [
+          "nav-notifications"
+        ],
+        "cli": [
+          "notifications count",
+          "notifications seen",
+          "notifications list",
+          "notifications read"
+        ],
+        "switches": [
+          "notifications"
+        ],
+        "docs": [
+          "notifications"
+        ],
+        "paths": [
+          "app/api/notifications_inbox.py"
+        ],
+        "vocabulary": [
+          "inbox.",
+          "rail.inbox",
+          "rail.badge_*",
+          "paths.inbox"
+        ],
+        "keywords": [
+          "Inbox",
+          "notification",
+          "notifications"
+        ]
+      },
+      "evidence": "PR #4794; README: Inbox"
+    },
+    {
+      "id": "artifacts.list",
+      "title": "Artifacts views, search, status filter and sort",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "artifacts"
+        ],
+        "rail": [
+          "nav-artifacts",
+          "/artifacts"
+        ],
+        "cli": [
+          "artifact list --envelope",
+          "artifact list --exclude-trashed"
+        ],
+        "switches": [
+          "artifacts"
+        ],
+        "docs": [
+          "artifacts"
+        ],
+        "openapi": [
+          "GET /api/artifacts"
+        ],
+        "vocabulary": [
+          "artifacts.",
+          "rail.artifacts",
+          "paths.artifacts"
+        ],
+        "keywords": [
+          "Artifacts list",
+          "Artifacts page"
+        ]
+      },
+      "evidence": "PR #4796; README: Artifacts"
+    },
+    {
+      "id": "artifacts.filters",
+      "title": "Artifacts Filter menu (tags, owner, agent, live data, topic), saved views and grid previews",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "artifact facets",
+          "artifact list --tag",
+          "artifact list --owner",
+          "artifact list --agent"
+        ],
+        "openapi": [
+          "GET /api/artifacts/facets"
+        ],
+        "paths": [
+          "web/src/features/artifacts-filters/"
+        ]
+      },
+      "evidence": "The desktop offers the four views, search, Draft/Final and sort only (README: Artifacts)"
+    },
+    {
+      "id": "artifacts.detail",
+      "title": "Artifact detail sheet (status, sharing, versions, Read as text, Open)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "artifact show",
+          "artifact versions",
+          "artifact read"
+        ],
+        "openapi": [
+          "GET /api/artifacts/{artifact_id}"
+        ],
+        "paths": [
+          "app/web/templates/artifact_detail.html",
+          "app/api/artifacts.py"
+        ],
+        "keywords": [
+          "agnes artifact read",
+          "review page",
+          "artifact's page"
+        ]
+      },
+      "evidence": "Views/ArtifactDetailSheet.swift; README: Artifacts"
+    },
+    {
+      "id": "artifacts.comments",
+      "title": "Artifact comments and replies",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "artifact comments",
+          "artifact comment"
+        ],
+        "paths": [
+          "app/web/templates/artifact_detail.html"
+        ],
+        "keywords": [
+          "artifact comment",
+          "artifact comments",
+          "Passage comments",
+          "passage comment"
+        ]
+      },
+      "evidence": "PR #4796; README: Artifacts"
+    },
+    {
+      "id": "artifacts.watch",
+      "title": "Watch an artifact",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "artifact watch add",
+          "artifact watch remove",
+          "artifact watch list",
+          "artifact channel list"
+        ],
+        "paths": [
+          "app/web/static/js/artifact_watch.js"
+        ]
+      },
+      "evidence": "PR #4796; README: Artifacts"
+    },
+    {
+      "id": "artifacts.watch_settings",
+      "title": "My watches (where watched changes go)",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.artifact-watches"
+        ],
+        "rail": [
+          "/me/artifact-watches"
+        ],
+        "paths": [
+          "app/web/templates/me_artifact_watches.html"
+        ],
+        "vocabulary": [
+          "menu.my_watches",
+          "paths.artifact_watches"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu: watches"
+    },
+    {
+      "id": "artifacts.authoring",
+      "title": "Create, edit, publish, share and read an artifact as laid out",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "artifacts.handoff",
+          "artifacts.{artifact_id}.actions.{action_id}",
+          "artifacts-access",
+          "artifacts.design-systems",
+          "artifacts.content-systems"
+        ],
+        "cli": [
+          "artifact create",
+          "artifact update",
+          "artifact share",
+          "artifact settings"
+        ],
+        "docs": [
+          "report-actions"
+        ],
+        "vocabulary": [
+          "paths.artifacts_new"
+        ],
+        "keywords": [
+          "design system",
+          "content system",
+          "artifact settings",
+          "sharing",
+          "reader host"
+        ]
+      },
+      "evidence": "README: Browser and deferred surfaces (New artifact, Open)"
+    },
+    {
+      "id": "channels.view",
+      "title": "Channel view (team topics, messages, post, ask the agent, turn status, Stop, read marks)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "channel show",
+          "channel messages",
+          "channel post",
+          "channel turn",
+          "channel read",
+          "channel thread list",
+          "channel thread create",
+          "channel thread close",
+          "channel thread reopen"
+        ],
+        "switches": [
+          "chat_channels"
+        ],
+        "docs": [
+          "team-channels"
+        ],
+        "openapi": [
+          "/api/v1/chat-channel-threads/{thread_id}/messages*",
+          "/api/v1/chat-channel-turns/*",
+          "GET /api/v1/chat-channels/{channel_id}"
+        ],
+        "paths": [
+          "app/api/chat_channels.py",
+          "app/web/static/js/chat_channels.js"
+        ],
+        "vocabulary": [
+          "channels.",
+          "paths.channels"
+        ],
+        "keywords": [
+          "team channel",
+          "team channels",
+          "team topic"
+        ]
+      },
+      "evidence": "PR #4798; README: Channels"
+    },
+    {
+      "id": "channels.mentions",
+      "title": "@ mention autocomplete in the channel message box",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "channel member list"
+        ],
+        "vocabulary": [
+          "channels.mention_hint",
+          "channels.kind_agent",
+          "channels.kind_person"
+        ],
+        "keywords": [
+          "mention a teammate",
+          "@ mention"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
+        ]
+      },
+      "evidence": "PR #4805: @ menu in the channel message box lists the agent and members from agnes channel member list, resolved at the caret"
+    },
+    {
+      "id": "channels.new_since",
+      "title": "New since divider and fading tint on unread channel messages",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "keywords": [
+          "New since"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
+        ]
+      },
+      "evidence": "PR #4801 web: the New since tint fades after about 3 s; clients/macos ChannelView has no divider or tint"
+    },
+    {
+      "id": "channels.topic_rename",
+      "title": "Rename a team topic",
+      "current": "browser",
+      "intent": "native",
+      "sources": {
+        "openapi": [
+          "PATCH /api/v1/chat-channel-threads/{thread_id}"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
+        ]
+      },
+      "evidence": "README: Channels (renaming a topic is web-only, the CLI has no command for it)"
+    },
+    {
+      "id": "channels.create",
+      "title": "Create a channel",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "channels.new"
+        ],
+        "rail": [
+          "/channels/new"
+        ],
+        "cli": [
+          "channel create"
+        ],
+        "vocabulary": [
+          "paths.channels_new"
+        ]
+      },
+      "evidence": "README: Browser and deferred surfaces"
+    },
+    {
+      "id": "channels.settings",
+      "title": "Channel settings (members, scope, rename, archive)",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "channels.{channel_id}.settings"
+        ],
+        "cli": [
+          "channel rename",
+          "channel archive",
+          "channel member",
+          "channel scope"
+        ]
+      },
+      "evidence": "README: Browser and deferred surfaces"
+    },
+    {
+      "id": "library.browse",
+      "title": "Library (tabs, sections, search, sort, list/grid, + Add, detail sheet)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "routes": [
+          "library"
+        ],
+        "rail": [
+          "nav-artefacts",
+          "/library"
+        ],
+        "cli": [
+          "library list",
+          "library show",
+          "library add",
+          "library remove",
+          "library upload"
+        ],
+        "docs": [
+          "skills-and-plugins"
+        ],
+        "paths": [
+          "app/library_model.py",
+          "app/api/library.py"
+        ],
+        "vocabulary": [
+          "library.",
+          "rail.library"
+        ],
+        "keywords": [
+          "Library"
+        ]
+      },
+      "evidence": "Views/LibraryView.swift, Views/LibraryDetailSheet.swift"
+    },
+    {
+      "id": "library.facets",
+      "title": "Library filters beyond kind, not added and yours or shared",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "openapi": [
+          "GET /api/library/facets/{facet}"
+        ],
+        "cli": [
+          "library list --filter"
+        ],
+        "vocabulary": [
+          "desktop.library_more_filters_on_the_web"
+        ]
+      },
+      "evidence": "README: Browser and deferred surfaces, Deferred"
+    },
+    {
+      "id": "library.rail_bands",
+      "title": "Marketplace, data packages and memory rows under Library",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "rail": [
+          "nav-marketplace",
+          "nav-data-packages",
+          "nav-memory",
+          "/data-packages",
+          "/library?scope=available",
+          "/library?section=data_package",
+          "/library?section=memory_domain",
+          "/marketplace",
+          "/memory"
+        ],
+        "switches": [
+          "rail_library_bands",
+          "named_browse_destinations"
+        ],
+        "paths": [
+          "app/web/templates/_app_rail.html"
+        ]
+      },
+      "evidence": "The desktop Library's tabs and sections cover the same scopes the web rows link to",
+      "note": "The web shows them as separate rail rows when rail_library_bands is on; the desktop has no rows of its own."
+    },
+    {
+      "id": "library.data_pages",
+      "title": "Table, data package and catalog pages",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "catalog",
+          "catalog.t.{table_id}",
+          "catalog.p.{slug}",
+          "catalog.r.{slug}",
+          "catalog.semantics",
+          "data-packages",
+          "stack"
+        ],
+        "docs": [
+          "finding-data",
+          "connect-bigquery-account"
+        ],
+        "keywords": [
+          "data package",
+          "data packages",
+          "catalog",
+          "table registry",
+          "collection",
+          "collections"
+        ]
+      },
+      "evidence": "A Library row's detail_path opens these in the browser (README: Browser and deferred surfaces)"
+    },
+    {
+      "id": "library.semantic_layer",
+      "title": "Semantic-layer browser",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "semantic-layer",
+          "semantic-layer.new",
+          "semantic-layer.{slug}",
+          "semantic-layer.{slug}.$",
+          "semantic-layer.{slug}.{_splat}"
+        ],
+        "switches": [
+          "semantic_annotations"
+        ],
+        "docs": [
+          "semantic-annotations"
+        ],
+        "keywords": [
+          "semantic layer",
+          "semantic model",
+          "Ossie"
+        ]
+      },
+      "evidence": "README: Browser and deferred surfaces"
+    },
+    {
+      "id": "library.metrics",
+      "title": "Metric catalog and certified queries",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "metric-catalog",
+          "metric-catalog.$",
+          "metric-catalog.requests",
+          "metric-catalog.requests.new",
+          "certified-queries",
+          "certified-queries.$"
+        ],
+        "switches": [
+          "metric_governance"
+        ],
+        "docs": [
+          "metrics-and-definitions"
+        ],
+        "keywords": [
+          "metric",
+          "metrics",
+          "certified query",
+          "certified queries"
+        ]
+      },
+      "evidence": "Reached through Library rows' detail_path"
+    },
+    {
+      "id": "library.memory",
+      "title": "Corporate memory pages",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "memory",
+          "memory.items",
+          "corporate-memory"
+        ],
+        "switches": [
+          "corporate_memory_v2"
+        ],
+        "docs": [
+          "corporate-memory"
+        ],
+        "keywords": [
+          "corporate memory",
+          "memory item",
+          "memory items",
+          "memory domain",
+          "Memory checks"
+        ]
+      },
+      "evidence": "Reached through Library rows' detail_path"
+    },
+    {
+      "id": "library.skills_store",
+      "title": "Skills, plugins, the store and the marketplace guides",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "skills",
+          "store.new",
+          "store.examples",
+          "marketplace",
+          "marketplace.format-guide",
+          "marketplace.guide.curated",
+          "marketplace.guide.flea"
+        ],
+        "vocabulary": [
+          "paths.build_skill",
+          "paths.build_plugin",
+          "paths.build_agent_template"
+        ],
+        "keywords": [
+          "skill",
+          "skills",
+          "plugin",
+          "plugins",
+          "marketplace",
+          "store"
+        ]
+      },
+      "evidence": "Library + Add menu: Build a skill / plugin / agent template (README: Browser and deferred surfaces)"
+    },
+    {
+      "id": "decisions",
+      "title": "Company decisions",
+      "current": "missing",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "decisions",
+          "decisions.$",
+          "decisions.new",
+          "decisions.requests",
+          "decisions.requests.new",
+          "decisions.requests.{request_id}",
+          "decisions.requests.{request_id}.decide"
+        ],
+        "rail": [
+          "nav-decisions",
+          "/decisions"
+        ],
+        "cli": [
+          "decision",
+          "decision-request"
+        ],
+        "switches": [
+          "company_decisions"
+        ],
+        "docs": [
+          "company-decisions"
+        ],
+        "keywords": [
+          "company decision",
+          "decisions"
+        ]
+      },
+      "evidence": "The web rail shows Decisions when can_company_decisions is on; Models/RailLayout.swift has no row for it"
+    },
+    {
+      "id": "apps",
+      "title": "Data apps",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "apps",
+          "apps.detail.{slug}"
+        ],
+        "rail": [
+          "nav-apps",
+          "/apps"
+        ],
+        "switches": [
+          "data_apps"
+        ],
+        "docs": [
+          "data-apps"
+        ],
+        "vocabulary": [
+          "rail.apps",
+          "paths.apps"
+        ],
+        "keywords": [
+          "data app",
+          "data apps",
+          "app's page"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift: apps row opens the browser"
+    },
+    {
+      "id": "wallet",
+      "title": "Agent wallet",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "wallet",
+          "wallet.access",
+          "wallet.allowances",
+          "wallet.allowances.{user_id}",
+          "wallet.mandates",
+          "wallet.mandates.{mandate_id}",
+          "wallet.merchants",
+          "wallet.merchants.{merchant_id}",
+          "wallet.notices",
+          "wallet.purchases",
+          "wallet.purchases.{purchase_id}",
+          "wallet.reconciliation",
+          "wallet.settings"
+        ],
+        "rail": [
+          "nav-wallet",
+          "/wallet"
+        ],
+        "cli": [
+          "wallet"
+        ],
+        "switches": [
+          "wallet"
+        ],
+        "docs": [
+          "agent-wallet",
+          "agent-wallet-merchants",
+          "purchased-access"
+        ],
+        "vocabulary": [
+          "rail.wallet",
+          "paths.wallet"
+        ],
+        "keywords": [
+          "Agent Wallet",
+          "wallet",
+          "x402",
+          "merchant"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift: wallet row opens the browser"
+    },
+    {
+      "id": "account.profile",
+      "title": "Profile and Change password",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.profile",
+          "auth.password.change",
+          "profile.sessions"
+        ],
+        "rail": [
+          "/me/profile",
+          "/auth/password/change"
+        ],
+        "vocabulary": [
+          "menu.profile",
+          "menu.change_password",
+          "paths.profile",
+          "paths.change_password"
+        ],
+        "keywords": [
+          "Profile",
+          "password"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "account.connections",
+      "title": "My connections",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.connections",
+          "connections.{source_id}"
+        ],
+        "rail": [
+          "/me/connections"
+        ],
+        "vocabulary": [
+          "menu.my_connections",
+          "paths.connections"
+        ],
+        "keywords": [
+          "My connections",
+          "credential"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "account.activity",
+      "title": "Activity center",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.activity",
+          "activity",
+          "me.stats"
+        ],
+        "rail": [
+          "nav-activity",
+          "/me/activity"
+        ],
+        "switches": [
+          "activity_leaderboard"
+        ],
+        "vocabulary": [
+          "menu.my_activity",
+          "paths.activity"
+        ],
+        "keywords": [
+          "usage",
+          "Activity center",
+          "leaderboard"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "account.reports",
+      "title": "My reports",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "me.issues"
+        ],
+        "rail": [
+          "/me/issues"
+        ],
+        "vocabulary": [
+          "menu.my_reports",
+          "paths.my_reports"
+        ],
+        "keywords": [
+          "issue reply",
+          "issue",
+          "report"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "help.documentation",
+      "title": "Documentation",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "documentation",
+          "documentation.{slug}",
+          "documentation.api",
+          "privacy"
+        ],
+        "rail": [
+          "/documentation"
+        ],
+        "cli": [
+          "docs"
+        ],
+        "docs": [
+          "getting-started",
+          "asking-good-questions",
+          "troubleshooting",
+          "privacy-and-your-data",
+          "session-telemetry"
+        ],
+        "vocabulary": [
+          "menu.documentation",
+          "paths.documentation"
+        ],
+        "keywords": [
+          "user guide",
+          "documentation",
+          "/privacy"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "help.whats_new",
+      "title": "What's new, Agnes features and News",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "whats-new",
+          "features",
+          "features.whats-new",
+          "features.{slug}",
+          "news"
+        ],
+        "rail": [
+          "/whats-new",
+          "/features/whats-new",
+          "/news",
+          "/features"
+        ],
+        "switches": [
+          "agnes_features",
+          "news"
+        ],
+        "docs": [
+          "agnes-features"
+        ],
+        "vocabulary": [
+          "menu.whats_new",
+          "menu.news",
+          "paths.whats_new",
+          "paths.features_whats_new",
+          "paths.news"
+        ],
+        "keywords": [
+          "What's new",
+          "news",
+          "/api/whats-new"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "help.connect_tools",
+      "title": "How Agnes works and taking Agnes to your tools",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "how-it-works",
+          "mcp-connect",
+          "me.mcp",
+          "me.ai-connector",
+          "me.cowork",
+          "install",
+          "setup",
+          "setup-advanced",
+          "first-time-setup"
+        ],
+        "rail": [
+          "nav-connect",
+          "/how-it-works",
+          "/how-it-works#connect"
+        ],
+        "switches": [
+          "mcp_connector_ui"
+        ],
+        "docs": [
+          "connect-your-tools",
+          "cli-and-claude-code",
+          "using-agnes-from-codex"
+        ],
+        "vocabulary": [
+          "menu.how_agnes_works",
+          "rail.take_to_your_tools",
+          "paths.how_it_works",
+          "paths.how_it_works_connect"
+        ],
+        "keywords": [
+          "Codex",
+          "How it works",
+          "connect your tools"
+        ]
+      },
+      "evidence": "Models/RailLayout.swift accountMenu"
+    },
+    {
+      "id": "desktop.app_download",
+      "title": "Download and update the macOS app",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "rail": [
+          "/how-it-works"
+        ],
+        "cli": [
+          "desktop download"
+        ],
+        "switches": [
+          "desktop_app_download"
+        ],
+        "docs": [
+          "macos-app"
+        ],
+        "openapi": [
+          "GET /api/desktop/macos/latest",
+          "GET /desktop/macos/{sha256}/{filename}"
+        ],
+        "paths": [
+          "app/api/desktop_artifacts.py",
+          "app/web/templates/how_it_works.html"
+        ]
+      },
+      "evidence": "PR #4800: the download is a section of How it works, which the desktop account menu opens in the browser",
+      "note": "A native update notice (comparing the running version with GET /api/desktop/macos/latest) would make this native."
+    },
+    {
+      "id": "home",
+      "title": "Home and dashboard pages",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "routes": [
+          "home",
+          "dashboard",
+          "index"
+        ]
+      },
+      "evidence": "The desktop opens on Chat",
+      "note": "Revisit if /home gains content the chat empty state does not show."
+    },
+    {
+      "id": "integrations.slack_bind",
+      "title": "Binding a Slack account",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "routes": [
+          "slack.bind"
+        ]
+      },
+      "evidence": "The flow starts from Slack and finishes in the browser"
+    },
+    {
+      "id": "connectors",
+      "title": "Data source connectors",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "cli": [
+          "sources",
+          "tools"
+        ],
+        "paths": [
+          "connectors/"
+        ],
+        "keywords": [
+          "connector",
+          "Keboola",
+          "BigQuery",
+          "Snowflake",
+          "Databricks",
+          "Jira",
+          "SharePoint",
+          "extract.duckdb",
+          "OCR",
+          "crawl",
+          "synced"
+        ]
+      },
+      "evidence": "Server-side extraction; nothing a desktop user operates"
+    },
+    {
+      "id": "cli.analyst",
+      "title": "Analyst workspace CLI (pull, push, query, snapshot, catalog, init, update and the rest)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "cli": [
+          "pull",
+          "push",
+          "query",
+          "snapshot",
+          "catalog",
+          "schema",
+          "describe",
+          "sample",
+          "explore",
+          "init",
+          "update",
+          "update-workspace",
+          "global",
+          "semantic-model",
+          "glossary",
+          "collections",
+          "graph",
+          "skills",
+          "stack",
+          "store",
+          "refresh-marketplace",
+          "telemetry",
+          "mcp",
+          "onboard",
+          "setup",
+          "config",
+          "profile",
+          "doctor",
+          "diagnose",
+          "self-upgrade",
+          "changelog",
+          "statusline",
+          "mark-private",
+          "disk-info",
+          "watch",
+          "certified-query",
+          "certification-request",
+          "attachment",
+          "design-system",
+          "content-system",
+          "app"
+        ],
+        "paths": [
+          "cli/commands/pull.py",
+          "cli/commands/push.py",
+          "cli/commands/query.py",
+          "cli/commands/snapshot.py",
+          "cli/commands/catalog.py",
+          "cli/commands/schema.py",
+          "cli/commands/describe.py",
+          "cli/commands/sample.py",
+          "cli/commands/explore.py",
+          "cli/commands/init.py",
+          "cli/commands/update.py",
+          "cli/commands/update_workspace.py",
+          "cli/commands/global_scope.py",
+          "cli/commands/semantic_model.py",
+          "cli/commands/glossary.py",
+          "cli/commands/collections.py",
+          "cli/commands/graph.py",
+          "cli/commands/skills.py",
+          "cli/commands/stack.py",
+          "cli/commands/store.py",
+          "cli/commands/refresh_marketplace.py",
+          "cli/commands/telemetry.py",
+          "cli/commands/mcp.py",
+          "cli/commands/onboard.py",
+          "cli/commands/onboarded.py",
+          "cli/commands/setup.py",
+          "cli/commands/config.py",
+          "cli/commands/profile.py",
+          "cli/commands/doctor.py",
+          "cli/commands/diagnose.py",
+          "cli/commands/self_upgrade.py",
+          "cli/commands/changelog.py",
+          "cli/commands/statusline.py",
+          "cli/commands/mark_private.py",
+          "cli/commands/disk_info.py",
+          "cli/commands/watch.py",
+          "cli/commands/certified_query.py",
+          "cli/commands/certification_request.py",
+          "cli/commands/attachment.py",
+          "cli/commands/design_system.py",
+          "cli/commands/content_system.py",
+          "cli/commands/data_apps.py",
+          "cli/commands/hook.py",
+          "cli/commands/sources.py",
+          "cli/commands/connectors.py",
+          "cli/commands/db.py",
+          "cli/commands/tokens.py",
+          "cli/mcp/",
+          "cli/clients/",
+          "cli/skills/",
+          "cli/templates/",
+          "cli/lib/"
+        ],
+        "keywords": [
+          "CLI",
+          "agnes update",
+          "agnes init",
+          "agnes pull",
+          "agnes push",
+          "agnes query",
+          "agnes snapshot",
+          "agnes catalog",
+          "agnes self-upgrade",
+          "Claude Code"
+        ]
+      },
+      "evidence": "Terminal and Claude Code workflow; the desktop drives the CLI only through the commands its own features list"
+    },
+    {
+      "id": "server.internal",
+      "title": "Server internals (workers, scheduler, services, migrations, infrastructure, build and dev tooling)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "services/",
+          "app/worker/",
+          "app/coordination/",
+          "app/observability/",
+          "app/middleware/",
+          "migrations/",
+          "infra/",
+          "scripts/",
+          "config/",
+          "src/db.py",
+          "src/db_pg.py",
+          "src/session_analysis/",
+          "src/corporate_memory/",
+          "src/audit_posture.py",
+          "src/audit_events.py",
+          "app/api/broker.py",
+          "pyproject.toml",
+          "uv.lock",
+          "Dockerfile",
+          "docker-compose.yml",
+          ".github/",
+          ".claude/",
+          ".agents/",
+          ".codex/"
+        ],
+        "keywords": [
+          "Postgres",
+          "DuckDB",
+          "migration",
+          "scheduler",
+          "worker",
+          "background job",
+          "container restart",
+          "deployment",
+          "Terraform",
+          "release cut",
+          "OpenTelemetry",
+          "/api/health",
+          "server memory"
+        ]
+      },
+      "evidence": "No user-facing surface of its own"
+    },
+    {
+      "id": "integrations.mcp_server",
+      "title": "Agnes as an MCP server for external tools",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/api/mcp/",
+          "app/api/mcp_http.py",
+          "app/api/mcp_streamable.py",
+          "app/api/mcp_passthrough.py",
+          "app/api/mcp_per_table.py",
+          "app/api/mcp_policy.py",
+          "cli/mcp/"
+        ],
+        "keywords": [
+          "MCP"
+        ]
+      },
+      "evidence": "Consumed by Claude Code, Codex and other MCP clients, not by the desktop"
+    },
+    {
+      "id": "rail.chrome",
+      "title": "Rail chrome (collapse, overflow, user and help menu containers)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "rail": [
+          "rail-back",
+          "rail-chats-body",
+          "rail-chats-toggle",
+          "rail-collapse-toggle",
+          "rail-collapsible",
+          "rail-getstarted-count",
+          "rail-getstarted-panel",
+          "rail-getstarted-title",
+          "rail-history",
+          "rail-history-body",
+          "rail-history-panel",
+          "rail-overflow",
+          "rail-overflow-panel",
+          "rail-overflow-toggle",
+          "rail-setupchain-panel",
+          "rail-shortcuts",
+          "rail-shortcuts-title",
+          "rail-toggle",
+          "railHelpMenu",
+          "railHelpPanel",
+          "railHelpTrigger",
+          "userMenu",
+          "userMenuPanel",
+          "userMenuTrigger",
+          "globalSearchResults",
+          "globalSearchStatus",
+          "cloud-chat-empty-state"
+        ]
+      },
+      "evidence": "Web layout containers; the desktop has its own window chrome. The rows inside them are mapped to their features"
+    },
+    {
+      "id": "server.query_engine",
+      "title": "Server-side query engine (/api/query, remote engines, snapshots)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/api/query.py",
+          "app/api/query_hybrid.py",
+          "src/remote_query.py",
+          "src/remote_engines.py",
+          "src/source_access/",
+          "src/orchestrator.py",
+          "app/api/sync.py"
+        ],
+        "keywords": [
+          "/api/query",
+          "remote query",
+          "snapshot",
+          "query mode"
+        ]
+      },
+      "evidence": "Analyst query path through the CLI; the desktop does not run queries"
+    },
+    {
+      "id": "server.chat_runtime",
+      "title": "Server-side chat runtime (engine, sandbox, broker)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/chat/manager.py",
+          "app/chat/headless.py",
+          "app/api/kai.py",
+          "services/kai_engine_stub/"
+        ],
+        "keywords": [
+          "kai-agent",
+          "chat engine",
+          "sandbox",
+          "Vertex",
+          "model"
+        ]
+      },
+      "evidence": "Runs on the server for every client; the desktop gets it through agnes chat without a change"
+    },
+    {
+      "id": "content.builtin_plugins",
+      "title": "Built-in marketplace plugins and their skills",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "src/_builtin_marketplace/"
+        ],
+        "keywords": [
+          "Built-in"
+        ]
+      },
+      "evidence": "Content the agents use, not a surface of the app"
+    },
+    {
+      "id": "web.chrome",
+      "title": "Web page chrome, themes and shared patterns",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "web/src/patterns/",
+          "app/web/static/css/",
+          "web/gates/",
+          "app/web/templates/base.html",
+          "app/web/templates/base_page.html",
+          "app/web/templates/base_ds.html"
+        ],
+        "keywords": [
+          "theme",
+          "WCAG",
+          "screen reader",
+          "screen-reader",
+          "dark mode",
+          "React pages",
+          "design-system"
+        ]
+      },
+      "evidence": "The desktop has its own native chrome and themes (README: Icon and theme)"
+    },
+    {
+      "id": "desktop.self",
+      "title": "Changes to the macOS app itself",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "keywords": [
+          "macOS app",
+          "macOS chat",
+          "macOS Agents page",
+          "macOS conversations"
+        ]
+      },
+      "evidence": "The desktop's own PRs reconcile themselves; their changelog bullets are not web changes to triage"
+    },
+    {
+      "id": "admin.console",
+      "title": "Admin pages and admin mode",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "routes": [
+          "admin",
+          "admin.server-config"
+        ],
+        "rail": [
+          "rail-admin-link",
+          "/admin",
+          "/me/profile#admin-mode"
+        ],
+        "cli": [
+          "admin"
+        ],
+        "docs": [
+          "admin-guide",
+          "admin-access"
+        ],
+        "paths": [
+          "app/web/templates/admin/",
+          "app/api/admin*.py",
+          "app/web/templates/admin*",
+          "web/src/features/admin-*",
+          "web/src/routes/admin/",
+          "cli/commands/admin*.py"
+        ],
+        "keywords": [
+          "admin",
+          "server-config",
+          "Admin ›"
+        ]
+      },
+      "evidence": "Admin pages are deliberately out of scope for the desktop (clients/macos/README.md)"
+    }
+  ],
+  "gaps": [
+    {
+      "id": "onboarding.restart_missing",
+      "feature": "onboarding.restart",
+      "origin": "clients/macos/README.md (Deferred)",
+      "disposition": "deferred",
+      "note": "Start over onboarding (PUT /api/chat/journey) has no desktop control."
+    },
+    {
+      "id": "help.report_problem_missing",
+      "feature": "help.report_problem",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "The web help menu's Report a problem dialog has no desktop equivalent; agnes issue exists in the CLI."
+    },
+    {
+      "id": "chat.skills_menu_missing",
+      "feature": "chat.skills_menu",
+      "origin": "clients/macos/README.md (Deferred)",
+      "disposition": "deferred",
+      "note": "The composer has no / skills menu; agnes chat skills --json exists."
+    },
+    {
+      "id": "chat.memory_capture_missing",
+      "feature": "chat.memory_capture",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "A standing instruction recorded from a chat shows Remembered with Undo and Edit on the web; the desktop transcript shows nothing. Needs the JSONL record that carries it."
+    },
+    {
+      "id": "chat.agent_panel_missing",
+      "feature": "chat.agent_panel",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "No agent panel from a conversation; the Details sheet exists only on the Agents page."
+    },
+    {
+      "id": "agents.personal_agent_instructions_missing",
+      "feature": "agents.personal_agent_instructions",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "No way to see or change the personal agent's standing instructions in the desktop; the rail row could open the same Details sheet agnes agent instructions already backs."
+    },
+    {
+      "id": "agents.voice_calls_missing",
+      "feature": "agents.voice_calls",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "deferred",
+      "note": "No Call action on the desktop Agents card; the browser link to the agent's web card would cover it."
+    },
+    {
+      "id": "artifacts.filters_missing",
+      "feature": "artifacts.filters",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "The web Artifacts page has a Filter menu with counts, saved views and a grid with previews; the desktop has none of them."
+    },
+    {
+      "id": "channels.topic_rename_blocked",
+      "feature": "channels.topic_rename",
+      "origin": "PR #4798",
+      "disposition": "blocked",
+      "note": "Blocked on the CLI: there is no agnes channel thread rename for PATCH /api/v1/chat-channel-threads/{thread_id}."
+    },
+    {
+      "id": "library.facets_missing",
+      "feature": "library.facets",
+      "origin": "clients/macos/README.md (Deferred)",
+      "disposition": "deferred",
+      "note": "The Filter menu stays the v1 subset; the web's remaining facets (GET /library/facets/*) are not offered, not even as a link."
+    },
+    {
+      "id": "decisions.rail_row_missing",
+      "feature": "decisions",
+      "origin": "seed audit at c6d88c5129f1",
+      "disposition": "open",
+      "note": "No Decisions row in the desktop rail; a browser row like Apps and Wallet would match the web."
+    },
+    {
+      "id": "channels.new_since_missing",
+      "feature": "channels.new_since",
+      "origin": "parity review at c9d266ecc02e",
+      "disposition": "open",
+      "note": "The web marks where unread channel messages start (New since) and fades the tint; the desktop channel transcript has no marker."
+    }
+  ]
+}

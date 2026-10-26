@@ -252,7 +252,7 @@ def test_resolve_send_target_none_when_endpoint_blank(monkeypatch):
 
 
 def test_validate_headers_accepts_normal_headers():
-    ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"})  # no raise
+    assert ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"}) is None
 
 
 @pytest.mark.parametrize("value", [" Bearer tok", "Bearer tok ", "Bearer\u00a0tok", "Bearer\ttok"])
@@ -373,3 +373,24 @@ def test_nano_naive_datetime_treated_as_utc():
     aware = datetime(2026, 1, 1, tzinfo=UTC)
     naive = datetime(2026, 1, 1)  # noqa: DTZ001 — the point of the test is that it's naive
     assert ut._nano(aware) == ut._nano(naive)
+
+
+def test_publish_attributes_describe_the_page_settings_only_while_the_editor_is_on(monkeypatch):
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_web_editor_on", staticmethod(lambda: True))
+    plain = ArtifactsService._publish_attributes({"markdown": "# Hi\n"}, "wc:wc_1:3")
+    assert plain["agnes.version.source"] == "web_editor"
+    assert plain["agnes.page.settings_used"] is False and plain["agnes.page.slides"] is False
+
+    styled = "---\nagnes:\n  font:\n    body: serif\n  mode: slides\n---\n\n# Hi\n"
+    attrs = ArtifactsService._publish_attributes({"markdown": styled}, None)
+    assert attrs["agnes.version.source"] == "other"
+    assert attrs["agnes.page.font.body"] == "serif" and attrs["agnes.page.settings_used"] is True
+    assert attrs["agnes.page.slides"] is True
+
+    html = ArtifactsService._publish_attributes({"html": "<p>x</p>"}, None)
+    assert not any(key.startswith("agnes.page.") for key in html)
+
+    monkeypatch.setattr(ArtifactsService, "_web_editor_on", staticmethod(lambda: False))
+    assert ArtifactsService._publish_attributes({"markdown": "# Hi\n"}, "wc:wc_1:3") == {}

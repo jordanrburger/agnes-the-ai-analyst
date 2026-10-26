@@ -62,8 +62,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-back {
     gap: 4px;
     margin-bottom: 20px;
-    font-size: 12.5px;
-    font-weight: 500;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-500, 500);
     letter-spacing: 0.01em;
     color: var(--ds-text-muted);
     transition: color var(--rdet-motion), transform var(--rdet-motion);
@@ -186,8 +186,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__title-row h1 {
-    font-size: 30px;
-    font-weight: 650;
+    font-size: var(--fs-30, 30px);
+    font-weight: var(--fw-650, 650);
     line-height: 1.18;
     letter-spacing: -0.022em;
     color: var(--ds-text-primary);
@@ -207,10 +207,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--kind-soft);
     border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.04em);
+    text-transform: var(--tt-label, uppercase);
     white-space: nowrap;
 }
 
@@ -222,7 +222,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-badge {
     height: 22px;
     padding: 0 9px;
-    font-size: 10.5px;
+    font-size: var(--fs-10-5, 10.5px);
     letter-spacing: 0.04em;
 }
 
@@ -238,19 +238,19 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     margin-top: 10px;
     max-width: var(--rdet-read);
     color: var(--ds-text-secondary);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.6;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__owner {
     margin-top: 8px;
     color: var(--ds-text-muted);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__owner strong {
     color: var(--ds-text-secondary);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 /* Tags — neutral, not accent-tinted. The type badge already carries the
@@ -267,8 +267,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border: 1px solid var(--ds-border-light);
     border-radius: var(--ds-radius-pill);
     color: var(--ds-text-secondary);
-    font-size: 11.5px;
-    font-weight: 500;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-500, 500);
     transition: border-color var(--rdet-motion), color var(--rdet-motion);
 }
 
@@ -287,7 +287,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     gap: 6px 14px;
     margin-top: 16px;
     color: var(--ds-text-muted);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__meta > span,
@@ -362,7 +362,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary {
-    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    background: var(--ds-primary-tint);
     border: 1px solid transparent;
     color: var(--ds-primary);
 }
@@ -448,13 +448,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .tagline {
     max-width: var(--rdet-read);
     color: var(--ds-text-secondary);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.6;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row {
     color: var(--ds-text-muted);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row strong { color: var(--ds-text-secondary); }
@@ -489,8 +489,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--kind-soft);
     border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.04em);
 }
 
 /* Curated / Flea provenance chips carry hardcoded amber and violet pairs.
@@ -509,6 +509,15 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--ds-surface-dim);
     border-color: var(--ds-border);
     color: var(--ds-text-secondary);
+}
+
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.muted,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.type,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.curated,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.flea {
+    border: 0;
+    letter-spacing: normal;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry,
@@ -596,15 +605,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-accent-danger-ink);
 }
 
-/* "✓ In stack" — deliberately inline text on both pages, not a control, so
-   it takes muted ink rather than the chip treatment `.detail-status` gets. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .status-pill,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill {
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill.is-system {
-    color: var(--ds-accent-warn-ink);
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .status-pill .status-mark__label,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill .status-mark__label {
+    color: var(--ds-accent-success-ink);
 }
 
 /* The post-add hint — a white-glass panel that only made sense floating on
@@ -654,10 +657,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    and the breathing room. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__panel .detail-section__title,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .detail-hero__panel .detail-section__title {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.07em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -669,7 +672,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .lead {
     max-width: var(--rdet-read);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.7;
     color: var(--ds-text-secondary);
 }
@@ -784,8 +787,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     align-items: center;
     gap: 8px;
     margin: 0 0 var(--rdet-gap-block);
-    font-size: 19px;
-    font-weight: 650;
+    font-size: var(--fs-19, 19px);
+    font-weight: var(--fw-650, 650);
     line-height: 1.3;
     letter-spacing: -0.014em;
     color: var(--ds-text-primary);
@@ -805,13 +808,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     margin: -16px 0 var(--rdet-gap-block);
     max-width: var(--rdet-read);
     color: var(--ds-text-muted);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.6;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-prose {
     max-width: var(--rdet-read);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.7;
     color: var(--ds-text-secondary);
 }
@@ -850,13 +853,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip h3 {
     margin-bottom: 12px;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     letter-spacing: 0.07em;
     color: var(--ds-text-muted);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip li {
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.6;
     color: var(--ds-text-secondary);
 }
@@ -890,8 +893,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat__value {
     display: block;
-    font-size: 26px;
-    font-weight: 650;
+    font-size: var(--fs-26, 26px);
+    font-weight: var(--fw-650, 650);
     line-height: 1.15;
     letter-spacing: -0.02em;
     color: var(--ds-text-primary);
@@ -901,10 +904,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat__label {
     display: block;
     margin-top: 5px;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, 0.05em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -923,7 +926,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    68ch measure the main column uses is wider than the rail itself. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__prose {
     max-width: none;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.65;
     color: var(--ds-text-secondary);
 }
@@ -933,10 +936,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     align-items: center;
     gap: 7px;
     margin: 0 0 14px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.07em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -961,7 +964,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     justify-content: space-between;
     gap: 12px;
     min-width: 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__key {
@@ -979,7 +982,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     min-width: 0;
     text-align: right;
     color: var(--ds-text-primary);
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
     overflow-wrap: anywhere;
 }
 
@@ -1021,7 +1024,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     justify-content: space-between;
     gap: 12px;
     min-width: 0;
-    font-size: 12.75px;
+    font-size: var(--fs-12-75, 12.75px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl dt {
@@ -1035,7 +1038,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     margin: 0;
     text-align: right;
     color: var(--ds-text-primary);
-    font-weight: 550;
+    font-weight: var(--fw-550, 550);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
@@ -1061,15 +1064,15 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--kind-soft);
     border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner__name {
     min-width: 0;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1079,8 +1082,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner__sub {
     display: block;
     margin-top: 1px;
-    font-size: 12px;
-    font-weight: 400;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
 }
 
@@ -1105,7 +1108,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    footnote. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__note {
     margin: 10px 0 0;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     line-height: 1.6;
     color: var(--ds-text-muted);
 }
@@ -1156,17 +1159,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 /* The chip loses its own fill and rim: the panel is already the surface, and a
    pill inside a tinted box is two nested containers saying one thing. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status {
-    height: auto;
-    padding: 0;
-    background: none;
-    border: 0;
-    color: var(--ds-text-primary);
-    font-size: 13px;
-    font-weight: 650;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status::before {
-    background: var(--panel-ink);
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-side__note {
@@ -1185,59 +1179,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border-radius: 5px;
     background: var(--ds-surface-dim);
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     color: var(--ds-text-secondary);
-}
-
-/* ── Status pills ─────────────────────────────────────────────────────
-   One badge vocabulary for every status on every detail page, routed
-   through the design system's status accents. Never colour-only: each
-   state carries its own word. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 9px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border);
-    color: var(--ds-text-secondary);
-    font-size: 11.5px;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: var(--ds-radius-pill);
-    background: currentColor;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--ok {
-    background: var(--ds-accent-success-bg);
-    border-color: var(--ds-accent-success-line);
-    color: var(--ds-accent-success-ink);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--warn {
-    background: var(--ds-accent-warn-bg);
-    border-color: var(--ds-accent-warn-line);
-    color: var(--ds-accent-warn-ink);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--danger {
-    background: var(--ds-accent-danger-bg);
-    border-color: var(--ds-accent-danger-line);
-    color: var(--ds-accent-danger-ink);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--info {
-    background: var(--ds-accent-info-bg);
-    border-color: color-mix(in srgb, var(--ds-accent-info-line) 40%, transparent);
-    color: var(--ds-accent-info-ink);
 }
 
 /* ── Activity timeline ────────────────────────────────────────────────
@@ -1294,13 +1237,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__title {
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__when {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -1308,7 +1251,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__body {
     margin: 3px 0 0;
     max-width: var(--rdet-read);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.6;
     color: var(--ds-text-secondary);
 }
@@ -1357,8 +1300,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__name {
     display: block;
-    font-size: 13.5px;
-    font-weight: 500;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-500, 500);
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1368,9 +1311,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__kind {
     display: block;
     margin-top: 1px;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     color: var(--kind);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover .detail-related__name { color: var(--kind); }
@@ -1394,16 +1337,16 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: none;
     border-bottom: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 16px;
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table td {
     padding: 13px 12px;
     border-bottom: 1px solid var(--ds-border-light);
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     vertical-align: middle;
 }
 
@@ -1441,7 +1384,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) tr[data-row-href]:hover .detail-cell__name { color: var(--kind); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__name {
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
     text-decoration: none;
     transition: color var(--rdet-motion);
@@ -1450,13 +1393,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__sub {
     display: block;
     margin-top: 2px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__mono {
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-secondary);
 }
 
@@ -1465,7 +1408,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     gap: 20px;
     padding: 13px 0;
     border-bottom-color: var(--ds-border-light);
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-row__key {
@@ -1582,8 +1525,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-secondary);
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file .status-pill.ok {
@@ -1649,16 +1592,16 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__icon svg { width: 16px; height: 16px; }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__title {
-    font-size: 13.5px;
-    font-weight: 550;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-550, 550);
     line-height: 1.35;
     letter-spacing: -0.01em;
     color: var(--ds-text-primary);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__cta {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-primary-dark);
 }
 
@@ -1680,7 +1623,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     gap: 10px;
     padding: 8px 0 4px;
     color: var(--ds-text-muted);
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.6;
 }
 
@@ -1836,8 +1779,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 {
-    font-size: 27px;
-    font-weight: 650;
+    font-size: var(--fs-27, 27px);
+    font-weight: var(--fw-650, 650);
     line-height: 1.2;
     letter-spacing: -0.024em;
 }
@@ -1847,7 +1790,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row .ds-trust {
     height: 20px;
     padding: 0 8px;
-    font-size: 10px;
+    font-size: var(--fs-10, 10px);
     letter-spacing: 0.05em;
 }
 
@@ -1860,7 +1803,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__desc {
     margin-top: 9px;
     max-width: 62ch;
-    font-size: 14.5px;
+    font-size: var(--fs-14-5, 14.5px);
     line-height: 1.55;
 }
 
@@ -1884,8 +1827,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     height: var(--rdp-control-h);
     padding: 0 14px;
     border-radius: var(--ds-radius-btn);
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     line-height: 1;
     white-space: nowrap;
 }
@@ -1964,8 +1907,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-section__title {
     gap: 8px;
     margin: 0 0 16px;
-    font-size: 16px;
-    font-weight: 650;
+    font-size: var(--fs-16, 16px);
+    font-weight: var(--fw-650, 650);
     letter-spacing: -0.012em;
 }
 
@@ -1987,8 +1930,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__title {
     gap: 6px;
     margin: 0 0 10px;
-    font-size: 10px;
-    font-weight: 700;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-700, 700);
     letter-spacing: 0.08em;
     color: var(--ds-text-muted);
 }
@@ -2003,7 +1946,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__row {
-    font-size: 12.75px;
+    font-size: var(--fs-12-75, 12.75px);
     padding: 0;
     border: 0;
 }
@@ -2011,12 +1954,12 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__key { min-width: 0; }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__val {
-    font-weight: 550;
+    font-weight: var(--fw-550, 550);
     font-variant-numeric: tabular-nums;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__prose {
-    font-size: 12.75px;
+    font-size: var(--fs-12-75, 12.75px);
     line-height: 1.6;
 }
 
@@ -2029,11 +1972,11 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__panel .detail-status {
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__panel .detail-side__note {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.55;
 }
 
@@ -2041,17 +1984,17 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     width: 28px;
     height: 28px;
     border: 0;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
 }
 
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__name { font-size: 12.75px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__sub { font-size: 11.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__name { font-size: var(--fs-12-75, 12.75px); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__sub { font-size: var(--fs-11-5, 11.5px); }
 
 /* ── Best for / Avoid when, inside a panel ────────────────────────────
    The 40px column gap was tuned for a full-bleed section; inside a panel it
    pushes the two lists to the edges. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-use-skip { gap: 28px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-use-skip li { font-size: 13.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-use-skip li { font-size: var(--fs-13-5, 13.5px); }
 
 /* ── Object rows, inside a panel ──────────────────────────────────────
    `detail.objects()` — the shared "what is inside this" list. Deliberately
@@ -2083,10 +2026,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__glyph svg { width: 15px; height: 15px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__name { font-size: 13.25px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__name { font-size: var(--fs-13-25, 13.25px); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__desc {
-    font-size: 12.75px;
+    font-size: var(--fs-12-75, 12.75px);
     line-height: 1.5;
     color: var(--ds-text-secondary);
 }
@@ -2095,7 +2038,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    float its numbers between the name and the description. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__meta {
     padding-top: 6px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 
 /* The group heading inside the structure panel ("Skills", "Agents"): an
@@ -2125,15 +2068,15 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct > .head h3 {
     margin: 0;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.08em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct > .head .count {
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     color: var(--ds-text-muted);
 }
 
@@ -2165,8 +2108,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__icon svg { width: 14px; height: 14px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__title { font-size: 13px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__cta { font-size: 12.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__title { font-size: var(--fs-13, 13px); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__cta { font-size: var(--fs-12-5, 12.5px); }
 
 /* ── Narrow ───────────────────────────────────────────────────────────
    The rail becomes the last panel in a single column. Panel padding tightens
@@ -2184,7 +2127,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     }
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-back,
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero { padding-left: 16px; padding-right: 16px; }
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 { font-size: 23px; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 { font-size: var(--fs-23, 23px); }
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions { justify-content: flex-start; }
 }
 
@@ -2212,10 +2155,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
  * colour, because "admin" is not a severity and the semantic palette is
  * spoken for. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__key {
-    font-size: 10px;
-    letter-spacing: 0.11em;
-    text-transform: uppercase;
-    font-weight: 700;
+    font-size: var(--fs-10, 10px);
+    letter-spacing: var(--ls-label, 0.11em);
+    text-transform: var(--tt-label, uppercase);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-muted);
     border: 1px solid var(--ds-border);
     border-radius: 5px;
@@ -2224,8 +2167,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     flex: 0 0 auto;
 }
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__ttl {
-    font-size: 12.5px;
-    font-weight: 500;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-500, 500);
     color: var(--ds-text-secondary);
     letter-spacing: 0;
     text-transform: none;
@@ -2248,7 +2191,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__door {
     display: inline-block;
     margin-top: 10px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-primary-dark);
     text-decoration: none;
 }
@@ -2267,4 +2210,51 @@ html:not([data-theme="paper"]) .detail-side__title > svg {
     flex: 0 0 auto;
     margin-right: 6px;
     vertical-align: -2px;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-back,
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row h1 {
+    font-size: var(--ds-fs-title-1);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.028em;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main {
+    gap: 36px;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section,
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section + .detail-section,
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section:hover {
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-aside {
+    background: var(--ds-surface-dim);
+    border-color: transparent;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-section :is(.data-table, .ds-table) {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels a:not([class*="tw:"]):not(.btn):not([role="button"]) {
+    text-decoration: none;
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels a:not([class*="tw:"]):not(.btn):not([role="button"]):hover {
+    text-decoration: underline;
+    text-decoration-color: currentColor;
 }

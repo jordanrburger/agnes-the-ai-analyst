@@ -254,3 +254,12 @@ def test_a_renumbered_repair_file_never_shadows_a_cataloged_repair():
         f"migrations/renumbered/ repeats keys CATALOGED_REVISION_REPAIRS already repairs: {shadowed}; "
         "keep one repair per stranded id"
     )
+
+
+def test_every_revision_id_fits_the_alembic_version_column():
+    script = _script_directory()
+    too_long = sorted(rev_id for rev_id in _chain_ids(script) if len(rev_id) > 32)
+    assert not too_long, (
+        "alembic_version.version_num is varchar(32); an `alembic upgrade` to a longer id fails with "
+        f"StringDataRightTruncation on every database. Shorten: {too_long}"
+    )

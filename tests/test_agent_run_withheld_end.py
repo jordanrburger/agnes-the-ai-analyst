@@ -20,3 +20,17 @@ def test_a_run_started_by_someone_else_withholds_how_it_ended():
     assert body["compactions"] is None
     assert body["end_detail"] is None
     assert body["content_withheld"] is True
+
+
+def test_started_by_calls_only_the_owners_schedule_runs_the_owners():
+    from app.api.agent_runtime import _started_by
+
+    def run(by):
+        return {"trigger_kind": "schedule", "owner_user_id": "u_dana", "triggered_by_user_id": by}
+
+    assert _started_by(run(None), "u_tomas") == "owner"
+    assert _started_by(run("u_dana"), "u_tomas") == "owner"
+    assert _started_by(run("u_admin"), "u_tomas") == "someone"
+    assert _started_by(run("u_tomas"), "u_tomas") == "you"
+    chat = {"trigger_kind": "chat", "owner_user_id": "u_dana", "triggered_by_user_id": None}
+    assert _started_by(chat, "u_tomas") == "someone"

@@ -241,26 +241,6 @@ def test_deactivated_user_cannot_authenticate(app_client, fresh_db):
     assert resp.status_code in (401, 403)
 
 
-class TestAdminUsersGroupFilterDropdown:
-    """Custom design-system dropdown on /admin/users' "Filter by group"
-    select (#1055). `#group-filter` stays a real `<select>` in the DOM
-    (the existing `currentGroup` / `loadUsers()` JS wiring is untouched)
-    with a `ds.dropdown()` custom button+menu alongside it, options
-    mirroring the same server-rendered `groups` list. Visibility between
-    the two is a CSS theme decision (paper-skin.css), not a template one.
-    """
-
-    def test_dropdown_js_module_is_loaded(self, app_client, fresh_db):
-        _, token = _seed_admin(fresh_db)
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Accept": "text/html"},
-            cookies={"access_token": token},
-        )
-        assert resp.status_code == 200
-        assert "js/components/ds_dropdown.js" in resp.text
-
-
 def test_admin_users_page_denies_non_admin(app_client, fresh_db):
     import uuid
 
@@ -276,13 +256,11 @@ def test_admin_users_page_denies_non_admin(app_client, fresh_db):
     finally:
         conn.close()
     resp = app_client.get(
-        "/_legacy/admin/users",
+        "/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
         follow_redirects=False,
     )
-    # HTML request to admin-only page → 302 (to /login) for non-admin per Phase 0, or 403.
-    # Phase 0 is out of scope here so we accept 403 (current behaviour) or 302.
     assert resp.status_code in (302, 403)
 
 
@@ -466,14 +444,24 @@ class TestPeopleOutcomeColumns:
     """
 
     def test_response_carries_both_outcome_fields(self, app_client, fresh_db):
-        _admin_id, token = _seed_admin(fresh_db)
+        from datetime import UTC, datetime
+
+        from src.repositories import users_repo
+
+        admin_id, token = _seed_admin(fresh_db)
+        other = app_client.post(
+            "/api/users",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"email": "never-pulled@test", "name": "Never"},
+        )
+        assert other.status_code == 201, other.text
+        users_repo().update(id=admin_id, last_pull_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
         resp = app_client.get("/api/users", cookies={"access_token": token})
         assert resp.status_code == 200
-        rows = resp.json()
-        assert rows, "seeded instance should have at least the admin"
-        for row in rows:
-            assert "data_package_count" in row
-            assert "last_pull_at" in row
+        rows = {row["email"]: row for row in resp.json()}
+        assert rows["admin@test"]["last_pull_at"].startswith("2026-01-02")
+        assert rows["never-pulled@test"]["last_pull_at"] is None
+        assert rows["never-pulled@test"]["data_package_count"] == 0
 
     def test_package_count_follows_the_grant_graph(self, app_client, fresh_db):
         """A grant to a group the person is in raises their count; removing it
@@ -522,17 +510,3 @@ class TestPeopleOutcomeColumns:
         # data-package grants the admin's honest count is 0 while packages
         # exist. The invariant is that it never EXCEEDS what is granted.
         assert admin_row["data_package_count"] <= total_packages
-
-    def test_the_page_renders_both_columns(self, app_client, fresh_db):
-        _admin_id, token = _seed_admin(fresh_db)
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Accept": "text/html"},
-            cookies={"access_token": token},
-        )
-        body = resp.text
-        assert "Data access" in body
-        assert "Last pull" in body
-        # ...and the cells warn rather than printing a bare zero.
-        assert "No data access" in body
-        assert "outcome-warn" in body

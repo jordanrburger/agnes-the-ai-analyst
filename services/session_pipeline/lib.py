@@ -55,6 +55,10 @@ def parse_jsonl(path: Path) -> list[dict]:
     return _maybe_convert(turns)
 
 
+def thread_id_of(turns: list[dict]) -> str | None:
+    return next((str(t["sessionId"]) for t in turns if isinstance(t, dict) and t.get("sessionId")), None)
+
+
 def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
     """:func:`parse_jsonl` for a caller that ALREADY holds the bytes, and
     only for such a caller — see that function on why it does not delegate

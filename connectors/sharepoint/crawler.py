@@ -135,6 +135,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
+from connectors.sharepoint.source_link import item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3520,6 +3521,7 @@ class _Ingestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
+        source_url: str | None = None,
     ) -> Tuple[str, bool]:
         """Store + upsert + (re)ingest one converted document.
 
@@ -3554,8 +3556,7 @@ class _Ingestor:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        data = markdown.encode("utf-8")
-        stored = store_corpus_bytes(collection_id, filename, data)
+        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
         existed = self._sources_repo.resolve(collection_id, stable_id) is not None
         file_id, needs_processing, _claims_purged = _upsert_corpus_file(
             collection_id,
@@ -3571,7 +3572,9 @@ class _Ingestor:
             size_bytes=stored.size_bytes,
             storage_path=stored.storage_path,
             sources_repo=self._sources_repo,
+            sp_origin="sharepoint",
         )
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
         if needs_processing:
             from src.ingest.runner import ingest_file
 
@@ -3600,25 +3603,19 @@ class _Ingestor:
         return bool(self._sources_repo.resolve(collection_id, stable_id))
 
     @_within_item_db_bound
-    def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
-        """A rename/move whose CONTENT is unchanged — the caller
-        (:func:`_process_item`) already proved that via the cTag/eTag
-        equality gate before calling this. Updates ONLY ``corpus_files.
-        path``/``filename`` for the row this stable id already resolves to
-        (:meth:`CorpusFilesRepository.update_path`) — no download, no
-        convert, no re-ingest, no chunk/claim churn.
-
-        Returns ``True`` iff a row was found AND its stored path/filename
-        actually differed (the caller counts this as ``renamed``).
-        ``False`` — never raises — when this stable id has no resolved row
-        yet (a crawl-state/corpus inconsistency a future content change
-        self-heals) or the stored path/filename already match (nothing to
-        do); the caller then counts the item ``unchanged``, exactly as it
-        would have before this rename gate existed.
-        """
+    def rename(
+        self,
+        *,
+        collection_id: str,
+        stable_id: str,
+        path: str,
+        filename: str,
+        source_url: str | None = None,
+    ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -5546,6 +5543,7 @@ async def _process_item(
                     stable_id=stable_id,
                     path=rename_path,
                     filename=rename_filename,
+                    source_url=item_source_url(item, anonymize=ctx.anonymize),
                 )
                 if rename_path is not None
                 else False
@@ -5785,16 +5783,12 @@ async def _process_item(
                 ingestor,
                 collection_id=collection_id,
                 stable_id=stable_id,
-                # RESOLVED values from `_prepare_document` — the real
-                # path/name for a plain scope, the anonymized ones for a
-                # marked scope. NOT the raw `path`/`name` locals above:
-                # those are for routing and logging only, and must never
-                # reach storage for a marked scope.
                 path=prepared.path,
                 filename=prepared.filename,
                 markdown=prepared.markdown,
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
+                source_url=item_source_url(item, anonymize=ctx.anonymize),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)
@@ -9084,10 +9078,10 @@ async def crawl_scopes(
     state_for: Callable[[DriveTarget], Dict[str, Any]],
     save_for: Callable[[DriveTarget, Dict[str, Any]], None],
     stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None,
+    ingestor: Optional[_Ingestor] = None,
 ) -> None:
     connection_id = str(connection["id"])
     anonymization_key, detector = resolve_anonymizer([scope for scope, _targets in scope_targets])
-    governor = _ConcurrencyGovernor(cap, stats=stats)
     convert_pool = _ConvertProcessPool(
         cap,
         recycle_after_docs=_convert_recycle_after_docs(),
@@ -9121,14 +9115,14 @@ async def crawl_scopes(
             connection_id,
             targets_by_scope=targets_by_scope,
             transport=transport,
-            ingestor=_Ingestor(),
+            ingestor=ingestor or _Ingestor(),
             stats=stats,
             max_file_mb=max_file_mb,
             anonymization_key=anonymization_key,
             recorder=recorder,
             detector=detector,
             deadline=deadline,
-            governor=governor,
+            governor=_ConcurrencyGovernor(cap, stats=stats),
             stop_watcher=stop_watcher,
             convert_pool=convert_pool,
             force_reprocess=force_reprocess,

@@ -154,19 +154,29 @@ How to use them: the `artifact-live-data` skill.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
-| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment]` | `POST /api/artifacts/{id}/webhooks` |
+| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_test` | `agnes artifact webhook test ID WEBHOOK_ID` | `POST /api/artifacts/{id}/webhooks/{wid}/test` |
-| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL` | `POST /api/artifacts/{id}/webhooks/test-url` |
+| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks/test-url` |
 | `artifact_webhook_remove` | `agnes artifact webhook remove ID WEBHOOK_ID` | `DELETE /api/artifacts/{id}/webhooks/{wid}` |
-| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL` | `POST /api/me/artifact-watch-channels` |
+| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL [--header "Name: value" \| --header-stdin]` | `POST /api/me/artifact-watch-channels` |
 | `artifact_watch_channel_list` | `agnes artifact channel list` | `GET /api/me/artifact-watch-channels` |
-| `artifact_watch_channel_update` | `agnes artifact channel update ...` | `PATCH /api/me/artifact-watch-channels/{cid}` |
+| `artifact_watch_channel_update` | `agnes artifact channel update ... [--header "Name: value" \| --header-stdin \| --clear-header]` | `PATCH /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_channel_test` | `agnes artifact channel test ...` | `POST /api/me/artifact-watch-channels/{cid}/test` |
 | `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |
 | `artifact_watch_list` | `agnes artifact watch list [ID]` | `GET /api/me/artifact-watches`, `GET /api/artifacts/{id}/watches` |
 | `artifact_watch_remove` | `agnes artifact watch remove ID WATCH_ID` | `DELETE /api/artifacts/{id}/watches/{wid}` |
+| `artifact_follow_list` | `agnes artifact follow list` | `GET /api/me/artifact-follows` |
+| `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
+| `artifact_follow_remove` | `agnes artifact follow remove ID` | `DELETE /api/me/artifact-follows/{id}` |
+| `artifact_events` | `agnes artifact events [--after N] [--limit N]` | `GET /api/me/artifact-events` |
+| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
+| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
+| `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
+| `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
+| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
+| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `DELETE /api/me/personal-agent/rules/{id}` |
 
 Reads and webhooks are for the owner and Editors; watches and channels
 belong to the person who creates them. Details: `notifications.md`.

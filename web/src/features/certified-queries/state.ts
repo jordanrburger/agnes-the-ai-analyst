@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import type { ExpectedResult, ParamDeclaration, Tolerance } from './types'
 
 export const OWNER_FACET_VALUE = 'Mine'
@@ -9,24 +10,16 @@ export const STATE_VIEWS = [
   { id: 'uncertified', label: 'Not certified' },
 ] as const
 
-export type StateTone = 'green' | 'amber-inverse' | 'gray-inverse'
-
-export function stateBadge(state: string): { label: string; color: StateTone } {
-  if (state === 'certified') return { label: 'Certified', color: 'green' }
-  if (state === 'stale') return { label: 'Stale', color: 'amber-inverse' }
-  return { label: 'Not certified', color: 'gray-inverse' }
+export function certificationStatus(state: string): { tone: StatusTone; label: string } {
+  if (state === 'certified') return { tone: 'ready', label: 'Certified' }
+  if (state === 'stale') return { tone: 'needs-you', label: 'Stale' }
+  return { tone: 'draft', label: 'Not certified' }
 }
 
 export function staleReason(reason: string | null | undefined): string {
   if (reason === 'definition_changed') return 'The query changed since it was certified.'
   if (reason === 'owner_changed') return 'The owner changed since it was certified.'
   return ''
-}
-
-export function fmtTime(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
 }
 
 export function declarationsOf(raw: readonly Record<string, unknown>[]): ParamDeclaration[] {

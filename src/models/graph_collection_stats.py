@@ -61,6 +61,19 @@ class NodeCollectionMembership(Base):
     documents_count: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
 
 
+class NodeCollectionAclMembership(Base):
+    __tablename__ = "node_collection_acl_membership"
+    __table_args__ = (
+        sa.PrimaryKeyConstraint("corpus_id", "acl_set_id", "fact_id", name="pk_node_collection_acl_membership"),
+        sa.Index("ix_node_collection_acl_membership_fact", "fact_id", "acl_set_id", "corpus_id"),
+    )
+
+    corpus_id: Mapped[str] = mapped_column(String, nullable=False)
+    acl_set_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    fact_id: Mapped[str] = mapped_column(String, nullable=False)
+    documents_count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class EdgeCollectionMembership(Base):
     __tablename__ = "edge_collection_membership"
     __table_args__ = (sa.Index("idx_edge_collection_membership_edge_id", "edge_id"),)

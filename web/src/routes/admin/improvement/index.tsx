@@ -1,16 +1,32 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
-import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useCallback, useMemo, useState } from 'react'
+import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
+import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
+import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
+import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
+import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
+import { RejectDialog } from '../../../features/improvement/RejectDialog'
+import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
+import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
+import {
+  fetchProposalsPage,
+  firstCursors,
+  mergePages,
+  statusTotal,
+} from '../../../features/improvement/proposalList'
+import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
-  proposalPath,
+  REVIEW_GUIDE_MENU,
+  topicFindingsOn,
+  reviewRoles,
 } from '../../../features/improvement/paths'
 import {
-  inView,
-  proposalSearchText,
+  proposalTitle,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
@@ -22,22 +38,38 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../features/improvement/listState'
-import type { ProposalSummary } from '../../../features/improvement/types'
+import {
+  queuedProposalHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../features/improvement/reviewQueue'
+import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+
+type Dialog =
+  | { kind: 'approve-one'; proposal: ProposalSummary }
+  | { kind: 'reject-one'; proposal: ProposalSummary }
+  | { kind: 'approve-many'; proposals: ProposalSummary[] }
+  | { kind: 'reject-many'; proposals: ProposalSummary[] }
+  | null
+
+const VIEW_STATUS: Record<ProposalView, 'open' | 'applied' | 'rejected'> = {
+  waiting: 'open',
+  applied: 'applied',
+  rejected: 'rejected',
+}
+
+const SEMANTIC_BULK_REASON =
+  'Semantic-layer edits need a written note each. Approve them one at a time.'
 
 const SUBTITLE =
-  'What Agnes learned from conversations and wants to change in memory. Read the evidence and the check result, then approve, edit or reject each proposal.'
-
-function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } & ListSearch {
-  return { ...listSearch(raw), ...viewSearch(raw) }
-}
-
-function viewSearch(raw: Record<string, unknown>): { view?: ProposalView } {
-  const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
-  return view && view !== 'waiting' ? { view } : {}
-}
+  'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch,
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ReviewRoute,
 })
 
@@ -49,44 +81,81 @@ function ReviewRoute() {
   const view = search.view ?? 'waiting'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
+  const roles = reviewRoles(bootstrap)
 
-  const proposals = useQuery({
-    queryKey: ['improvement', 'proposals', isAdmin],
-    queryFn: async (): Promise<ProposalSummary[]> => {
-      const memory = await client.proposals({ target_kind: 'memory' })
-      if (!isAdmin) return memory
-      const semantic = await client.proposals({ target_kind: 'semantic_model' })
-      return [...memory, ...semantic].sort((a, b) =>
-        (b.created_at ?? '').localeCompare(a.created_at ?? ''),
-      )
-    },
+  const proposals = useInfiniteQuery({
+    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
+    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    initialPageParam: firstCursors(roles),
+    getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const decisions = useProposalDecisions(client)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const all = proposals.data
-  const rows = useMemo(() => all?.filter((row) => inView(row, view)), [all, view])
-  const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
+  const rows = useMemo(
+    () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
+    [proposals.data],
+  )
+  const counts = proposals.data?.pages[0]?.counts
+  const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
+  const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
+  const waiting = view === 'waiting'
+  const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
+
+  const cancelDialog = () => {
+    if (!decisions.busy) setDialog(null)
+  }
+
+  const decide = async (
+    proposals: ProposalSummary[],
+    body: DecisionBody,
+    keepOpenOnError: boolean,
+  ) => {
+    const outcomes = await decisions.run(proposals, body)
+    const unresolved = failed(outcomes)
+    setSelected(new Set(unresolved.map((outcome) => outcome.proposal.id)))
+    const keepOpen =
+      keepOpenOnError && unresolved.some((outcome) => outcome.error !== PROPOSAL_NOT_OPEN)
+    if (!keepOpen) setDialog(null)
+  }
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      notice={
+        waiting && rows ? (
+          <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />
+        ) : undefined
+      }
       views={
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
             id: v.id,
             label: v.label,
-            count: all?.filter((row) => inView(row, v.id)).length,
+            count: counts ? statusTotal(counts, VIEW_STATUS[v.id]) : undefined,
             href: viewHref(IMPROVEMENT_PATH, search, v.id === 'waiting' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'waiting' ? undefined : (id as ProposalView),
@@ -100,7 +169,7 @@ function ReviewRoute() {
         placeholder: 'Search proposals',
         value: term,
         onChange: setTerm,
-        searchText: proposalSearchText,
+        server: true,
       }}
       facets={{
         label: 'Filter proposals',
@@ -116,15 +185,110 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin),
+        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
         rowKey: (row) => row.id,
         onRowActivate: open,
+        ...(waiting
+          ? {
+              pinnedActions: true,
+              rowActions: {
+                quick: (row: ProposalSummary) => (
+                  <ProposalQuickActions
+                    proposal={row}
+                    domains={domains.data ?? []}
+                    onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
+                    onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
+                  />
+                ),
+              },
+            }
+          : {}),
+        selection: waiting
+          ? {
+              selected,
+              onChange: setSelected,
+              label: (row) => `Select ${proposalTitle(row)}`,
+              selectable: (row) => row.can_decide,
+            }
+          : undefined,
         messages: {
           loading: 'Loading proposals',
           empty: view === 'waiting' ? 'Nothing is waiting for review.' : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
+        footer:
+          counts && rows ? (
+            <LoadMore
+              hasMore={proposals.hasNextPage}
+              busy={proposals.isFetchingNextPage}
+              onLoad={() => void proposals.fetchNextPage()}
+              shown={{
+                count: rows.length,
+                noun: `of ${statusTotal(counts, VIEW_STATUS[view])} proposals`,
+              }}
+            />
+          ) : undefined,
       }}
-    />
+    >
+      {waiting && chosen.length > 0 ? (
+        <BulkBar
+          count={chosen.length}
+          label="Actions for selected proposals"
+          busy={decisions.busy}
+          onClear={() => setSelected(new Set())}
+          actions={[
+            {
+              label: 'Approve',
+              disabled: hasSemanticTarget(chosen),
+              disabledReason: SEMANTIC_BULK_REASON,
+              onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
+            },
+            {
+              label: 'Reject',
+              tone: 'danger',
+              onClick: () => setDialog({ kind: 'reject-many', proposals: chosen }),
+            },
+          ]}
+        />
+      ) : null}
+      {dialog?.kind === 'approve-one' && (
+        <DecisionDialog
+          open
+          proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
+          domains={domains.data ?? []}
+          audiences={audiences.data ?? []}
+          busy={decisions.busy}
+          onCancel={cancelDialog}
+          onApprove={(body) => void decide([dialog.proposal], body, true)}
+        />
+      )}
+      {dialog?.kind === 'approve-many' && (
+        <BulkApproveDialog
+          open
+          proposals={dialog.proposals}
+          busy={decisions.busy}
+          progress={decisions.progress}
+          onCancel={cancelDialog}
+          onConfirm={() => void decide(dialog.proposals, { decision: 'approve' }, false)}
+        />
+      )}
+      {(dialog?.kind === 'reject-one' || dialog?.kind === 'reject-many') && (
+        <RejectDialog
+          open
+          count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          busy={decisions.busy}
+          progress={decisions.progress}
+          onCancel={cancelDialog}
+          onConfirm={(note) =>
+            void decide(
+              dialog.kind === 'reject-many' ? dialog.proposals : [dialog.proposal],
+              { decision: 'reject', note },
+              dialog.kind === 'reject-one',
+            )
+          }
+        />
+      )}
+      <DecisionResultDialog report={decisions.report} onClose={decisions.closeReport} />
+    </IndexPage>
   )
 }

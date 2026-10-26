@@ -28,12 +28,13 @@ import {
   MetricDetail,
   MetricsEmpty,
   ModelsEmpty,
-  NothingFound,
-  TAB_LABELS,
+  JumpButtons,
+  nothingFoundMessage,
   TERM_COLUMNS,
   TermDetail,
   TermsEmpty,
   modelCard,
+  useTabLabels,
 } from '../../features/semantic-layer/parts'
 import {
   LAYER_SORTS,
@@ -75,6 +76,7 @@ function SemanticLayerRoute() {
   const search = validateSearch(Route.useSearch())
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
+  const tabLabels = useTabLabels()
   const client = useMemo(() => semanticLayerApi(api), [api])
   const [selection, setSelection] = useState<FacetSelection>({})
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -101,7 +103,11 @@ function SemanticLayerRoute() {
   )
 
   const setSearch = (patch: Partial<LayerSearch>, replace = false) =>
-    void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
+    void navigate({
+      resetScroll: false,
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace,
+    })
 
   const openTab = (next: LayerTab) => {
     if (next === 'all_metrics' && governance)
@@ -135,15 +141,15 @@ function SemanticLayerRoute() {
     onChange: (value: string) => setSearch({ q: value.trim() ? value : undefined }, true),
     searchText,
   })
-  const nothingFound = (
-    <NothingFound
-      others={LAYER_TABS.filter((t) => t !== tab && (counts?.[t] ?? 0) > 0).map((t) => ({
-        tab: t,
-        count: counts?.[t] ?? 0,
-      }))}
-      onJump={openTab}
-    />
-  )
+  const others = LAYER_TABS.filter((t) => t !== tab && (counts?.[t] ?? 0) > 0).map((t) => ({
+    tab: t,
+    count: counts?.[t] ?? 0,
+  }))
+  const nothingFound = nothingFoundMessage(others, tabLabels)
+  const jumps =
+    others.length > 0 ? (
+      <JumpButtons others={others} onJump={openTab} labels={tabLabels} />
+    ) : undefined
   const sortControl = (
     <LayerSortControl
       value={sort}
@@ -159,7 +165,7 @@ function SemanticLayerRoute() {
   const sections =
     tab === 'models' ? (
       <IndexSection
-        title={TAB_LABELS.models}
+        title={tabLabels.models}
         query={query(lists?.models)}
         search={searchProps(modelSearchText)}
         facets={
@@ -177,6 +183,7 @@ function SemanticLayerRoute() {
           />
         }
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: MODEL_COLUMNS,
           rowKey: (m) => m.slug + (m.id ?? ''),
@@ -187,7 +194,7 @@ function SemanticLayerRoute() {
       />
     ) : tab === 'all_metrics' ? (
       <IndexSection
-        title={TAB_LABELS.all_metrics}
+        title={tabLabels.all_metrics}
         query={query(lists?.metrics)}
         search={searchProps(metricSearchText)}
         facets={
@@ -200,6 +207,7 @@ function SemanticLayerRoute() {
         toolbarLabel="Search and filter definitions"
         empty={<MetricsEmpty hasModels={(data?.models.length ?? 0) > 0} />}
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: METRIC_COLUMNS,
           rowKey: (m) => `metric:${m.id}`,
@@ -210,7 +218,7 @@ function SemanticLayerRoute() {
       />
     ) : (
       <IndexSection
-        title={TAB_LABELS.all_glossary}
+        title={tabLabels.all_glossary}
         meta={data?.glossary_count_label}
         query={query(lists?.glossary)}
         search={searchProps(termSearchText)}
@@ -224,6 +232,7 @@ function SemanticLayerRoute() {
         toolbarLabel="Search and filter definitions"
         empty={<TermsEmpty />}
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: TERM_COLUMNS,
           rowKey: (t) => `term:${t.id}`,
@@ -248,15 +257,22 @@ function SemanticLayerRoute() {
           : undefined
       }
       tabs={
-        <FilterTabs
-          label="Definitions"
-          tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
-          value={tab}
-          onChange={(value) => {
-            const next = LAYER_TABS.find((t) => t === value)
-            if (next) openTab(next)
-          }}
-        />
+        <>
+          <FilterTabs
+            label="Definitions"
+            tabs={LAYER_TABS.map((t) => ({ value: t, label: tabLabels[t], count: counts?.[t] }))}
+            value={tab}
+            onChange={(value) => {
+              const next = LAYER_TABS.find((t) => t === value)
+              if (next) openTab(next)
+            }}
+          />
+          {governance && (
+            <p style={{ margin: '8px 0 0', fontSize: 13 }}>
+              <a href="/certified-queries">Certified queries &rarr;</a>
+            </p>
+          )}
+        </>
       }
       notice={
         data?.source_filter ? (

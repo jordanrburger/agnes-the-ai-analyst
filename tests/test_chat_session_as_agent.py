@@ -31,27 +31,26 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _chat_granted():
-    """Chat is an RBAC resource (``require_resource_access(CHAT, "chat")``).
-
-    Granted to Everyone here rather than stubbed, so these run through the same
-    gate a browser does — the point of the feature is the real request path.
-    """
-    import uuid
-
+def _chat_granted(seeded_app):
     from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
 
     conn = get_system_db()
-    grp = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()
-    if grp:
-        conn.execute(
-            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-            "requirement, assigned_at, assigned_by) "
-            "VALUES (?, ?, 'chat', 'chat', 'available', CURRENT_TIMESTAMP, 'test') "
-            "ON CONFLICT DO NOTHING",
-            [str(uuid.uuid4()), grp[0]],
-        )
+    group = UserGroupsRepository(conn).create(name="chat-users", description="chat", created_by="test")
+    UserGroupMembersRepository(conn).add_member("analyst1", group["id"], source="admin", added_by="test")
+    ResourceGrantsRepository(conn).create(
+        group_id=group["id"], resource_type="chat", resource_id="chat", assigned_by="test", requirement="required"
+    )
     conn.close()
+
+    from app.chat.persistence import ChatRepository
+    from tests.test_chat_api import _make_mock_manager
+
+    app = seeded_app["client"].app
+    app.state.chat_repo = ChatRepository(get_system_db())
+    app.state.chat_manager = _make_mock_manager(app.state.chat_repo)
 
 
 def _make_agent(seeded_app, token: str, name: str) -> dict:
@@ -60,12 +59,8 @@ def _make_agent(seeded_app, token: str, name: str) -> dict:
     return resp.json()
 
 
-def _chat_or_skip(seeded_app, **body):
-    """POST a session, skipping the test when chat is disabled in this env."""
-    resp = seeded_app["client"].post("/api/chat/sessions", json=body, headers=_auth(seeded_app["analyst_token"]))
-    if resp.status_code in (403, 503):
-        pytest.skip(f"chat unavailable in this environment ({resp.status_code})")
-    return resp
+def _open_chat(seeded_app, **body):
+    return seeded_app["client"].post("/api/chat/sessions", json=body, headers=_auth(seeded_app["analyst_token"]))
 
 
 class TestResolverOwnership:
@@ -140,32 +135,32 @@ class TestResolverOwnership:
 class TestSpawnAsNamedAgent:
     def test_a_session_can_run_as_one_of_my_agents(self, seeded_app):
         agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Release Writer")
-        resp = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        resp = _open_chat(seeded_app, surface="web", agent_slug=agent["slug"])
         assert resp.status_code == 201, resp.text
 
-        from src.repositories import chat_sessions_repo
+        from src.repositories import chat_session_repo
 
-        row = chat_sessions_repo().get(resp.json()["id"])
+        row = chat_session_repo().get_session(resp.json()["id"])
         assert row is not None
-        assert row.get("agent_id") == agent["id"], (
+        assert row.agent_id == agent["id"], (
             "the session was attributed to the default agent, so the persona the caller built is not the one running"
         )
 
     def test_no_slug_still_uses_the_default_agent(self, seeded_app):
         """The pre-existing path, unchanged — every old session depends on it."""
-        resp = _chat_or_skip(seeded_app, surface="web")
+        resp = _open_chat(seeded_app, surface="web")
         assert resp.status_code == 201, resp.text
 
-        from src.repositories import agents_repo, chat_sessions_repo
+        from src.repositories import agents_repo, chat_session_repo
 
-        row = chat_sessions_repo().get(resp.json()["id"])
+        row = chat_session_repo().get_session(resp.json()["id"])
         default_id = agents_repo().get_or_create_default("analyst1")["id"]
-        assert row.get("agent_id") == default_id
+        assert row.agent_id == default_id
 
 
 class TestOwnership:
     def test_an_unknown_slug_is_refused(self, seeded_app):
-        resp = _chat_or_skip(seeded_app, surface="web", agent_slug="no-such-agent")
+        resp = _open_chat(seeded_app, surface="web", agent_slug="no-such-agent")
         assert resp.status_code == 404
 
     def test_another_users_agent_is_refused(self, seeded_app):
@@ -174,7 +169,7 @@ class TestOwnership:
         namespace (see ``test_a_shared_agent_is_accepted_by_id`` below for
         the id-shaped, actually-shared case)."""
         theirs = _make_agent(seeded_app, seeded_app["admin_token"], "Admins Agent")
-        resp = _chat_or_skip(seeded_app, surface="web", agent_slug=theirs["slug"])
+        resp = _open_chat(seeded_app, surface="web", agent_slug=theirs["slug"])
         assert resp.status_code == 404, (
             "a foreign slug resolved — the caller would get a persona built on grants that are not theirs"
         )
@@ -197,13 +192,13 @@ class TestOwnership:
         ResourceGrantsRepository(conn).create(grp["id"], "agent", theirs["id"], assigned_by="admin1")
         conn.close()
 
-        resp = _chat_or_skip(seeded_app, surface="web", agent_slug=theirs["id"])
+        resp = _open_chat(seeded_app, surface="web", agent_slug=theirs["id"])
         assert resp.status_code == 201, resp.text
 
-        from src.repositories import chat_sessions_repo
+        from src.repositories import chat_session_repo
 
-        row = chat_sessions_repo().get(resp.json()["id"])
-        assert row.get("agent_id") == theirs["id"]
+        row = chat_session_repo().get_session(resp.json()["id"])
+        assert row.agent_id == theirs["id"]
 
     def test_a_restricted_principal_is_refused_not_crashed(self):
         """An agent session may not open a chat session — 403, not 500.
@@ -238,16 +233,7 @@ class TestTheWiringIsPresent:
     def _rail(self, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
 
-    def test_the_agents_page_offers_a_chat_action(self, seeded_app):
-        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "/chat?agent=" in resp.text, "no way to reach an agent from its card"
 
-    def test_the_work_in_progress_caveat_is_gone(self, seeded_app):
-        """It apologised for exactly the thing that now works."""
-        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
-        assert "Work in progress" not in resp.text
-        assert "Actually running them" not in resp.text
 
 
 class TestAgentSlugDeepLinkDoesNotRaceASessionDeepLink:
@@ -323,9 +309,9 @@ class TestEveryChatRouteRefusesARestrictedPrincipal:
         bodies = src.split("\n@router.")[1:]
         missing = set()
         for body in bodies:
-            if "async def " not in body:
+            if "def " not in body:
                 continue
-            name = body.split("async def ", 1)[-1].split("(", 1)[0]
+            name = body.split("def ", 1)[-1].split("(", 1)[0]
             guarded = "_reject_restricted_principal(user" in body or "_hide_restricted_principal(user" in body
             if 'user["' in body and not guarded:
                 missing.add(name)
@@ -353,7 +339,7 @@ class TestTheSessionSaysWhichAgentItRunsAs:
 
     def test_creating_a_session_reports_its_agent(self, seeded_app):
         agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Named On The Wire")
-        resp = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        resp = _open_chat(seeded_app, surface="web", agent_slug=agent["slug"])
         assert resp.status_code == 201, resp.text
         assert resp.json().get("agent_id") == agent["id"]
 
@@ -361,7 +347,7 @@ class TestTheSessionSaysWhichAgentItRunsAs:
         """Never null: an unnamed web session is attributed to the default
         agent, so a client tells "named" from "default" by comparing against the
         ``is_default`` row in ``GET /api/v1/agents`` — not by null-checking here."""
-        resp = _chat_or_skip(seeded_app, surface="web")
+        resp = _open_chat(seeded_app, surface="web")
         assert resp.status_code == 201, resp.text
 
         from src.repositories import agents_repo
@@ -370,7 +356,7 @@ class TestTheSessionSaysWhichAgentItRunsAs:
 
     def test_listing_sessions_reports_each_agent(self, seeded_app):
         agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Listed On The Wire")
-        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        created = _open_chat(seeded_app, surface="web", agent_slug=agent["slug"])
         assert created.status_code == 201, created.text
 
         listed = seeded_app["client"].get("/api/chat/sessions", headers=_auth(seeded_app["analyst_token"]))
@@ -719,7 +705,7 @@ class TestTheSessionListSaysWhoAnswered:
 
     def test_a_named_agent_is_named(self, seeded_app):
         agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Delivery Health")
-        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        created = _open_chat(seeded_app, surface="web", agent_slug=agent["slug"])
         assert created.status_code == 201, created.text
 
         row = _listed_row(seeded_app, created.json()["id"])
@@ -730,7 +716,7 @@ class TestTheSessionListSaysWhoAnswered:
     def test_the_default_agent_says_so(self, seeded_app):
         """The seeded default row is literally named "Default", so the flag —
         not the name — is what a client keys the instance's own brand on."""
-        created = _chat_or_skip(seeded_app, surface="web")
+        created = _open_chat(seeded_app, surface="web")
         assert created.status_code == 201, created.text
 
         row = _listed_row(seeded_app, created.json()["id"])
@@ -743,7 +729,7 @@ class TestTheSessionListSaysWhoAnswered:
         false claim about who answered, built out of information we still hold.
         """
         agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Revenue QA")
-        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        created = _open_chat(seeded_app, surface="web", agent_slug=agent["slug"])
         assert created.status_code == 201, created.text
 
         gone = seeded_app["client"].delete(f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"]))

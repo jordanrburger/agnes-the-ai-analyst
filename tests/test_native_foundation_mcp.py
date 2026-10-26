@@ -251,13 +251,6 @@ def _ticket(session_id: str, scope: str) -> dict:
     return {"Authorization": f"Bearer {ticket_repo().mint(session_id, scope, ttl_seconds=300)}"}
 
 
-@pytest.fixture
-def kai_enabled(monkeypatch):
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 48)
-    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
-    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
-    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
 
 
 @pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm", "kai_mcp", "kai_session", "kai_otlp"])
@@ -295,15 +288,6 @@ def test_a_foundation_ticket_opens_no_other_broker_route(seeded_app, path, body)
     assert resp.status_code != 200
 
 
-def test_a_foundation_ticket_cannot_reach_the_kai_surface(seeded_app, kai_enabled):
-    session_id = _native_session()
-    headers = _ticket(session_id, "foundation_mcp")
-    refused = seeded_app["client"].post("/api/kai/mcp", headers=headers, content=b"{}")
-    assert refused.status_code == 401
-    assert refused.json()["detail"] == "ticket_scope_mismatch"
-    for path in ("/api/kai/tickets", "/api/kai/workspace"):
-        method = seeded_app["client"].post if path.endswith("tickets") else seeded_app["client"].get
-        assert method(path, headers=headers).status_code in (401, 403)
 
 
 def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
@@ -313,16 +297,11 @@ def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
         assert seeded_app["client"].get(path, headers=headers).status_code in (401, 403, 404, 405), path
 
 
-def test_the_kai_tool_ticket_cannot_open_the_foundation_route(seeded_app, kai_enabled):
-    from app.api import kai as kai_mod
-
-    assert kai_mod._EGRESS_SCOPES["mcp"] == "kai_mcp"
-    assert "foundation_mcp" not in kai_mod._EGRESS_SCOPES.values()
 
 
 @pytest.fixture
 def forwarded(monkeypatch):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     captured: list = []
 
@@ -350,8 +329,8 @@ def forwarded(monkeypatch):
         async def aclose(self):
             return None
 
-    monkeypatch.setattr(kai_mod.httpx, "AsyncClient", _Client)
-    monkeypatch.setattr(kai_mod, "_mcp_internal_base", lambda: "http://mcp.invalid")
+    monkeypatch.setattr(foundation.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(foundation, "_mcp_internal_base", lambda: "http://mcp.invalid")
     return captured
 
 
@@ -440,11 +419,11 @@ def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, 
 
 
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID, AgnesMCPOAuthProvider
 
     session_id = _native_session()
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     accepted = asyncio.run(AgnesMCPOAuthProvider().load_access_token(token))
     assert accepted is not None
     assert accepted.client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID
@@ -452,11 +431,11 @@ def test_the_brokered_token_is_registered_for_the_foundation_transport_and_label
 
 
 def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_the_admin_gate_closed(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.pat_resolver import resolve_token_to_user
 
     session_id = _native_session("admin@test.com")
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     user, reason = resolve_token_to_user(None, token)
     assert reason is None
     assert user["id"] == "admin1"
@@ -464,34 +443,24 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_app):
-    from app.api import kai as kai_mod
-
-    kai_mod._mcp_token_cache.clear()
-    session_id = _native_session()
-    native = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
-    kai = kai_mod._mint_mcp_access_token(session_id)
-    assert native != kai
-    assert verify_token(kai).get("admin_gate_closed") is None
-    assert verify_token(kai)["scope"] == "mcp-oauth"
-    assert verify_token(native)["admin_gate_closed"] is True
-    assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai
 
 
 def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
     admin_route = "/api/admin/server-config"
     assert client.get(admin_route, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).status_code == 200
 
     session_id = _native_session("admin@test.com")
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     refused = client.get(admin_route, headers={"Authorization": f"Bearer {token}"})
     assert refused.status_code == 403
-
+    from app.api import kai as kai_mod
     kai_token = kai_mod._mint_mcp_access_token(session_id)
     assert client.get(admin_route, headers={"Authorization": f"Bearer {kai_token}"}).status_code == 200
+
+
 
 
 def _make_user():
@@ -521,7 +490,7 @@ def _make_agent(owner_id: str, **modes) -> str:
 
 
 def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_owner(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.pat_resolver import resolve_token_to_user
     from app.auth.session_principal import AgentPrincipal
 
@@ -529,7 +498,7 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
     agent_id = _make_agent(owner_id, tables_mode="selected")
     session_id = _native_session(email, agent_id=agent_id)
 
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     claims = verify_token(token)
     assert claims["typ"] == "agent_session"
     assert claims["sub"] == f"agent-session:{session_id}"
@@ -543,7 +512,7 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
 def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch):
     from fastapi import HTTPException
 
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     session_id = _native_session()
     real = chat_session_repo().get_session(session_id)
@@ -554,10 +523,10 @@ def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch)
         agent_id = None
 
     monkeypatch.setattr(
-        kai_mod, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
+        foundation, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
     )
     with pytest.raises(HTTPException) as exc:
-        kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+        foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     assert (exc.value.status_code, exc.value.detail) == (403, "mcp_not_available_to_co_session")
 
 
@@ -579,9 +548,9 @@ def live_foundation_stack(seeded_app_fresh, monkeypatch):
         kwargs.setdefault("base_url", "http://localhost:8000")
         return real_client(transport=httpx.ASGITransport(app=app), **kwargs)
 
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
-    monkeypatch.setattr(kai_mod.httpx, "AsyncClient", _in_process)
+    monkeypatch.setattr(foundation.httpx, "AsyncClient", _in_process)
     return seeded_app_fresh
 
 
@@ -651,13 +620,13 @@ def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
 
 
 def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
     own = client.get("/api/me", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).json()
     assert own["is_admin"] is True
 
-    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    token = foundation._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
     me = client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert me["is_admin"] is False
     assert me["admin_elevated"] is False
@@ -690,12 +659,53 @@ def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
 
 
 def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
-    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    token = foundation._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
     for scheme in ("Bearer", "bearer", "BEARER"):
         me = client.get("/api/me", headers={"Authorization": f"{scheme} {token}"}).json()
         assert me["is_admin"] is False
     own = client.get("/api/me", headers={"Authorization": f"bearer {seeded_app['admin_token']}"}).json()
     assert own["is_admin"] is True
+
+
+@pytest.fixture
+def kai_enabled(monkeypatch):
+    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 48)
+    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
+    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
+    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
+    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
+
+
+def test_a_foundation_ticket_cannot_reach_the_kai_surface(seeded_app, kai_enabled):
+    session_id = _native_session()
+    headers = _ticket(session_id, "foundation_mcp")
+    refused = seeded_app["client"].post("/api/kai/mcp", headers=headers, content=b"{}")
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == "ticket_scope_mismatch"
+    for path in ("/api/kai/tickets", "/api/kai/workspace"):
+        method = seeded_app["client"].post if path.endswith("tickets") else seeded_app["client"].get
+        assert method(path, headers=headers).status_code in (401, 403)
+
+
+def test_the_kai_tool_ticket_cannot_open_the_foundation_route(seeded_app, kai_enabled):
+    from app.api import kai as kai_mod
+
+    assert kai_mod._EGRESS_SCOPES["mcp"] == "kai_mcp"
+    assert "foundation_mcp" not in kai_mod._EGRESS_SCOPES.values()
+
+
+def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_app):
+    from app.api import kai as kai_mod
+
+    kai_mod._mcp_token_cache.clear()
+    session_id = _native_session()
+    native = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    kai = kai_mod._mint_mcp_access_token(session_id)
+    assert native != kai
+    assert verify_token(kai).get("admin_gate_closed") is None
+    assert verify_token(kai)["scope"] == "mcp-oauth"
+    assert verify_token(native)["admin_gate_closed"] is True
+    assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai

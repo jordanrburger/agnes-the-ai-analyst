@@ -13,18 +13,20 @@ whether that is a retry or a skip.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
-from connectors.llm.exceptions import LLMError
+from connectors.llm.exceptions import LLMAuthError, LLMError, LLMModelNotFoundError, LLMQuotaExhaustedError
 from src.observability.llm_context import llm_context
-from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic
+from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic, is_probe
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
     FAILURE_TYPES,
+    NO_REACTION,
     OUTCOME_TYPES,
     PROMPT_VERSION,
     SENTIMENTS,
@@ -32,16 +34,45 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-#: Response budget. The schema has 16 short fields; 800 is comfortable and
-#: caps the cost of a model that decides to be verbose.
-MAX_RESPONSE_TOKENS = 800
-SIGNALS_MAX_RESPONSE_TOKENS = 1200
+MAX_RESPONSE_TOKENS = 4800
 
 
 class FacetExtractionError(RuntimeError):
     """The LLM call failed or returned nothing usable for this conversation."""
+
+
+_REFUSAL_KINDS: tuple[tuple[type[LLMError], str], ...] = (
+    (LLMModelNotFoundError, "model_not_found"),
+    (LLMAuthError, "auth"),
+    (LLMQuotaExhaustedError, "quota_exhausted"),
+)
+
+_REFUSAL_PATTERN = re.compile(r"provider_refused:(model_not_found|auth|quota_exhausted):([^\s]+?): (.*)", re.DOTALL)
+
+
+class FacetsProviderRefused(RuntimeError):
+    def __init__(self, kind: str, model: str, cause: BaseException):
+        self.kind = kind
+        self.model = model
+        self.cause = cause
+        super().__init__(f"provider_refused:{kind}:{model}: {cause}")
+
+
+def provider_refusal(exc: BaseException, model: str) -> FacetsProviderRefused | None:
+    cause = getattr(exc, "__cause__", None)
+    for error_type, kind in _REFUSAL_KINDS:
+        if isinstance(cause, error_type):
+            return FacetsProviderRefused(kind, model, cause)
+    return None
+
+
+def parse_provider_refusal(error: str | None) -> dict | None:
+    match = _REFUSAL_PATTERN.match(error or "")
+    if match is None:
+        return None
+    return {"kind": match.group(1), "model": match.group(2), "detail": match.group(3)}
 
 
 def _str(value: Any, default: str = "") -> str:
@@ -63,13 +94,6 @@ def _bool(value: Any, default: bool = False) -> bool:
 
 def _enum(value: Any, allowed: tuple[str, ...], default: str) -> str:
     return value if isinstance(value, str) and value in allowed else default
-
-
-def _clamp_int(value: Any, lo: int, hi: int, default: int) -> int:
-    try:
-        return max(lo, min(hi, int(value)))
-    except (TypeError, ValueError):
-        return default
 
 
 def _clamp_float(value: Any, lo: float, hi: float, default: float) -> float:
@@ -95,8 +119,7 @@ def _parse_llm(payload: dict) -> LlmFacets:
         user_acknowledgment=_bool(payload.get("user_acknowledgment")),
         follow_up_question=_bool(payload.get("follow_up_question")),
         task_completed=_bool(payload.get("task_completed")),
-        estimated_satisfaction=_clamp_int(payload.get("estimated_satisfaction"), 1, 5, 3),
-        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, "neutral"),
+        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, NO_REACTION),
         task_success_confidence=_clamp_float(payload.get("task_success_confidence"), 0.0, 1.0, 0.0),
         explicit_feedback=_str(payload.get("explicit_feedback")),
     )
@@ -114,6 +137,7 @@ class Facets:
     extracted_at: datetime
     prompt_version: int = PROMPT_VERSION
     knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
+    is_probe: bool = False
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -126,35 +150,41 @@ class Facets:
         return {
             "source": rec.source,
             "thread_id": rec.thread_id,
+            "user_id": rec.user_id,
+            "agent_id": rec.agent_id,
             "conversation_start": rec.conversation_start,
             "conversation_end": rec.conversation_end,
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
-            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
+            "knowledge_signals": [
+                signal.to_dict() for signal in self.knowledge_signals if signal.kind != PERSONAL_KIND
+            ],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,
             "tools_used": list(det.tools_used),
             "tool_count_by_name": dict(det.tool_count_by_name),
             "tool_error_count": det.tool_error_count,
+            "tool_error_count_by_name": dict(det.tool_error_count_by_name),
             "last_message_role": det.last_message_role,
             "assistant_responded_after_last_tool": det.assistant_responded_after_last_tool,
             "final_assistant_message_complete": det.final_assistant_message_complete,
             "is_very_short_conversation": det.is_very_short_conversation,
             "is_very_long_conversation": det.is_very_long_conversation,
             "abandonment_risk_score": det.abandonment_risk_score,
+            "is_probe": self.is_probe,
             # llm
             "task_summary": llm.task_summary,
             "task_label": llm.task_label,
-            "task_category": llm.task_category,
+            "task_category": None if self.is_probe else llm.task_category,
             "outcome_type": llm.outcome_type,
             "improvement_suggestion": llm.improvement_suggestion,
             "conversation_completed": llm.conversation_completed,
             "user_acknowledgment": llm.user_acknowledgment,
             "follow_up_question": llm.follow_up_question,
             "task_completed": llm.task_completed,
-            "estimated_satisfaction": llm.estimated_satisfaction,
+            "estimated_satisfaction": None,
             "user_sentiment": llm.user_sentiment,
             "task_success_confidence": llm.task_success_confidence,
             "explicit_feedback": llm.explicit_feedback,
@@ -188,6 +218,7 @@ def extract_facets(
     model: str,
     timeout_s: float | None = None,
     knowledge_signals: bool = False,
+    personal_signals: bool = False,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
@@ -200,6 +231,8 @@ def extract_facets(
     decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
+    if is_probe(record):
+        return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
     prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
 
     # Tag the ledger row this call will produce. `llm_context` is a
@@ -215,10 +248,10 @@ def extract_facets(
         ):
             payload = extractor.extract_json(
                 prompt=prompt,
-                max_tokens=SIGNALS_MAX_RESPONSE_TOKENS if knowledge_signals else MAX_RESPONSE_TOKENS,
-                json_schema=facet_schema(knowledge_signals=knowledge_signals),
+                max_tokens=MAX_RESPONSE_TOKENS,
+                json_schema=facet_schema(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 schema_name="conversation_facets",
-                system=system_prompt(knowledge_signals=knowledge_signals),
+                system=system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
@@ -237,10 +270,53 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=model,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         knowledge_signals=(
             parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages))
             if knowledge_signals
             else ()
         ),
+    )
+
+
+PROBE_MODEL = "deterministic"
+
+_PROBE_LLM = LlmFacets(
+    task_summary="",
+    task_label="",
+    task_category="",
+    outcome_type="other",
+    task_succeeded=None,
+    failure_type="",
+    failure_detail="",
+    improvement_suggestion="",
+    conversation_completed=False,
+    user_acknowledgment=False,
+    follow_up_question=False,
+    task_completed=False,
+    user_sentiment=NO_REACTION,
+    task_success_confidence=0.0,
+    explicit_feedback="",
+)
+
+_PROBE_RECONCILED = Reconciled(
+    task_succeeded=False,
+    failure_category=None,
+    is_technical_failure=False,
+    failure_type="",
+    failure_detail="",
+    success_signal_source="probe",
+)
+
+
+def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool) -> Facets:
+    return Facets(
+        record=record,
+        deterministic=deterministic,
+        llm=_PROBE_LLM,
+        reconciled=_PROBE_RECONCILED,
+        model=PROBE_MODEL,
+        extracted_at=datetime.now(UTC),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        is_probe=True,
     )

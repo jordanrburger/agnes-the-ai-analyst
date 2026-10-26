@@ -39,6 +39,7 @@ class Surface(str, Enum):
     SLACK_THREAD = "slack_thread"
     TEAMS_DM = "teams_dm"
     API = "api"
+    CHANNEL = "channel"
 
 
 class SessionState(str, Enum):
@@ -109,7 +110,16 @@ class ChatSession:
     profile_context: Optional[dict] = None
     origin: Optional[str] = None
     private_since: datetime | None = None
+    knowledge_repository_touched_at: datetime | None = None
     delegated_from: str | None = None
+    agent_thread: str | None = None
+    thread_agent_post_seq: int = 0
+    thread_read_seq: int = 0
+    thread_segment_started_at: datetime | None = None
+    thread_segment_token_base: int = 0
+    thread_closed_at: datetime | None = None
+    thread_created_by: str | None = None
+    channel_thread_id: str | None = None
 
 
 @dataclass
@@ -161,6 +171,13 @@ class ChatMessage:
     llm_calls: Optional[int] = None
     llm_duration_ms: Optional[int] = None
     llm_ttfb_ms: Optional[int] = None
+
+
+@dataclass
+class ConversationHead:
+    first_question: str
+    questions: int
+    last_speaker: str | None
 
 
 @dataclass

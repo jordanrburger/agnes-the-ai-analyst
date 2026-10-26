@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 
 import pytest
@@ -325,3 +327,43 @@ def test_the_reader_listing_leaves_out_an_annotation_that_no_longer_applies(tmp_
     assert after.json()["annotations"] == []
     model = client.get("/api/semantic-models/retail.yaml", headers=_auth(token))
     assert "Sentinel" not in model.text
+
+
+def test_a_source_gap_promotes_to_a_semantic_proposal_with_its_evidence(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import improvement_proposals_repo
+
+    client, token = _setup(tmp_path, monkeypatch, pg_engine)
+    gap = improvement_proposals_repo().create(
+        action="create",
+        subject="orders sentinel",
+        target_kind="source_gap",
+        payload={"title": "orders sentinel", "statement": "Treat N/A in orders as null."},
+        created_by="improvement-agent",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c1",
+                "user_id": "u1",
+                "signal_kind": "source_gap",
+                "statement": "orders uses N/A for missing values",
+                "evidence_quote": "quote",
+            }
+        ],
+    )
+    response = client.post(
+        f"/api/memory/proposals/{gap['id']}/promotion",
+        json={
+            "to": "semantic_model",
+            "address": f"{MODEL_ID}#dataset:orders/ai_context",
+            "op": "append_caveat",
+            "new_text": "Sentinel 'N/A' stands in for null.",
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    promoted = response.json()
+    assert promoted["target_kind"] == "semantic_model" and promoted["id"] != gap["id"]
+    assert sorted(e["evidence_kind"] for e in promoted["evidence"]) == ["reviewer", "signal"]
+    closed = improvement_proposals_repo().get(gap["id"], reader=MemoryReader.organisation())
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "promoted")

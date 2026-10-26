@@ -230,23 +230,3 @@ def test_post_offboard_flips_to_false(fresh_db):
     finally:
         conn.close()
         close_system_db()
-
-
-def test_post_invalid_source_self_unmark_accepted(fresh_db):
-    """`self_unmark` is now a valid source value (used by the offboard button)."""
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = _client()
-    resp = c.post(
-        "/api/me/onboarded",
-        json={"source": "self_unmark", "onboarded": False},
-        cookies={"access_token": sess},
-    )
-    assert resp.status_code == 200

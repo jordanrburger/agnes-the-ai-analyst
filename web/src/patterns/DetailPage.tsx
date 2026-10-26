@@ -1,24 +1,30 @@
-import type { ReactNode } from 'react'
+import { IconButton } from './IconButton'
+import { ChevronsDownUp, ChevronsUpDown } from '@keboola/design/icons'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { withSideNav } from './SideNavPage'
+import { useScrollToHash } from './scrollToHash'
 
 export interface DetailSection {
   id: string
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
 }
 
-export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
+export type DetailHeader = PageHeaderProps
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>
@@ -30,15 +36,54 @@ export interface DetailPageProps<T> {
   failed?: ReactNode
   notFound: ReactNode // shown when query.error is ApiError with status 404
   wide?: boolean
+  stickyAside?: boolean
+  sectionsBar?: boolean
   variant?: 'default' | 'showcase'
+  nav?: ReactNode
   children?: ReactNode
+}
+
+const SECTIONS_BAR_HEIGHT = 24
+const SECTIONS_COLUMN_GAP = 14
+
+const SECTIONS_BAR_STYLE = {
+  display: 'flex',
+  justifyContent: 'flex-end',
+  alignItems: 'center',
+  gap: 2,
+  height: SECTIONS_BAR_HEIGHT,
+} as const
+
+const SECTIONS_BUTTON_STYLE = {
+  width: SECTIONS_BAR_HEIGHT,
+  height: SECTIONS_BAR_HEIGHT,
+  minWidth: SECTIONS_BAR_HEIGHT,
+  padding: 0,
+  color: 'var(--ds-text-muted)',
+} as const
+
+function readAnchor(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return decodeURIComponent(window.location.hash.slice(1))
+  } catch {
+    return ''
+  }
 }
 
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-function Section({ section }: { section: DetailSection }) {
+function Section({
+  section,
+  open,
+  onOpenChange,
+}: {
+  section: DetailSection
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   if (section.frame === false) {
     return (
       <section
@@ -54,6 +99,9 @@ function Section({ section }: { section: DetailSection }) {
           {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
         </div>
         {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
+        {section.description && (
+          <p className="pattern-section__description">{section.description}</p>
+        )}
         <div className="detail-page__open-body">{section.body}</div>
         {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
       </section>
@@ -65,8 +113,12 @@ function Section({ section }: { section: DetailSection }) {
       title={section.title}
       badges={section.badges}
       meta={section.meta}
+      description={section.description}
       actions={section.actions}
       collapsible={section.collapsible}
+      icon={section.icon}
+      open={open}
+      onOpenChange={onOpenChange}
       tone={section.tone}
     >
       {section.body}
@@ -92,19 +144,40 @@ export function DetailPage<T>({
   failed,
   notFound,
   wide = false,
+  stickyAside = false,
+  sectionsBar = false,
   variant = 'default',
+  nav,
   children,
 }: DetailPageProps<T>) {
-  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
+  const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
+  const [anchor, setAnchor] = useState(readAnchor)
+  useEffect(() => {
+    const onHash = () => {
+      const id = readAnchor()
+      setAnchor(id)
+      if (id) setOpenIds((prev) => ({ ...prev, [id]: true }))
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useScrollToHash(query.data !== undefined)
+  if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
-    if (isNotFound(query.error)) return <>{notFound}</>
-    return failed !== undefined ? <>{failed}</> : null
+    if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
+    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
   }
   const entity = query.data as T
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
-  return (
+  const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const isOpen = (s: DetailSection) =>
+    openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
+  const setAll = (open: boolean) =>
+    setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
+  return withSideNav(
+    nav,
     <>
       <div className="detail-page" data-variant={variant}>
         <PageHeader {...header(entity)} />
@@ -114,12 +187,47 @@ export function DetailPage<T>({
           data-aside={asideSections.some((s) => s.frame) ? 'framed' : undefined}
         >
           <div className="detail-page__main">
+            {!single && sectionsBar && foldable.length > 1 && (
+              <div role="group" aria-label="All sections" style={SECTIONS_BAR_STYLE}>
+                <IconButton
+                  variant="invisible"
+                  size="icon"
+                  label="Expand all"
+                  style={SECTIONS_BUTTON_STYLE}
+                  onClick={() => setAll(true)}
+                >
+                  <ChevronsUpDown aria-hidden size={15} />
+                </IconButton>
+                <IconButton
+                  variant="invisible"
+                  size="icon"
+                  label="Collapse all"
+                  style={SECTIONS_BUTTON_STYLE}
+                  onClick={() => setAll(false)}
+                >
+                  <ChevronsDownUp aria-hidden size={15} />
+                </IconButton>
+              </div>
+            )}
             {(single ? asideSections : mainSections).map((s) => (
-              <Section key={s.id} section={s} />
+              <Section
+                key={s.id}
+                section={s}
+                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
+              />
             ))}
           </div>
           {!single && asideSections.length > 0 && (
-            <div className="detail-page__aside">
+            <div
+              className="detail-page__aside"
+              data-sticky={stickyAside ? '' : undefined}
+              style={
+                sectionsBar && foldable.length > 1
+                  ? { marginTop: SECTIONS_BAR_HEIGHT + SECTIONS_COLUMN_GAP }
+                  : undefined
+              }
+            >
               {asideSections.map((s) => (
                 <Section key={s.id} section={{ ...s, frame: s.frame ?? false }} />
               ))}
@@ -128,6 +236,6 @@ export function DetailPage<T>({
         </div>
       </div>
       {children}
-    </>
+    </>,
   )
 }

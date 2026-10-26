@@ -101,19 +101,25 @@ def test_notify_empty_inputs_no_post(monkeypatch):
     assert calls == []
 
 
-def test_notify_webhook_raising_is_swallowed(monkeypatch):
+def test_notify_webhook_raising_is_swallowed(monkeypatch, caplog):
     """A webhook POST that raises must NOT propagate — best-effort contract."""
     from app.services import sync_notifier
 
-    monkeypatch.setattr(sync_notifier, "_alert_webhook_url", lambda: "https://hooks.example.com/x")
+    monkeypatch.setattr(sync_notifier, "_alert_webhook_url", lambda: "https://hooks.example.com/x/SECRETpath")
+    posted: list = []
 
-    def _boom(*a, **kw):
+    def _boom(url, *a, **kw):
+        posted.append(url)
         raise RuntimeError("network down")
 
     monkeypatch.setattr(sync_notifier.httpx, "post", _boom)
 
-    # Must not raise.
-    sync_notifier.notify_sync_failure(failed_tables=[{"table": "t", "error": "e"}], fatal=None)
+    with caplog.at_level("ERROR"):
+        result = sync_notifier.notify_sync_failure(failed_tables=[{"table": "t", "error": "e"}], fatal=None)
+    assert result is None
+    assert posted == ["https://hooks.example.com/x/SECRETpath"]
+    assert "webhook POST failed (URL redacted, host https://hooks.example.com)" in caplog.text
+    assert "SECRETpath" not in caplog.text
 
 
 # ── post_webhook URL redaction (#648 review: webhook URL is a credential) ──
@@ -288,23 +294,29 @@ def test_notify_sync_completed_empty_views_no_publish(monkeypatch):
     assert called["n"] == 0
 
 
-def test_notify_sync_completed_publish_raising_is_swallowed(monkeypatch):
+def test_notify_sync_completed_publish_raising_is_swallowed(monkeypatch, caplog):
     """A dropped desktop notification must never break the sync."""
     from app.services import sync_notifier
 
     monkeypatch.setattr(
         sync_notifier,
         "users_repo",
-        lambda: type("R", (), {"list_all": staticmethod(lambda: [_active_user("alice")])})(),
+        lambda: type("R", (), {"list_all": staticmethod(lambda: [_active_user("alice"), _active_user("bob")])})(),
     )
+    delivered: list = []
 
     def _boom(user, payload, **kw):
-        raise RuntimeError("coordination backend down")
+        if user == "alice":
+            raise RuntimeError("coordination backend down")
+        delivered.append((user, payload["source"]))
 
     monkeypatch.setattr(sync_notifier, "publish_notification", _boom)
 
-    # Must not raise.
-    sync_notifier.notify_sync_completed({"keboola": ["orders"]})
+    with caplog.at_level("WARNING"):
+        result = sync_notifier.notify_sync_completed({"keboola": ["orders"]})
+    assert result is None
+    assert delivered == [("bob", "keboola")]
+    assert "sync-completed notification dropped for user alice, source keboola" in caplog.text
 
 
 def test_sync_completed_is_never_kept_in_the_inbox(monkeypatch):

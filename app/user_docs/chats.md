@@ -48,6 +48,29 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### When your administrator changes the chat runtime
+
+{{ brand }} can run chats on more than one runtime, and your administrator may
+switch between them. Your conversations carry over: the next message in an
+existing chat simply continues on the new runtime, with the same history and
+the files {{ brand }} saved for it. The first answer after a switch may take a
+little longer while the new runtime starts and reads the conversation so far.
+
+Files that a chat only kept in its working area and never saved to
+`outputs/` do not come across; if the old runtime is still available,
+{{ brand }} copies what it can before letting it go. Save anything you want
+to keep as an output.
+
+### Following what {{ brand }} is doing
+
+While {{ brand }} works, a single line under its message says what it is
+doing right now, such as "Querying orders", with a timer once a step takes a
+while. When the answer is done, the line folds into a short summary such as
+"4 steps · 1 retried". Open it to see each step by name, the result of a
+query as a table, or what went wrong in plain words. If a step needed a
+connection you don't have yet, a line under the steps says which one and
+links to where you can connect it.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -62,12 +85,19 @@ there is usually another route.
 
 ### When {{ brand }} asks for permission
 
-Some actions pause and ask you first. The request appears in the
-conversation with buttons such as **Allow once**, **Allow for session** and
-**Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
-wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you. In a conversation about an artifact, every write asks
-for approval; there is no **Allow for session**.
+Foreground commands have an execution time limit. If a command exceeds it,
+{{ brand }} stops the command and reports the timeout. Time spent waiting for
+your approval does not count toward that execution limit.
+
+Some actions pause and ask you first, such as publishing or sharing
+something, deleting, or running a command. The request appears as a
+question, with buttons named for what happens: **Share** /
+**Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
+planning** for a proposed plan. Read what it wants to do before approving.
+Saying no is always safe: {{ brand }} stops that action and tells you.
+Creating something only you can see, or a new version of your own private
+artifact, doesn't ask: the result appears in the conversation with **Open**
+and **Undo**. In a conversation about an artifact, every write asks.
 
 When {{ brand }} uses its built-in artifact tools to write to an
 [artifact](/documentation/artifacts) — posting a comment, replying to one,
@@ -128,11 +158,15 @@ at all, its artifacts come back to the box even when you had staged others
 meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
 remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, or you open
-another conversation meanwhile, the text is still there to send again. What you
-are typing is also kept if you reload the page in the same browser tab, until
-the message has actually gone out; opening a link that starts the chat with a
-question puts that question in the box instead.
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again, and if you open another conversation meanwhile it
+waits in the conversation you wrote it for. Each conversation keeps its own
+unsent text: switching conversations shows the text you left in that one, and
+what you typed in a new chat you did not send is waiting in the message box the
+next time you start a new chat. Only the text is kept this way, not files you
+attached. Unsent text is also kept if you reload the page in the same browser tab,
+until the message has actually gone out; opening a link that starts the chat
+with a question puts that question in the box instead.
 
 ### If you reload while an answer is being written
 
@@ -155,6 +189,16 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
+### If a conversation's earlier messages don't load
+
+When {{ brand }} is busy or your connection drops, opening a conversation can
+fail to load its earlier messages. The conversation then says "Couldn't load
+the earlier messages in this conversation. Nothing is lost." at the top, with
+a **Retry** button. Nothing was deleted, and an answer that is being written
+keeps arriving below. Press **Retry** to load the earlier messages again; if
+an answer is still being written, they load once it finishes. {{ brand }} also
+tries again by itself after each answer finishes.
+
 ### If the server restarts while an answer is being written
 
 When your administrator has turned on durable answers, an answer that is being
@@ -168,6 +212,15 @@ progress, is lost. For a short moment after the restart the page says
 answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
+
+### If the sandbox stops while an answer is being written
+
+If the sandbox running an answer stops partway through, {{ brand }} starts a
+new one and continues the answer by itself, up to two times. The conversation
+keeps what the stopped sandbox had done, marked "The sandbox stopped at this
+point", and the answer continues below it. Files the answer wrote are kept;
+software it installed may have to be installed again. If the sandbox stops a
+third time, the answer ends there and you can ask again.
 
 ### Stopping an answer
 
@@ -228,6 +281,30 @@ one of those conversations finishes its turn or is deleted — so a script
 should start conversations one at a time and retry a refused start with a
 backoff, not a fixed delay.
 
+## What an answer shows you
+
+### What the answer rests on
+
+When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
+
+**How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
+
+An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
+
+### What you can do with an answer
+
+Every answer keeps a quiet row of actions in view:
+
+- **Copy** copies the answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+
+### Pointing at a table, artifact or person
+
+Type **@** in the message box to pick a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean.
+
 ## The chats list
 
 [Chats](/chats) holds every conversation you have had, with the agent that
@@ -235,9 +312,13 @@ ran it and when you last touched it. It is where you find old work and tidy
 up.
 
 - **Search** by title, agent name or where the conversation happened.
-- **Show** active conversations (the default), archived ones, or all of
-  them, and narrow to **Pinned only** or **Shared only**.
-- **Sort** the list, for example by most recent.
+- **Tabs** pick which conversations you see: **Active** (the default),
+  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  Search looks inside the open tab and offers to show matches from All.
+- **Filter** narrows by agent or by where the conversation happened, when
+  there is more than one.
+- **Display** orders the list: most recent first, oldest first, by name, or
+  by agent. Pinned conversations stay at the top.
 - **Row menu** (the "⋮" on each row): **Pin** / **Unpin**, **Rename**,
   **Archive** / **Restore** and **Delete**.
 - **Several at once.** Tick the checkboxes that appear when you hover over
@@ -278,7 +359,7 @@ Click **+** next to the message box to add a file:
 |---|---|---|
 | Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
+| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
@@ -340,7 +421,7 @@ Good to know:
   access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
   are tried again later; ask your administrator. When conversion does not
   happen, the assistant is told the file could not be read. An administrator can
-  turn the conversion off or change its limits in server configuration.
+  turn the conversion off or change its limits in Instance settings.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -451,7 +532,8 @@ it; otherwise nothing about it — not even its title — is shown.
 Other users cannot open your conversations. A shared (co-drive)
 conversation is a new, separate conversation that everyone in it can see;
 it carries over only the original conversation's title, not its messages.
-Admins can read conversation transcripts — see
+Admins, or on an instance that uses super admin mode only the people given
+Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 
@@ -511,4 +593,4 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Server config](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

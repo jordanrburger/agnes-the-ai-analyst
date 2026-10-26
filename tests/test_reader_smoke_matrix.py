@@ -8,7 +8,14 @@ import sys
 
 import pytest
 
-from tests.fixtures.analyst_bootstrap import NONEXISTENT_TABLE
+from tests.fixtures.analyst_bootstrap import (
+    ANALYST_EMAIL,
+    ANALYST_PASSWORD,
+    NONEXISTENT_TABLE,
+    _mint_pat,
+    init_zero_grants_workspace,
+    start_test_server,
+)
 
 
 # Use `python -m cli.main` (not the `.venv/bin/agnes` shim) for the same
@@ -34,8 +41,35 @@ READER_COMMANDS = [
 ]
 
 
+@pytest.fixture(scope="module")
+def _module_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("reader_smoke")
+
+
+@pytest.fixture(scope="module")
+def module_server(_module_dir):
+    with start_test_server(_module_dir) as handle:
+        yield handle
+
+
+@pytest.fixture(scope="module")
+def module_zero_grants_workspace(_module_dir, module_server):
+    pat = _mint_pat(
+        module_server.url, ANALYST_EMAIL, ANALYST_PASSWORD, name="test-pat-no-grants",
+    )
+    return init_zero_grants_workspace(_module_dir, module_server, pat)
+
+
+def _tree_state(root):
+    return sorted(
+        (str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns)
+        for p in root.rglob("*")
+        if p.is_file()
+    )
+
+
 @pytest.mark.parametrize("cmd", READER_COMMANDS, ids=lambda c: " ".join(c[3:]) if len(c) > 3 else "agnes")
-def test_reader_does_not_crash_on_zero_grants(zero_grants_workspace, fastapi_test_server, cmd):
+def test_reader_does_not_crash_on_zero_grants(module_zero_grants_workspace, module_server, _module_dir, cmd):
     """No-traceback contract: every reader CLI command on a zero-grants workspace
     must exit cleanly via Typer's error path (any non-zero rc with a friendly
     Error: message), NOT via a raw Python traceback.
@@ -46,13 +80,15 @@ def test_reader_does_not_crash_on_zero_grants(zero_grants_workspace, fastapi_tes
     stderr starts with "Error: " (or is empty for success), never a Python
     `Traceback (most recent call last):` block.
     """
+    workspace = module_zero_grants_workspace
     env = os.environ.copy()
-    env["AGNES_LOCAL_DIR"] = str(zero_grants_workspace)
-    env["AGNES_SERVER"] = fastapi_test_server.url
-    # Token already saved by `agnes init` during fixture setup; AGNES_TOKEN
-    # env override would defeat that. Leave it unset and let cli.config read
-    # the saved token.json.
-    result = subprocess.run(cmd, cwd=zero_grants_workspace, env=env,
+    env["AGNES_LOCAL_DIR"] = str(workspace)
+    env["AGNES_SERVER"] = module_server.url
+    watched = [workspace]
+    before = [_tree_state(d) for d in watched]
+    result = subprocess.run(cmd, cwd=workspace, env=env,
                             capture_output=True, text=True, timeout=30)
     assert "Traceback" not in result.stderr, \
         f"{cmd} threw a Python traceback (forbidden by reader contract):\nstderr={result.stderr}"
+    assert [_tree_state(d) for d in watched] == before, \
+        f"{cmd} wrote to the workspace; a reader must not (keep it off the shared fixture)"

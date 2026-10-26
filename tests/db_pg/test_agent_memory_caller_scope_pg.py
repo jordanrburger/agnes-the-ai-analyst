@@ -19,7 +19,6 @@ def shared_agent(state_backend, seeded_app_both):
     from app.chat.types import Surface
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import (
-        agent_memories_repo,
         agents_repo,
         chat_session_repo,
         resource_grants_repo,
@@ -43,15 +42,17 @@ def shared_agent(state_backend, seeded_app_both):
         for email in ("admin@test.com", "analyst@test.com", "colleague2@test.com")
     }
     owner_note = str(uuid.uuid4())
-    agent_memories_repo().create(
-        id=owner_note,
-        agent_id=agent_id,
-        owner_user_id="admin1",
-        content=OWNER_NOTE,
-        source_session_id=sessions["admin@test.com"].id,
-        status="active",
-        written_by_user_id="admin1",
-    )
+    if state_backend == "pg":
+        from tests._notebook import add_note
+
+        add_note(
+            agent_id,
+            owner_note,
+            OWNER_NOTE,
+            status="active",
+            written_by="admin1",
+            source_session_id=sessions["admin@test.com"].id,
+        )
     return {
         "env": seeded_app_both,
         "backend": state_backend,
@@ -62,14 +63,13 @@ def shared_agent(state_backend, seeded_app_both):
 
 
 def _notebook(session) -> str:
-    from app.api.kai import _agent_workspace_members
+    from app.chat.session_memory import note_files, select_session_memory
 
-    return _agent_workspace_members(session).get(".claude/agent-memory.md", b"").decode("utf-8")
+    return note_files(select_session_memory(session)).get(".claude/rules/agent_memory.md", "")
 
 
+@pytest.mark.pg_only
 def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared_agent):
-    if shared_agent["backend"] != "pg":
-        pytest.skip("memory provenance is Postgres-only")
     env, agent_id, sessions = shared_agent["env"], shared_agent["agent_id"], shared_agent["sessions"]
     analyst_session = sessions["analyst@test.com"]
 
@@ -82,13 +82,25 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
     assert written.json()["status"] == "active"
 
     owner_view = _notebook(sessions["admin@test.com"])
-    assert OWNER_NOTE in owner_view and CALLER_NOTE in owner_view
+    assert OWNER_NOTE in owner_view and CALLER_NOTE not in owner_view
 
     analyst_view = _notebook(analyst_session)
     assert CALLER_NOTE in analyst_view
     assert OWNER_NOTE not in analyst_view
 
     assert _notebook(sessions["colleague2@test.com"]) == ""
+
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    channel_thread = chat_session_repo().create_session(
+        user_email="admin@test.com",
+        surface=Surface.SLACK_THREAD,
+        slack_channel_id="C1",
+        slack_thread_ts="1.0",
+        agent_id=agent_id,
+    )
+    assert _notebook(channel_thread) == ""
 
     shared = env["client"].patch(
         f"/api/v1/agents/{agent_id}/memories/{shared_agent['owner_note']}",
@@ -100,6 +112,8 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
     assert OWNER_NOTE in _notebook(analyst_session)
     colleague_view = _notebook(sessions["colleague2@test.com"])
     assert OWNER_NOTE in colleague_view and CALLER_NOTE not in colleague_view
+    channel_view = _notebook(channel_thread)
+    assert OWNER_NOTE in channel_view and CALLER_NOTE not in channel_view
 
     env["client"].patch(
         f"/api/v1/agents/{agent_id}/memories/{shared_agent['owner_note']}",
@@ -109,11 +123,11 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
     assert OWNER_NOTE not in _notebook(analyst_session)
 
 
+@pytest.mark.pg_only
 def test_a_shared_callers_run_cannot_replace_a_note_it_did_not_write(shared_agent):
-    if shared_agent["backend"] != "pg":
-        pytest.skip("memory replacement is Postgres-only")
     from app.api.agent_memory import MemoryWriteRefused, current_memory_config, write_memory
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agents_repo
+    from tests._notebook import note
 
     agent = agents_repo().get_by_id(shared_agent["agent_id"])
     session = shared_agent["sessions"]["analyst@test.com"]
@@ -128,21 +142,17 @@ def test_a_shared_callers_run_cannot_replace_a_note_it_did_not_write(shared_agen
             replaces=shared_agent["owner_note"],
         )
     assert refused.value.code == "replaced_memory_not_found"
-    assert agent_memories_repo().get(shared_agent["owner_note"])["status"] == "active"
+    assert note(agent, shared_agent["owner_note"])["status"] == "active"
 
 
-def test_without_provenance_a_shared_caller_gets_no_notes_and_sharing_is_refused(shared_agent):
+def test_on_the_duckdb_backend_the_notebook_answers_the_typed_501(shared_agent):
     if shared_agent["backend"] != "duckdb":
-        pytest.skip("the frozen DuckDB backend has no provenance columns")
-    env, sessions = shared_agent["env"], shared_agent["sessions"]
+        pytest.skip("agent notebooks are Postgres-only")
+    env = shared_agent["env"]
 
-    assert OWNER_NOTE in _notebook(sessions["admin@test.com"])
-    assert _notebook(sessions["analyst@test.com"]) == ""
-
-    refused = env["client"].patch(
-        f"/api/v1/agents/{shared_agent['agent_id']}/memories/{shared_agent['owner_note']}",
-        json={"action": "share"},
-        headers=_bearer(env["admin_token"]),
+    assert _notebook(shared_agent["sessions"]["admin@test.com"]) == ""
+    refused = env["client"].get(
+        f"/api/v1/agents/{shared_agent['agent_id']}/memories", headers=_bearer(env["admin_token"])
     )
     assert refused.status_code == 501
     assert refused.json()["error"] == "requires_postgres_backend"
@@ -166,7 +176,9 @@ def test_the_backfill_attributes_a_note_only_to_an_unambiguous_writer(pg_engine)
     notes = {"m-exact": "s-exact", "m-folded": "s-folded", "m-twin": "s-twin", "m-none": None}
     with pg_engine.begin() as conn:
         for user_id, email in users.items():
-            conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"), {"id": user_id, "e": email})
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"), {"id": user_id, "e": email}
+            )
         for session_id, email in sessions.items():
             conn.execute(
                 sa.text("INSERT INTO chat_sessions (id, user_email, surface) VALUES (:id, :e, 'web')"),

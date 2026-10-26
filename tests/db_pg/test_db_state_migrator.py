@@ -78,6 +78,14 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
     conn = duckdb.connect(str(duck_path))
     _ensure_schema(conn)
     conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A'), ('u2', 'b@x', 'B')")
+    conn.execute(
+        "INSERT INTO agents (id, owner_user_id, name, slug, is_default, memory_write_mode) "
+        "VALUES ('dflt', 'u1', 'Default', 'default-u1', true, 'off')"
+    )
+    conn.execute(
+        "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) "
+        "VALUES ('m1', 'dflt', 'u1', 'Litres.', 'active')"
+    )
     conn.close()
 
     alembic_upgrade_head(str(pg_engine.url))
@@ -86,6 +94,8 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
     diffs = verify_row_counts(duck_path, str(pg_engine.url))
     # Empty diffs = all tables match
     assert diffs == [], f"Row count diffs: {diffs}"
+    with pg_engine.connect() as pg:
+        assert pg.execute(sa.text("SELECT count(*) FROM memory_items WHERE id = 'm1'")).scalar_one() == 1
 
 
 def test_verify_row_counts_detects_mismatch(tmp_path, pg_engine):

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage } from '../../patterns'
 import { digestsApi } from '../../features/knowledge-digests/api'
 import {
@@ -43,7 +43,6 @@ function KnowledgeDigestsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => digestsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
@@ -73,10 +72,10 @@ function KnowledgeDigestsRoute() {
   useEffect(() => {
     if (collections.error)
       toast('Failed to load collections: ' + collections.error.message, 'error')
-  }, [collections.error, toast])
+  }, [collections.error])
   useEffect(() => {
     if (digests.error) toast('Failed to load digests: ' + digests.error.message, 'error')
-  }, [digests.error, toast])
+  }, [digests.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -107,7 +106,10 @@ function KnowledgeDigestsRoute() {
       if (claim === openRequest.current) setEditOpen(false)
       void invalidate()
     },
-    onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
+    meta: { errorShownInline: true },
+    onError: (e: Error, { claim }: SaveRequest) => {
+      if (claim !== openRequest.current) toast('Save failed: ' + e.message, 'error')
+    },
   })
 
   const remove = useMutation({
@@ -126,19 +128,8 @@ function KnowledgeDigestsRoute() {
     onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
   })
 
-  // Same order as the legacy `saveDigest()`: title → instructions → (create only) slug.
-  const onSave = (raw: DigestFormValues) => {
-    const values = {
-      ...raw,
-      title: raw.title.trim(),
-      slug: raw.slug.trim(),
-      instructions: raw.instructions.trim(),
-    }
-    if (!values.title) return toast('Title is required', 'error')
-    if (!values.instructions) return toast('Instructions are required', 'error')
-    if (!editing && !values.slug) return toast('Slug is required', 'error')
-    save.mutate({ values, target: editing, claim: openRequest.current })
-  }
+  const onSave = (values: DigestFormValues) =>
+    save.mutateAsync({ values, target: editing, claim: openRequest.current })
 
   const openCreate = () => {
     openRequest.current += 1
@@ -209,13 +200,10 @@ function KnowledgeDigestsRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading digests…',
-          empty: (
-            <>
-              <strong>No maintained digests yet</strong>
-              <br />
-              Click <strong>New digest</strong> to define your first one.
-            </>
-          ),
+          empty: {
+            title: 'No maintained digests yet',
+            message: 'Define your first one with New digest.',
+          },
           nothingFound: `No matches for "${filter}"`,
           failed: digests.error ? 'Failed to load: ' + digests.error.message : undefined,
         },
@@ -242,7 +230,6 @@ function KnowledgeDigestsRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

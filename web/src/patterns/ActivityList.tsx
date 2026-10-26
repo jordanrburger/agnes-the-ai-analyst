@@ -1,0 +1,265 @@
+import { Button } from '@keboola/design'
+import { ChevronRightIcon } from '@keboola/design/icons'
+import { useId, type ReactElement, type ReactNode } from 'react'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { RowActions, type RowAction } from './RowActions'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
+import { ActivityFeed, type ActivityFeedProps } from './activityFeed'
+
+interface ActivityItemBase {
+  id: string
+  tone: StatusTone
+  title: string
+  context?: string
+  contextHint?: string
+  detail?: ReactNode
+  when?: string
+  current?: boolean
+  outcome?: ReactNode
+  outcomeTone?: StatusTone
+  outcomeDetail?: string
+  quietActions?: boolean
+  menuLabel?: string
+}
+
+export type ActivityItem = ActivityItemBase &
+  (
+    | {
+        onOpen: () => void
+        actions?: never
+        menu?: never
+        panel?: never
+        open?: never
+        onToggle?: never
+      }
+    | {
+        onOpen?: never
+        actions?: RowAction[]
+        menu?: OverflowMenuItem[]
+        panel?: ReactNode
+        open?: boolean
+        onToggle?: () => void
+      }
+  )
+
+export type ActivityRowItem = ActivityItem & {
+  panel?: never
+  open?: never
+  onToggle?: never
+}
+
+type Columns = readonly [name: string, outcome: string, when: string]
+
+export type { ActivityFeedProps, FeedStatus } from './activityFeed'
+
+export type ActivityListProps =
+  | { label: string; layout: 'table'; items: ActivityItem[]; columns?: Columns }
+  | { label: string; layout?: 'rows' | 'compact'; items: ActivityRowItem[]; columns?: never }
+
+function RowDot({ tone }: { tone: StatusTone }) {
+  return (
+    <span className="activity-row__dot" data-tone={tone}>
+      <StatusMark bare tone={tone} />
+    </span>
+  )
+}
+
+function Buttons({ item }: { item: ActivityItem }) {
+  return (
+    <>
+      {item.actions?.length ? (
+        <span className="activity-row__actions" data-quiet={item.quietActions ? '' : undefined}>
+          <RowActions actions={item.actions} />
+        </span>
+      ) : null}
+      {item.menu?.length ? (
+        <OverflowMenu
+          label={item.menuLabel ?? `More for ${item.title}`}
+          items={item.menu}
+          variant="invisible"
+        />
+      ) : null}
+    </>
+  )
+}
+
+function Side({ item }: { item: ActivityItem }) {
+  if (!item.when && !item.actions?.length && !item.menu?.length) return null
+  return (
+    <span className="activity-row__side">
+      {item.when ? <span className="activity-row__when">{item.when}</span> : null}
+      <Buttons item={item} />
+    </span>
+  )
+}
+
+function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) {
+  const panelId = useId()
+  const name = (
+    <span className="activity-row__main">
+      <span className="activity-row__title">{item.title}</span>
+      {item.context ? (
+        <span className="activity-row__context" title={item.contextHint}>
+          {item.context}
+        </span>
+      ) : null}
+      {item.detail ? <span className="activity-row__detail">{item.detail}</span> : null}
+    </span>
+  )
+  const lead = item.onOpen ? (
+    <Button variant="invisible" className="activity-row__toggle" onClick={item.onOpen}>
+      <span aria-hidden />
+      {name}
+    </Button>
+  ) : item.onToggle ? (
+    <Button
+      variant="invisible"
+      className="activity-row__toggle"
+      aria-expanded={Boolean(item.open)}
+      aria-controls={panelId}
+      onClick={item.onToggle}
+    >
+      <ChevronRightIcon
+        aria-hidden
+        size={14}
+        className="activity-row__chev"
+        data-open={item.open ? '' : undefined}
+      />
+      {name}
+    </Button>
+  ) : (
+    <span className="activity-row__toggle activity-row__toggle--static">
+      <span aria-hidden />
+      {name}
+    </span>
+  )
+  return (
+    <>
+      <div
+        className="activity-row activity-row--table"
+        data-current={item.current ? '' : undefined}
+        data-open={item.open ? '' : undefined}
+      >
+        {lead}
+        <span className="activity-row__meta">
+          <span className="activity-row__cell activity-row__cell--outcome">
+            {columns && item.outcome ? (
+              <span className="tw:sr-only">{`${columns[1]}: `}</span>
+            ) : null}
+            {item.outcome ? (
+              <StatusMark
+                bare
+                tone={item.outcomeTone ?? item.tone}
+                className="activity-row__mark"
+              />
+            ) : null}
+            {item.outcome ? <span className="activity-row__outcome">{item.outcome}</span> : null}
+            {item.outcome && item.outcomeDetail ? (
+              <>
+                {' '}
+                <span className="activity-row__outcome-detail">{`· ${item.outcomeDetail}`}</span>
+              </>
+            ) : null}
+          </span>
+          <span className="activity-row__cell activity-row__cell--when">
+            {columns && item.when ? (
+              <span className="activity-row__label">{`${columns[2]}: `}</span>
+            ) : null}
+            {item.when}
+          </span>
+        </span>
+        <span className="activity-row__cell activity-row__cell--actions">
+          <Buttons item={item} />
+        </span>
+      </div>
+      {item.open && item.panel ? (
+        <div className="activity-row__panel" id={panelId}>
+          {item.panel}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function Row({ item }: { item: ActivityItem }) {
+  const text = (
+    <>
+      <RowDot tone={item.tone} />
+      <span className="activity-row__main">
+        <span className="activity-row__title">
+          {item.title}
+          {item.context ? (
+            <span className="activity-row__context" title={item.contextHint}>
+              {item.context}
+            </span>
+          ) : null}
+        </span>
+        {item.detail ? <span className="activity-row__detail">{item.detail}</span> : null}
+      </span>
+    </>
+  )
+  const side = <Side item={item} />
+  if (item.onOpen) {
+    return (
+      <Button
+        variant="invisible"
+        className="activity-row activity-row--open"
+        data-current={item.current ? '' : undefined}
+        aria-label={[item.title, item.context, item.when].filter(Boolean).join(', ')}
+        onClick={item.onOpen}
+      >
+        {text}
+        {side}
+      </Button>
+    )
+  }
+  return (
+    <div className="activity-row" data-current={item.current ? '' : undefined}>
+      {text}
+      {side}
+    </div>
+  )
+}
+
+export function ActivityList<T>(props: ActivityFeedProps<T>): ReactElement
+export function ActivityList(props: ActivityListProps): ReactElement
+export function ActivityList(props: ActivityListProps | ActivityFeedProps<unknown>): ReactElement {
+  if (props.layout === 'feed') return <ActivityFeed {...props} />
+  const { label, items, layout = 'rows', columns } = props
+  return (
+    <div className="activity-list-wrap" data-layout={layout}>
+      <div className="activity-list-grid">
+        {layout === 'table' && columns ? (
+          <div className="activity-row activity-row--table activity-row--head" aria-hidden>
+            <span className="activity-row__toggle activity-row__toggle--static">
+              <span />
+              <span>{columns[0]}</span>
+            </span>
+            <span className="activity-row__meta">
+              <span className="activity-row__cell">{columns[1]}</span>
+              <span className="activity-row__cell">{columns[2]}</span>
+            </span>
+            <span className="activity-row__cell" />
+          </div>
+        ) : null}
+        <ul className="activity-list" aria-label={label} data-layout={layout}>
+          {items.map((item) => (
+            <li
+              key={item.id}
+              data-activity-id={item.id}
+              data-open={layout === 'table' && item.open ? '' : undefined}
+              data-current={layout === 'table' && item.current ? '' : undefined}
+            >
+              {layout === 'table' ? (
+                <TableRow item={item} columns={columns} />
+              ) : (
+                <Row item={item} />
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}

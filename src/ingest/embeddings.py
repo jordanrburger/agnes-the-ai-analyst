@@ -1,8 +1,6 @@
 """Text embeddings for Collections retrieval.
 
-Self-hosted, OPTIONAL. The default deployment ships WITHOUT an embedding model
-(``sentence-transformers`` pulls torch — too heavy for the core image), so this
-module degrades gracefully: when the model isn't importable, ``embed_texts``
+Self-hosted, OPTIONAL: when the model isn't importable, ``embed_texts``
 returns ``None`` and retrieval falls back to lexical (BM25/term) search only.
 Install with ``agnes[embeddings]`` to enable semantic search.
 
@@ -36,12 +34,19 @@ def _load_model():
         _model = False
         return None
     try:
-        _model = SentenceTransformer(_MODEL_NAME)
+        _model = _construct_model(SentenceTransformer)
         return _model
     except Exception as exc:  # pragma: no cover - model-download/runtime issues
         logger.warning("embeddings: failed to load model %s: %s", _MODEL_NAME, exc)
         _model = False
         return None
+
+
+def _construct_model(sentence_transformer):
+    try:
+        return sentence_transformer(_MODEL_NAME, local_files_only=True)
+    except Exception:
+        return sentence_transformer(_MODEL_NAME)
 
 
 def embedding_available() -> bool:

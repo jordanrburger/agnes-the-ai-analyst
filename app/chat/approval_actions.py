@@ -938,6 +938,79 @@ def _watch_remove(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
+def _personal_agent_settings_update(ctx: _Ctx) -> None:
+    ctx.strong("change your personal agent settings")
+    for label, key in (("Follow automatically", "auto_follow"), ("Paused", "paused")):
+        value = ctx.get(key)
+        if isinstance(value, bool):
+            ctx.fact(label, "yes" if value else "no")
+    for label, key in (("Digest time", "digest_local_time"), ("Time zone", "timezone")):
+        value = _str(ctx.get(key))
+        ctx.fact(label, "instance default" if value and value.lower() == "default" else value)
+
+
+def _follow_add(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("follow")
+    ctx.text(" ")
+    ctx.target()
+
+
+def _follow_remove(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("stop following")
+    ctx.text(" ")
+    ctx.target()
+
+
+def _rule_set(ctx: _Ctx) -> None:
+    text = ctx.get("text")
+    ctx.strong("propose this standing rule to your personal agent")
+    if isinstance(text, str) and text.strip():
+        ctx.body = _excerpt(text.strip(), "text", "The rule")
+    else:
+        ctx.refuse("it has no rule text")
+    ctx.fact("Replaces rule", _str(ctx.get("replaces")))
+    ctx.note("The rule takes effect only after you confirm it yourself with `agnes personal-agent rules confirm`.")
+
+
+def _missed_report(ctx: _Ctx) -> None:
+    ctx.strong("tell your personal agent it should have told you about a change")
+    ctx.fact("Change", _str(ctx.get("event_id")))
+    ctx.note("Your agent keeps a count of the changes you reported as missed.")
+
+
+def _rule_remove(ctx: _Ctx) -> None:
+    rule_id = ctx.get("rule_id")
+    ctx.strong("propose removing a standing rule from your personal agent")
+    current = None
+    user_id = ctx.user.get("id") if isinstance(ctx.user, dict) else None
+    if user_id and isinstance(rule_id, str) and rule_id.strip():
+        try:
+            from src.repositories import personal_agent_rules_repo
+
+            found = personal_agent_rules_repo().get(str(user_id), rule_id.strip())
+            current = found["text"] if found else None
+        except Exception:
+            logger.debug("action approval preview: rule lookup failed", exc_info=True)
+    if current:
+        ctx.body = _excerpt(str(current), "text", "The rule")
+    else:
+        ctx.fact("Rule", _str(rule_id))
+    ctx.note(
+        "The rule stays in force until you confirm the removal yourself with `agnes personal-agent rules confirm`."
+    )
+
+
+def _header_facts(ctx: _Ctx) -> None:
+    name = _str(ctx.get("header_name"))
+    has_value = ctx.get("header_value") is not None
+    if ctx.get("clear_header") is True:
+        ctx.fact("Auth header", "Removes the auth header")
+    elif name or has_value:
+        ctx.fact("Auth header", f"{name or 'set'} (value hidden)")
+
+
 def _channel_fields(ctx: _Ctx) -> None:
     kind = ctx.get("target_kind")
     url, agent = _str(ctx.get("url")), _str(ctx.get("agent"))
@@ -955,6 +1028,7 @@ def _channel_fields(ctx: _Ctx) -> None:
     active = ctx.get("active")
     if isinstance(active, bool):
         ctx.fact("Status", "Active" if active else "Paused")
+    _header_facts(ctx)
     if url and kind != "agent":
         ctx.warn("Changes go to this outside address.")
 
@@ -1015,6 +1089,7 @@ def _webhook_add(ctx: _Ctx) -> None:
     ctx.target()
     ctx.text(f" to {host}" if host else " to another service")
     ctx.fact("Address", url)
+    _header_facts(ctx)
     raw = ctx.get("events")
     events = _list(raw) if isinstance(raw, list) and _list(raw) else _WEBHOOK_DEFAULT_EVENTS
     ctx.fact("Sends an update when", _names([_WEBHOOK_EVENTS.get(e, e) for e in events]))
@@ -1056,6 +1131,7 @@ def _webhook_test_url(ctx: _Ctx) -> None:
     ctx.target()
     ctx.text(f" to {host}" if host else " to an outside address")
     ctx.fact("Address", url)
+    _header_facts(ctx)
 
 
 def _excerpt(text: str, fmt: str, label: str) -> dict:
@@ -1126,6 +1202,22 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    declared = ctx.get("actions")
+    if isinstance(declared, list) and declared:
+        for position, action in enumerate(declared[:8], start=1):
+            if not isinstance(action, dict):
+                ctx.fact(f"Report action {position}", "not a valid declaration")
+                continue
+            task = str(action.get("task") or "")
+            inputs = action.get("inputs") if isinstance(action.get("inputs"), dict) else {}
+            mapping = ", ".join(f"{k}={v}" for k, v in inputs.items())
+            ctx.fact(
+                f"Report action: {action.get('label') or action.get('id')}",
+                f"agent {action.get('agent_id')}"
+                + (f"; inputs {mapping}" if mapping else "")
+                + f"; task: {task[:400]}"
+                + (" [truncated]" if len(task) > 400 else ""),
+            )
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)
@@ -1262,7 +1354,60 @@ def _design_version_add(ctx: _Ctx) -> None:
 
 
 #: tool → (headline, describer). The headline follows "Approval required · ".
+def _domain_name(domain_id: str | None) -> str | None:
+    if not domain_id:
+        return None
+    try:
+        from src.repositories import memory_domains_repo
+
+        domain = memory_domains_repo().get(domain_id)
+    except Exception:  # noqa: BLE001
+        return "a domain that could not be looked up"
+    return str(domain["name"]) if domain else "a domain that does not exist"
+
+
+def _reading_text(item: Any) -> str | None:
+    if isinstance(item, str):
+        return " ".join(item.split()) or None
+    if not isinstance(item, dict):
+        return None
+    parts = [item.get("label"), item.get("statement")]
+    text = ": ".join(" ".join(p.split()) for p in parts if isinstance(p, str) and p.strip())
+    implies = item.get("implies")
+    if isinstance(implies, str) and implies.strip():
+        text = f"{text} (implies: {' '.join(implies.split())})" if text else " ".join(implies.split())
+    return text or None
+
+
+def _reading_labels(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [text for text in (_reading_text(item) for item in value) if text]
+
+
+def _decision_request_file(ctx: _Ctx) -> None:
+    ctx.strong("draft a request for a company decision")
+    question = _str(ctx.get("question"))
+    if question:
+        ctx.text(": ")
+        ctx.quoted(question)
+    else:
+        ctx.refuse("The request has no question.")
+    ctx.fact("Context", _str(ctx.get("context")))
+    ctx.fact("Domain", _domain_name(_str(ctx.get("domain_id"))) or "None chosen (admins route it)")
+    readings = _reading_labels(ctx.get("readings"))
+    for number, reading in enumerate(readings[:MAX_LISTED], start=1):
+        ctx.fact(f"Competing answer {number}", _bounded(reading))
+    if len(readings) > MAX_LISTED:
+        ctx.fact("More competing answers", str(len(readings) - MAX_LISTED))
+    ctx.note(
+        "It is saved as a draft that only you see. It reaches the people who decide only after you confirm it "
+        "on the Decision requests page or from your Inbox."
+    )
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
+    "decision_request_file": ("Draft a decision request", _decision_request_file),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),
@@ -1290,6 +1435,12 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
+    "artifact_follow_add": ("Follow an artifact", _follow_add),
+    "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
+    "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
+    "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
+    "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),
@@ -1318,7 +1469,17 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
 #: password the model puts in an unexpected or nested field is blanked too.
 #: Everything else is never on the card and is blanked in the visible
 #: ``command`` before the frame fans out (web card, replay, Slack).
-SECRET_TOOLS_SAFE_ARGUMENTS: dict[str, frozenset[str]] = {"artifact_password": frozenset({"artifact_id", "clear"})}
+SECRET_TOOLS_SAFE_ARGUMENTS: dict[str, frozenset[str]] = {
+    "artifact_password": frozenset({"artifact_id", "clear"}),
+    "artifact_webhook_add": frozenset({"artifact_id", "url", "events", "header_name"}),
+    "artifact_webhook_test_url": frozenset({"artifact_id", "url", "header_name"}),
+    "artifact_watch_channel_add": frozenset(
+        {"name", "target_kind", "url", "agent", "instruction", "deliver_to", "digest_minutes", "header_name"}
+    ),
+    "artifact_watch_channel_update": frozenset(
+        {"channel", "name", "instruction", "deliver_to", "digest_minutes", "active", "header_name", "clear_header"}
+    ),
+}
 
 
 def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict | None:

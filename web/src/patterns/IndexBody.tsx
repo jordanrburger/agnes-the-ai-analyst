@@ -1,14 +1,20 @@
-import { Checkbox, Table } from '@keboola/design'
+import { Button, Checkbox, Select, Table } from '@keboola/design'
 import {
+  Fragment,
   useEffect,
+  useContext,
   useRef,
   useState,
+  type HTMLAttributes,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
 import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
+import { IndexLayoutContext } from './indexLayout'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
+import { toast } from './toast'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
    see at DOMContentLoaded, which on an SPA page is before React has rendered
@@ -37,6 +43,44 @@ export interface Column<T> {
   /** A `<col>` for this column. Any column carrying one renders the
       `<colgroup>`, which `table-layout: fixed` needs to bind widths. */
   col?: { className?: string; width?: string }
+  compact?: 'hide'
+  hideBelow?: number
+}
+
+export interface QuietRowActions<T> {
+  /** Icon buttons ahead of the menu. `view` says whether the row is a table
+      row or a card, for an action that only reads well in one of them. */
+  quick?: (row: T, view: IndexView) => ReactNode
+  menu?: (row: T) => OverflowMenuItem[]
+  label?: (row: T) => string
+  flush?: boolean
+}
+
+export type RowActionsProp<T> = ((row: T) => ReactNode) | QuietRowActions<T>
+
+function QuietActions<T>({
+  spec,
+  row,
+  view,
+}: {
+  spec: QuietRowActions<T>
+  row: T
+  view: IndexView
+}) {
+  return (
+    <span
+      className={
+        spec.flush ? 'index-quiet-actions index-quiet-actions--flush' : 'index-quiet-actions'
+      }
+    >
+      {spec.quick?.(row, view)}
+      <OverflowMenu
+        variant="invisible"
+        label={spec.label?.(row) ?? 'Actions'}
+        items={spec.menu?.(row) ?? []}
+      />
+    </span>
+  )
 }
 
 /** The trailing Actions column's own hooks, for the same reasons. */
@@ -49,6 +93,10 @@ export interface RowSelection<T> {
   onChange: (next: ReadonlySet<string>) => void
   label: (row: T) => string
   selectable?: (row: T) => boolean
+  headLabel?: string
+  /** `'slot'` leaves the card's checkbox to `card(row, { select })`, e.g. over a
+      preview; the default draws it at the top of the card. */
+  cardSelect?: 'top' | 'slot'
 }
 
 export interface IndexBodyProps<T> {
@@ -64,7 +112,9 @@ export interface IndexBodyProps<T> {
     blocked?: ReactNode
     notFound?: ReactNode
   }
-  rowActions?: (row: T) => ReactNode
+  emptyAction?: ReactNode
+  onClear?: () => void
+  rowActions?: RowActionsProp<T>
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
   rowClassName?: (row: T) => string | undefined
@@ -73,22 +123,53 @@ export interface IndexBodyProps<T> {
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
   tableExtraClassName?: string
+  /** The shared list typography: every cell 14px (20px line), the name cell's
+      title semibold and its second line muted, `.index-cell-muted` for a
+      quiet value. Library and Artifacts use it; other lists keep the legacy
+      12px cell text until they move. */
+  sharedCells?: boolean
   actionsColumn?: ActionsColumn
   /** Rendered inside `.data-table-wrap`, after the table. */
   footer?: ReactNode
-  /** `'cards'` renders each row as `card(row)` in a fluid grid, with
-      `rowActions(row)` in the card's footer, instead of the table. */
+  /** `'cards'` renders each row as `card(row)` in a fluid grid instead of the
+      table. Function-form `rowActions` render in the card's footer. Quiet
+      `rowActions` go to a card that declares its second parameter, as
+      `card(row, { actions })`, to place beside its title; a card that does
+      not declare it gets the footer. */
   view?: IndexView
-  card?: (row: T) => ReactNode
+  card?: (row: T, context: CardContext) => ReactNode
+  cardsClassName?: string
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
   groupHead?: GroupHeadProps
+  nested?: (row: T) => NestedRows<T> | undefined
+  rowProps?: (row: T) => HTMLAttributes<HTMLElement>
+  compact?: boolean
+  hideLoneHeader?: boolean
+  collapsed?: ReadonlySet<string>
+  onCollapsedChange?: (next: ReadonlySet<string>) => void
+  results?: never
+}
+
+export interface CardContext {
+  actions: ReactNode
+  select: ReactNode
+  anySelected: boolean
+}
+
+export interface NestedRows<T> {
+  rows: T[]
+  after?: ReactNode
 }
 
 export interface IndexGroup<T> {
   key: string
   label: ReactNode
+  /** Muted text after the label and count, e.g. what the group holds. */
+  hint?: ReactNode
+  end?: ReactNode
+  anchorId?: string
   /** Replaces the row count beside the label ("3 requests"). */
   countLabel?: ReactNode
   rows: T[]
@@ -165,6 +246,24 @@ function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
 
 const NOTHING_FOUND = 'Nothing matches this search.'
 
+function ClearSearchButton({ onClear }: { onClear: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="small" onClick={onClear}>
+      Clear search and filters
+    </Button>
+  )
+}
+
+export function stateAction(
+  state: ViewState | 'ready',
+  emptyAction: ReactNode,
+  onClear: (() => void) | undefined,
+): ReactNode {
+  if (state === 'empty') return emptyAction
+  if (state === 'nothing_found' && onClear) return <ClearSearchButton onClear={onClear} />
+  return undefined
+}
+
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
   loading: 'loading',
   empty: 'empty',
@@ -175,35 +274,64 @@ const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['message
 }
 
 export function IndexBody<T>({
-  columns,
+  columns: allColumns,
   rows,
   rowKey,
   state,
   messages,
+  emptyAction,
+  onClear,
   rowActions,
   rowClassName,
   selectedKey,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
+  sharedCells,
   actionsColumn,
   footer,
   view = 'table',
   card,
+  cardsClassName,
   onRowActivate,
   groups,
   selection,
   groupHead,
+  nested,
+  rowProps,
+  compact: compactProp,
+  hideLoneHeader = false,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
 }: IndexBodyProps<T>) {
+  const layout = useContext(IndexLayoutContext)
+  const compact = compactProp ?? layout.compact
+  const columns = allColumns.filter(
+    (col) =>
+      !(compact && col.compact === 'hide') &&
+      !(col.hideBelow !== undefined && layout.width > 0 && layout.width < col.hideBelow),
+  )
+  const quietActions = rowActions && typeof rowActions !== 'function' ? rowActions : undefined
+  const renderActions = (row: T): ReactNode =>
+    typeof rowActions === 'function' ? (
+      rowActions(row)
+    ) : quietActions ? (
+      <QuietActions
+        spec={quietActions}
+        row={row}
+        view={view === 'cards' && card ? 'cards' : 'table'}
+      />
+    ) : null
   const rowActivation = useRowActivation(onRowActivate)
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
-  const toggleGroup = (key: string) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+  const [ownCollapsed, setOwnCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const collapsed = controlledCollapsed ?? ownCollapsed
+  const toggleGroup = (key: string) => {
+    const next = new Set(collapsed)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    if (controlledCollapsed === undefined) setOwnCollapsed(next)
+    onCollapsedChange?.(next)
+  }
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
   }, [view])
@@ -248,6 +376,18 @@ export function IndexBody<T>({
   const message = messageKey
     ? (messages[messageKey] ?? (messageKey === 'nothingFound' ? NOTHING_FOUND : undefined))
     : undefined
+  const action = stateAction(state, emptyAction, onClear)
+  const cardOwnsActions = quietActions !== undefined && card !== undefined && card.length > 1
+  const cardBox = (row: T) =>
+    selection && (selection.selectable?.(row) ?? true) ? (
+      <span className="index-select__box" data-row-actions>
+        <Checkbox
+          checked={selection.selected.has(rowKey(row))}
+          aria-label={selection.label(row)}
+          onCheckedChange={() => toggleRow(rowKey(row))}
+        />
+      </span>
+    ) : null
   const renderCard = (row: T, keyPrefix = '') => (
     <article
       className={[
@@ -260,30 +400,45 @@ export function IndexBody<T>({
         .filter(Boolean)
         .join(' ')}
       key={keyPrefix + rowKey(row)}
+      {...rowProps?.(row)}
       {...rowActivation(row)}
     >
-      {selection && (selection.selectable?.(row) ?? true) && (
-        <span className="index-select__box index-card__select" data-row-actions>
-          <Checkbox
-            checked={selection.selected.has(rowKey(row))}
-            aria-label={selection.label(row)}
-            onCheckedChange={() => toggleRow(rowKey(row))}
-          />
-        </span>
-      )}
-      <div className="index-card__body">{card?.(row)}</div>
-      {rowActions && (
+      {selection?.cardSelect !== 'slot' && cardBox(row)}
+      <div className="index-card__body">
+        {card?.(row, {
+          actions: cardOwnsActions ? renderActions(row) : null,
+          select: selection?.cardSelect === 'slot' ? cardBox(row) : null,
+          anySelected: (selection?.selected.size ?? 0) > 0,
+        })}
+      </div>
+      {rowActions && !cardOwnsActions && (
         <div className="index-card__actions" data-row-actions>
-          {rowActions(row)}
+          {renderActions(row)}
         </div>
       )}
     </article>
   )
-  const renderRow = (row: T, keyPrefix = '') => (
+  const renderRow = (row: T, keyPrefix = '', isNested = false): ReactNode => {
+    if (!nested || isNested) return renderOneRow(row, keyPrefix, isNested)
+    const inner = nested(row)
+    return (
+      <Fragment key={keyPrefix + rowKey(row)}>
+        {renderOneRow(row, keyPrefix, isNested)}
+        {inner?.rows.map((child) => renderRow(child, `${keyPrefix}${rowKey(row)}>`, true))}
+        {inner?.after !== undefined && (
+          <tr className="index-row--nested index-row--nested-after">
+            <td colSpan={colSpan}>{inner.after}</td>
+          </tr>
+        )}
+      </Fragment>
+    )
+  }
+  const renderOneRow = (row: T, keyPrefix: string, isNested: boolean) => (
     <Table.Row
       key={keyPrefix + rowKey(row)}
       className={
         [
+          isNested && 'index-row--nested',
           onRowActivate && 'index-row--activatable',
           selectedKey === rowKey(row) && 'is-selected',
           selection?.selected.has(rowKey(row)) && 'is-checked',
@@ -292,6 +447,7 @@ export function IndexBody<T>({
           .filter(Boolean)
           .join(' ') || undefined
       }
+      {...rowProps?.(row)}
       {...rowActivation(row)}
     >
       {selection && (
@@ -313,26 +469,42 @@ export function IndexBody<T>({
         </Table.Cell>
       ))}
       {rowActions && (
-        <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
-          {rowActions(row)}
+        <Table.Cell
+          className={actionsColumn?.className ?? (quietActions ? 'index-actions-cell' : 'num')}
+          data-row-actions
+        >
+          {renderActions(row)}
         </Table.Cell>
       )}
     </Table.Row>
   )
+  const cardsClass = [
+    'index-cards',
+    selection && selection.selected.size > 0 && 'index-cards--selecting',
+    cardsClassName,
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (view === 'cards' && card) {
     // `footer` follows the grid exactly as it follows the table: after the
     // state message or the rows, in every state.
     return (
       <>
+        {groupHead && (
+          <div className="fbar-cardsec__head">
+            <GroupToggle {...groupHead} />
+          </div>
+        )}
         {state === 'loading' ? (
           <SkeletonCards label={message} />
         ) : state !== 'ready' ? (
-          message !== undefined && <StateView state={state} message={message} />
+          message !== undefined && <StateView state={state} message={message} action={action} />
         ) : groups ? (
           groups.map((group) => {
             const open = !collapsed.has(group.key)
             return (
               <section
+                id={group.anchorId}
                 className={open ? 'fbar-cardsec' : 'fbar-cardsec is-collapsed'}
                 key={group.key}
               >
@@ -343,10 +515,12 @@ export function IndexBody<T>({
                     countLabel={group.countLabel}
                     open={open}
                     onToggle={() => toggleGroup(group.key)}
+                    hint={group.hint}
+                    end={group.end}
                   />
                 </div>
                 {open && (
-                  <div className="index-cards">
+                  <div className={cardsClass}>
                     {group.rows.map((row) => renderCard(row, `${group.key}:`))}
                   </div>
                 )}
@@ -354,9 +528,9 @@ export function IndexBody<T>({
             )
           })
         ) : (
-          <div className="index-cards">{(rows ?? []).map((row) => renderCard(row))}</div>
+          <div className={cardsClass}>{(rows ?? []).map((row) => renderCard(row))}</div>
         )}
-        {footer}
+        {footer && <div className="index-cards__footer">{footer}</div>}
       </>
     )
   }
@@ -368,6 +542,7 @@ export function IndexBody<T>({
   const classes = [
     tableClassName,
     tableExtraClassName,
+    sharedCells && 'index-cells',
     pinnedActions && 'data-table--pinned-actions',
   ]
   return (
@@ -395,14 +570,14 @@ export function IndexBody<T>({
             leaves, which carry no such finding. */}
         <thead>
           {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
-          <tr>
+          <tr hidden={(hideLoneHeader && columns.length === 1 && !selection) || undefined}>
             {selection && (
               <th className="index-select">
                 {selectableKeys.length > 0 && (
                   <span className="index-select__box">
                     <Checkbox
                       checked={headChecked}
-                      aria-label="Select all shown"
+                      aria-label={selection.headLabel ?? 'Select all shown'}
                       onCheckedChange={toggleAll}
                     />
                   </span>
@@ -414,13 +589,19 @@ export function IndexBody<T>({
                 {col.header}
               </th>
             ))}
-            {rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>}
+            {quietActions ? (
+              <th className={actionsColumn?.headClassName ?? 'index-actions-cell'}>
+                <span className="tw:sr-only">Actions</span>
+              </th>
+            ) : (
+              rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>
+            )}
           </tr>
         </thead>
         <Table.Body>
           {state === 'loading' && <SkeletonRows columns={colSpan} label={message} />}
           {state !== 'ready' && state !== 'loading' && message !== undefined && (
-            <StateView state={state} message={message} asRow={{ colSpan }} />
+            <StateView state={state} message={message} action={action} asRow={{ colSpan }} />
           )}
           {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}
         </Table.Body>
@@ -432,7 +613,7 @@ export function IndexBody<T>({
                 key={group.key}
                 className={open ? 'fbar-group' : 'fbar-group is-collapsed'}
               >
-                <tr className="fbar-grouprow">
+                <tr id={group.anchorId} className="fbar-grouprow">
                   <td colSpan={colSpan}>
                     <GroupToggle
                       label={group.label}
@@ -440,6 +621,8 @@ export function IndexBody<T>({
                       countLabel={group.countLabel}
                       open={open}
                       onToggle={() => toggleGroup(group.key)}
+                      hint={group.hint}
+                      end={group.end}
                     />
                   </td>
                 </tr>
@@ -450,5 +633,110 @@ export function IndexBody<T>({
       </table>
       {footer}
     </div>
+  )
+}
+
+export type IndexResultsProps<T> = Pick<
+  IndexBodyProps<T>,
+  'messages' | 'emptyAction' | 'onClear' | 'footer'
+> & {
+  results: (rows: T[]) => ReactNode
+}
+
+const NO_CARD = () => null
+const NO_KEY = () => ''
+
+export function IndexResults<T>({
+  results,
+  rows,
+  state,
+  ...rest
+}: IndexResultsProps<T> & { rows: T[]; state: ViewState | 'ready' }) {
+  if (state === 'ready') {
+    return (
+      <>
+        {rows.length > 0 && results(rows)}
+        {rest.footer}
+      </>
+    )
+  }
+  return (
+    <IndexBody<T>
+      {...rest}
+      columns={[]}
+      rowKey={NO_KEY}
+      rows={rows}
+      state={state}
+      view="cards"
+      card={NO_CARD}
+    />
+  )
+}
+
+export interface SelectColumnOptions<T, V extends string> {
+  id: string
+  header: ReactNode
+  options: readonly { value: V; label: string }[]
+  value: (row: T) => V
+  label: (row: T) => string
+  onSave: (row: T, value: V) => Promise<unknown>
+  failed: (row: T, error: unknown) => string
+  readOnly?: (row: T) => ReactNode | null
+  col?: Column<T>['col']
+  compact?: Column<T>['compact']
+}
+
+export function selectColumn<T, V extends string>(options: SelectColumnOptions<T, V>): Column<T> {
+  return {
+    id: options.id,
+    header: options.header,
+    col: options.col,
+    compact: options.compact,
+    cell: (row) => {
+      const fixed = options.readOnly?.(row)
+      if (fixed !== undefined && fixed !== null) return fixed
+      return (
+        <SelectCell
+          value={options.value(row)}
+          items={options.options}
+          label={options.label(row)}
+          onSave={(next) => options.onSave(row, next)}
+          failed={(error) => options.failed(row, error)}
+        />
+      )
+    },
+  }
+}
+
+function SelectCell<V extends string>({
+  value,
+  items,
+  label,
+  onSave,
+  failed,
+}: {
+  value: V
+  items: readonly { value: V; label: string }[]
+  label: string
+  onSave: (next: V) => Promise<unknown>
+  failed: (error: unknown) => string
+}) {
+  const [pending, setPending] = useState<V | null>(null)
+  const shown = pending ?? value
+  return (
+    <Select
+      aria-label={label}
+      items={[...items]}
+      value={shown}
+      disabled={pending !== null}
+      onValueChange={(next) => {
+        if (!next || next === shown) return
+        const chosen = next as V
+        setPending(chosen)
+        onSave(chosen)
+          .catch((error: unknown) => toast.error(failed(error)))
+          .finally(() => setPending(null))
+      }}
+    />
   )
 }

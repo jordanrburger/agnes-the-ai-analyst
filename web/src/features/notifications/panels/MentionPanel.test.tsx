@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestamp } from '../../../patterns'
 import { MentionPanel } from './MentionPanel'
 import { UNAVAILABLE_MESSAGE } from './Unavailable'
 import { NOW, Providers, currentApi, json, notification, stubApi } from './testSupport'
@@ -50,7 +51,7 @@ describe('MentionPanel', () => {
     expect(screen.getByText('Q3 forecast').tagName).toBe('STRONG')
     expect(screen.getByText('Jana Nováková')).toBeInTheDocument()
     expect(screen.getByText('On it.')).toBeInTheDocument()
-    expect(screen.getByText('3 h ago')).toBeInTheDocument()
+    expect(screen.getByText(formatTimestamp(THREAD.created_at, { now: NOW }))).toBeInTheDocument()
   })
 
   it('never renders raw HTML from a comment', async () => {

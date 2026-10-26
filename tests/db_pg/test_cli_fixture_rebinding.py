@@ -11,11 +11,9 @@ import; the second poisons the server URL so any unpatched path fails
 loudly, then drives the exact commands that failed in CI.
 """
 
-
-def test_a_preimport_command_modules():
-    import cli.commands.my_stack  # noqa: F401
-    import cli.commands.catalog  # noqa: F401
-    import cli.commands.schema  # noqa: F401
+import cli.commands.catalog
+import cli.commands.my_stack
+import cli.commands.schema  # noqa: F401
 
 
 def test_b_early_imported_modules_are_rebound(cli_client_both, monkeypatch):
@@ -35,4 +33,3 @@ def test_b_early_imported_modules_are_rebound(cli_client_both, monkeypatch):
     for args in (["my-stack", "show"], ["catalog"]):
         result = cli_client_both["invoke"](args)
         assert result.exit_code == 0, f"{args}: {result.output}"
-

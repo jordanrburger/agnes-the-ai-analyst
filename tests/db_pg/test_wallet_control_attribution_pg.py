@@ -219,9 +219,10 @@ def test_owner_revoke_keeps_delete_with_optional_reason(env):
 
 def test_allowance_before_is_authoritative_for_concurrent_creates(env):
     import threading
-    import time
 
     import sqlalchemy as sa
+
+    from tests._wait import wait_until
 
     repo = env["repo"]
     seen: dict = {}
@@ -238,7 +239,16 @@ def test_allowance_before_is_authoritative_for_concurrent_creates(env):
             target=lambda: seen.update(result=repo.upsert_allowance("owner1", 1, 10, False, "admin1"))
         )
         worker.start()
-        time.sleep(0.5)
+
+        def worker_waits_on_the_lock() -> bool:
+            with repo._engine.connect() as probe:
+                return bool(
+                    probe.execute(
+                        sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                    ).scalar_one()
+                )
+
+        wait_until(worker_waits_on_the_lock, timeout=10)
         tx.commit()
     worker.join(10)
 

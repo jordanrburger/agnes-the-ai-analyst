@@ -3304,7 +3304,7 @@ Expected: all PASS.
 
 - [ ] **Step 5: Verify it renders**
 
-Follow `.claude/skills/local-chat-ui/SKILL.md` to start the server without real auth or LLM credentials, open `/admin/session-analysis`, and confirm the Topics section shows its empty state with a readable reason (clustering will be off by default, which is exactly the state to check). Take a screenshot for the PR.
+Follow `.claude/skills/verify-agnes-app/SKILL.md` to start the server without real auth or LLM credentials, open `/admin/session-analysis`, and confirm the Topics section shows its empty state with a readable reason (clustering will be off by default, which is exactly the state to check). Take a screenshot for the PR.
 
 - [ ] **Step 6: Commit**
 

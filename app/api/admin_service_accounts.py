@@ -28,6 +28,7 @@ from app.api.tokens import CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
+from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, use_pg, users_repo
 from src.service_accounts import is_service_account
@@ -44,7 +45,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
 
 
-def _require_pg_backend() -> None:
+def _require_pg_backend(admin: dict = Depends(require_admin)) -> None:
     if not use_pg():
         raise RequiresPostgresBackend("service_accounts")
 
@@ -130,7 +131,7 @@ async def create_service_account(
 
 
 @router.get("", response_model=list[ServiceAccountResponse])
-async def list_service_accounts(
+def list_service_accounts(
     admin: dict = Depends(require_admin),
 ):
     """Every service account with a per-account PAT summary (count,
@@ -160,6 +161,7 @@ async def mint_service_account_token(
     treats any `users` row as a first-class PAT holder regardless of `kind`).
     """
     account = _get_service_account_or_404(service_account_id)
+    guard_protected_account(account["id"], admin)
     if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
         raise HTTPException(status_code=400, detail="A telemetry token never expires; ttl_seconds is not allowed")
     result = mint_pat(account["id"], account["email"], payload)
@@ -196,6 +198,7 @@ async def update_service_account(
     `active` check then kills every one of the account's PATs with zero new
     code; re-activation clears `deactivated_at`/`deactivated_by`."""
     account = _get_service_account_or_404(service_account_id)
+    guard_protected_account(account["id"], admin)
     repo = users_repo()
     if payload.active:
         repo.update(id=account["id"], active=True, deactivated_at=None, deactivated_by=None)

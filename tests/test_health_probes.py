@@ -168,12 +168,23 @@ def test_cancelled_canary_exits_promptly_while_idle(monkeypatch):
         wrote.set()
         return True
 
+    class _SignallingReadiness(ReadinessState):
+        def __init__(self) -> None:
+            super().__init__()
+            self.recorded = asyncio.Event()
+
+        def record_canary(self, ok: bool) -> None:
+            super().record_canary(ok)
+            self.recorded.set()
+
+    state = _SignallingReadiness()
     monkeypatch.setattr(health_probes, "_write_canary", quick_write)
+    monkeypatch.setattr(health_probes, "readiness", state)
 
     async def drive() -> None:
         task = asyncio.create_task(health_probes.canary_loop(interval_s=60.0))
-        assert await asyncio.to_thread(wrote.wait, 5), "canary write never ran"
-        await asyncio.sleep(0.05)  # let the loop re-enter the interval sleep
+        await asyncio.wait_for(state.recorded.wait(), timeout=5)
+        assert wrote.is_set()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5)

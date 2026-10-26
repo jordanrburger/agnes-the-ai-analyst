@@ -115,6 +115,10 @@
     } else {
       span.appendChild(glyph());
     }
+    if (kind === "default" || session.agent_id) {
+      span.dataset.agentAvatar = session.agent_id || "";
+      span.dataset.agentAvatarKind = kind;
+    }
     return span;
   }
 
@@ -174,6 +178,7 @@
   function forAgent(agent) {
     if (!agent) return null;
     return el({
+      agent_id: agent.id || "",
       agent_name: agent.name || "",
       agent_initials: agent.initials || "",
       agent_is_default: !!agent.is_default,

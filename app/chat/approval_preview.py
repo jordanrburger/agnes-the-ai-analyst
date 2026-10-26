@@ -170,6 +170,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "writing_style",
             "clear_writing_style",
             "queries",
+            "actions",
             "summary",
             "keywords",
             "require_head",
@@ -362,6 +363,16 @@ def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     return row if isinstance(row, dict) else None
 
 
+def _design_store() -> Any:
+    try:
+        from src.artifacts.service import service
+
+        return service().store
+    except Exception:
+        logger.debug("artifact approval preview: object store unavailable", exc_info=True)
+        return None
+
+
 def _design_systems() -> Any:
     """The design-systems repository the write checks a reference against —
     the service's own; ``None`` (a failing lookup) skips the existence check
@@ -461,7 +472,9 @@ def _query_change(before: dict, after: dict) -> dict | None:
         "sql": before["sql"] != after["sql"],
         "description": before["description"] != after["description"],
         "max_rows": (
-            {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
+            {"from": before.get("max_rows"), "to": after.get("max_rows")}
+            if before.get("max_rows") != after.get("max_rows")
+            else None
         ),
     }
     if any(before.get(k) != after.get(k) for k in _QUERY_FIELDS[3:]):
@@ -542,9 +555,33 @@ def _live_data(
                 "name": q["name"],
                 "sql": sql or "",
                 "sql_truncated": cut,
-                "max_rows": q["max_rows"],
+                "max_rows": q.get("max_rows"),
                 "description": q["description"],
                 **({"metric": q["metric"]} if q.get("metric") else {}),
+            }
+        )
+    return out
+
+
+def _actions_preview(value: Any) -> list[dict] | None:
+    if not isinstance(value, list):
+        return None
+    out: list[dict] = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        task, cut = _text(item.get("task"), 400)
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "label": str(item.get("label") or ""),
+                "agent_id": str(item.get("agent_id") or ""),
+                "task": task or "",
+                "task_truncated": cut,
+                "inputs": {
+                    str(alias): str(query)
+                    for alias, query in (item.get("inputs") if isinstance(item.get("inputs"), dict) else {}).items()
+                },
             }
         )
     return out
@@ -701,7 +738,7 @@ def _version_dry_run(
     the content's shape, the summary / keyword normalisers and the FULL
     live-data bundle validation)."""
     from app.api.artifacts import VersionSubmit
-    from src.artifacts.service import ArtifactsService
+    from src.artifacts.service import ArtifactsService, RefChange
 
     out = _model_refusals(VersionSubmit, payload, "the version")
     if out:
@@ -715,12 +752,14 @@ def _version_dry_run(
         keywords=payload.get("keywords"),
         content=content,
         queries=payload.get("queries"),
+        actions=payload.get("actions"),
         remote_allowed=remote_allowed,
         require_head=payload.get("require_head") is True,
         base_version=_int(payload.get("base_version")),
         latest_version=latest_version,
-        design_system_ref=payload.get("design_system"),
-        design_systems=_design_systems() if payload.get("design_system") is not None else None,
+        design_system_ref=RefChange.from_request(set(payload), "design_system", payload.get("design_system")),
+        design_systems=_design_systems(),
+        design_store=_design_store(),
         content_system_ref=payload.get("content_system"),
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
@@ -753,13 +792,13 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
 
 
 def _design_system(
-    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True
+    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True, merged: Any = None
 ) -> tuple[dict | None, list[str]]:
     from src.artifacts.errors import ArtifactError
     from src.artifacts.service import ArtifactsService, RefChange
 
     try:
-        change = RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
+        change = merged or RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
     except ValueError as exc:
         return None, [str(exc)]
     base = str(base_row["design_system_ref"]) if base_row and base_row.get("design_system_ref") else None
@@ -1025,7 +1064,16 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         from app.api.mcp.foundation_tools import _artifact_summary_payload
 
         full = dict(payload)
-        for key in ("base_version", "title", "note", "design_system", "content_system", "writing_style", "queries"):
+        for key in (
+            "base_version",
+            "title",
+            "note",
+            "design_system",
+            "content_system",
+            "writing_style",
+            "queries",
+            "actions",
+        ):
             if args.get(key) is not None:
                 full[key] = args[key]
         if args.get("clear_design_system") is True:
@@ -1091,8 +1139,13 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
-            args, artifact, base_row, base_read=base_row is not None or base_number is None
+            args,
+            artifact,
+            base_row,
+            base_read=base_row is not None or base_number is None,
+            merged=checked["design_change"] if isinstance(checked, dict) else None,
         )
         preview["refusals"] = list(dict.fromkeys(preview["refusals"] + design_refusals))
         preview["content_system"], content_refusals = _content_system(
@@ -1117,7 +1170,7 @@ def _viewer(user: Any) -> str | None:
     return ArtifactsService.content_system_viewer(user)
 
 
-def _arguments_of(frame: dict) -> dict | None:
+def arguments_of(frame: dict) -> dict | None:
     """The raw arguments: the provider's ``arguments`` key, else the
     ``command`` when it is the engine provider's JSON (a frame replayed by
     an older provider)."""
@@ -1167,7 +1220,7 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     tool naming."""
     from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
 
-    arguments = _arguments_of(frame)
+    arguments = arguments_of(frame)
     frame.pop("arguments", None)
     mask_secret_arguments(frame, bare_tool_name(frame.get("tool"), engine=engine))
     preview = build_artifact_preview(frame.get("tool"), arguments, user, engine=engine)
@@ -1188,6 +1241,7 @@ __all__ = [
     "PREVIEW_TEXT_MAX_CHARS",
     "QUERY_SQL_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
+    "arguments_of",
     "artifact_write_kind",
     "attach_artifact_preview",
     "bare_tool_name",

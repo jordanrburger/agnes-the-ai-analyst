@@ -43,6 +43,8 @@ import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 HOST = "hub.agnes.example.com"
 READER_BASE = f"https://{HOST}"
 

@@ -10,7 +10,8 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
@@ -21,15 +22,48 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-
 from src.repositories import (
     audit_repo,
+    client_sessions_repo,
 )
-from src.session_purge import purge_session_files
+from src.repositories.client_sessions_pg import PrivateMark
+from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
+_MEMORY_MANIFEST_MAX_CHARS = 262_144
+_BOOKKEEPING_TYPES = frozenset(
+    {
+        "agent-name",
+        "ai-title",
+        "atis-latch",
+        "bridge-session",
+        "cost-state",
+        "custom-title",
+        "file-history-snapshot",
+        "last-prompt",
+        "mode",
+        "permission-mode",
+        "summary",
+    }
+)
+
+
+def _holds_no_conversation(path: Path) -> bool:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
+                return False
+    return True
+
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
 
@@ -137,6 +171,7 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
 async def upload_session(
     background: BackgroundTasks,
     file: UploadFile = File(...),
+    memory_manifest: str | None = Form(None, max_length=_MEMORY_MANIFEST_MAX_CHARS),
     user: dict = Depends(get_current_user),
 ):
     """Upload a Claude session transcript (JSONL).
@@ -145,6 +180,13 @@ async def upload_session(
     task), so its tokens show up in usage data seconds after the push instead
     of on the next ten-minute sweep. The sweep stays as the catch-up path for
     collector-ingested files and for one-shots that fail here.
+
+    ``memory_manifest`` is optional: a JSON list of ``{"id", "revision"}``, the
+    corporate-memory items the workspace's bundle carried when the session
+    started. Items the caller can still receive are recorded as delivered to
+    the session's conversation, and the response reports how many as
+    ``memory_delivered``. A malformed manifest records nothing and never fails
+    the upload.
     """
     user_id = user["id"]
 
@@ -177,6 +219,9 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
+            Path(tmp.name).unlink(missing_ok=True)
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
         shutil.move(tmp.name, str(target))
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)
@@ -203,7 +248,47 @@ async def upload_session(
     # share the `session_processor_state` hash ledger.
     background.add_task(process_single_session, user_id, filename)
 
-    return {"status": "ok", "filename": filename, "size": size}
+    response: dict = {"status": "ok", "filename": filename, "size": size}
+    if memory_manifest is not None:
+        response["memory_delivered"] = await run_in_threadpool(_record_memory_manifest, user, target, memory_manifest)
+    return response
+
+
+def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) -> int:
+    from services.session_pipeline.lib import parse_jsonl, thread_id_of
+    from src.corporate_memory.usage import record_analyst_delivered
+
+    try:
+        manifest = json.loads(memory_manifest)
+        thread_id = thread_id_of(parse_jsonl(transcript))
+        return record_analyst_delivered(user, thread_id, manifest) if thread_id else 0
+    except Exception:
+        logger.exception("memory manifest: could not record delivery for %s", transcript.name)
+        return 0
+
+
+def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
+    from src.corporate_memory.usage import ANALYST_SOURCE
+    from src.repositories import RequiresPostgresBackend, company_decision_usage_repo, memory_item_usage_repo
+
+    session_id = filename.removesuffix(".jsonl")
+    keys = [(ANALYST_SOURCE, session_id)]
+    try:
+        report.memory_usage += memory_item_usage_repo().delete_threads(keys, user_id=user_id)
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.exception("session retract: could not purge memory usage for %s", filename)
+        if "memory_item_usage" not in report.failed:
+            report.failed.append("memory_item_usage")
+    try:
+        report.decision_usage += company_decision_usage_repo().delete_threads(keys, user_id=user_id)
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.exception("session retract: could not purge decision usage for %s", filename)
+        if "company_decision_usage" not in report.failed:
+            report.failed.append("company_decision_usage")
 
 
 class SessionRetractResponse(BaseModel):
@@ -232,6 +317,7 @@ def retract_session(
         )
     user_id = user["id"]
     report = purge_session_files([f"{user_id}/{filename}"])
+    _purge_own_analyst_usage(report, user_id, filename)
     removed = {key: value for key, value in report.as_params().items() if isinstance(value, int)}
     log_safe(
         user_id=user_id,
@@ -241,6 +327,77 @@ def retract_session(
         client_kind=client_kind_from_user(user),
     )
     return SessionRetractResponse(status="ok", filename=filename, removed=removed, failed=list(report.failed))
+
+
+class PrivateSessionResponse(BaseModel):
+    status: str
+    session_id: str
+    removed: dict[str, int]
+    failed: list[str]
+
+
+def _queue_batch_purge(session_id: str, user_id: str, mark: PrivateMark | None) -> bool:
+    if mark is None or mark.batches_since is None:
+        return True
+    from app.worker.kinds_private_batch_purge import enqueue_batch_purge
+
+    try:
+        enqueue_batch_purge(session_id, user_id, mark.batches_since)
+    except Exception:
+        logger.warning("private session %s: could not queue the raw-batch purge", session_id, exc_info=True)
+        return False
+    return True
+
+
+@router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
+def mark_session_private(
+    session_id: str,
+    user: dict = Depends(get_current_user),
+) -> PrivateSessionResponse:
+    """Mark one of the caller's own Claude Code or Codex sessions private.
+
+    The session stays listed with its token counts, models, timing and which
+    tools, skills and subagents it called; its content goes. The person's
+    messages, the agent's replies and the tool inputs and outputs already
+    received as live session telemetry are erased, the raw export batches that
+    carry them are deleted, the analysis derived from them (facets, memory
+    signals, improvement-proposal evidence) is deleted, and telemetry that
+    arrives later is stored the same way. The raw batches are deleted
+    asynchronously by a background job, one session at a time per instance,
+    so `removed.batches` is 0; when the job cannot be queued, the response
+    lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
+    session id the server has not seen yet is recorded too and applies only to
+    telemetry that arrives attributed to the caller. Answers 404 when a stored
+    copy of the session is not attributed to the caller.
+    """
+    if not _SESSION_ID_RE.match(session_id):
+        raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
+    user_id = user["id"]
+    mark = client_sessions_repo().mark_private(session_id, user_id)
+    queued = _queue_batch_purge(session_id, user_id, mark)
+    analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
+    failed = [*(analysis.failed if analysis else ()), *([] if queued else ["telemetry_batches"])]
+    log_safe(
+        user_id=user_id,
+        action="session.private",
+        params={"session_id": session_id, "found": mark is not None},
+        result="denied" if mark is None else "error" if failed else "success",
+        client_kind=client_kind_from_user(user),
+    )
+    if mark is None or analysis is None:
+        raise HTTPException(status_code=404, detail={"error": "session_not_found"})
+    return PrivateSessionResponse(
+        status="ok",
+        session_id=session_id,
+        removed={
+            "sessions": mark.sessions,
+            "events": mark.events,
+            "batches": 0,
+            "facets": analysis.facets,
+            "memory_signals": analysis.memory_signals,
+        },
+        failed=failed,
+    )
 
 
 @router.post("/artifacts")

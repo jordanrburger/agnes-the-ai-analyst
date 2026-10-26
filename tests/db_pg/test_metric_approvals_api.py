@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from tests.metric_governance_helpers import enable_metric_governance
-
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 
 METRIC_ID = "revenue/mrr"
 
@@ -209,6 +210,136 @@ def test_table_without_column_metadata_is_not_eligible(approvals_env):
     preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
     assert preview["eligible"] is False
     assert any(f["code"] == "columns_unknown" for f in preview["findings"])
+
+
+def test_text_time_column_is_not_eligible_until_a_cast_is_declared(approvals_env, tmp_path):
+    from src.duckdb_conn import _open_duckdb
+
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
+    parquet.parent.mkdir(parents=True)
+    seed = _open_duckdb(":memory:")
+    seed.execute(
+        f"COPY (SELECT 1.5 AS amount, 'active' AS status, '2026-10-05' AS billed_on, 'CZ' AS country) "
+        f"TO '{parquet}' (FORMAT PARQUET)"
+    )
+    seed.close()
+
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert preview["eligible"] is False
+    assert any(f["code"] == "time_column_not_temporal" for f in preview["findings"])
+    refused = _approve(client, admin_token)
+    assert refused.status_code == 422
+    assert any(f["code"] == "time_column_not_temporal" for f in refused.json()["detail"]["findings"])
+
+    cast_preview = client.get(
+        f"/api/metric-approvals/{METRIC_ID}/preview", params={"time_column_cast": "DATE"}, headers=_h(admin_token)
+    ).json()
+    assert cast_preview["eligible"] is True
+    assert cast_preview["contract"]["time_column_cast"] == "DATE"
+    approved = _approve(client, admin_token, time_column_cast="DATE")
+    assert approved.status_code == 200
+    assert approved.json()["contract"]["time_column_cast"] == "DATE"
+
+
+def test_preview_validates_the_draft_time_column_not_the_metric_row(approvals_env):
+    from src.repositories import metric_repo
+
+    client, admin_token, _ = approvals_env
+    metric_repo().delete(METRIC_ID)
+    create_metric(metric_repo(), time_column=None)
+
+    row_preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert row_preview["eligible"] is False
+
+    draft_preview = client.post(
+        f"/api/metric-approvals/{METRIC_ID}/preview",
+        json={
+            "time_column": "billed_on",
+            "time_column_cast": "DATE",
+            "required_predicates": ["status = 'active'"],
+            "dimensions": ["country"],
+            "grains": ["day"],
+        },
+        headers=_h(admin_token),
+    ).json()
+    assert draft_preview["eligible"] is True
+    assert draft_preview["contract"]["time_column"] == "billed_on"
+    assert draft_preview["contract"]["grains"] == ["day"]
+    assert not any("grains is empty" in w for w in draft_preview["warnings"])
+
+
+def _mirrored_document(aggregate: str) -> dict:
+    return {
+        "semantic_model": [
+            {
+                "name": "retail",
+                "datasets": [{"name": "arr_subs", "source": "db.RAW.SUBS", "fields": []}],
+                "metrics": [
+                    {
+                        "name": "arr",
+                        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": aggregate}]},
+                        "custom_extensions": [{"vendor_name": "AGNES", "data": json.dumps({"dataset": "db.RAW.SUBS"})}],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def test_approval_survives_reprojecting_the_same_document_and_lapses_on_change(approvals_env):
+    from src.repositories import profile_repo, table_registry_repo
+    from src.semantic.projection import project_document
+
+    client, admin_token, _ = approvals_env
+    table_registry_repo().register(
+        id="arr_tbl", name="arr_subs", source_type="local", query_mode="local", bucket="RAW", source_table="SUBS"
+    )
+    profile_repo().save(
+        "arr_subs",
+        {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
+    )
+    mirrored_id = "git/repo-a/retail/arr"
+    project_document(_mirrored_document("SUM(amount)"), source="git", source_ref="repo-a")
+    owner = client.put(
+        f"/api/admin/metric-owners/{mirrored_id}", json={"owner": "admin@test.com"}, headers=_h(admin_token)
+    )
+    assert owner.status_code == 200
+    contract = {
+        "table": "arr_tbl",
+        "aggregate": "SUM(amount)",
+        "required_predicates": [],
+        "time_column": "billed_on",
+        "timezone": "UTC",
+        "dimensions": ["country"],
+        "grains": ["day"],
+    }
+    preview = client.get(f"/api/metric-approvals/{mirrored_id}/preview", headers=_h(admin_token)).json()
+    approved = client.put(
+        f"/api/metric-approvals/{mirrored_id}",
+        json={
+            "contract": contract,
+            "max_age_s": 3600,
+            "expected_definition_hash": preview["metric_definition_hash"],
+        },
+        headers=_h(admin_token),
+    )
+    assert approved.status_code == 200, approved.text
+
+    def approval_block() -> dict:
+        return client.get(f"/api/metrics/{mirrored_id}", headers=_h(admin_token)).json()["approval"]
+
+    before = approval_block()
+    assert before["state"] == "approved"
+
+    project_document(_mirrored_document("SUM(amount)"), source="git", source_ref="repo-a")
+    assert approval_block() == before
+
+    project_document(_mirrored_document("SUM(amount * 2)"), source="git", source_ref="repo-a")
+    lapsed = approval_block()
+    assert lapsed["state"] == "lapsed"
+    assert lapsed["contract"] == before["contract"]
 
 
 def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):

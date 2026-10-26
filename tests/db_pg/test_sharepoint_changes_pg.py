@@ -27,8 +27,6 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_ID = "col_test"
 BASE = "/api/admin/sharepoint/connections"
@@ -57,21 +55,14 @@ def _auth(token: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _setup_pg(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    with pg_engine.begin() as conn:
+def _setup_pg(pg_engine_at_head, monkeypatch):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": CORPUS_ID, "slug": "test", "name": "Test", "by": "u"},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -81,21 +72,21 @@ def _setup_pg(pg_engine, monkeypatch):
     return CorpusFileEventsPgRepository(db_pg.get_engine())
 
 
-def test_record_rejects_unknown_change_kind(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_record_rejects_unknown_change_kind(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     with pytest.raises(ValueError):
         repo.record(corpus_id=CORPUS_ID, file_id="f1", change="archived", name="a.md")
 
 
-def test_list_for_empty_corpus_ids_short_circuits(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_list_for_empty_corpus_ids_short_circuits(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     items, next_cursor = repo.list_for_corpus_ids([])
     assert items == []
     assert next_cursor is None
 
 
-def test_since_until_filtering_boundaries(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_since_until_filtering_boundaries(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for i in range(5):
         repo.record(
@@ -117,8 +108,8 @@ def test_since_until_filtering_boundaries(pg_engine, monkeypatch):
     assert items == []
 
 
-def test_pagination_is_deterministic_and_exhaustive(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_pagination_is_deterministic_and_exhaustive(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     expected_ids = [f"f{i}" for i in range(5)]
     for i, file_id in enumerate(expected_ids):
@@ -140,14 +131,14 @@ def test_pagination_is_deterministic_and_exhaustive(pg_engine, monkeypatch):
     assert seen == expected_ids
 
 
-def test_malformed_cursor_raises_value_error(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_malformed_cursor_raises_value_error(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     with pytest.raises(ValueError):
         repo.list_for_corpus_ids([CORPUS_ID], cursor="not-a-real-cursor")
 
 
-def test_scoped_per_corpus_id(pg_engine, monkeypatch):
-    repo = _setup_pg(pg_engine, monkeypatch)
+def test_scoped_per_corpus_id(pg_engine_at_head, monkeypatch):
+    repo = _setup_pg(pg_engine_at_head, monkeypatch)
     repo.record(corpus_id=CORPUS_ID, file_id="f1", change="added", name="a.md")
     repo.record(corpus_id="col_other", file_id="f2", change="added", name="b.md")
     items, _ = repo.list_for_corpus_ids([CORPUS_ID])
@@ -160,8 +151,8 @@ def test_scoped_per_corpus_id(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def pg_repos(pg_engine, monkeypatch):
-    _setup_pg(pg_engine, monkeypatch)
+def pg_repos(pg_engine_at_head, monkeypatch):
+    _setup_pg(pg_engine_at_head, monkeypatch)
     import src.repositories as factory
 
     return factory
@@ -258,10 +249,10 @@ def test_delete_records_a_deleted_event_with_name_path_and_stable_id(pg_repos):
 # ---------------------------------------------------------------------------
 
 
-def _pg_client(tmp_path, monkeypatch, pg_engine):
+def _pg_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
 
 
 def _create_connection(client, token, *, name="corp-sharepoint"):
@@ -278,16 +269,16 @@ def _create_connection(client, token, *, name="corp-sharepoint"):
     return resp.json()["id"]
 
 
-def test_changes_404_for_unknown_connection(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_changes_404_for_unknown_connection(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     r = client.get(f"{BASE}/does-not-exist/changes", headers=_auth(token))
     assert r.status_code == 404
     assert r.json()["detail"] == "connection_not_found"
 
 
-def test_changes_empty_page_when_no_scopes_confirmed(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_changes_empty_page_when_no_scopes_confirmed(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, token)
     r = client.get(f"{BASE}/{conn_id}/changes", headers=_auth(token))
@@ -297,10 +288,10 @@ def test_changes_empty_page_when_no_scopes_confirmed(tmp_path, monkeypatch, pg_e
     assert body["next_cursor"] is None
 
 
-def test_full_fixture_added_updated_renamed_deleted(tmp_path, monkeypatch, pg_engine):
+def test_full_fixture_added_updated_renamed_deleted(tmp_path, monkeypatch, pg_engine_at_head):
     import io
 
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, token)
 
@@ -368,10 +359,10 @@ def test_full_fixture_added_updated_renamed_deleted(tmp_path, monkeypatch, pg_en
     assert body["next_cursor"] is None
 
 
-def test_changes_limit_and_cursor_paginate_the_http_endpoint(tmp_path, monkeypatch, pg_engine):
+def test_changes_limit_and_cursor_paginate_the_http_endpoint(tmp_path, monkeypatch, pg_engine_at_head):
     import io
 
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, token)
     scope = client.post(
@@ -408,8 +399,8 @@ def test_changes_limit_and_cursor_paginate_the_http_endpoint(tmp_path, monkeypat
     assert all_names == ["f0.md", "f1.md", "f2.md"]
 
 
-def test_malformed_cursor_is_typed_400(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_malformed_cursor_is_typed_400(tmp_path, monkeypatch, pg_engine_at_head):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     conn_id = _create_connection(client, token)
     r = client.get(f"{BASE}/{conn_id}/changes", params={"cursor": "garbage"}, headers=_auth(token))

@@ -52,10 +52,11 @@ def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
-    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo(taxonomy_live=False))
     resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert resp.json()["enabled"] is False
+    assert resp.json()["taxonomy"] == {"available": False, "reason": "session analysis is not enabled"}
 
 
 def test_summary_returns_aggregates(seeded_app, monkeypatch):
@@ -74,7 +75,9 @@ def test_summary_returns_aggregates(seeded_app, monkeypatch):
     assert body["enabled"] is True
     assert body["total"] == 2
     assert body["succeeded"] == 1
-    assert body["by_category"][0]["task_category"] == "data-analysis"
+    assert body["taxonomy"] == {"available": True, "reason": None}
+    assert body["by_category"][0]["category_name"] == "Data analysis"
+    assert body["by_theme"][0]["theme_name"] == "Analytics"
 
 
 def test_days_parameter_is_bounded(seeded_app, monkeypatch):
@@ -101,7 +104,7 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         .get(
             "/api/admin/session-analysis/facets"
             "?source=chat&category=data-analysis&succeeded=false"
-            "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
+            "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7&agent_id=agent-sales",
             headers=_auth(seeded_app["admin_token"]),
         )
         .json()
@@ -121,6 +124,10 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         # Unset here: the sessions browser sets it to deep-link ONE
         # conversation's facets, and nothing else passes it.
         "thread_id": None,
+        "agent_id": "agent-sales",
+        "q": None,
+        "theme": None,
+        "topic": None,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -173,7 +180,8 @@ def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
     assert body["total"] == 10
     assert body["low_confidence"] == 3
     assert body["contradictions"] == 1
-    assert body["uncategorised"] == 2
+    assert body["unplaced"] == 2
+    assert body["taxonomy"]["available"] is True
     assert body["verdict_only"] == 8
     assert body["low_confidence_below"] == 0.6
 
@@ -253,8 +261,12 @@ _CFG = {
 
 
 class _FakeRepo:
-    def __init__(self):
+    def __init__(self, *, taxonomy_live=True):
         self.last_list = None
+        self._taxonomy_live = taxonomy_live
+
+    def taxonomy_live(self):
+        return self._taxonomy_live
 
     def summary(self, since, source):
         return {
@@ -262,7 +274,31 @@ class _FakeRepo:
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
-            "by_category": [{"task_category": "data-analysis", "total": 2, "succeeded": 1}],
+            "probes": 0,
+            "by_theme": [
+                {
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
+            "by_category": [
+                {
+                    "category_id": "cat-1",
+                    "category_name": "Data analysis",
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
             "by_failure_type": [{"failure_type": "tool_error", "total": 1}],
             "by_sentiment": [{"user_sentiment": "neutral", "total": 2}],
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
@@ -287,6 +323,10 @@ class _FakeRepo:
         since=None,
         flag=None,
         thread_id=None,
+        agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         self.last_list = {
             "source": source,
@@ -299,6 +339,10 @@ class _FakeRepo:
             "since": since,
             "flag": flag,
             "thread_id": thread_id,
+            "agent_id": agent_id,
+            "q": q,
+            "theme": theme,
+            "topic": topic,
         }
         return []
 
@@ -313,6 +357,10 @@ class _FakeRepo:
         since=None,
         flag=None,
         thread_id=None,
+        agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         return 7
 
@@ -321,7 +369,7 @@ class _FakeRepo:
             "total": 10,
             "low_confidence": 3,
             "contradictions": 1,
-            "uncategorised": 2,
+            "unplaced": 2,
             "unlabelled": 0,
             "verdict_only": 8,
             "flagged": 5,
@@ -493,13 +541,8 @@ def test_the_aggregate_routes_stay_exempt():
         assert READ_POSTURE[route].startswith("exempt:"), f"{route} carries only aggregates"
 
 
-def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
+def test_the_estimate_quotes_a_backlog_above_its_measured_cost(seeded_app, monkeypatch):
     """The estimate must err HIGH, in both directions it can be wrong.
-
-    Output has a TRUE bound — `MAX_RESPONSE_TOKENS` is the cap the extractor
-    hands the model, so pricing anything less than it would quote under a
-    response the code itself permits. Pinned to that constant so the two
-    cannot drift apart.
 
     Input has no token cap, only `MAX_TRANSCRIPT_CHARS`, and chars-to-tokens
     has no fixed ratio — so this half is empirical, and the assertion is only
@@ -512,11 +555,11 @@ def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, m
     stops work sooner rather than later.
     """
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 
-    assert mod._EST_OUTPUT_TOKENS == MAX_RESPONSE_TOKENS, (
-        "a response is capped at MAX_RESPONSE_TOKENS, so anything less quotes "
-        "under a response the extractor would happily accept"
+    observed_p90_output = 1700
+    assert min(mod._EST_OUTPUT_TOKENS, mod._EST_SIGNALS_OUTPUT_TOKENS) >= observed_p90_output, (
+        f"real facet replies reached {observed_p90_output} output tokens at the 90th percentile "
+        "(thinking included) — a backlog priced below that would land under the bill"
     )
 
     observed_max_input = 2943
@@ -589,6 +632,41 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
+    assert body["clustering"]["available"] is False
+    assert body["clustering"]["reason"]
+
+
+def test_status_reports_a_job_failed_on_a_model_the_provider_does_not_serve(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.repositories import jobs_repo
+    from src.session_analysis.extract import FacetExtractionError, provider_refusal
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+
+    def _status():
+        return c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+
+    try:
+        raise FacetExtractionError("facet extraction failed") from LLMModelNotFoundError(
+            "model 'claude-haiku-5.5' not available for this provider/deployment: Error code: 404"
+        )
+    except FacetExtractionError as exc:
+        refused = provider_refusal(exc, "claude-haiku-5.5")
+    job = jobs_repo().enqueue("session-facets", {}, max_attempts=1)
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().fail(job["id"], "w1", claimed["lease_token"], str(refused))
+
+    failure = _status()["last_failure"]
+    assert (failure["corpus"], failure["kind"], failure["model"]) == ("chat", "model_not_found", "claude-haiku-5.5")
+    assert failure["at"]
+
+    healthy = jobs_repo().enqueue("session-facets", {})
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().complete(healthy["id"], "w1", claimed["lease_token"], result={})
+    assert _status()["last_failure"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -917,7 +995,7 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     received_knowledge_signals = []
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -933,7 +1011,6 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",
@@ -962,6 +1039,13 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert resp.json()["row"]["thread_id"] == "th-1"
     assert received_knowledge_signals == [False]
 
+    repo.upsert = lambda row: False
+    refused = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert refused.status_code == 409
+
 
 def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
@@ -979,7 +1063,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
     received = {}
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received["knowledge_signals"] = knowledge_signals
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -995,7 +1079,6 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",
@@ -1021,11 +1104,8 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     assert received["knowledge_signals"] is True
 
 
-def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
+def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import SIGNALS_MAX_RESPONSE_TOKENS
-
-    assert mod._EST_SIGNALS_OUTPUT_TOKENS == SIGNALS_MAX_RESPONSE_TOKENS
     assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
@@ -1037,3 +1117,25 @@ def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(see
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     signals = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
     assert signals > base
+
+
+def test_a_chat_read_with_the_personal_prompt_is_faithful_while_personal_capture_is_on(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    import src.corporate_memory.personal_capture as personal_capture
+    from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, Message
+
+    row = _facet_row(prompt_version=PERSONAL_SIGNALS_PROMPT_VERSION)
+    record = _fake_record(messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")))
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/facets/chat/th-1/extraction",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
+    assert (body["state"], body["prompt_version"]) == ("faithful", PERSONAL_SIGNALS_PROMPT_VERSION)

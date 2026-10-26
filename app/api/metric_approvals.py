@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.metric_catalog_models import ApprovalBlock, OwnerRef
 from app.api.metrics import _first_inaccessible_table
@@ -24,14 +24,16 @@ from src.repositories import (
 from src.repositories.metric_reference_links_pg import ReferenceNotCurrent
 from src.semantic import metric_reference
 from src.semantic.certified_query import CertifiedQueryError
+from src.semantic.execution_category import execution_failure_category
 from src.semantic.metric_approval import (
     approval_block,
     eligibility_findings,
     metric_table,
     policy_fields,
     table_findings,
+    time_column_type_findings,
 )
-from src.semantic.metric_compiler import CompileError, compile_metric_request
+from src.semantic.metric_compiler import CompileError, compile_invalid_time_check, compile_metric_request
 from src.semantic.metric_contract import (
     ContractInvalid,
     Finding,
@@ -42,7 +44,7 @@ from src.semantic.metric_contract import (
 )
 
 
-def require_metric_governance() -> None:
+def require_metric_governance(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled():
@@ -105,6 +107,7 @@ class ApprovalPreview(BaseModel):
     findings: list[ApprovalFinding]
     canonical_sql: str | None = None
     warnings: list[str]
+    invalid_time_count: int | None = None
 
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
@@ -169,6 +172,37 @@ def _current_certification(certified_query_id: str) -> dict[str, Any]:
     return cert
 
 
+def _reference_execution_failed(category: str | None, reveal: bool) -> HTTPException:
+    extra = {"category": category or "other"} if reveal else {}
+    return _coded(422, "reference_execution_failed", "the reference run failed", **extra)
+
+
+def _invalid_time_values_error(count: int, reveal: bool) -> HTTPException:
+    extra = {"invalid_count": count} if reveal else {}
+    return _coded(
+        422,
+        "invalid_time_values",
+        "the time column holds values that cannot be converted, so the metric cannot be verified",
+        **extra,
+    )
+
+
+def _count_invalid_time_values(run: Any, contract: dict[str, Any], relation: str) -> int:
+    sql = compile_invalid_time_check(contract, relation=relation)
+    if sql is None:
+        return 0
+    return int(run(sql).rows[0][0])
+
+
+def _run_for_caller(user: dict) -> Any:
+    from app.api.certified_queries import EXECUTION_TIMEOUT_S
+    from app.api.query import run_catalog_query
+
+    return lambda sql: run_catalog_query(
+        sql, user=user, max_rows=1, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
+    )
+
+
 def _compare_to_reference(
     metric: dict[str, Any],
     contract: dict[str, Any],
@@ -184,6 +218,10 @@ def _compare_to_reference(
     table = metric_table(metric)
     if table is None:
         raise _coded(422, "metric_table_unresolved", "the metric must reference exactly one registered table")
+    type_findings = time_column_type_findings(contract, table)
+    if type_findings:
+        extra = {"column": contract["time_column"], "category": "type_mismatch"} if reveal else {}
+        raise _coded(422, "time_column_not_temporal", type_findings[0].message, **extra)
     try:
         compiled = compile_metric_request(
             contract, metric_reference.compile_request(normalized_request), today=_today(), relation=table["name"]
@@ -195,9 +233,16 @@ def _compare_to_reference(
     except HTTPException as e:
         if isinstance(e.detail, dict) and e.detail.get("code") == "result_too_large":
             raise _coded(422, "result_too_large", "the reference run returned too many rows") from None
-        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
-    except Exception:
-        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
+        raise _reference_execution_failed(getattr(e, "failure_category", None), reveal) from None
+    except Exception as e:
+        raise _reference_execution_failed(execution_failure_category(e), reveal) from None
+    if contract.get("time_column_cast"):
+        try:
+            invalid = _count_invalid_time_values(lambda sql: _run_as_owner(owner, sql), contract, table["name"])
+        except HTTPException as e:
+            raise _reference_execution_failed(getattr(e, "failure_category", None), reveal) from None
+        if invalid:
+            raise _invalid_time_values_error(invalid, reveal)
     try:
         comparison = metric_reference.compare_scalar(cert["expected_result"], cert["tolerance"], actual)
     except metric_reference.ReferenceInvalid as e:
@@ -276,25 +321,85 @@ def remove_metric_owner(
     )
 
 
-@router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
-def preview_metric_approval(
+def _invalid_time_count(user: dict, contract: dict[str, Any], relation: str) -> int | None:
+    try:
+        return _count_invalid_time_values(_run_for_caller(user), contract, relation)
+    except Exception:
+        return None
+
+
+def _invalid_time_warning(count: int | None, contract: dict[str, Any]) -> str:
+    if count is None:
+        return (
+            "the invalid-date check could not be run; verified numbers stay unverified if values cannot be converted."
+        )
+    if count:
+        return (
+            f"{count} row(s) hold time column values that cannot be converted to "
+            f"{contract['time_column_cast']}; numbers computed over this metric are not verified while any remain."
+        )
+    return "every time column value converts cleanly."
+
+
+class PreviewDraft(BaseModel):
+    time_column: str = Field(default="", max_length=128)
+    time_column_cast: Literal["DATE", "TIMESTAMP"] | None = None
+    required_predicates: list[str] = Field(default_factory=list, max_length=20)
+    dimensions: list[str] = Field(default_factory=list, max_length=50)
+    grains: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("required_predicates")
+    @classmethod
+    def _predicate_length(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 2000 for item in value):
+            raise ValueError("a predicate exceeds 2000 characters")
+        return value
+
+
+def _managed_metric(
     metric_id: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Prefill an approval contract from the metric row so the approver can review and edit it.
-
-    ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
-    covers the metric row alone and is accepted as ``expected_definition_hash`` when the
-    contract is edited before approving. Prefilled predicates come from the metric's
-    ``filters`` and must be compared with ``canonical_sql`` before approving.
-    """
+) -> dict[str, Any]:
     metric = _load_metric(metric_id)
     owner = metric_owners_repo().get(metric_id)
     _authorize(user, metric, owner, conn)
+    return {"metric": metric, "owner": owner, "user": user}
+
+
+def _build_preview(
+    metric_id: str,
+    time_column_cast: str | None,
+    draft: PreviewDraft | None,
+    managed: dict[str, Any],
+) -> dict[str, Any]:
+    metric = managed["metric"]
+    owner = managed["owner"]
+    user = managed["user"]
     table = metric_table(metric)
-    prefilled = prefill_contract(metric, table["id"] if table else None)
+    prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
+    if draft is not None:
+        prefilled.update(
+            time_column=draft.time_column,
+            required_predicates=list(draft.required_predicates),
+            dimensions=list(draft.dimensions),
+            grains=list(draft.grains),
+        )
     normalized, findings = eligibility_findings(metric, prefilled, _today())
+    invalid_count = None
+    warnings = [
+        (
+            "required_predicates are the ones in the draft being edited; compare them with canonical_sql."
+            if draft is not None
+            else "required_predicates were prefilled from the metric's filters and may be incomplete; "
+            "compare them with canonical_sql, which can hold predicates the filters omit."
+        ),
+    ]
+    if not prefilled["grains"]:
+        warnings.append("grains is empty: no time breakdown is approved until grains are listed.")
+    if normalized is not None and not findings and table is not None and time_column_cast:
+        invalid_count = _invalid_time_count(user, normalized, table["name"])
+        warnings.append(_invalid_time_warning(invalid_count, normalized))
     return {
         "metric_id": metric_id,
         "owner": {"user_id": owner["owner_user_id"], "email": owner.get("owner_email")} if owner else None,
@@ -304,14 +409,39 @@ def preview_metric_approval(
         "eligible": normalized is not None and not findings,
         "findings": [f.as_dict() for f in findings],
         "canonical_sql": metric.get("sql"),
-        "warnings": [
-            (
-                "required_predicates were prefilled from the metric's filters and may be incomplete; "
-                "compare them with canonical_sql, which can hold predicates the filters omit."
-            ),
-            "grains is empty: no time breakdown is approved until grains are listed.",
-        ],
+        "warnings": warnings,
+        "invalid_time_count": invalid_count,
     }
+
+
+@router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
+def preview_metric_approval(
+    metric_id: str,
+    time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
+    managed: dict[str, Any] = Depends(_managed_metric),
+):
+    """Prefill an approval contract from the metric row so the approver can review and edit it.
+
+    ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
+    covers the metric row alone and is accepted as ``expected_definition_hash`` when the
+    contract is edited before approving. Prefilled predicates come from the metric's
+    ``filters`` and must be compared with ``canonical_sql`` before approving.
+    """
+    return _build_preview(metric_id, time_column_cast, None, managed)
+
+
+@router.post("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
+def preview_metric_approval_draft(
+    metric_id: str,
+    body: PreviewDraft,
+    managed: dict[str, Any] = Depends(_managed_metric),
+):
+    """Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
+
+    Same response as the GET preview, but the draft in the body replaces the
+    metric row's values. Nothing is saved.
+    """
+    return _build_preview(metric_id, body.time_column_cast, body, managed)
 
 
 @router.put("/api/metric-approvals/{metric_id:path}/policy", response_model=ApprovalBlock)

@@ -277,7 +277,6 @@ icu_collate_fil
 icu_collate_fo
 icu_collate_fr
 icu_collate_fr_ca
-icu_collate_fy
 icu_collate_ga
 icu_collate_gl
 icu_collate_gu
@@ -306,7 +305,6 @@ icu_collate_kok
 icu_collate_ku
 icu_collate_ky
 icu_collate_lb
-icu_collate_lij
 icu_collate_lkt
 icu_collate_ln
 icu_collate_lo
@@ -325,7 +323,6 @@ icu_collate_ne
 icu_collate_nl
 icu_collate_nn
 icu_collate_noaccent
-icu_collate_nso
 icu_collate_om
 icu_collate_or
 icu_collate_pa
@@ -346,14 +343,12 @@ icu_collate_sr
 icu_collate_sr_ba
 icu_collate_sr_me
 icu_collate_sr_rs
-icu_collate_st
 icu_collate_sv
 icu_collate_sw
 icu_collate_ta
 icu_collate_te
 icu_collate_th
 icu_collate_tk
-icu_collate_tn
 icu_collate_to
 icu_collate_tr
 icu_collate_ug
@@ -401,7 +396,6 @@ json_extract_path
 json_extract_path_text
 json_extract_string
 json_group_array
-json_group_object
 json_group_structure
 json_keys
 json_merge_patch
@@ -752,6 +746,7 @@ uuidv7
 var_pop
 var_samp
 variance
+variant_bytes_to_variant
 variant_extract
 variant_normalize
 variant_to_parquet_variant

@@ -1,0 +1,187 @@
+import AgnesCore
+import SwiftUI
+
+struct ConversationView: View {
+  @Bindable var model: ConversationModel
+  @Environment(\.scenePhase) private var scenePhase
+  @FocusState private var composerFocused: Bool
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ConnectionBanner(model: model)
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 14) {
+            if model.nextCursor != nil {
+              Button {
+                Task { await loadEarlier(proxy: proxy) }
+              } label: {
+                HStack {
+                  Spacer()
+                  if model.loadingEarlier { ProgressView() } else { Text(PhoneText.loadEarlier) }
+                  Spacer()
+                }
+              }
+              .font(.footnote)
+              .padding(.vertical, 6)
+              .onAppear { Task { await loadEarlier(proxy: proxy) } }
+            }
+            ForEach(ToolSteps.blocks(from: model.items)) { block in
+              TranscriptBlockView(block: block, model: model)
+                .id(block.id)
+            }
+            if let turnNotice = model.turnNotice {
+              Text(turnNotice)
+                .font(.footnote)
+                .foregroundStyle(Paper.warnInk)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Paper.warnBackground))
+            }
+            if model.awaitsOutput {
+              HStack(spacing: 8) {
+                ProgressView()
+                Text(PhoneText.working)
+                  .font(.footnote)
+                  .foregroundStyle(Paper.textMuted)
+              }
+              .accessibilityElement(children: .combine)
+            }
+            Color.clear
+              .frame(height: 1)
+              .id(Self.bottomID)
+              .onAppear { model.setNewestVisible(true) }
+              .onDisappear { model.setNewestVisible(false) }
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+        .overlay {
+          if !model.loaded, model.loadError == nil { ProgressView() }
+        }
+        .onChange(of: tailKey) { _, _ in
+          guard !model.loadingEarlier else { return }
+          withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        }
+      }
+      ComposerView(model: model, focused: $composerFocused)
+    }
+    .background(Paper.canvas)
+    .sensoryFeedback(.impact(weight: .light), trigger: model.sendCount)
+    .sensoryFeedback(.success, trigger: model.finishCount)
+    .onAppear {
+      model.activate()
+      model.setVisible(scenePhase == .active)
+    }
+    .onDisappear {
+      model.setVisible(false)
+      model.suspend()
+    }
+    .onChange(of: scenePhase) { _, phase in
+      model.setVisible(phase == .active)
+      switch phase {
+      case .active: model.activate()
+      case .background: model.suspend()
+      default: break
+      }
+    }
+  }
+
+  private static let bottomID = "transcript-bottom"
+
+  private var tailKey: String {
+    guard let last = model.items.last else { return "empty" }
+    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.turnNotice ?? "")"
+  }
+
+  private func loadEarlier(proxy: ScrollViewProxy) async {
+    let anchor = ToolSteps.blocks(from: model.items).first?.id
+    guard !model.loadingEarlier, model.nextCursor != nil else { return }
+    await model.loadEarlier()
+    if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+  }
+}
+
+struct ConnectionBanner: View {
+  let model: ConversationModel
+
+  var body: some View {
+    if let content {
+      HStack(spacing: 8) {
+        Text(content.text)
+          .font(.footnote)
+          .foregroundStyle(content.ink)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if content.retry {
+          Button(PhoneText.retry) { model.retry() }
+            .font(.footnote.weight(.semibold))
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      .background(content.background)
+      .accessibilityElement(children: .combine)
+    }
+  }
+
+  private var content: (text: String, ink: Color, background: Color, retry: Bool)? {
+    switch model.connection {
+    case .reconnecting: return (PhoneText.reconnecting, Paper.warnInk, Paper.warnBackground, false)
+    case .offline: return (PhoneText.offline, Paper.warnInk, Paper.warnBackground, true)
+    case .closed(let message): return (message, Paper.dangerInk, Paper.dangerBackground, true)
+    default:
+      if let error = model.loadError { return (error, Paper.dangerInk, Paper.dangerBackground, true) }
+      return nil
+    }
+  }
+}
+
+struct ComposerView: View {
+  @Bindable var model: ConversationModel
+  var focused: FocusState<Bool>.Binding
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let notice = model.notice {
+        Text(notice)
+          .font(.footnote)
+          .foregroundStyle(Paper.warnInk)
+      }
+      HStack(alignment: .bottom, spacing: 8) {
+        TextField(PhoneText.composerPlaceholder, text: $model.draft, axis: .vertical)
+          .lineLimit(1...6)
+          .focused(focused)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(RoundedRectangle(cornerRadius: 18).fill(Paper.surface))
+          .overlay(RoundedRectangle(cornerRadius: 18).stroke(Paper.border))
+          .foregroundStyle(Paper.text)
+        if model.turnRunning {
+          Button {
+            model.stop()
+          } label: {
+            Image(systemName: "stop.circle.fill")
+              .font(.system(size: 32))
+              .foregroundStyle(Paper.dangerInk)
+          }
+          .accessibilityLabel(PhoneText.stop)
+        } else {
+          Button {
+            model.send()
+          } label: {
+            Image(systemName: "arrow.up.circle.fill")
+              .font(.system(size: 32))
+              .foregroundStyle(model.canSend ? Paper.actionFill : Paper.textMuted)
+          }
+          .disabled(!model.canSend)
+          .accessibilityLabel(PhoneText.send)
+        }
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(Paper.surfaceMuted)
+  }
+}

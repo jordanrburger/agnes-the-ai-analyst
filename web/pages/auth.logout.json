@@ -1,7 +1,16 @@
 {
   "path": "/auth/logout",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Log out",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "signed_out_login",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -1,11 +1,17 @@
 import { FacetChips, FacetFilter, type FacetMenu } from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 
+export interface FacetChangeContext {
+  editing: boolean
+  quiet?: boolean
+}
+
 export interface ListFacets<T> {
   label: string
   list: Facet<T>[]
   selection: FacetSelection
-  onChange: (s: FacetSelection) => void
+  onChange: (s: FacetSelection, context?: FacetChangeContext) => void
+  counts?: boolean
 }
 
 export function FacetMenuControl<T>({
@@ -17,7 +23,7 @@ export function FacetMenuControl<T>({
   facets: ListFacets<T>
   rows: T[]
   menu: FacetMenu
-  trigger?: 'filter' | 'icon'
+  trigger?: 'filter' | 'add' | 'icon'
 }) {
   return (
     <FacetFilter
@@ -28,6 +34,7 @@ export function FacetMenuControl<T>({
       onChange={facets.onChange}
       menu={menu}
       trigger={trigger}
+      counts={facets.counts}
     />
   )
 }

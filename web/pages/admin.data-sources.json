@@ -1,10 +1,52 @@
 {
   "path": "/admin/data-sources",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/data-sources",
+    "flipped": "2026-10-21",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_data_sources.html",
+        "app/web/templates/_add_data_wizard.html",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/ds_page.css",
+        "app/web/static/js/admin/data_sources_anon_preview.js",
+        "app/web/static/js/admin/data_sources_extraction_observability.js",
+        "app/web/static/js/admin/data_sources_page.js",
+        "app/web/static/js/admin/data_sources_sharepoint_wizard.js",
+        "app/web/static/js/components/ds_dropdown.js",
+        "app/web/static/js/components/group_drawer.js",
+        "app/web/static/js/ds_helpers.js"
+      ],
+      "react": [
+        "web/src/routes/admin/data-sources.tsx",
+        "web/src/features/admin-data-sources/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header",
+      ".apg-sechead",
+      ".index-toolbar",
+      "#ds-conn-list",
+      ".index-cards",
+      ".data-table-wrap",
+      ".index-state",
+      ".apg-foot"
+    ],
+    "reason": "The React page is a rebuild on the IndexPage archetype, so only the section tabs are compared. Header: React's page header carries the title Sources, the source count, the subtitle with the MCP sources link and the Add source action, plus a Where is Google Workspace? help dialog holding the twin's footnote (its Access and Instance secrets links included); the twin has the title Data, a separate Connected sources heading with its own count and the + Add source button, and the footnote under the list. Toolbar: React adds a search box the twin does not have. List: React shows the sources as SourceCard cards (.index-cards, or the table view's .data-table-wrap), or the IndexPage empty state when there are none, with every per-source control in the details panel; the twin renders its own cards and empty message in #ds-conn-list. The two card layouts carry different facts by design (React: status, identity and the pipeline strip; the twin: its own pipeline cells and inline panels), so the lists are masked on both sides."
   }
 }

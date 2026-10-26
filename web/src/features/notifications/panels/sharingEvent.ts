@@ -12,7 +12,8 @@ export function sharingEvent(
   body: string | null | undefined,
 ): SharingEvent {
   const { event, details } = bodyParts(body)
-  const actor = details[0] || 'An admin'
+  const named = details[0] ?? ''
+  const actor = named ? named.charAt(0).toUpperCase() + named.slice(1) : 'An admin'
   const declined = /^Share with (.+) declined$/.exec(event)?.[1]
   if (declined) {
     return {
@@ -26,7 +27,7 @@ export function sharingEvent(
   const shared = /^Shared with (.+)$/.exec(event)?.[1]
   if (shared) {
     return kind === 'agent_share_changed'
-      ? { type: 'added', group: shared, headline: `${actor} added ${shared}` }
+      ? { type: 'added', group: shared, headline: `${actor} shared it with ${shared}` }
       : { type: 'approved', group: shared, headline: `Approved · ${shared} can use it` }
   }
   return { type: 'other', group: null, headline: event || title }

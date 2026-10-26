@@ -1,0 +1,26 @@
+{
+  "base_branch": "main",
+  "workflows": ["CI", "Frontend gates"],
+  "aggregator_jobs": ["test", "feature-coverage"],
+  "test_steps": [
+    "Run tests",
+    "Run Postgres contract tests",
+    "Unit tests",
+    "Run gates",
+    "Run the ingest + retrieval suites",
+    "Run Docker E2E tests",
+    "Run the tests that read the changed markdown"
+  ],
+  "history_hours_before": 6,
+  "history_hours_after": 3,
+  "history_max_groups": 60,
+  "max_walk_depth": 40,
+  "crash_signature_frames": 3,
+  "crash_report_frames": 6,
+  "evidence_max_groups": 8,
+  "infra_reenqueue_cap": 2,
+  "flaky_reenqueue_cap": 1,
+  "queue_cycle_minutes": 20,
+  "workers": 8,
+  "page_size": 25
+}

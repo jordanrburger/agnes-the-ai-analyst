@@ -229,7 +229,7 @@ describe('CopyValue obtaining its value on click', () => {
     const dialog = screen.getByRole('dialog', { name: 'Copy it now' })
     expect(dialog).toBeInTheDocument()
     expect(within(dialog).getByRole('textbox', { name: 'Copy login command' })).toHaveValue(SECRET)
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(screen.queryByRole('button', { name: 'Show it once' })).not.toBeInTheDocument()
     expect(obtain).toHaveBeenCalledTimes(1)

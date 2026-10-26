@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from src.corporate_memory.check_budget import CHECK_WORKLOAD, spent_today
+from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
+from src.corporate_memory.checks import check_queue
 from src.repositories import improvement_proposals_repo, jobs_repo, llm_calls_repo, memory_signals_repo
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
 STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
 RECENT_RUNS = 10
+UNBACKED_LISTED = 100
 LEXICAL_FALLBACK = "lexical"
 
 
@@ -56,6 +60,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     signals = memory_signals_repo()
     counts = jobs_repo().counts_by_kind(list(STAGE_KINDS))
     cost = llm_calls_repo().cost_summary(since=since, by="purpose", workload=CHECK_WORKLOAD)
+    budget = budget_status(config, now)
     return {
         "days": days,
         "stages": [_stage(kind, counts, since) for kind in STAGE_KINDS],
@@ -63,10 +68,22 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
             for row in cost
         ],
-        "check_budget_usd": float(config.get("check_daily_budget_usd") or 0.0),
-        "check_spent_today_usd": spent_today(now),
-        "signals": signals.volume_since(since),
-        "judgement": improvement_proposals_repo().judgement_since(since),
+        "check_budget_usd": budget["budget_usd"],
+        "check_spent_today_usd": budget["spent_usd"],
+        "check_budget_state": budget["state"],
+        "check_budget_resets_at": budget["resets_at"],
+        "check_estimate_usd": budget["check_estimate_usd"],
+        "check_budget_too_small": budget["too_small"],
+        "checks_waiting": len(check_queue()),
+        "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
+        "proposals_open": improvement_proposals_repo().impact_counts(
+            since=since, until=now, reader=MemoryReader.organisation()
+        )["open"],
+        "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
         "embeddings": _embeddings(),
-        "kai": signals.external_counts(source=KAI_MEMORY_SOURCE),
+        "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
+        "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),
+        "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(
+            limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
+        ),
     }

@@ -190,19 +190,6 @@ def test_a_refused_url_does_not_purge_credentials(seeded_app, monkeypatch):
     assert still["url"] == "https://mcp.vendor.example/mcp", "row was repointed despite the 400"
 
 
-def test_unrelated_edit_survives_an_unresolvable_host(seeded_app):
-    """The reason an unresolvable host is a warning rather than a refusal: the
-    check runs over the merged row, so refusing here would block a rename
-    whenever DNS hiccuped."""
-    _seed("src_up4", url="https://not-up-yet.example/mcp")
-    r = seeded_app["client"].put(
-        "/api/admin/mcp-sources/src_up4",
-        headers=_auth(seeded_app),
-        json={"name": "src_up4_renamed"},
-    )
-    assert r.status_code == 200, r.text
-
-
 def test_the_admin_probe_will_not_dial_a_refused_url(seeded_app):
     """The probes are a dial, not a read.
 

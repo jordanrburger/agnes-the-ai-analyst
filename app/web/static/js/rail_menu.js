@@ -283,14 +283,6 @@
     });
   }
 
-  /* Published, because the rail's menus contain controls whose own handlers
-   * need the menu gone — and those handlers used to close it by hand, naming
-   * the panel they expected to be in. `chat_onboarding.js` closed
-   * `#userMenuPanel` because "Start over onboarding" lived in the account menu
-   * when it was written; the item moved to the `?` and the close silently
-   * started hiding a menu that was not open, leaving the one that was standing
-   * behind the checklist it had just pinned. An id in someone else's module is
-   * not a contract — this is. */
   window.railMenu = { closeAll: closeAll };
   window.addEventListener("pagehide", closeAll);
   window.addEventListener("popstate", closeAll);
@@ -673,8 +665,10 @@
   }
 
   function syncUnreadBadge(counts, doc) {
+    var root = doc.documentElement;
+    var waiting = root.hasAttribute("data-agents-inbox-next") ? (counts.agents_need_you || 0) + (counts.admin_signals || 0) : 0;
     var c = {
-      needs_you: counts.needs_you || 0,
+      needs_you: (counts.needs_you || 0) + waiting,
       needs_you_new: counts.needs_you_new || 0,
       updates_unread: counts.updates_unread || 0,
     };
@@ -694,6 +688,7 @@
       var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
       var badge = marker(row, doc, "data-rail-badge", badgeClass);
       badge.textContent = cappedCount(c.needs_you);
+      badge.setAttribute("title", c.needs_you + (c.needs_you === 1 ? " item needs you" : " items need you"));
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();
@@ -728,9 +723,25 @@
 
   window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
 
+  function wireAgentUnreadDot() {
+    var toggle = document.getElementById("rail-collapse-toggle");
+    if (!toggle) return;
+    var base = toggle.getAttribute("aria-label") || "";
+    var suffix = " \u2014 unread agent messages";
+    document.addEventListener("agnes:agent-conversations-updated", function (event) {
+      var rows = (event.detail && event.detail.rows) || [];
+      var groups = (event.detail && event.detail.channels) || [];
+      var unread = rows.some(function (row) { return row.unread; }) ||
+        groups.some(function (group) { return (group.channels || []).some(function (c) { return c.unread > 0; }); });
+      toggle.classList.toggle("has-agent-unread", unread);
+      toggle.setAttribute("aria-label", unread && base.indexOf(suffix) === -1 ? base + suffix : base);
+    });
+  }
+
   function start() {
     init();
     wireUnreadRefresh(window, document);
+    wireAgentUnreadDot();
   }
 
   if (document.readyState === "loading") {

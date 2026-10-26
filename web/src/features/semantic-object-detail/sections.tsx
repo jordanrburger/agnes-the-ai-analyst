@@ -1,6 +1,7 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import {
+  AppLink,
   CodeBlock,
   FactList,
   IndexBody,
@@ -167,7 +168,7 @@ function datasetLink(
   modelId?: string,
 ) {
   return linked ? (
-    <Link href={datasetObjectHref(detail.slug, name, modelId)}>{name}</Link>
+    <AppLink href={datasetObjectHref(detail.slug, name, modelId)}>{name}</AppLink>
   ) : (
     <span>{name}</span>
   )

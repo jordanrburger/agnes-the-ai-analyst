@@ -117,3 +117,14 @@ export const COMMENT_BODY: CSSProperties = {
   fontSize: 'var(--text-sm)',
   color: 'var(--ds-text-primary)',
 }
+
+export const PLAIN_BODY: CSSProperties = {
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  margin: 0,
+}
+
+export const PLAIN_BODY_NOTE: CSSProperties = {
+  ...COMMENT_META,
+  fontStyle: 'italic',
+}

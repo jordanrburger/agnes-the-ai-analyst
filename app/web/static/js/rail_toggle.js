@@ -52,7 +52,27 @@
     toggle.removeAttribute("title");
   }
 
+  const HOLD_ATTR = "data-rail-hold";
+  const desktop = window.matchMedia("(min-width: 1025px)");
+  let heldFrom = null;
+
+  function applyHold() {
+    const held = document.documentElement.getAttribute(HOLD_ATTR) === "collapsed" && desktop.matches;
+    if (held && heldFrom === null) {
+      heldFrom = isCollapsed();
+      rail.classList.add("rail-icon-mode");
+    } else if (!held && heldFrom !== null) {
+      rail.classList.toggle("rail-icon-mode", heldFrom);
+      heldFrom = null;
+    } else {
+      return;
+    }
+    syncLabel();
+    rail.dispatchEvent(new CustomEvent("agnes:rail-collapse"));
+  }
+
   function setCollapsed(collapsed) {
+    heldFrom = null;
     rail.classList.toggle("rail-icon-mode", collapsed);
     try {
       localStorage.setItem(KEY, collapsed ? "1" : "0");
@@ -68,6 +88,13 @@
   // ever painted (see the inline bootstrap script). Re-sync once on load so
   // the button's accessible name always matches reality.
   syncLabel();
+
+  new MutationObserver(applyHold).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [HOLD_ATTR],
+  });
+  desktop.addEventListener("change", applyHold);
+  applyHold();
 
   if (toggle) {
     toggle.addEventListener("click", (e) => {

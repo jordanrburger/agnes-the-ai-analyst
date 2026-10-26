@@ -1,43 +1,23 @@
-"""Browser-loopback CLI login (gh-style `agnes auth login`).
-
-Flow
-----
-1. The CLI starts a localhost listener on an ephemeral port, generates a
-   random ``state``, and opens the browser to
-   ``GET /cli/auth/start?port=<p>&state=<s>``.
-2. If the browser has no session, ``/cli/auth/start`` bounces through the
-   normal ``/login`` flow (Google / magic-link / password) and returns.
-3. The authenticated user sees a confirmation page naming the machine/port
-   requesting access and clicks **Authorize** (``POST /cli/auth/start``).
-4. The server mints a single-use code (sha256 stored in ``cli_auth_codes``,
-   bound to the user).
-5. The CLI's loopback handler captures the code, verifies ``state``, and
-   POSTs the code to ``/cli/auth/exchange`` over HTTPS. The server consumes
-   the code and returns a real Personal Access Token.
-
-The durable credential (the PAT) only ever travels over the direct CLI→server
-HTTPS response — never through the browser address bar or history. The code in
-the loopback URL is single-use and expires in ~2 minutes, so even if it lands
-in browser history it is inert.
-"""
-
+import base64
 import hashlib
 import json
+import re
 import secrets
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
 from app.coordination.factory import coordination, resolve_backend_name
+from app.instance_config import get_public_url
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, audit_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
@@ -54,6 +34,44 @@ _PAT_TTL_DAYS = 90
 # Coordination-backend KV key prefix for CLI-auth codes (redis mode only —
 # see _create_cli_auth_code / _consume_cli_auth_code below).
 _CLI_AUTH_KV_PREFIX = "cli-auth:"
+
+_PKCE_KEY_PREFIX = "pkce-s256:"
+_RAW_CODE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+_CHALLENGE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+_VERIFIER_RE = re.compile(r"[A-Za-z0-9._~-]{43,128}")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+IOS_REDIRECT = "ios"
+IOS_REDIRECT_URI = "com.keboola.agnes.ios:/auth/callback"
+
+
+def _plain_code_key(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _pkce_code_key(challenge: str, code: str) -> str:
+    return _PKCE_KEY_PREFIX + hashlib.sha256(f"{challenge}:{code}".encode()).hexdigest()
+
+
+def _challenge_for_verifier(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _canonical_origin(raw: str) -> str:
+    parts = urlsplit(raw.strip())
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    netloc = host if port is None or port == _DEFAULT_PORTS.get(scheme) else f"{host}:{port}"
+    return f"{scheme}://{netloc}{parts.path.rstrip('/')}"
+
+
+def _issuer(request: Request) -> str:
+    configured = get_public_url()
+    return _canonical_origin(configured or str(request.base_url))
 
 
 @contextmanager
@@ -160,13 +178,34 @@ def _validate_loopback(port: int, state: str) -> None:
     """
     if port < 1024 or port > 65535:
         raise HTTPException(status_code=400, detail="invalid loopback port")
+    _validate_state(state)
+
+
+def _validate_state(state: str) -> None:
     if not state or len(state) < 16 or len(state) > 256 or not state.isascii():
         raise HTTPException(status_code=400, detail="invalid state")
 
 
+def _validate_destination(port: int | None, redirect: str | None, state: str) -> str:
+    if port is not None and redirect is not None:
+        raise HTTPException(status_code=400, detail="exactly one of port or redirect is required")
+    if redirect is not None:
+        if redirect != IOS_REDIRECT:
+            raise HTTPException(status_code=400, detail="invalid redirect")
+        _validate_state(state)
+        return IOS_REDIRECT_URI
+    if port is None:
+        raise HTTPException(status_code=400, detail="exactly one of port or redirect is required")
+    _validate_loopback(port, state)
+    return f"http://127.0.0.1:{port}/callback"
+
+
 class AuthorizeLoopbackRequest(BaseModel):
-    port: int
+    port: int | None = None
+    redirect: str | None = None
     state: str
+    code_challenge: str | None = None
+    code_challenge_method: str | None = None
 
 
 class AuthorizeLoopbackResponse(BaseModel):
@@ -176,34 +215,43 @@ class AuthorizeLoopbackResponse(BaseModel):
 @router.post("/start", response_model=AuthorizeLoopbackResponse)
 def confirm(
     payload: AuthorizeLoopbackRequest,
+    request: Request,
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AuthorizeLoopbackResponse:
-    """Mint a single-use code and return the CLI loopback URL that carries it."""
-    _validate_loopback(payload.port, payload.state)
+    """Mint a single-use code bound to a PKCE challenge and return the callback URL that carries it.
+
+    Exactly one of ``port`` (CLI loopback on 127.0.0.1) or ``redirect=ios``
+    (the Agnes iPhone app's registered URL scheme) selects the destination.
+    """
+    callback = _validate_destination(payload.port, payload.redirect, payload.state)
+    challenge = payload.code_challenge
+    if payload.code_challenge_method != "S256" or not challenge or not _CHALLENGE_RE.fullmatch(challenge):
+        raise HTTPException(status_code=400, detail="a PKCE S256 code_challenge is required")
 
     raw_code = secrets.token_urlsafe(32)
-    code_hash = hashlib.sha256(raw_code.encode()).hexdigest()
-    _create_cli_auth_code(conn, code_hash, user["id"], user["email"])
+    _create_cli_auth_code(conn, _pkce_code_key(challenge, raw_code), user["id"], user["email"])
     log_safe(
         user_id=user["id"],
         action="cli_auth.code_issued",
         resource="cli_auth",
-        params={"port": payload.port},
+        params={"port": payload.port, "redirect": payload.redirect, "pkce": True},
     )
-    query = urlencode({"code": raw_code, "state": payload.state})
-    return AuthorizeLoopbackResponse(redirect_url=f"http://127.0.0.1:{payload.port}/callback?{query}")
+    query = urlencode({"code": raw_code, "state": payload.state, "iss": _issuer(request)})
+    return AuthorizeLoopbackResponse(redirect_url=f"{callback}?{query}")
 
 
 class ExchangeRequest(BaseModel):
     code: str
     name: str | None = None
+    code_verifier: str | None = None
 
 
 class ExchangeResponse(BaseModel):
     token: str
     email: str
     expires_at: str | None
+    token_id: str
 
 
 @router.post("/exchange", response_model=ExchangeResponse)
@@ -214,12 +262,24 @@ async def exchange(
     """Trade a single-use code for a real Personal Access Token.
 
     No session required — the code itself is the bearer of authority, and it
-    was minted only after an authenticated browser confirmation.
+    was minted only after an authenticated browser confirmation. A browser
+    login code is redeemable only together with the PKCE ``code_verifier``
+    whose S256 challenge it was minted for; a setup code is redeemable only
+    without one.
     """
     if not payload.code:
         raise HTTPException(status_code=400, detail="code is required")
-    code_hash = hashlib.sha256(payload.code.encode()).hexdigest()
-    claimed = _consume_cli_auth_code(conn, code_hash)
+    if not _RAW_CODE_RE.fullmatch(payload.code):
+        raise HTTPException(status_code=400, detail="code invalid or expired")
+    verifier = payload.code_verifier
+    pkce = verifier is not None
+    if verifier is not None:
+        if not _VERIFIER_RE.fullmatch(verifier):
+            raise HTTPException(status_code=400, detail="code_verifier is malformed")
+        code_key = _pkce_code_key(_challenge_for_verifier(verifier), payload.code)
+    else:
+        code_key = _plain_code_key(payload.code)
+    claimed = _consume_cli_auth_code(conn, code_key)
     if not claimed:
         # Expired, already used, or never existed — all indistinguishable on
         # purpose so a guesser learns nothing.
@@ -257,20 +317,18 @@ async def exchange(
         # (POST /cli/auth/rescope-surface).
         surface="stack",
     )
-    try:
-        audit_repo().log(
-            user_id=user_id,
-            action="cli_auth.token_minted",
-            resource=f"token:{token_id}",
-            params={"name": name, "surface": "stack"},
-        )
-    except Exception:
-        pass
+    log_safe(
+        user_id=user_id,
+        action="cli_auth.token_minted",
+        resource=f"token:{token_id}",
+        params={"name": name, "surface": "stack", "pkce": pkce},
+    )
 
     return ExchangeResponse(
         token=jwt_token,
         email=email,
         expires_at=str(expires_at),
+        token_id=token_id,
     )
 
 

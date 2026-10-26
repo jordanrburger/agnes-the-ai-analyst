@@ -6,7 +6,7 @@ from cli.commands.mark_private import mark_private_app
 from cli.commands.push import push_app
 from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
-from cli.lib.upload_log import mark_uploaded, read_retracted
+from cli.lib.upload_log import mark_uploaded, read_private_sent, read_retracted
 from tests._cli import CliRunner
 
 runner = CliRunner()
@@ -42,6 +42,24 @@ def deletes(monkeypatch):
     monkeypatch.setattr("cli.client.api_delete", fake_delete)
     monkeypatch.setattr("cli.lib.session_retract.server_supports_retract", lambda: True)
     monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: True)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: False)
+    return calls
+
+
+@pytest.fixture
+def puts(monkeypatch):
+    calls = _Calls()
+    calls.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1, "events": 4, "batches": 2}})
+
+    def fake_put(path, **kwargs):
+        calls.append(path)
+        resp = calls.outcome["resp"]
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+    monkeypatch.setattr("cli.client.api_put", fake_put)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: True)
     return calls
 
 
@@ -78,11 +96,12 @@ def test_mark_private_removes_uploaded_codex_copy(tmp_path, monkeypatch, deletes
     assert deletes == ["/api/upload/sessions/codex-0199-aa.jsonl"]
 
 
-def test_mark_private_without_uploaded_copy_calls_nothing(tmp_path, monkeypatch, deletes):
+def test_mark_private_without_uploaded_copy_asks_the_server_to_forget_it_once(tmp_path, monkeypatch, deletes):
     _anchor(monkeypatch, tmp_path)
     result = runner.invoke(mark_private_app, ["--session", "abc-123"])
     assert result.exit_code == 0
-    assert deletes == []
+    assert deletes == ["/api/upload/sessions/abc-123.jsonl"]
+    assert "removed" not in result.output.lower()
 
 
 def test_mark_private_server_error_does_not_fail_marking(tmp_path, monkeypatch, deletes):
@@ -228,7 +247,7 @@ def test_an_upload_landing_during_the_removal_request_keeps_the_session_pending(
         return _Resp()
 
     monkeypatch.setattr("cli.client.api_delete", delete_while_a_push_uploads)
-    assert session_retract.retract_uploaded(tmp_path, "sid-8") == session_retract.RETRACTED
+    assert session_retract.retract_uploaded(tmp_path, "sid-8").kind == session_retract.RETRACTED
     assert session_retract.pending_keys_for(tmp_path, "sid-8") == ["sid-8"]
 
 
@@ -254,3 +273,78 @@ def test_a_retraction_the_old_server_refused_runs_once_the_server_supports_it(tm
     second = json.loads(runner.invoke(push_app, ["--json"]).output)
     assert second["retracted"] == 1
     assert deletes == ["/api/upload/sessions/sid-7.jsonl"]
+
+
+def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, deletes, puts):
+    _anchor(monkeypatch, tmp_path)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert puts == ["/api/upload/private-sessions/abc-123"]
+    assert read_private_sent(tmp_path) == {"abc-123"}
+
+
+def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monkeypatch, deletes, puts):
+    _anchor(monkeypatch, tmp_path)
+    puts.outcome["resp"] = RuntimeError("offline")
+    runner.invoke(mark_private_app, ["--session", "sid-1"])
+    assert read_private_sent(tmp_path) == set()
+
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1, "events": 4, "batches": 2}})
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    again = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert data["retracted"] == 1 and again["retracted"] == 0
+    assert puts == ["/api/upload/private-sessions/sid-1"] * 2
+    assert read_private_sent(tmp_path) == {"sid-1"}
+
+
+def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_502(tmp_path, monkeypatch, deletes):
+    import httpx
+
+    import cli.commands.update as upd
+    from cli.client import AgnesTransportError
+
+    def fake_put(path, **kwargs):
+        sid = path.rsplit("/", 1)[1]
+        if sid == "sid-slow":
+            raise AgnesTransportError("timed out") from httpx.ReadTimeout("read timed out")
+        if sid == "sid-refused":
+            return _Resp(503, {})
+        return _Resp(200, {"status": "ok", "removed": {"sessions": 1}})
+
+    monkeypatch.setattr("cli.client.api_put", fake_put)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: True)
+    for sid in ("sid-gone", "sid-refused", "sid-slow"):
+        add_private(tmp_path, sid)
+    mark_uploaded(tmp_path, "sid-refused", 3)
+    deletes.outcome["resp"] = _Resp(503, {})
+
+    report: list[dict] = []
+    upd._step_private_removal(tmp_path, report=report)
+
+    ok, stuck, unconfirmed = report
+    assert [row["status"] for row in report] == ["ok", "error", "warning"]
+    assert ok["detail"].startswith("1 ") and stuck["detail"].startswith("1 ")
+    assert "sid-refused (HTTP 503)" in stuck["detail"] and "sid-slow" not in stuck["detail"]
+    assert unconfirmed["detail"].startswith("1 ") and "sid-slow" in unconfirmed["detail"]
+    assert read_private_sent(tmp_path) == {"sid-gone"}
+
+
+def test_push_backs_off_a_telemetry_mark_the_server_reported_failed_teag_604(tmp_path, monkeypatch, deletes, puts):
+    from datetime import UTC, datetime, timedelta
+
+    from cli.lib.upload_log import mark_private_failed
+
+    add_private(tmp_path, "sid-new")
+    add_private(tmp_path, "sid-old")
+    mark_private_failed(tmp_path, "sid-old", datetime.now(UTC) - timedelta(minutes=2))
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1}, "failed": ["telemetry_batches"]})
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert sorted(puts) == ["/api/upload/private-sessions/sid-new", "/api/upload/private-sessions/sid-old"]
+    assert first["retract_failed"] == 2 and second["retract_failed"] == 2
+    assert read_private_sent(tmp_path) == set()

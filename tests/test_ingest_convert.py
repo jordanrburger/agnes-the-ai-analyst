@@ -12,7 +12,9 @@ rather than skipped.
 
 from __future__ import annotations
 
+import importlib.util
 import io
+import os
 import sys
 import types
 import zipfile
@@ -30,7 +32,8 @@ from src.ingest.convert import (
 )
 
 pypdfium2 = pytest.importorskip("pypdfium2", reason="extraction extra not installed")
-pytest.importorskip("markitdown", reason="extraction extra not installed")
+if importlib.util.find_spec("markitdown") is None:
+    pytest.skip("extraction extra not installed", allow_module_level=True)
 
 
 # ----------------------------------------------------------------- fixtures
@@ -1172,7 +1175,7 @@ def test_no_agpl_dependency_is_imported_by_the_converter():
             imported.add(node.module.split(".")[0])
 
     assert not imported & _AGPL_MODULES, f"AGPL dependency imported: {sorted(imported & _AGPL_MODULES)}"
-    assert {"markitdown", "pypdfium2"} <= imported
+    assert "pypdfium2" in imported
 
 
 def test_legacy_office_runs_on_a_per_process_profile_and_serializes(tmp_path, monkeypatch):
@@ -1364,7 +1367,7 @@ def test_docx_media_parts_do_not_count_against_the_markup_limit(tmp_path, monkey
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     parts = {"word/media/image1.png": b"\0" * 50_000}
     path = _ooxml_with(tmp_path / "pictures.docx", parts)
-    convert._refuse_oversized_ooxml(path, "pictures.docx", ".docx")
+    assert convert._refuse_oversized_ooxml(path, "pictures.docx", ".docx") is None
 
 
 def test_pptx_markup_limit_applies_like_docx(tmp_path, monkeypatch):
@@ -1390,7 +1393,7 @@ def test_xlsx_is_not_held_to_the_markup_limit(tmp_path, monkeypatch):
 
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     sheet = _ooxml_with(tmp_path / "wide.xlsx", {"xl/worksheets/sheet1.xml": b"<c/>" * 5000})
-    convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx")
+    assert convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx") is None
 
 
 def _set_extraction_limits(monkeypatch, **limits):
@@ -1469,3 +1472,27 @@ def test_a_non_zip_xlsm_still_reaches_the_libreoffice_route(tmp_path, monkeypatc
     fake = tmp_path / "book.xlsm"
     fake.write_bytes(b"not a zip")
     assert oversized_ooxml_reason(fake) is None
+
+
+@pytest.mark.parametrize("previous_switch", [None, "0"])
+def test_markitdown_import_leaves_the_environment_untouched(tmp_path, monkeypatch, previous_switch):
+    from src.ingest.markitdown_import import DOTENV_SWITCH, import_markitdown
+
+    package = tmp_path / "site" / "markitdown"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("import dotenv\ndotenv.load_dotenv(dotenv.find_dotenv())\n")
+    (tmp_path / ".env").write_text("AGNES_TEST_PLANTED_DOTENV=leaked\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    monkeypatch.setitem(sys.modules, "markitdown", None)
+    del sys.modules["markitdown"]
+    monkeypatch.delenv("AGNES_TEST_PLANTED_DOTENV", raising=False)
+    if previous_switch is None:
+        monkeypatch.delenv(DOTENV_SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(DOTENV_SWITCH, previous_switch)
+
+    module = import_markitdown()
+
+    assert module.__file__ == str(package / "__init__.py")
+    assert "AGNES_TEST_PLANTED_DOTENV" not in os.environ
+    assert os.environ.get(DOTENV_SWITCH) == previous_switch

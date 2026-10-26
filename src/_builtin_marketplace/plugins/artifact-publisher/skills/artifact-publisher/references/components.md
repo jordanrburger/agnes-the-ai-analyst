@@ -110,6 +110,19 @@ Shows when the data is as of, the status of the query, the metric name and
 who approved it when it is verified, and a "Check numbers" link to the
 trusted page at `/p/{share_id}/numbers`.
 
+## `<agnes-action>`
+
+```html
+<agnes-action action="file-issue" label="File an issue"></agnes-action>
+```
+
+A button for an action the version declares (`--actions`). It only opens
+Agnes' own action page in a new tab, where the reader prepares, confirms and
+follows the run; it shows no status and carries no numbers. `results` is
+optional and hands over opaque result ids by input alias, for example
+`results="revenue=<result id>"`; without it the page uses the report's current
+numbers.
+
 ## Verified is not on track
 
 Two different things sit side by side on a KPI, and they must not be read
@@ -117,7 +130,7 @@ as one:
 
 - the **status** (On track, At risk, Off track, Unknown) is the AUTHOR's
   assessment of the number against a target they chose;
-- the **chip** (Verified number, Not verified, Lapsed) is AGNES's statement
+- the **chip** (Verified number, Verified calculation · your data, Not verified, Lapsed) is AGNES's statement
   about where the number comes from. It is Verified number only for a query
   written as a `metric` entry that the metric's approval still covers and
   whose data is fresh enough. An `sql` query is always Not verified; a
@@ -168,6 +181,7 @@ Reset restores the entry as published. A component shows a pending note
 while the filtered run is out, then the numbers, the selection the result
 echoes and the chip of that filtered result; "Check numbers" opens exactly
 that result. A component whose query does not allow the dimension shows
-"Filter not applicable". A KPI whose `target-query` does not allow it
+a reason that says whether the metric owner switched the filter off, the number does not support
+that dimension, or the report does not offer it. A KPI whose `target-query` does not allow it
 keeps the unfiltered target and says "Target unaffected by filter". The
 options entry is a normal entry under the same data identity.

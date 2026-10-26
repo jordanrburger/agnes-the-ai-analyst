@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.responses import RedirectResponse
@@ -90,6 +91,7 @@ def _okta_metadata(**overrides):
         "authorization_endpoint": OKTA_ISSUER + "/oauth2/v1/authorize",
         "token_endpoint": OKTA_ISSUER + "/oauth2/v1/token",
         "jwks_uri": OKTA_ISSUER + "/oauth2/v1/keys",
+        "userinfo_endpoint": OKTA_ISSUER + "/oauth2/v1/userinfo",
     }
     doc.update(overrides)
     return doc
@@ -100,13 +102,15 @@ class _FakeOAuthClient:
     a per-flow OAuth state (like the real client), and returns a canned
     token from the callback exchange."""
 
-    def __init__(self, token=None, exchange_error=None, metadata=None):
+    def __init__(self, token=None, exchange_error=None, metadata=None, userinfo_response=None):
         self.token = token
         self.exchange_error = exchange_error
         self.metadata = _okta_metadata() if metadata is None else metadata
+        self.userinfo_response = userinfo_response
         self.authorize_kwargs: dict = {}
         self.states: list[str] = []
         self.authorize_access_token = AsyncMock(side_effect=self._exchange)
+        self.userinfo = AsyncMock(side_effect=self._userinfo)
 
     async def load_server_metadata(self):
         return self.metadata
@@ -125,6 +129,11 @@ class _FakeOAuthClient:
         if self.exchange_error is not None:
             raise self.exchange_error
         return self.token
+
+    async def _userinfo(self, **kwargs):
+        if self.userinfo_response is None:
+            raise httpx.ConnectError("userinfo endpoint unreachable")
+        return self.userinfo_response
 
 
 def _install_fake_client(monkeypatch, **kwargs) -> _FakeOAuthClient:
@@ -257,21 +266,37 @@ def test_bind_same_tenant_conflicting_subject_refuses_with_diagnostics(sso_pg, c
     assert "fabrikam.com" not in msg  # no raw emails in the diagnostics
 
 
-def test_bind_replaces_stale_binding_from_repointed_tenant(sso_pg, caplog):
-    """After the admin re-points sso_config at a different tenant, the old
-    row is unreachable by the lookup and must self-heal on the next login."""
-    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)  # old-tenant link
+def test_bind_refuses_a_sign_in_from_another_tenant_of_the_same_provider(sso_pg, caplog):
+    """A re-pointed tenant no longer replaces the binding silently: the
+    sign-in is refused and an admin relinks the identity."""
+    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)
     with caplog.at_level(logging.WARNING):
-        user2, error = _bind(subject="oid-current")  # active-tenant login
-    assert error is None
-    assert user2["id"] == user["id"]
+        user2, error = _bind(subject="oid-current")
+    assert user2 is None
+    assert error == "sso_identity_conflict"
 
     from src.repositories import user_external_identities_repo
 
     row = user_external_identities_repo().get_by_user_id(user["id"])
-    assert row["tenant_id"] == TENANT_GUID.lower()
-    assert row["subject"] == "oid-current"
-    assert any("replac" in r.getMessage() for r in caplog.records)
+    assert (row["tenant_id"], row["subject"]) == (OTHER_TENANT, "oid-old")
+    assert any("relink" in r.getMessage() for r in caplog.records)
+
+
+def test_admin_relink_drops_the_binding_and_the_membership_snapshot(sso_pg):
+    client, admin_token = sso_pg
+    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)
+    from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
+
+    sharepoint_memberships_repo().replace_user_snapshot(
+        user["id"], tenant_id=OTHER_TENANT, object_id="oid-old", account_enabled=True, user_type="Member", members=()
+    )
+    r = client.post(f"/api/users/{user['id']}/identity-relink", headers={"Authorization": f"Bearer {admin_token}"})
+    assert r.status_code == 200
+    assert r.json() == {"user_id": user["id"], "identity_removed": True, "snapshot_dropped": True}
+    assert user_external_identities_repo().get_by_user_id(user["id"]) is None
+    assert sharepoint_memberships_repo().user_snapshot(user["id"]) is None
+    user2, error = _bind(subject="oid-current")
+    assert error is None and user2["id"] == user["id"]
 
 
 def test_bind_race_on_concurrent_first_login_matching_winner(sso_pg, monkeypatch):
@@ -527,11 +552,12 @@ def test_login_404_when_not_in_allowlist(sso_pg, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _run_flow(client, monkeypatch, *, userinfo, next_path=None, exchange_error=None):
+def _run_flow(client, monkeypatch, *, userinfo, next_path=None, exchange_error=None, **fake_kwargs):
     fake = _install_fake_client(
         monkeypatch,
         token={"userinfo": userinfo} if userinfo is not None else {},
         exchange_error=exchange_error,
+        **fake_kwargs,
     )
     url = "/auth/sso/login" + (f"?next={next_path}" if next_path else "")
     r1 = client.get(url, follow_redirects=False)
@@ -603,7 +629,7 @@ def test_callback_okta_error_paths(sso_okta_pg, monkeypatch):
     cases = [
         (_okta_userinfo(email=""), "sso_no_email"),
         (_okta_userinfo(email_verified=False), "sso_email_unverified"),
-        (unverified, "sso_email_unverified"),
+        (unverified, "sso_oauth_failed"),
         (_okta_userinfo(sub=""), "sso_no_subject"),
         (_okta_userinfo(iss="https://other.okta.com"), "sso_wrong_issuer"),
         (_okta_userinfo(aud="someone-else"), "sso_wrong_audience"),
@@ -614,6 +640,55 @@ def test_callback_okta_error_paths(sso_okta_pg, monkeypatch):
         assert r.status_code in (302, 307), expected
         assert r.headers["location"] == f"/login?error={expected}"
         assert "access_token" not in r.headers.get("set-cookie", "")
+
+
+def _okta_id_token_without_email_verified():
+    claims = _okta_userinfo()
+    del claims["email_verified"]
+    return claims
+
+
+_OKTA_USERINFO_ANSWER = {"sub": "00u1abcDEF", "email": "user@example.com", "email_verified": True}
+
+
+def test_callback_okta_reads_email_verified_from_userinfo_when_the_id_token_omits_it(sso_okta_pg, monkeypatch):
+    client, _ = sso_okta_pg
+    fake, r = _run_flow(
+        client,
+        monkeypatch,
+        userinfo=_okta_id_token_without_email_verified(),
+        userinfo_response=_OKTA_USERINFO_ANSWER,
+        next_path="/catalog",
+    )
+    assert r.headers["location"] == "/catalog"
+    assert "access_token" in r.headers.get("set-cookie", "")
+    assert fake.userinfo.await_count == 1
+
+    from src.repositories import user_external_identities_repo, users_repo
+
+    user = users_repo().get_by_email("user@example.com")
+    assert user_external_identities_repo().get_by_user_id(user["id"])["subject"] == "00u1abcDEF"
+
+
+def test_callback_okta_userinfo_cannot_verify_a_different_identity(sso_okta_pg, monkeypatch):
+    client, _ = sso_okta_pg
+    without_claim = _okta_id_token_without_email_verified()
+    off_host = _okta_metadata(userinfo_endpoint="https://evil.example/userinfo")
+    cases = [
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "sub": "00uSOMEONEELSE"}, None, 1, "sso_email_unverified"),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email": "other@example.com"}, None, 1, "sso_email_unverified"),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email_verified": False}, None, 1, "sso_email_unverified"),
+        (without_claim, {"sub": "00u1abcDEF", "email": "user@example.com"}, None, 1, "sso_email_unverified"),
+        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint=None), 0, "sso_email_unverified"),
+        (_okta_userinfo(email_verified=False), _OKTA_USERINFO_ANSWER, None, 0, "sso_email_unverified"),
+        (without_claim, _OKTA_USERINFO_ANSWER, off_host, 0, "sso_oauth_failed"),
+        (without_claim, None, None, 1, "sso_oauth_failed"),
+    ]
+    for id_token, answer, metadata, expected_calls, expected_error in cases:
+        fake, r = _run_flow(client, monkeypatch, userinfo=id_token, userinfo_response=answer, metadata=metadata)
+        assert r.headers["location"] == f"/login?error={expected_error}", answer
+        assert "access_token" not in r.headers.get("set-cookie", "")
+        assert fake.userinfo.await_count == expected_calls, answer
 
 
 def test_callback_okta_second_login_is_a_subject_hit(sso_okta_pg, monkeypatch):
@@ -938,40 +1013,27 @@ def test_test_mode_requires_configured(sso_pg, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_login_page_offers_sso_button_with_display_name(sso_pg):
+def _sso_button(client):
+    providers = client.get("/api/auth/login-options").json()["providers"]
+    return next((p for p in providers if p["name"] == "sso"), None)
+
+
+def test_login_options_offer_sso_button_with_display_name(sso_pg):
     client, _ = sso_pg
-    page = client.get("/login").text
-    assert "Sign in with Fabrikam" in page
-    assert "/auth/sso/login" in page
+    button = _sso_button(client)
+    assert button["label"] == "Sign in with Fabrikam"
+    assert button["url"].startswith("/auth/sso/login")
 
 
-def test_login_page_hides_button_when_disabled(sso_pg):
+def test_login_options_hide_button_when_disabled(sso_pg):
     client, _ = sso_pg
     from src.repositories import sso_config_repo
 
     sso_config_repo().set_enabled(False, updated_by="admin1")
-    page = client.get("/login").text
-    assert "Sign in with Fabrikam" not in page
+    assert _sso_button(client) is None
 
 
-def test_login_page_escapes_display_name(sso_pg):
-    client, _ = sso_pg
-    from src.repositories import sso_config_repo
-
-    sso_config_repo().upsert_config(
-        tenant_id=TENANT_GUID,
-        client_id="app-client-id",
-        display_name="<script>alert(1)</script>",
-        allowed_email_domains=["fabrikam.com"],
-        enabled=True,
-        updated_by="admin1",
-    )
-    page = client.get("/login").text
-    assert "<script>alert(1)</script>" not in page
-    assert "&lt;script&gt;" in page
-
-
-def test_login_page_renders_sso_error_copy(sso_pg):
+def test_login_options_carry_sso_error_copy(sso_pg):
     client, _ = sso_pg
     for code in (
         "sso_not_configured",
@@ -984,8 +1046,7 @@ def test_login_page_renders_sso_error_copy(sso_pg):
         "sso_email_unverified",
         "sso_identity_conflict",
     ):
-        page = client.get(f"/login?error={code}").text
-        assert 'role="alert"' in page, code
+        assert client.get("/api/auth/login-options", params={"error": code}).json()["error"], code
 
 
 def test_startup_warning_names_the_preset_and_locator(sso_okta_pg):
@@ -1063,10 +1124,9 @@ def test_test_mode_predicts_identity_conflict(sso_pg, monkeypatch):
     assert "every check passed" not in r.text
 
 
-def test_test_mode_predicts_stale_binding_replacement(sso_pg, monkeypatch):
-    """A user holding a stale binding from a re-pointed tenant: the real
-    callback REPLACES it — the test page must say so, not claim a plain
-    first-time attach."""
+def test_test_mode_predicts_the_other_tenant_refusal(sso_pg, monkeypatch):
+    """A user bound in another tenant of the same provider: the real callback
+    refuses, and the test page must say so."""
     client, admin_token = sso_pg
     _bind(subject="oid-old", tenant_id=OTHER_TENANT)  # stale, other tenant
 
@@ -1075,4 +1135,4 @@ def test_test_mode_predicts_stale_binding_replacement(sso_pg, monkeypatch):
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
     assert r.status_code == 200
-    assert "replacing its stale binding" in r.text
+    assert "sso_identity_conflict" in r.text

@@ -389,13 +389,21 @@ function paint(seq, claim, res) {
     link.appendChild(iconEl("external-link"));
     u.foot.appendChild(link);
   }
+
+  if (res.source_url && window.AgnesMarkdown && window.AgnesMarkdown.isSafeUrl(res.source_url)) {
+    const source = el("a", "cloud-chat-cite-open", "Open in source");
+    source.href = res.source_url;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.appendChild(iconEl("external-link"));
+    u.foot.appendChild(source);
+  }
 }
 
 function _verdictLine(claim) {
   const verdict = claim ? claim.verified : null;
   if (verdict === true) {
     const ok = el("p", "cloud-chat-cite-verdict is-ok");
-    ok.appendChild(iconEl("circle-check"));
     ok.appendChild(el("span", null, "A tool call in this answer used this."));
     return ok;
   }

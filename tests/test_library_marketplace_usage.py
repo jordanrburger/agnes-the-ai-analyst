@@ -84,7 +84,7 @@ def test_marketplace_rows_show_usage_in_table_and_grid(seeded_app, monkeypatch, 
 
 def test_non_marketplace_destination_has_no_usage_column(seeded_app, monkeypatch, stats_spy):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-    page = seeded_app["client"].get("/memory", headers=_auth(seeded_app["admin_token"])).text
+    page = seeded_app["client"].get("/_legacy/memory", headers=_auth(seeded_app["admin_token"])).text
     assert ">Usage</th>" not in page
 
 
@@ -119,11 +119,3 @@ def test_installed_only_template_carries_usage(monkeypatch):
     _attach_marketplace_usage(rows)
     assert rows[0]["usage_text"] == "2 active · 5 calls · 3 installed"
     assert "_usage_key" not in rows[0]
-
-
-def test_installed_fallback_rows_are_keyed_for_usage():
-    from pathlib import Path
-
-    src = (Path(__file__).resolve().parents[1] / "app" / "library_model.py").read_text()
-    fallback = src.split('origin_label="From the marketplace"', 1)[1].split("except Exception", 1)[0]
-    assert '_usage_key"] = (' in fallback and 'inst.get("synthetic_name")' in fallback

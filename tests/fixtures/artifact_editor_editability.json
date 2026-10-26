@@ -1,0 +1,182 @@
+[
+  {
+    "name": "plain prose",
+    "markdown": "# Title\n\nSome **bold** text and a [link](https://example.com).\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "anchor line",
+    "markdown": "# Title\n\n<a id=\"cesky\"></a>\n\nText\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "lone tag line",
+    "markdown": "# Title\n\n<br>\n\nText\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "inline html inside a sentence",
+    "markdown": "Hello <b>world</b> again\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "inline anchor inside a sentence",
+    "markdown": "Jump to <a id=\"x\"></a>here\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "block html is kept as is",
+    "markdown": "Intro\n\n<div class=\"box\">\n  <p>Hi</p>\n</div>\n\nOutro\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "html comment block",
+    "markdown": "Intro\n\n<!-- note -->\n\nOutro\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "html in a code span",
+    "markdown": "Use `<b>` for bold.\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "html in a fenced code block",
+    "markdown": "```html\n<b>x</b>\n```\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "mermaid fence",
+    "markdown": "```mermaid\ngraph TD\n  A-->B\n```\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "autolink",
+    "markdown": "See <https://example.com> and <me@example.com>.\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "escaped angle bracket",
+    "markdown": "Write \\<b> literally.\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "named entity",
+    "markdown": "Copyright &copy; 2026\n",
+    "editable": false,
+    "reason": "entity"
+  },
+  {
+    "name": "numeric entity",
+    "markdown": "Dash &#8212; here\n",
+    "editable": false,
+    "reason": "entity"
+  },
+  {
+    "name": "plain ampersand entities are allowed",
+    "markdown": "Fish &amp; chips &lt;3\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "entity in a code span",
+    "markdown": "Type `&copy;` to get it.\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "footnote definition",
+    "markdown": "Text[^1]\n\n[^1]: The note.\n",
+    "editable": false,
+    "reason": "footnote"
+  },
+  {
+    "name": "html in front matter is ignored",
+    "markdown": "---\ntitle: <b>x</b>\n---\n\nPlain body\n",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "html after front matter",
+    "markdown": "---\ntitle: x\n---\n\nA <i>b</i> c\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "crlf line endings",
+    "markdown": "# T\r\n\r\nA <i>b</i> c\r\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "html reported before entity",
+    "markdown": "A <i>b</i> &copy; c\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "empty document",
+    "markdown": "",
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "long-s is not an ascii s",
+    "markdown": "Intro\n\n<ſcript>\nfoo <b>x</b>\n</script>\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "unmatched backtick runs hide nothing",
+    "markdown": "````` open `` pair `` ``` three ` one <b>x</b>\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "nested run lengths pair by length",
+    "markdown": "`` a ` b `` and <i>x</i>\n",
+    "editable": false,
+    "reason": "html"
+  },
+  {
+    "name": "many unmatched runs",
+    "markdown": "Start\n\n",
+    "repeat": [
+      "`x ``y ```z ````w ",
+      40000
+    ],
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "within the size cap",
+    "markdown": "Start\n\n",
+    "repeat": [
+      "a line of plain text\n",
+      40000
+    ],
+    "editable": true,
+    "reason": null
+  },
+  {
+    "name": "over the size cap",
+    "markdown": "Start\n\n",
+    "repeat": [
+      "a line of plain text, again\n",
+      50000
+    ],
+    "editable": false,
+    "reason": "size"
+  }
+]

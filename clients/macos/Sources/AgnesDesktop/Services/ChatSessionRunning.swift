@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Everything needed to launch one `agnes chat --jsonl` child. Snapshotted per
@@ -17,16 +18,20 @@ public struct ChatLaunch: Sendable, Equatable {
 /// One stdin command. Every command carries an `op_id` — correlation only,
 /// never an idempotency key, never a reason to retry.
 public enum ChatCommand: Sendable, Equatable {
-  case send(opID: String, input: String)
+  case send(opID: String, input: String, interactive: Bool = false)
   case cancel(opID: String, targetOpID: String)
   case upload(opID: String, path: String, kind: String, asTable: String?)
   case history(opID: String)
+  case historyPage(opID: String, before: String?, limit: Int?)
+  case approve(opID: String, requestID: String, decision: String)
+  case answer(opID: String, requestID: String, answers: [String: String]?)
   case exit(opID: String)
 
   public var opID: String {
     switch self {
-    case .send(let id, _), .cancel(let id, _), .upload(let id, _, _, _),
-      .history(let id), .exit(let id):
+    case .send(let id, _, _), .cancel(let id, _), .upload(let id, _, _, _),
+      .history(let id), .historyPage(let id, _, _), .approve(let id, _, _), .answer(let id, _, _),
+      .exit(let id):
       return id
     }
   }
@@ -36,23 +41,36 @@ public enum ChatCommand: Sendable, Equatable {
     case .send: "send"
     case .cancel: "cancel"
     case .upload: "upload"
-    case .history: "history"
+    case .history, .historyPage: "history"
+    case .approve: "approve"
+    case .answer: "answer"
     case .exit: "exit"
     }
   }
 
   /// The wire line, newline-terminated. Sorted keys keep it diffable in tests.
-  ///
-  /// `send` deliberately carries no `interactive` field: a client that cannot
-  /// answer an approval must never park a turn waiting for one.
   public func jsonLine() throws -> Data {
     var object: [String: JSONValue] = [
       "op_id": .string(opID),
       "op": .string(op),
     ]
     switch self {
-    case .send(_, let input):
+    case .send(_, let input, let interactive):
       object["input"] = .string(input)
+      if interactive { object["interactive"] = .bool(true) }
+    case .historyPage(_, let before, let limit):
+      if let before { object["before"] = .string(before) }
+      if let limit { object["limit"] = .number(Double(limit)) }
+    case .approve(_, let requestID, let decision):
+      object["request_id"] = .string(requestID)
+      object["decision"] = .string(decision)
+    case .answer(_, let requestID, let answers):
+      object["request_id"] = .string(requestID)
+      if let answers {
+        object["answers"] = .object(answers.mapValues(JSONValue.string))
+      } else {
+        object["dismissed"] = .bool(true)
+      }
     case .cancel(_, let targetOpID):
       object["target_op_id"] = .string(targetOpID)
     case .upload(_, let path, let kind, let asTable):

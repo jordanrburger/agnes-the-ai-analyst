@@ -130,7 +130,7 @@ describe('messaging connections', () => {
     })
     await userEvent.click(screen.getByRole('button', { name: 'Remove Bot token…' }))
     const dialog = await waitFor(() => {
-      const open = document.querySelector('.is-open') as HTMLElement | null
+      const open = screen.queryByRole('dialog')
       expect(open).not.toBeNull()
       return open as HTMLElement
     })

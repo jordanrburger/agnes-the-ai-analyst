@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_chat_reconnect_lifecycle import _session_readonly_block
+
 CHAT = Path("app/web/static/js/chat.js")
 
 #: Every function under test, plus the two resolvers they lean on.
@@ -34,6 +36,7 @@ _SLICES = (
     "function _pendingPickChangesAgent() {",
     "async function _releaseSwappedEmptySession(confirmedEmpty) {",
     "function _readyUploadIds(attachments) {",
+    "function _landingStartsMainConversation() {",
     "async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {",
 )
 
@@ -50,7 +53,7 @@ def _slice(src: str, opener: str) -> str:
     return src[start:end]
 
 
-def _run(state: dict) -> dict:
+def _run(state: dict, landing: dict | None = None) -> dict:
     """Drive the landing from `state`, then report what it showed and started.
 
     `state` is the module's own globals: the session under the landing
@@ -79,16 +82,28 @@ def _run(state: dict) -> dict:
             # scenarios have an upload racing the send, so it always reads
             # as "nothing in flight".
             "let _pendingUploadChatId = null;",
+            f"let _agentLanding = {json.dumps(landing)};",
+            "async function openMainConversation(ref, opts) {",
+            "  calls.ensured = [ref, !!(opts && opts.create)];",
+            "  currentChatId = 'session-main'; _currentAgentId = ref;",
+            "  ws = {readyState: 1, close() {}};",
+            "}",
+            "function _startMainConversationFromLanding() {",
+            "  return openMainConversation(_agentLanding.agentRef, { create: true });",
+            "}",
             "const _artifactBound = typeof ARTIFACT_BOUND !== 'undefined' && ARTIFACT_BOUND;",
             "function _boundDiscussMeta() { return _artifactBound ? {artifact_chat: {bound: true}} : null; }",
             "async function newChat(slug) {",
             "  calls.newChat.push(slug === undefined ? null : slug);",
-            "  currentChatId = 'session-new'; _currentAgentId = "
-            "(_agentsCache.find(a => a.slug === slug) || {}).id || 'a-default';",
+            (
+                "  currentChatId = 'session-new'; _currentAgentId = "
+                "(_agentsCache.find(a => a.slug === slug) || {}).id || 'a-default';"
+            ),
             "  _pendingAgentSlug = null; _pendingAgentId = null; _pendingAgentPicked = false;",
             "  ws = {readyState: 1, close() {}};",
             "}",
             "async function openSession(id) { calls.openSession.push(id); ws = {readyState: 1, close() {}}; }",
+            _session_readonly_block(),
             *[_slice(src, opener) for opener in _SLICES],
             # Read the hero BEFORE sending: it is what the reader is looking at
             # when they decide to hit send.

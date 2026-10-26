@@ -335,6 +335,7 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
+        "graph": "all",
     }
 
 
@@ -405,6 +406,7 @@ def test_record_snapshot_writes_a_row(agents_env):
         "connections": "all",
         "tables": ["t1"],
         "memory_domains": "all",
+        "graph": "all",
     }
 
 
@@ -474,23 +476,28 @@ def test_record_snapshot_writes_for_non_default_agent_all_modes(agents_env):
     assert len(agents_env.list_scope_snapshots(session_id)) == 1
 
 
-def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch):
+def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch, caplog):
     owner_id = "owner-2"
     agent_id = str(uuid.uuid4())
     agents_env.create(id=agent_id, owner_user_id=owner_id, name="A", slug="a-agent")
     row = agents_env.get_by_id(agent_id)
+    attempts = []
 
     class _BoomRepo:
         def get_scope(self, agent_id):
             return []
 
         def record_scope_snapshot(self, **kwargs):
+            attempts.append(kwargs["session_id"])
             raise RuntimeError("db exploded")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _BoomRepo())
 
-    # must not raise
-    agent_profile.record_snapshot("chat_boom", row)
+    with caplog.at_level("ERROR", logger=agent_profile.logger.name):
+        agent_profile.record_snapshot("chat_boom", row)
+
+    assert attempts == ["chat_boom"]
+    assert any("chat_boom" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +548,7 @@ def spawn_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 
@@ -552,7 +559,8 @@ def _fake_handle():
     return FakeHandle()
 
 
-def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
+@pytest.mark.parametrize("entrypoint", ["spawn", "resume"])
+def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env, entrypoint):
     import asyncio
 
     from src.repositories import agents_repo
@@ -571,7 +579,16 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
         handle = _fake_handle()
         mgr._provider.spawn = AsyncMock(return_value=handle)
         s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
-        live = await mgr._spawn_live(s)
+        if entrypoint == "resume":
+            mgr._workdir_mgr.ensure_user_workdir(s.user_email)
+            profile = agent_profile.build_profile(agents_repo().get_by_id(agent_id), surface=s.surface)
+            directory = mgr._workdir_mgr.prepare_session_dir(s.user_email, s.id, profile=profile)
+            assert "specialized persona" in (directory / "CLAUDE.md").read_text()
+            repo.set_sandbox_ref(s.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
+            mgr._provider.resume = AsyncMock(return_value=handle)
+            live = await mgr._resume_from_row(repo.get_session(s.id))
+        else:
+            live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
             assert claude_md.startswith("# Persona\nYou are a specialized persona.")
@@ -583,8 +600,9 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
             assert "Persona Agent" in skill_path.read_text(encoding="utf-8")
 
             snaps = agents_repo().list_scope_snapshots(s.id)
-            assert len(snaps) == 1
-            assert snaps[0]["agent_id"] == agent_id
+            if entrypoint == "spawn":
+                assert len(snaps) == 1
+                assert snaps[0]["agent_id"] == agent_id
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()
@@ -593,11 +611,6 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
 
 
 def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
-    """The unchanged-web-chat invariant: an agent_id whose row has an empty
-    system_prompt (the seeded default agent's shape) must not touch the
-    persona — the workspace's generic CLAUDE.md (symlinked, not
-    materialized) stays in effect exactly as it does with no agent_id at
-    all."""
     import asyncio
 
     from src.repositories import agents_repo
@@ -619,9 +632,6 @@ def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # Not a profile-owned real file — the generic workspace CLAUDE.md
-            # is symlinked in exactly as it is for a no-agent_id session.
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -648,7 +658,7 @@ def test_spawn_live_no_agent_id_unchanged_and_no_snapshot(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            assert claude_md_path.is_symlink()
+            assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert agents_repo().list_scope_snapshots(s.id) == []
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -692,9 +702,6 @@ def test_spawn_live_survives_malformed_agent_row_at_build_profile_seam(spawn_env
         live = await mgr._spawn_live(s)  # must not raise
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # No dynamic persona materialized — fell back to the static/
-            # default profile (the generic symlinked workspace CLAUDE.md).
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -817,7 +824,6 @@ def test_the_chat_template_derives_the_picker_instead_of_listing_it():
 
     html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
     assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
-    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
     assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
 

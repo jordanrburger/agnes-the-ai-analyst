@@ -63,6 +63,7 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -174,6 +175,8 @@ _RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
 AGNES_PAT_CLIENT_ID = "agnes-pat"
 KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
+_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
+AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
 # (``required_scopes=["read"]`` in app/api/mcp_streamable.py). A PAT carries no
@@ -254,6 +257,87 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
         # server, which is what the SDK's audience check compares against.
         resource=mcp_issuer_url(),
     )
+
+
+def _access_token_row_is_live(row: dict, *, check_expiry: bool = True) -> bool:
+    if row.get("revoked_at") is not None:
+        return False
+    if not check_expiry:
+        return True
+    exp = row.get("expires_at")
+    return exp is None or exp > int(time.time())
+
+
+def access_token_hash_is_live(token_hash: str, *, check_expiry: bool = True) -> bool:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_hash)
+    return row is not None and _access_token_row_is_live(row, check_expiry=check_expiry)
+
+
+def _live_access_token(token: str, row: dict) -> AccessToken | None:
+    if not _access_token_row_is_live(row):
+        return None
+    from app.auth.public_url import canonical_mcp_resource
+
+    resource = canonical_mcp_resource(row.get("resource"))
+    if resource is None:
+        return None
+    return AccessToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+        resource=resource,
+    )
+
+
+def _active_subject(subject: str | None) -> dict | None:
+    if not subject:
+        return None
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    if not user or not bool(user.get("active", True)):
+        return None
+    return user
+
+
+def _subject_may_connect(client_id: str, subject: str | None) -> bool:
+    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+        return True
+    return _active_subject(subject) is not None
+
+
+def _verified_access_token(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return _access_token_from_pat(token)
+    access = _live_access_token(token, row)
+    if access is None or not _subject_may_connect(access.client_id, access.subject):
+        return None
+    return access
+
+
+def _access_token_for_revocation(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return _access_token_from_pat(token)
+    return _live_access_token(token, row)
+
+
+def issued_access_token(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return None
+    return _live_access_token(token, row)
 
 
 class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
@@ -439,12 +523,9 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject on code")
 
-        # Resolve user to get email for the JWT.
-        from src.repositories import users_repo
-
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -540,14 +621,14 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from datetime import timedelta
 
         from app.auth.jwt import create_access_token
-        from src.repositories import oauth_clients_repo, users_repo
+        from src.repositories import oauth_clients_repo
 
         subject = refresh_token.subject
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject")
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         # Preserve the resource binding (RFC 8707) across rotation: read it
         # off the stored refresh-token row before revoking. The SDK's
@@ -640,41 +721,10 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         by construction (``typ="pat"``) can never pick up an OAuth token the
         store just refused.
         """
-        from src.repositories import oauth_clients_repo
+        return await run_in_threadpool(_verified_access_token, token)
 
-        row = oauth_clients_repo().get_access_token(token)
-        if row is None:
-            # Not a token this server issued — it may still be a plain PAT.
-            return _access_token_from_pat(token)
-        if row.get("revoked_at") is not None:
-            # Known AND revoked: refused outright, never handed to the
-            # fallback. The `typ="pat"` check would refuse it there anyway;
-            # this makes the revocation decision single-branch rather than
-            # dependent on a check two modules away.
-            return None
-        exp = row.get("expires_at")
-        if exp is not None and exp < int(time.time()):
-            return None
-        from app.auth.public_url import canonical_mcp_resource
-
-        # RFC 8707 audience binding, enforced here rather than left to the SDK
-        # (the locked version has no check): the stored indicator — canonical,
-        # DOMAIN_ALIAS, a sub-path, or none at all — maps onto the canonical
-        # URL; a token issued for anything else is refused.
-        resource = canonical_mcp_resource(row.get("resource"))
-        if resource is None:
-            return None
-        return AccessToken(
-            # RAW token, not row["token"] (the stored digest): the SDK passes it
-            # back into revoke_access_token() which hashes again (audit M4 /
-            # Devin #863).
-            token=token,
-            client_id=row["client_id"],
-            scopes=row["scopes"],
-            expires_at=row.get("expires_at"),
-            subject=row.get("subject"),
-            resource=resource,
-        )
+    async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
+        return await run_in_threadpool(_access_token_for_revocation, token)
 
     # ------------------------------------------------------------------
     # Revocation
@@ -768,7 +818,7 @@ async def _consent_submit(request: Request) -> Response:
                 "Sign-in refused: redirect not allowed",
                 "Ask an admin to add the client's callback to "
                 "<code>mcp.oauth_redirect_uri_allowlist</code> in "
-                f"<a href='/admin/server-config'>Server config</a>. Refused callback: {_esc(redirect_uri)}",
+                f"<a href='/admin/server-config'>Instance settings</a>. Refused callback: {_esc(redirect_uri)}",
             ),
             status_code=400,
         )

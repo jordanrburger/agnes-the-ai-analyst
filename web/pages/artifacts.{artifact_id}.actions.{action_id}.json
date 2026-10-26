@@ -1,0 +1,15 @@
+{
+  "path": "/artifacts/{artifact_id}/actions/{action_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Report action",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "legacy": false,
+    "entity": "artifact_action"
+  }
+}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 from typing import Optional
 
 import httpx
@@ -10,6 +12,69 @@ import httpx
 from services.slack_bot.secrets import slack_secret
 
 logger = logging.getLogger(__name__)
+
+SENT = "sent"
+REJECTED = "rejected"
+AMBIGUOUS = "ambiguous"
+_ERROR_CODE = re.compile(r"[a-z0-9_]{1,60}")
+_NOTHING_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+@dataclass(frozen=True)
+class SlackSendResult:
+    outcome: str
+    ref: str | None = None
+    error: str | None = None
+
+
+def _slack_error(data: object, status: int) -> str:
+    code = data.get("error") if isinstance(data, dict) else None
+    if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+        return code
+    return f"http_{status}"
+
+
+def _json(resp: httpx.Response) -> object:
+    try:
+        return resp.json()
+    except ValueError:
+        return None
+
+
+async def send_dm_checked(slack_user_id: str, text: str) -> SlackSendResult:
+    """Direct-message one person, never unfurling links, and report what Slack
+    actually answered: ``sent`` (with the message ts), ``rejected`` (Slack or
+    the network refused before anything was delivered) or ``ambiguous`` (the
+    request may have been delivered but the answer was lost)."""
+    token = slack_secret("SLACK_BOT_TOKEN")
+    if not token:
+        return SlackSendResult(REJECTED, error="token_missing")
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            opened = await client.post(
+                "https://slack.com/api/conversations.open", headers=headers, json={"users": slack_user_id}
+            )
+        except httpx.HTTPError as exc:
+            return SlackSendResult(REJECTED, error=type(exc).__name__.lower())
+        data = _json(opened)
+        channel = data.get("channel", {}).get("id") if isinstance(data, dict) else None
+        if opened.status_code != 200 or not isinstance(data, dict) or not data.get("ok") or not channel:
+            return SlackSendResult(REJECTED, error=_slack_error(data, opened.status_code))
+        try:
+            posted = await client.post(
+                "https://slack.com/api/chat.postMessage",
+                headers=headers,
+                json={"channel": channel, "text": text, "unfurl_links": False, "unfurl_media": False},
+            )
+        except _NOTHING_SENT_ERRORS as exc:
+            return SlackSendResult(REJECTED, error=type(exc).__name__.lower())
+        except httpx.HTTPError as exc:
+            return SlackSendResult(AMBIGUOUS, error=type(exc).__name__.lower())
+    data = _json(posted)
+    if posted.status_code == 200 and isinstance(data, dict) and data.get("ok"):
+        return SlackSendResult(SENT, ref=f"{channel}:{data.get('ts') or ''}")
+    return SlackSendResult(REJECTED, error=_slack_error(data, posted.status_code))
 
 
 async def send_ephemeral(

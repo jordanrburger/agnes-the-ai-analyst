@@ -1,7 +1,15 @@
 {
   "path": "/admin/tables",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Tables",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -5,26 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-import yaml
 
 EXIT_OK = 0
 EXIT_ERROR = 2
-NIGHT_IN_NAME = re.compile(r"\bnight=(\d{4}-\d{2}-\d{2})\b")
-REPO_KEYS = ("agnes", "fleet")
 PER_PAGE = 100
-FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out", "startup_failure")
+ON_BRANCH_STATUSES = ("ahead", "identical")
 
 
 class RunsError(Exception):
@@ -36,189 +29,6 @@ class GitHubError(RunsError):
         super().__init__(f"GitHub answered {status} for {path}")
         self.status = status
         self.path = path
-
-
-@dataclass(frozen=True)
-class Step:
-    id: str
-    repo: str
-    workflow: str
-    job: str | None = None
-    job_step: str | None = None
-    event: str | None = None
-    optional: bool = False
-    missed: str | None = None
-
-
-@dataclass(frozen=True)
-class Chain:
-    gate_jobs: tuple[str, ...]
-    baseline: Step
-    steps: tuple[Step, ...]
-
-    def step(self, step_id: str) -> Step:
-        for step in (self.baseline, *self.steps):
-            if step.id == step_id:
-                return step
-        raise RunsError(f"the chain has no step {step_id!r}")
-
-
-@dataclass(frozen=True)
-class RunInfo:
-    id: int
-    url: str
-    created_at: datetime
-    status: str
-    conclusion: str
-    night: date
-    event: str
-    worked: bool
-    in_window: bool = False
-    gate_only: bool = False
-    failed_job: str = ""
-    failed_step: str = ""
-    failed_job_id: int = 0
-    error: str = ""
-
-    @property
-    def failed(self) -> bool:
-        return self.status == "completed" and self.conclusion in FAILED_CONCLUSIONS
-
-
-def parse_time(text: str) -> datetime:
-    return datetime.fromisoformat(text)
-
-
-def night_at(moment: datetime, tz: ZoneInfo, offset_hours: int) -> date:
-    return (moment.astimezone(UTC) + timedelta(hours=offset_hours)).astimezone(tz).date()
-
-
-def night_start(night: date, tz: ZoneInfo, offset_hours: int) -> datetime:
-    return datetime.combine(night, time(0, 0), tzinfo=tz).astimezone(UTC) - timedelta(hours=offset_hours)
-
-
-def night_of_run(run: dict[str, Any], tz: ZoneInfo, offset_hours: int) -> date:
-    match = NIGHT_IN_NAME.search(str(run.get("display_title") or ""))
-    if match:
-        try:
-            return date.fromisoformat(match.group(1))
-        except ValueError:
-            pass
-    return night_at(parse_time(str(run["created_at"])), tz, offset_hours)
-
-
-def _step(data: Any, where: str) -> Step:
-    if not isinstance(data, dict):
-        raise RunsError(f"{where} must be a mapping")
-    for key in ("id", "repo", "workflow"):
-        if not isinstance(data.get(key), str) or not data[key]:
-            raise RunsError(f"{where} needs a string {key!r}")
-    if data["repo"] not in REPO_KEYS:
-        raise RunsError(f"{where}: repo must be one of {', '.join(REPO_KEYS)}")
-    for key in ("job", "event"):
-        if data.get(key) is not None and not isinstance(data[key], str):
-            raise RunsError(f"{where}: {key!r} must be a string")
-    if data.get("missed") is not None and (not isinstance(data["missed"], str) or not data["missed"].strip()):
-        raise RunsError(f"{where}: 'missed' must be a non-empty string")
-    if data.get("job_step") is not None:
-        if not isinstance(data["job_step"], str) or not data["job_step"]:
-            raise RunsError(f"{where}: 'job_step' must be a non-empty string")
-        if data.get("job") is None:
-            raise RunsError(f"{where}: 'job_step' is matched only inside a named 'job'")
-    if not isinstance(data.get("optional", False), bool):
-        raise RunsError(f"{where}: 'optional' must be true or false")
-    return Step(
-        id=data["id"],
-        repo=data["repo"],
-        workflow=data["workflow"],
-        job=data.get("job"),
-        job_step=data.get("job_step"),
-        event=data.get("event"),
-        optional=data.get("optional", False),
-        missed=data.get("missed"),
-    )
-
-
-def load_chain(path: Path) -> Chain:
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise RunsError(f"{path}: unreadable ({type(exc).__name__})") from exc
-    except yaml.YAMLError as exc:
-        raise RunsError(f"{path}: not valid YAML") from exc
-    if not isinstance(data, dict):
-        raise RunsError(f"{path}: must be a mapping")
-    gate_jobs = data.get("gate_jobs")
-    if not isinstance(gate_jobs, list) or not all(isinstance(name, str) for name in gate_jobs):
-        raise RunsError(f"{path}: gate_jobs must be a list of job names")
-    steps = data.get("chain")
-    if not isinstance(steps, list) or not steps:
-        raise RunsError(f"{path}: chain must be a non-empty list of steps")
-    chain = Chain(
-        gate_jobs=tuple(gate_jobs),
-        baseline=_step(data.get("baseline"), f"{path}: baseline"),
-        steps=tuple(_step(step, f"{path}: chain[{i}]") for i, step in enumerate(steps)),
-    )
-    if chain.steps[-1].optional:
-        raise RunsError(f"{path}: the last chain step cannot be optional")
-    return chain
-
-
-def needs_jobs(run: dict[str, Any], step: Step) -> bool:
-    return run.get("status") == "completed" and (step.job is not None or run.get("conclusion") == "success")
-
-
-def did_work(run: dict[str, Any], jobs: Sequence[dict[str, Any]], step: Step, gate_jobs: Sequence[str]) -> bool:
-    if not needs_jobs(run, step):
-        return False
-    if step.job is not None and step.job_step is not None:
-        return any(
-            job.get("name") == step.job
-            and any(
-                entry.get("name") == step.job_step and entry.get("conclusion") == "success"
-                for entry in job.get("steps") or []
-            )
-            for job in jobs
-        )
-    if step.job is not None:
-        return any(job.get("name") == step.job and job.get("conclusion") == "success" for job in jobs)
-    return any(job.get("name") not in gate_jobs and job.get("conclusion") == "success" for job in jobs)
-
-
-@dataclass(frozen=True)
-class JobsView:
-    in_window: bool
-    gate_only: bool
-    failed_job: str
-    failed_step: str
-    failed_job_id: int = 0
-
-
-def view_jobs(jobs: Sequence[dict[str, Any]], gate_jobs: Sequence[str]) -> JobsView:
-    gated = any(job.get("name") in gate_jobs for job in jobs)
-    work = [job for job in jobs if job.get("name") not in gate_jobs]
-    failed = next((job for job in jobs if job.get("conclusion") in FAILED_CONCLUSIONS), None)
-    failed_step = ""
-    if failed is not None:
-        failed_step = next(
-            (
-                str(entry.get("name") or "")
-                for entry in failed.get("steps") or []
-                if entry.get("conclusion") in FAILED_CONCLUSIONS
-            ),
-            "",
-        )
-    return JobsView(
-        in_window=gated and any(job.get("conclusion") not in (None, "skipped") for job in work),
-        gate_only=gated and failed is None and all(job.get("conclusion") == "skipped" for job in work),
-        failed_job=str(failed.get("name") or "") if failed is not None else "",
-        failed_step=failed_step,
-        failed_job_id=int(failed.get("id") or 0) if failed is not None else 0,
-    )
-
-
-def absent_without_job(step: Step) -> bool:
-    return step.optional and step.job is not None
 
 
 Opener = Callable[[urllib.request.Request, float], Any]
@@ -237,22 +47,16 @@ class GitHub:
         self._timeout_s = timeout_s
         self._open = opener
 
-    def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
-        data = self._read(path, params)
-        if not isinstance(data, dict):
-            raise RunsError(f"GitHub answered a non-object for {path}")
-        return data
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self._token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
 
-    def _read(self, path: str, params: dict[str, str | int] | None) -> Any:
+    def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
-        request = urllib.request.Request(
-            f"{self._api}{path}{query}",
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self._token}",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
+        request = urllib.request.Request(f"{self._api}{path}{query}", headers=self._headers())
         try:
             with self._open(request, self._timeout_s) as response:
                 data = json.loads(response.read().decode("utf-8"))
@@ -260,12 +64,8 @@ class GitHub:
             raise GitHubError(exc.code, path) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise RunsError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
-        return data
-
-    def get_list(self, path: str, params: dict[str, str | int] | None = None) -> list[dict[str, Any]]:
-        data = self._read(path, params)
-        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-            raise RunsError(f"GitHub answered no list of objects for {path}")
+        if not isinstance(data, dict):
+            raise RunsError(f"GitHub answered a non-object for {path}")
         return data
 
     def _pages(self, path: str, key: str, params: dict[str, str | int]) -> list[dict[str, Any]]:
@@ -279,19 +79,20 @@ class GitHub:
                 return items
             page += 1
 
-    def workflow_runs(self, repo: str, workflow: str, since: datetime) -> list[dict[str, Any]]:
-        created = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return self._pages(
+    def latest_successful_run(self, repo: str, workflow: str, *, branch: str, event: str) -> dict[str, Any] | None:
+        data = self.get(
             f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs",
-            "workflow_runs",
-            {"created": f">={created}"},
+            {"status": "success", "branch": branch, "event": event, "per_page": 1},
         )
+        found = data.get("workflow_runs") or []
+        return found[0] if found else None
 
     def run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
         return self._pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
 
-    def job_annotations(self, repo: str, job_id: int) -> list[dict[str, Any]]:
-        return self.get_list(f"/repos/{repo}/check-runs/{job_id}/annotations", {"per_page": PER_PAGE})
+    def is_on_branch(self, repo: str, sha: str, branch: str) -> bool:
+        path = f"/repos/{repo}/compare/{urllib.parse.quote(sha)}...{urllib.parse.quote(branch)}"
+        return self.get(path).get("status") in ON_BRANCH_STATUSES
 
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
@@ -300,53 +101,37 @@ class GitHub:
         return live[0] if live else None
 
 
-def night_runs(
-    github: GitHub,
+def unusable_reason(
+    run: dict[str, Any],
+    jobs: Sequence[dict[str, Any]],
     *,
     repo: str,
-    step: Step,
-    gate_jobs: Sequence[str],
-    night: date,
-    tz: ZoneInfo,
-    offset_hours: int,
-) -> list[RunInfo]:
-    runs: list[RunInfo] = []
-    for run in github.workflow_runs(repo, step.workflow, night_start(night, tz, offset_hours)):
-        if night_of_run(run, tz, offset_hours) != night:
-            continue
-        if step.event is not None and run.get("event") != step.event:
-            continue
-        jobs: list[dict[str, Any]] = []
-        if absent_without_job(step):
-            jobs = github.run_jobs(repo, int(run["id"]))
-            if not any(job.get("name") == step.job for job in jobs):
-                continue
-        elif run.get("status") == "completed":
-            jobs = github.run_jobs(repo, int(run["id"]))
-        view = view_jobs(jobs, gate_jobs)
-        runs.append(
-            RunInfo(
-                id=int(run["id"]),
-                url=str(run.get("html_url") or ""),
-                created_at=parse_time(str(run["created_at"])),
-                status=str(run.get("status") or ""),
-                conclusion=str(run.get("conclusion") or ""),
-                night=night,
-                event=str(run.get("event") or ""),
-                worked=did_work(run, jobs, step, gate_jobs),
-                in_window=view.in_window,
-                gate_only=view.gate_only,
-                failed_job=view.failed_job,
-                failed_step=view.failed_step,
-                failed_job_id=view.failed_job_id,
-            )
-        )
-    runs.sort(key=lambda info: info.created_at, reverse=True)
-    return runs
-
-
-def newest_worked(runs: Sequence[RunInfo]) -> RunInfo | None:
-    return next((run for run in sorted(runs, key=lambda info: info.created_at, reverse=True) if run.worked), None)
+    workflow: str,
+    branch: str,
+    event: str,
+    job: str,
+    max_age: timedelta,
+    now: datetime,
+) -> str | None:
+    if run.get("path") != f".github/workflows/{workflow}":
+        return f"run {run.get('id')} is a run of {run.get('path')!r}, not of {workflow!r}"
+    if (run.get("head_repository") or {}).get("full_name") != repo:
+        return f"run {run.get('id')} ran on code from outside {repo}"
+    if run.get("head_branch") != branch:
+        return f"run {run.get('id')} ran on {run.get('head_branch')!r}, not {branch!r}"
+    if run.get("event") != event:
+        return f"run {run.get('id')} was started by {run.get('event')!r}, not {event!r}"
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        return f"run {run.get('id')} did not complete successfully"
+    try:
+        created = datetime.fromisoformat(str(run.get("created_at")))
+    except ValueError:
+        return f"run {run.get('id')} has no readable creation time"
+    if created.tzinfo is None or now - created > max_age:
+        return f"run {run.get('id')} started at {run.get('created_at')}, more than {max_age} ago"
+    if not any(item.get("name") == job and item.get("conclusion") == "success" for item in jobs):
+        return f"run {run.get('id')} has no successful job {job!r}"
+    return None
 
 
 def _write_output(values: dict[str, str]) -> None:
@@ -365,31 +150,30 @@ def _github(args: argparse.Namespace) -> GitHub:
     return GitHub(args.api_url, token, args.timeout_s)
 
 
-def _cmd_find(args: argparse.Namespace) -> int:
-    chain = load_chain(args.chain)
-    step = chain.step(args.step)
-    try:
-        tz = ZoneInfo(args.tz)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise RunsError(f"unknown time zone {args.tz!r}") from exc
-    try:
-        night = date.fromisoformat(args.night)
-    except ValueError as exc:
-        raise RunsError(f"night {args.night!r} is not a YYYY-MM-DD date") from exc
-    runs = night_runs(
-        _github(args),
-        repo=args.repo,
-        step=step,
-        gate_jobs=chain.gate_jobs,
-        night=night,
-        tz=tz,
-        offset_hours=args.night_offset_hours,
-    )
-    found = newest_worked(runs)
-    if found is None:
+def _cmd_latest(args: argparse.Namespace) -> int:
+    github = _github(args)
+    run = github.latest_successful_run(args.repo, args.workflow, branch=args.branch, event=args.event)
+    if run is None or not run.get("id"):
+        reason: str | None = f"no successful {args.event} run of {args.workflow} on {args.branch}"
+    else:
+        reason = unusable_reason(
+            run,
+            github.run_jobs(args.repo, int(run["id"])),
+            repo=args.repo,
+            workflow=args.workflow,
+            branch=args.branch,
+            event=args.event,
+            job=args.job,
+            max_age=timedelta(hours=args.max_age_hours),
+            now=datetime.now(UTC),
+        )
+        if reason is None and not github.is_on_branch(args.repo, str(run.get("head_sha") or ""), args.branch):
+            reason = f"run {run['id']} tested {run.get('head_sha')!r}, which is not on {args.branch}"
+    if run is None or reason is not None:
+        print(f"::warning::runs: {reason}")
         _write_output({"found": "false", "run_id": "", "run_url": ""})
     else:
-        _write_output({"found": "true", "run_id": str(found.id), "run_url": found.url})
+        _write_output({"found": "true", "run_id": str(run["id"]), "run_url": str(run.get("html_url") or "")})
     return EXIT_OK
 
 
@@ -404,27 +188,30 @@ def _cmd_artifact(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Find the runs of the nightly RC chain (rc_chain.yaml).")
+    parser = argparse.ArgumentParser(description="Find the runs and artifacts the RC workflows compare against.")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("find", "artifact"):
+    for name in ("latest", "artifact"):
         command = sub.add_parser(name)
         command.add_argument("--repo", required=True, help="owner/name of the repository to read")
         command.add_argument("--api-url", required=True, help="the GitHub REST API URL ($GITHUB_API_URL)")
         command.add_argument("--token-env", required=True, help="the environment variable holding the token")
         command.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
-    find = sub.choices["find"]
-    find.description = "Write found, run_id and run_url of the newest run of a step that did its work tonight."
-    find.add_argument("--chain", required=True, type=Path, help="rc_chain.yaml")
-    find.add_argument("--step", required=True, help="the step id in rc_chain.yaml")
-    find.add_argument("--night", required=True, help="YYYY-MM-DD")
-    find.add_argument("--tz", required=True, help="IANA time zone of the night, e.g. Europe/Prague")
-    find.add_argument("--night-offset-hours", required=True, type=int, help="hours added before taking the date")
+    latest = sub.choices["latest"]
+    latest.description = (
+        "Write found, run_id and run_url of the newest successful run of a workflow on a branch, started by an "
+        "event, whose named job succeeded and that is not older than a maximum age."
+    )
+    latest.add_argument("--workflow", required=True, help="the workflow file name, e.g. rc-acceptance-baseline.yml")
+    latest.add_argument("--branch", required=True, help="the only branch whose runs count")
+    latest.add_argument("--event", required=True, help="the only event whose runs count, e.g. workflow_dispatch")
+    latest.add_argument("--job", required=True, help="the job that must have succeeded in the run")
+    latest.add_argument("--max-age-hours", required=True, type=float, help="the oldest run that still counts")
     artifact = sub.choices["artifact"]
     artifact.description = "Write found and run_id of the run that holds the newest unexpired artifact of a name."
     artifact.add_argument("--name", required=True, help="the artifact name")
     args = parser.parse_args(argv)
     try:
-        return _cmd_find(args) if args.command == "find" else _cmd_artifact(args)
+        return _cmd_latest(args) if args.command == "latest" else _cmd_artifact(args)
     except RunsError as exc:
         print(f"::error::runs: {exc}")
         return EXIT_ERROR

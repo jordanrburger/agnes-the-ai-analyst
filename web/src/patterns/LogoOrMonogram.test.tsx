@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { hueFor, LogoOrMonogram, monogram } from './LogoOrMonogram'
+import { hueFor, LogoOrMonogram, monogram, monogramInk } from './LogoOrMonogram'
 
 describe('LogoOrMonogram', () => {
   it('shows the logo image when a source is given', () => {
@@ -32,7 +32,7 @@ describe('LogoOrMonogram', () => {
     const box = container.querySelector<HTMLElement>('[data-logo="monogram"]')
     const hue = hueFor('acme-docs')
     expect(box?.style.background).toBe(`var(--ds-kind-${hue}-soft)`)
-    expect(box?.style.color).toBe(`var(--ds-kind-${hue})`)
+    expect(box?.style.color).toBe(monogramInk(hue))
     expect(hueFor('acme-docs')).toBe(hue)
   })
 

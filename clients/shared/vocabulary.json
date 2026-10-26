@@ -2,9 +2,9 @@
   "version": 1,
   "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
-    "profile": "/me/profile",
+    "profile": "/settings/profile",
     "change_password": "/auth/password/change",
-    "connections": "/me/connections",
+    "connections": "/settings/connections",
     "activity": "/me/activity",
     "news": "/news",
     "how_it_works": "/how-it-works",
@@ -12,7 +12,21 @@
     "agents_new": "/agents?new=1",
     "build_skill": "/skills?type=skill",
     "build_plugin": "/skills?type=plugin",
-    "build_agent_template": "/skills?type=agent"
+    "inbox": "/inbox",
+    "artifacts": "/artifacts",
+    "artifacts_new": "/artifacts?new=1",
+    "apps": "/apps",
+    "wallet": "/wallet",
+    "agents": "/agents",
+    "memories": "/settings/memory",
+    "artifact_watches": "/me/artifact-watches",
+    "personal_agent": "/me/personal-agent",
+    "my_reports": "/me/issues",
+    "documentation": "/documentation",
+    "whats_new": "/whats-new",
+    "features_whats_new": "/features/whats-new",
+    "channels": "/channels",
+    "channels_new": "/channels/new"
   },
   "keys": {
     "brand.default_name": {
@@ -146,31 +160,15 @@
       }
     },
     "menu.profile": {
-      "text": "Profile",
+      "text": "Settings",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/profile']"
-      }
-    },
-    "menu.change_password": {
-      "text": "Change password",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/auth/password/change']"
-      }
-    },
-    "menu.my_connections": {
-      "text": "My connections",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/connections']"
+        "selector": "#userMenu a[href='/settings/profile']"
       }
     },
     "menu.my_activity": {
-      "text": "Activity center",
+      "text": "Your activity",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -283,187 +281,6 @@
         "js": true
       }
     },
-    "library.title": {
-      "text": "Library",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".page-title"
-      }
-    },
-    "library.lede": {
-      "text": "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".page-lede"
-      }
-    },
-    "library.definitions": {
-      "text": "Definitions",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-defs .lib-defs__title"
-      }
-    },
-    "library.browse_definitions": {
-      "text": "Browse definitions \u2192",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-defs__cta"
-      }
-    },
-    "library.search_placeholder": {
-      "text": "Search library\u2026",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-search"
-      }
-    },
-    "library.filter": {
-      "text": "Filter",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-filter-btn"
-      }
-    },
-    "library.filter_not_added": {
-      "text": "Not added yet",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-filter-menu .fbar-menu__opt-text",
-        "js": true
-      }
-    },
-    "library.agents_use_it": {
-      "text": "Agents use it",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-stack-toggle",
-        "js": true
-      }
-    },
-    "library.add_menu": {
-      "text": "+ Add",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-btn"
-      }
-    },
-    "library.upload_file": {
-      "text": "Upload a file",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu [data-new-upload]"
-      }
-    },
-    "library.build_skill": {
-      "text": "Build a skill",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=skill']"
-      }
-    },
-    "library.build_plugin": {
-      "text": "Build a plugin",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=plugin']"
-      }
-    },
-    "library.build_agent_template": {
-      "text": "Build an agent template",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=agent']"
-      }
-    },
-    "library.column_name": {
-      "text": "Name",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='name']"
-      }
-    },
-    "library.column_owner": {
-      "text": "Owner",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='owner']"
-      }
-    },
-    "library.column_sharing": {
-      "text": "Sharing",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-sort[data-sort-key='sharing']"
-      }
-    },
-    "library.column_access": {
-      "text": "Access",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-table thead .lib-cell-actions .lib-sr"
-      }
-    },
-    "library.access_add": {
-      "text": "Add to my agents",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-addstack .lib-stackpill__rest",
-        "js": true
-      }
-    },
-    "library.access_remove": {
-      "text": "Remove",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-instack .lib-stackpill__alt",
-        "js": true
-      }
-    },
-    "library.access_in_stack": {
-      "text": "Agents can query this",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-instack .lib-stackpill__rest"
-      }
-    },
-    "library.empty": {
-      "text": "Your library is empty",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-empty h3"
-      }
-    },
-    "library.empty_filtered": {
-      "text": "Nothing matches these filters",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-noresults [data-empty-title]",
-        "js": true
-      }
-    },
     "agents.title": {
       "text": "Agents",
       "vars": [],
@@ -517,7 +334,7 @@
       }
     },
     "agents.status_ready": {
-      "text": "\u25cf Ready",
+      "text": "Ready",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -526,7 +343,7 @@
       }
     },
     "agents.status_draft": {
-      "text": "\u25cb Draft",
+      "text": "Draft",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -644,14 +461,6 @@
         "js": true
       }
     },
-    "chats.show_archived": {
-      "text": "Archived",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chats.html",
-        "selector": ".ch-pill--archived"
-      }
-    },
     "chats.pin": {
       "text": "Pin",
       "vars": [],
@@ -706,17 +515,6 @@
         "js": true
       }
     },
-    "chats.delete_permanently_confirmation": {
-      "text": "\"{name}\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list.",
-      "vars": [
-        "name"
-      ],
-      "web": {
-        "file": "app/web/static/js/chats_page.js",
-        "selector": null,
-        "js": true
-      }
-    },
     "search.no_results": {
       "text": "No matches.",
       "vars": [],
@@ -733,86 +531,6 @@
         "file": "app/web/static/js/global_search.js",
         "selector": null,
         "js": true
-      }
-    },
-    "library.sort_recently_added": {
-      "text": "Recently added",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"added_desc\"]"
-      }
-    },
-    "library.sort_oldest_first": {
-      "text": "Oldest first",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"added_asc\"]"
-      }
-    },
-    "library.sort_name_asc": {
-      "text": "Name A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"name_asc\"]"
-      }
-    },
-    "library.sort_name_desc": {
-      "text": "Name Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"name_desc\"]"
-      }
-    },
-    "library.sort_owner_asc": {
-      "text": "Owner A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"owner_asc\"]"
-      }
-    },
-    "library.sort_owner_desc": {
-      "text": "Owner Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"owner_desc\"]"
-      }
-    },
-    "library.sort_sharing_asc": {
-      "text": "Sharing A\u2013Z",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"sharing_asc\"]"
-      }
-    },
-    "library.sort_sharing_desc": {
-      "text": "Sharing Z\u2013A",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-sort option[value=\"sharing_desc\"]"
-      }
-    },
-    "library.tab_knowledge": {
-      "text": "Knowledge",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-tabs .fbar-seg__btn[data-own='knowledge'] span"
-      }
-    },
-    "library.tab_capabilities": {
-      "text": "Capabilities",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-tabs .fbar-seg__btn[data-own='capabilities'] span"
       }
     },
     "library.detail_skills": {
@@ -866,16 +584,6 @@
         "file": "web/src/features/catalog-package-detail/sections.tsx",
         "selector": null,
         "js": true
-      }
-    },
-    "chats.default_agent": {
-      "text": "{brand_short}",
-      "vars": [
-        "brand_short"
-      ],
-      "web": {
-        "file": "app/web/templates/chats.html",
-        "selector": ".ch-agent"
       }
     },
     "common.time_just_now": {
@@ -932,16 +640,9 @@
       "text": "Table name (optional, defaults to filename)",
       "vars": [],
       "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cloud-chat-upload-table-name-label"
-      }
-    },
-    "chat.upload_confirm": {
-      "text": "Upload",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#chat-data-submit"
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
       }
     },
     "search.searching": {
@@ -1023,9 +724,1178 @@
         "selector": null,
         "js": true
       }
+    },
+    "rail.inbox": {
+      "text": "Inbox",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-notifications .rail-i-label"
+      }
+    },
+    "rail.artifacts": {
+      "text": "Artifacts",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-artifacts .rail-i-label"
+      }
+    },
+    "rail.apps": {
+      "text": "Apps",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-apps .rail-i-label"
+      }
+    },
+    "rail.wallet": {
+      "text": "Wallet",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-wallet .rail-i-label"
+      }
+    },
+    "menu.my_reports": {
+      "text": "My reports",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#railHelpPanel a[href='/me/issues']"
+      }
+    },
+    "menu.documentation": {
+      "text": "Documentation",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#railHelpPanel a[href='/documentation']"
+      }
+    },
+    "menu.whats_new": {
+      "text": "What\u2019s new",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#railHelpPanel a[href='/whats-new']"
+      }
+    },
+    "chat.sources_label": {
+      "text": "Sources",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.sources_none": {
+      "text": "none declared",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.assumptions_label": {
+      "text": "Assumptions",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_table": {
+      "text": "table",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_metric": {
+      "text": "metric",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_glossary": {
+      "text": "glossary",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_document": {
+      "text": "document",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_artifact": {
+      "text": "artifact",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_memory": {
+      "text": "memory item",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_decision": {
+      "text": "company decision",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_user": {
+      "text": "from your question",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_definition": {
+      "text": "from a definition",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_data": {
+      "text": "data gap",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_judgment": {
+      "text": "own judgment",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_unstated": {
+      "text": "origin not stated",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channels_heading": {
+      "text": "Channels",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-channels .rail-agentsec-label"
+      }
+    },
+    "rail.new_channel": {
+      "text": "New channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-channels .rail-history-all"
+      }
+    },
+    "rail.channel_with_agent": {
+      "text": "with {agent}",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_paused": {
+      "text": "paused",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_hidden": {
+      "text": "hidden",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_agent_paused": {
+      "text": "agent paused",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_history_hidden": {
+      "text": "{name}, history hidden",
+      "vars": ["name"],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_mentioned": {
+      "text": "you were mentioned",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_unread": {
+      "text": "unread messages",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.view_label": {
+      "text": "Channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#channel-view"
+      }
+    },
+    "channels.with_agent": {
+      "text": "Channel with {agent}",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.team_topics": {
+      "text": "Team topics",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": ".cc-threads-title"
+      }
+    },
+    "channels.new_topic_placeholder": {
+      "text": "New team topic",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-new-thread-title"
+      }
+    },
+    "channels.start": {
+      "text": "Start",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-new-thread button"
+      }
+    },
+    "channels.done_topics": {
+      "text": "Done team topics",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-closed-toggle"
+      }
+    },
+    "channels.no_done_topics": {
+      "text": "No done team topics.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.no_topics": {
+      "text": "No team topics yet. Start one in the Team topics list to begin talking with your team.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mark_done": {
+      "text": "Mark done",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-close-thread"
+      }
+    },
+    "channels.mark_done_title": {
+      "text": "Mark this team topic done?",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mark_done_message": {
+      "text": "It is marked done for everyone in the channel. Anyone can reopen it later.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.write_message": {
+      "text": "Write a message",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-input"
+      }
+    },
+    "channels.topic_done_placeholder": {
+      "text": "This team topic is done. Reopen it to post.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.archived_placeholder": {
+      "text": "This channel is archived.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_hint": {
+      "text": "Type @ to ask {agent} or to mention a teammate.",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mention_hint": {
+      "text": "Type @ to mention a teammate.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.working": {
+      "text": "{who} asked {agent}. It is working on an answer and will post it here when it is finished.",
+      "vars": ["who", "agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.you": {
+      "text": "You",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.someone": {
+      "text": "Someone",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.a_member": {
+      "text": "A member",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.posted_but": {
+      "text": "Your message was posted. {reason}",
+      "vars": ["reason"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.send_failed": {
+      "text": "The message could not be sent. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.start_failed": {
+      "text": "Could not start the team topic. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.change_failed": {
+      "text": "Could not change the team topic. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.stop_failed": {
+      "text": "The agent could not be stopped. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.earlier_failed": {
+      "text": "Could not load earlier messages. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.done_topics_failed": {
+      "text": "Could not load done team topics. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_answering": {
+      "text": "The agent is answering in this team topic.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_topic_done": {
+      "text": "This team topic is done.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_paused_scope": {
+      "text": "The agent is paused: a member lost access to part of this channel's data.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_paused_sealed": {
+      "text": "The agent is paused: a restriction was added to the channel's data.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_unavailable": {
+      "text": "You cannot ask the agent right now.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.status_sealed": {
+      "text": "A restriction was added to data this channel uses. Its history is hidden from everyone and the agent is paused.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.status_blocked": {
+      "text": "A member lost access to part of this channel's data, so the agent is paused for everyone.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_channel_not_found": {
+      "text": "This channel does not exist, or you are not a member of it.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_not_found": {
+      "text": "This team topic does not exist, or you can no longer open it.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_not_a_member": {
+      "text": "You are not a member of this channel.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_scope_not_shared": {
+      "text": "A member lost access to part of this channel's data, and so did you, so it is closed to you until that is fixed.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_sealed": {
+      "text": "A restriction was added to data this channel uses, so its history is hidden from everyone.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_chat_access_denied": {
+      "text": "You no longer have chat access.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_disabled": {
+      "text": "Channels are switched off on this instance.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_archived": {
+      "text": "This channel is archived and read-only.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_agent_unavailable": {
+      "text": "The agent of this channel is not available.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_agent_not_allowed": {
+      "text": "The agent's owner does not allow it in channels.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_mention_requires_access": {
+      "text": "Only people who may run this agent can ask it. Ask its owner for access.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_turn_running": {
+      "text": "The agent is answering in this team topic. Mark it done when it has finished.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_limit": {
+      "text": "This channel already has the most open team topics allowed. Mark one done first.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_busy": {
+      "text": "The agent is answering another question in this team topic. Ask again when it has finished.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_concurrency_cap": {
+      "text": "You have too many agent runs going at once. Try again when one finishes.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_chat_disabled": {
+      "text": "This server cannot run agents right now.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_message_too_long": {
+      "text": "That message is too long.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_generic": {
+      "text": "Something went wrong. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_scope_not_shared": {
+      "text": "a member lost access to part of the data",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_sealed": {
+      "text": "a restriction was added to the data",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_lease_expired": {
+      "text": "it took too long",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_stopped": {
+      "text": "someone stopped it",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_member_removed": {
+      "text": "the person who asked left the channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_agent_not_allowed": {
+      "text": "the agent's owner withdrew permission",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_archived": {
+      "text": "the channel was archived",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_context_changed": {
+      "text": "the rules for the channel's data changed while it was working",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_agent_unavailable": {
+      "text": "the agent became unavailable",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_withheld": {
+      "text": "The agent's answer was withheld",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_failed": {
+      "text": "The agent could not finish its answer",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_cancelled": {
+      "text": "The agent's answer was cancelled",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_refused": {
+      "text": "The agent's answer was not published",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_not_published": {
+      "text": "The agent's answer was not published.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_with_cause": {
+      "text": "{lead}: {why}.",
+      "vars": ["lead", "why"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_lead": {
+      "text": "{lead}.",
+      "vars": ["lead"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.members_title": {
+      "text": "People in this channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.members_accessibility": {
+      "text": "People in this channel: {names}",
+      "vars": ["names"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.people_count": {
+      "text": "{count} people",
+      "vars": ["count"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.only_you": {
+      "text": "Only you so far",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.you_named": {
+      "text": "You ({name})",
+      "vars": ["name"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.member_fallback": {
+      "text": "Member",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mention_nobody": {
+      "text": "Nobody here matches.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.kind_agent": {
+      "text": "Agent",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.kind_person": {
+      "text": "Person",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.load_failed": {
+      "text": "Could not load this channel. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
     }
   },
   "desktop_only": {
+    "chat.upload_confirm": {
+      "text": "Upload",
+      "vars": [],
+      "rationale": "The native composer's upload panel confirms a picked file with a button; the web composer attaches a picked file straight away as a chip and has no confirm step."
+    },
+    "library.title": {
+      "text": "Library",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.lede": {
+      "text": "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.definitions": {
+      "text": "Definitions",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.browse_definitions": {
+      "text": "Browse definitions \u2192",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.search_placeholder": {
+      "text": "Search library\u2026",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.filter": {
+      "text": "Filter",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.filter_not_added": {
+      "text": "Not added yet",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.agents_use_it": {
+      "text": "Agents use it",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.add_menu": {
+      "text": "+ Add",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.upload_file": {
+      "text": "Upload a file",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.build_skill": {
+      "text": "Build a skill",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.build_plugin": {
+      "text": "Build a plugin",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_name": {
+      "text": "Name",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_owner": {
+      "text": "Owner",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_sharing": {
+      "text": "Sharing",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.column_access": {
+      "text": "Access",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_add": {
+      "text": "Add to my agents",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_remove": {
+      "text": "Remove",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.access_in_stack": {
+      "text": "Agents can query this",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.empty": {
+      "text": "Your library is empty",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.empty_filtered": {
+      "text": "Nothing matches these filters",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_recently_added": {
+      "text": "Recently added",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_oldest_first": {
+      "text": "Oldest first",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_name_asc": {
+      "text": "Name A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_name_desc": {
+      "text": "Name Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_owner_asc": {
+      "text": "Owner A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_owner_desc": {
+      "text": "Owner Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_sharing_asc": {
+      "text": "Sharing A\u2013Z",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.sort_sharing_desc": {
+      "text": "Sharing Z\u2013A",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.tab_knowledge": {
+      "text": "Knowledge",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "library.tab_capabilities": {
+      "text": "Capabilities",
+      "vars": [],
+      "rationale": "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.show_archived": {
+      "text": "Archived",
+      "vars": [],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.default_agent": {
+      "text": "{brand_short}",
+      "vars": [
+        "brand_short"
+      ],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "chats.delete_permanently_confirmation": {
+      "text": "\"{name}\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list.",
+      "vars": [
+        "name"
+      ],
+      "rationale": "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."
+    },
+    "menu.change_password": {
+      "text": "Change password",
+      "vars": [],
+      "rationale": "The web account menu no longer has a Change password item; password accounts change it from the Password row in Settings \u203a Profile. The desktop menu keeps its own entry."
+    },
+    "menu.my_connections": {
+      "text": "My connections",
+      "vars": [],
+      "rationale": "The web account menu folded My connections into Settings \u203a Connections. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.what_agnes_remembers": {
+      "text": "What Agnes remembers",
+      "vars": [],
+      "rationale": "The web account menu folded this into Settings \u203a Memory. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.my_watches": {
+      "text": "My watches",
+      "vars": [],
+      "rationale": "The web account menu no longer lists watches; they are reached from Settings \u203a Notifications. The desktop menu keeps its own entry."
+    },
+    "menu.your_artifact_agent": {
+      "text": "Your artifact agent",
+      "vars": [],
+      "rationale": "The web account menu no longer lists the artifact agent; it is reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
+    },
     "rail.admin_tag": {
       "text": "Admin",
       "vars": [],
@@ -1057,9 +1927,9 @@
       "rationale": "The CLI-path card's label on Desktop settings; no web counterpart."
     },
     "desktop.cli_path_hint": {
-      "text": "Leave the path empty to search the standard shell locations automatically.",
+      "text": "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations.",
       "vars": [],
-      "rationale": "Explains the executable-path field's auto-detect behavior; no web counterpart."
+      "rationale": "Explains the executable-path field's default: the CLI bundled in the app, and for builds without one the standard shell locations; no web counterpart."
     },
     "desktop.cli_path_placeholder": {
       "text": "Auto-detect Agnes CLI",
@@ -1112,14 +1982,14 @@
       "rationale": "NSOpenPanel.prompt for the CLI executable picker."
     },
     "desktop.developer": {
-      "text": "Developer",
+      "text": "Expert",
       "vars": [],
-      "rationale": "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent \u2014 no task retires this; the developer surface is intentionally outside the vocabulary migration."
+      "rationale": "Rail section label and menu-bar menu for the Expert tools (CLI log, environment, chat protocol inspector, diagnostics); the web has no equivalent surface."
     },
     "desktop.developer.show_tools": {
-      "text": "Show developer tools",
+      "text": "Expert mode",
       "vars": [],
-      "rationale": "The single switch that reveals the developer surfaces. Permanent, per above."
+      "rationale": "The single switch in Desktop settings that reveals the Expert tools; off by default."
     },
     "desktop.developer.show_chat_inspector": {
       "text": "Show chat inspector",
@@ -1660,6 +2530,48 @@
       "vars": [],
       "rationale": "A whoami body that decodes (the tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
     },
+    "desktop.account_checking": {
+      "text": "Checking your sign-in\u2026",
+      "vars": [],
+      "rationale": "The user menu's label while the first `agnes whoami` probe has not answered yet. The web is never in this state: its pages load behind a session cookie."
+    },
+    "desktop.account_cant_reach_host": {
+      "text": "Can't reach {host}",
+      "vars": [
+        "host"
+      ],
+      "rationale": "The account state when `agnes whoami` could not get an answer from the server (a 5xx, a timeout, a DNS or connection failure, or the cached-token fallback). The credential is kept and the desktop keeps retrying; the web shows its own browser error page instead."
+    },
+    "desktop.account_cant_reach_server": {
+      "text": "Can't reach the Agnes server",
+      "vars": [],
+      "rationale": "desktop.account_cant_reach_host when no host is known yet (the CLI never answered with a server URL)."
+    },
+    "desktop.account_offline_short": {
+      "text": "Offline",
+      "vars": [],
+      "rationale": "The user card's one-word label while the server cannot be reached, in place of the account name."
+    },
+    "desktop.account_unavailable_lede": {
+      "text": "You are still signed in. Agnes keeps trying and keeps what it already loaded on screen.",
+      "vars": [],
+      "rationale": "The banner under desktop.account_cant_reach_host: says the outage did not sign the user out, which the incident that motivated it got wrong."
+    },
+    "desktop.account_rejected_title": {
+      "text": "Access rejected",
+      "vars": [],
+      "rationale": "The account state for the CLI's typed `credential_rejected` (cli/auth_errors.py): the server refused the credential for a reason signing in again may not fix. The web shows its own error page."
+    },
+    "desktop.account_rejected_lede": {
+      "text": "Signing in again may not help if your account was deactivated or this kind of credential is not accepted. Ask your administrator if it keeps happening.",
+      "vars": [],
+      "rationale": "Explains desktop.account_rejected_title next to the server's own reason."
+    },
+    "desktop.account_cli_unavailable": {
+      "text": "Agnes CLI unavailable",
+      "vars": [],
+      "rationale": "The account state when the CLI itself failed (missing executable, a crash, invalid JSON, an untyped error): never read as a sign-out."
+    },
     "chat.ask_anything": {
       "text": "Ask {brand} anything",
       "vars": [
@@ -1724,6 +2636,1445 @@
       "text": "One of your agents, with its own knowledge and permissions.",
       "vars": [],
       "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "desktop.expert_mode_lede": {
+      "text": "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run.",
+      "vars": [],
+      "rationale": "Explains the Expert mode switch in Desktop settings."
+    },
+    "desktop.expert_server_unreachable": {
+      "text": "The server did not answer; the CLI reported cached details instead.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tools": {
+      "text": "Expert tools",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tools_menu_item": {
+      "text": "Expert tools\u2026",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_cli_log": {
+      "text": "CLI log",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_environment": {
+      "text": "Environment",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_chat_protocol": {
+      "text": "Chat protocol",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_diagnostics": {
+      "text": "Diagnostics",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_empty": {
+      "text": "No CLI calls yet.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_all_outcomes": {
+      "text": "All outcomes",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_filter_placeholder": {
+      "text": "Filter by command",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_capture": {
+      "text": "Capture responses for 5 minutes",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_capturing_until": {
+      "text": "Capturing read responses until {time}",
+      "vars": [
+        "time"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_clear": {
+      "text": "Clear log",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_copy_entry": {
+      "text": "Copy entry",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_redaction_note": {
+      "text": "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_running": {
+      "text": "Running",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_ok": {
+      "text": "OK",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_failed": {
+      "text": "Failed",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_cancelled": {
+      "text": "Cancelled",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_timed_out": {
+      "text": "Timed out",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_arguments": {
+      "text": "Arguments",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_started": {
+      "text": "Started",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_duration": {
+      "text": "Duration",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_exit_status": {
+      "text": "Exit status",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_error_code": {
+      "text": "Error code",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_output": {
+      "text": "Output",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_error_output": {
+      "text": "Error output",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_response": {
+      "text": "Captured response",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_bytes": {
+      "text": "{count} bytes",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_milliseconds": {
+      "text": "{ms} ms",
+      "vars": [
+        "ms"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_app_version": {
+      "text": "App version",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_cli_path": {
+      "text": "CLI path",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_cli_version": {
+      "text": "CLI version",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_server": {
+      "text": "Server",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_instance": {
+      "text": "Instance",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_credential": {
+      "text": "Credential",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_account": {
+      "text": "Signed in as",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_capabilities": {
+      "text": "Account capabilities",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_slots": {
+      "text": "Conversation slots",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_slots_value": {
+      "text": "{running} of {limit} running",
+      "vars": [
+        "running",
+        "limit"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_last_refresh": {
+      "text": "Last successful refresh",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_pending": {
+      "text": "Pending operations",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_pending_value": {
+      "text": "{count} CLI calls running",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_never": {
+      "text": "Not loaded yet",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_stale": {
+      "text": "{age} ago, stale",
+      "vars": [
+        "age"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_fresh": {
+      "text": "{age} ago",
+      "vars": [
+        "age"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_unknown": {
+      "text": "Unknown",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_suggestions": {
+      "text": "Suggestions",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_on": {
+      "text": "On",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_off": {
+      "text": "Off",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_unknown": {
+      "text": "Unknown \u2014 older server",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_connection": {
+      "text": "Check connection",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_checking": {
+      "text": "Checking\u2026",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_ok": {
+      "text": "OK in {ms} ms",
+      "vars": [
+        "ms"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_failed": {
+      "text": "Failed after {ms} ms: {message}",
+      "vars": [
+        "ms",
+        "message"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_no_conversation": {
+      "text": "Open a conversation to inspect its chat protocol.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_one_shot_warning": {
+      "text": "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens.",
+      "vars": [],
+      "rationale": "Labels the Expert one-shot runner so it is never mistaken for a sandbox."
+    },
+    "desktop.expert_diagnostics_lede": {
+      "text": "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_copy_diagnostics": {
+      "text": "Copy diagnostics",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_copied": {
+      "text": "Copied",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.appearance": {
+      "text": "Appearance",
+      "vars": [],
+      "rationale": "Desktop settings: the app's own light/dark choice; the web follows its own theme setting."
+    },
+    "desktop.appearance_system": {
+      "text": "System",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.appearance_light": {
+      "text": "Light",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.appearance_dark": {
+      "text": "Dark",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.menu_settings": {
+      "text": "Settings",
+      "vars": [],
+      "rationale": "The account menu's entry to Desktop settings; the web menu has no app settings."
+    },
+    "desktop.expert_workspace_changed": {
+      "text": "The CLI is now signed in to a different account or instance; the app is switching to it.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "chat.suggestion_from": {
+      "text": "from {source}",
+      "vars": [
+        "source"
+      ],
+      "rationale": "The provenance suffix of a suggestion row (the web's chat_dashboard.js builds `from ${src.name}` in JavaScript, so no static text exists to verify against)."
+    },
+    "desktop.agent_status_needs_you": {
+      "text": "Needs you",
+      "vars": [],
+      "rationale": "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."
+    },
+    "desktop.agent_status_paused": {
+      "text": "Paused",
+      "vars": [],
+      "rationale": "Agents card status word (frontend decision D32 vocabulary)."
+    },
+    "desktop.agent_status_not_published": {
+      "text": "Not published yet",
+      "vars": [],
+      "rationale": "Agents card status word for a draft (frontend decision D32 vocabulary)."
+    },
+    "chat.assumptions_judged": {
+      "text": "{count} on own judgment",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.steps_count": {
+      "text": "{count} steps",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.steps_one": {
+      "text": "1 step",
+      "vars": [],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.step_running": {
+      "text": "{step} \u00b7 {seconds}s",
+      "vars": [
+        "step",
+        "seconds"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.step_result": {
+      "text": "Result",
+      "vars": [],
+      "rationale": "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."
+    },
+    "common.save": {
+      "text": "Save",
+      "vars": [],
+      "rationale": "A generic save action in desktop sheets."
+    },
+    "common.time_exact": {
+      "text": "{local} \u00b7 UTC {utc}",
+      "vars": ["local", "utc"],
+      "rationale": "Exact local and UTC time on hover, per docs/ux-principles/dates.md."
+    },
+    "agents.details": {
+      "text": "Details",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instruction_actions": {
+      "text": "Instruction actions",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instruction_add": {
+      "text": "Add",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instruction_add_placeholder": {
+      "text": "An instruction, in your own words",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instruction_remove_confirm": {
+      "text": "Remove this standing instruction?",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instruction_undo": {
+      "text": "Undo last change",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instructions_empty": {
+      "text": "No standing instructions yet. Tell the agent in a chat, type /remember, or add one here.",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instructions_full": {
+      "text": "You have reached the limit of standing instructions for this agent.",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instructions_heading": {
+      "text": "Standing instructions",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instructions_lede": {
+      "text": "What this agent keeps in mind every time you work with it. Only you see these.",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.instructions_shared": {
+      "text": "Shared by the agent's owner",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.open_schedules": {
+      "text": "Open schedules and runs",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.schedules_heading": {
+      "text": "Schedules and runs",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.schedules_lede": {
+      "text": "Schedules, webhooks and past runs are managed on the web.",
+      "vars": [],
+      "rationale": "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."
+    },
+    "agents.topic_main_conversation": {
+      "text": "Main conversation",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "agents.topic_untitled": {
+      "text": "Untitled topic",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "chat.approval_allow": {
+      "text": "Allow",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_allow_session": {
+      "text": "Allow for this session",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_continue": {
+      "text": "Allow {brand} to continue?",
+      "vars": ["brand"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_deny": {
+      "text": "Deny",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_eyebrow": {
+      "text": "{brand} needs your OK",
+      "vars": ["brand"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_plan_question": {
+      "text": "Start working from this plan?",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_resolved": {
+      "text": "{outcome}: {question}",
+      "vars": ["outcome", "question"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_run_command": {
+      "text": "Run this command?",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_unattended": {
+      "text": "Denied, nobody could answer",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_use_tool": {
+      "text": "Allow {brand} to use \u201c{tool}\u201d?",
+      "vars": ["brand", "tool"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_you_allowed": {
+      "text": "You allowed",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_you_allowed_session": {
+      "text": "You allowed for this session",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.approval_you_declined": {
+      "text": "You declined",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_already_closed": {
+      "text": "This request was already answered or closed.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_busy": {
+      "text": "Too many answers are on their way. Try again in a moment.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_delivered": {
+      "text": "Sent. Waiting for the agent to continue.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_delivery_failed": {
+      "text": "Your answer could not be handed to the agent. This request is closed.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_delivery_unconfirmed": {
+      "text": "Your answer may already have arrived. Waiting for the result; do not answer again.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_expired": {
+      "text": "No answer in time",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_nobody_waiting": {
+      "text": "Nobody is waiting for this answer any more.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_not_sent": {
+      "text": "Your answer was not sent. Try again.",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_retired": {
+      "text": "Closed without an answer",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.card_sending": {
+      "text": "Sending your answer\u2026",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.load_earlier": {
+      "text": "Load earlier messages",
+      "vars": [],
+      "rationale": "The transcript's backward paging control (history before cursor)."
+    },
+    "chat.question_answered": {
+      "text": "Answered",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_dismiss": {
+      "text": "Dismiss",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_dismissed": {
+      "text": "Dismissed",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_eyebrow": {
+      "text": "{brand} has a question",
+      "vars": ["brand"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.questions_eyebrow": {
+      "text": "{brand} has some questions",
+      "vars": ["brand"],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_other": {
+      "text": "Other",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_other_placeholder": {
+      "text": "Type your own answer\u2026",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_select_all": {
+      "text": "Select all that apply",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "chat.question_submit": {
+      "text": "Submit",
+      "vars": [],
+      "rationale": "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."
+    },
+    "inbox.handled": {
+      "text": "Handled",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.kind_access_request": {
+      "text": "Access request",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_admin_queue": {
+      "text": "Admin queue",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_agent_sharing": {
+      "text": "Agent sharing",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_corporate_memory": {
+      "text": "Corporate Memory",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_expiry": {
+      "text": "Expiry",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_fallback": {
+      "text": "Notification",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_folder_reindex": {
+      "text": "Folder reindex",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_live_data_review": {
+      "text": "Live data review",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_mention": {
+      "text": "Mention",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_scheduled_agent": {
+      "text": "Scheduled agent",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_sharepoint_crawl": {
+      "text": "SharePoint crawl",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_store": {
+      "text": "Store",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_wallet": {
+      "text": "Agent Wallet",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_watch": {
+      "text": "Watch",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.kind_your_report": {
+      "text": "Your report",
+      "vars": [],
+      "rationale": "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."
+    },
+    "inbox.load_failed": {
+      "text": "The inbox could not be loaded.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.load_older": {
+      "text": "Load older notifications",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.mark_all_read": {
+      "text": "Mark all read",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.mark_all_read_help": {
+      "text": "Marks every update in this list as read.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.mark_all_read_needs_you_help": {
+      "text": "Marks these as read. Work that waits on you stays here until it is handled.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.mark_unread": {
+      "text": "Mark as unread",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.needs_you_empty": {
+      "text": "Nothing needs you right now",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.needs_you_empty_lede": {
+      "text": "Reviews, approvals and questions that wait on you show up here.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.open": {
+      "text": "Open",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.see_updates": {
+      "text": "See updates",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.select_prompt": {
+      "text": "Select a notification to see what happened and where to act.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.still_needs_you": {
+      "text": "Still needs you",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.unavailable": {
+      "text": "This server keeps no inbox",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.unavailable_lede": {
+      "text": "Notifications need the server's Postgres app-state backend. Ask your administrator.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "rail.inbox_cli_update_hint": {
+      "text": "Opens in your browser. Update the Agnes CLI to see the Inbox in the app.",
+      "vars": [],
+      "rationale": "Tooltip of the Inbox rail row when the installed CLI lacks the inbox commands, so it falls back to the web page."
+    },
+    "inbox.updates": {
+      "text": "Updates",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.updates_empty": {
+      "text": "No updates yet",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "inbox.updates_empty_lede": {
+      "text": "News about your work, such as shares, mentions and finished runs, shows up here.",
+      "vars": [],
+      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+    },
+    "rail.agent_conversations_error": {
+      "text": "Couldn't load your agent conversations.",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.all_topics": {
+      "text": "All topics",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.all_topics_heading": {
+      "text": "Topics with {agent}",
+      "vars": ["agent"],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.badge_accessibility": {
+      "text": "{title}, {detail}",
+      "vars": ["title", "detail"],
+      "rationale": "Accessibility label of a rail row that carries a badge."
+    },
+    "rail.badge_needs_you": {
+      "text": "{count} need you",
+      "vars": ["count"],
+      "rationale": "Accessibility text of the Inbox rail badge."
+    },
+    "rail.badge_overflow": {
+      "text": "99+",
+      "vars": [],
+      "rationale": "The Inbox rail badge above 99, as the web caps it."
+    },
+    "rail.badge_updates": {
+      "text": "unread updates",
+      "vars": [],
+      "rationale": "Accessibility text of the Inbox rail updates dot."
+    },
+    "rail.close_topic": {
+      "text": "Close topic",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.closed_topics": {
+      "text": "Closed topics",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.create_topic": {
+      "text": "Create topic",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.hide_topics": {
+      "text": "Hide topics",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.new_topic": {
+      "text": "New topic",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.new_topic_heading": {
+      "text": "New topic with {agent}",
+      "vars": ["agent"],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.no_closed_topics": {
+      "text": "No closed topics.",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.no_open_topics": {
+      "text": "No open topics.",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.open_topics": {
+      "text": "Open topics",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.personal_agent": {
+      "text": "Your personal agent",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.rename_topic": {
+      "text": "Rename topic",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.reopen_topic": {
+      "text": "Reopen",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.show_topics": {
+      "text": "Show topics",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.topic_title_placeholder": {
+      "text": "Topic title",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "rail.unread": {
+      "text": "Unread",
+      "vars": [],
+      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "artifacts.access_everyone": {
+      "text": "Everyone",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_private": {
+      "text": "Private",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_public": {
+      "text": "Public link",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_selected": {
+      "text": "Selected",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.clear_filters": {
+      "text": "Clear all filters",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.clear_search": {
+      "text": "Clear search",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.comment_addressed": {
+      "text": "Addressed",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_author_fallback": {
+      "text": "A reader",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_dismissed": {
+      "text": "Dismissed",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_placeholder": {
+      "text": "Add a comment",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_closed": {
+      "text": "Comments are closed on this artifact.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_empty": {
+      "text": "No comments yet.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.detail_load_failed": {
+      "text": "This artifact could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.empty_all": {
+      "text": "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_mine": {
+      "text": "You have not made any artifacts yet.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_shared": {
+      "text": "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_watching": {
+      "text": "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.load_failed": {
+      "text": "Artifacts could not be loaded.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.load_more": {
+      "text": "Load more",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.new_artifact": {
+      "text": "New artifact",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.no_versions": {
+      "text": "No versions yet.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.nothing_matches": {
+      "text": "Nothing matches \u201c{term}\u201d in {place}.",
+      "vars": ["term", "place"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.nothing_matches_filters": {
+      "text": "No artifacts match these filters in {place}.",
+      "vars": ["place"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.open_comments": {
+      "text": "{count} open comments",
+      "vars": ["count"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.open_in_browser": {
+      "text": "Open Artifacts in your browser",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.post_comment": {
+      "text": "Comment",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.post_reply": {
+      "text": "Reply",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.search_placeholder": {
+      "text": "Search artifacts",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.see_all": {
+      "text": "See all I can see",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.shown_of_total": {
+      "text": "{shown} of {total}",
+      "vars": ["shown", "total"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_created": {
+      "text": "Created",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_label": {
+      "text": "Sort",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_title": {
+      "text": "Title",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_updated": {
+      "text": "Last updated",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_any": {
+      "text": "Any status",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_draft": {
+      "text": "Draft",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_final": {
+      "text": "Final",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_label": {
+      "text": "Status",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.stop_watching": {
+      "text": "Stop watching",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_comments": {
+      "text": "Comments",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_overview": {
+      "text": "Overview",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_text": {
+      "text": "Read as text",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_empty": {
+      "text": "This artifact has no text to show.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_notice": {
+      "text": "A text view of this artifact. Charts, layout and live data show only when you open it.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_truncated": {
+      "text": "This is the first part of the text. Open the artifact to read all of it.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.unavailable": {
+      "text": "Artifacts are not available here",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.unavailable_lede": {
+      "text": "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.update_cli_lede": {
+      "text": "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.updated": {
+      "text": "Updated",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.version_current": {
+      "text": "Current",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.version_number": {
+      "text": "v{number}",
+      "vars": ["number"],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.versions": {
+      "text": "Versions",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.view_all": {
+      "text": "All I can see",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_mine": {
+      "text": "My work",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_shared": {
+      "text": "Sent to me",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_watching": {
+      "text": "Watching",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.views_label": {
+      "text": "Show",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.watch": {
+      "text": "Watch",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.watch_help": {
+      "text": "Hear about its new versions and comments where your watches go.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.watch_needs_channel": {
+      "text": "Choose where changes go first. You set that up once, on My watches.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload": {
+      "text": "Reload comments",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload_failed": {
+      "text": "Your comment was posted, but the comments could not be reloaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.versions_load_failed": {
+      "text": "The versions could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_load_failed": {
+      "text": "The comments could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_newer_version": {
+      "text": "The current version of this artifact has changed.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.reload_text": {
+      "text": "Reload",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "channels.members_overflow": {
+      "text": "+{count}",
+      "vars": ["count"],
+      "rationale": "The desktop channel header's avatar stack; the web builds its overflow count inside a nested template literal the catalog check cannot read."
+    },
+    "channels.filter_people": {
+      "text": "Filter people",
+      "vars": [],
+      "rationale": "The members popover's filter field; on the web the same words are a placeholder attribute of a template block shown only when channels are on, which the rendered check does not reach."
+    },
+    "channels.manage_members": {
+      "text": "Manage members",
+      "vars": [],
+      "rationale": "The desktop members popover links every member to the channel's settings page on the web, where the server decides who may change members; the web offers Add people only to a manager of a one-person channel."
+    },
+    "chat.turn_working": {
+      "text": "Working\u2026",
+      "vars": [],
+      "rationale": "The desktop's in-flight turn row shown between sending and the first step or text; the web's placeholder has no elapsed timer."
+    },
+    "chat.turn_working_elapsed": {
+      "text": "Working\u2026 \u00b7 {seconds}s",
+      "vars": ["seconds"],
+      "rationale": "The desktop's in-flight turn row with the seconds since the message was sent; the web's placeholder has no elapsed timer."
+    },
+    "channels.ask_toggle": {
+      "text": "Ask {agent}",
+      "vars": ["agent"],
+      "rationale": "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."
+    },
+    "channels.turn_status_lost": {
+      "text": "The agent's status could not be read. Open the team topic again later to see its answer.",
+      "vars": [],
+      "rationale": "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."
+    },
+    "channels.refresh_failed": {
+      "text": "This team topic could not be refreshed. Agnes keeps trying.",
+      "vars": [],
+      "rationale": "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."
+    },
+    "channels.cli_update": {
+      "text": "Update the Agnes CLI to open channels in the app.",
+      "vars": [],
+      "rationale": "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."
+    },
+    "rail.channels_error": {
+      "text": "Channels could not be loaded.",
+      "vars": [],
+      "rationale": "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."
+    },
+    "channels.not_posted": {
+      "text": "Your message was not posted. {reason}",
+      "vars": ["reason"],
+      "rationale": "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."
+    },
+    "channels.may_have_posted": {
+      "text": "Your message may have been posted. Check the team topic before you send it again.",
+      "vars": [],
+      "rationale": "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."
+    },
+    "channels.possible_duplicate": {
+      "text": "A message with this text appeared after you sent. If it is yours, discard the draft.",
+      "vars": [],
+      "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
+    },
+    "channels.discard_draft": {
+      "text": "Discard draft",
+      "vars": [],
+      "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
+    },
+    "desktop.cli_damaged": {
+      "text": "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.",
+      "vars": [],
+      "rationale": "The bundled CLI is part of the app bundle; the web has no counterpart."
+    },
+    "desktop.cli_for_intel": {
+      "text": "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_for_apple_silicon": {
+      "text": "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_open_without_rosetta": {
+      "text": "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.",
+      "vars": [],
+      "rationale": "An Apple Silicon download started under Rosetta; the web has no counterpart."
+    },
+    "desktop.instance_address_label": {
+      "text": "Agnes address",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_placeholder": {
+      "text": "agnes.example.com",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_lede": {
+      "text": "Enter the address of your Agnes instance. Signing in opens your browser there.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_invalid": {
+      "text": "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.connect_new_title": {
+      "text": "Connect to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_new_body": {
+      "text": "The app will open your browser so you can sign in to {instance}. Continue only if you started this from your own Agnes instance.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_title": {
+      "text": "Sign in to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_body": {
+      "text": "You are signed out. The app will open your browser so you can sign in to {instance}.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_title": {
+      "text": "Switch to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_body": {
+      "text": "The Agnes CLI profile {profile} is signed in as {account} on {current}. Signing in to {instance} switches the whole profile, so terminal commands that use it switch to {instance} too. If you cancel or the sign-in fails, nothing changes.",
+      "vars": ["profile", "account", "current", "instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_button": {
+      "text": "Sign in to {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_changed": {
+      "text": "Your sign-in changed while this window was open. Check the details again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_invalid": {
+      "text": "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_cli_too_old": {
+      "text": "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_waiting": {
+      "text": "Waiting for you to finish signing in in your browser.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
     }
   }
 }

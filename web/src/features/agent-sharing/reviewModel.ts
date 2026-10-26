@@ -16,6 +16,15 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
   blocked: 'Blocked',
 }
 
+export const SEVERITY_WORDS: Record<Severity, string> = {
+  high: 'High risk',
+  review: 'Needs review',
+  low: 'Low risk',
+  blocked: 'Blocked',
+}
+
+export const LOW_RISK_HELP = 'Low risk: they get nothing new to read or change'
+
 /** “A”, “A and B”, “A, B and C”. */
 export function listNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join('')
@@ -488,14 +497,19 @@ export function memberView(members: readonly Member[], ownerId: string | null): 
   return { ordered: [...active, ...owner, ...inactive], counted: active.length }
 }
 
+export const NAMES_SHOWN = 10
+
+export function memberNames(view: MemberView): string {
+  const names = view.ordered.slice(0, view.counted).map((m) => m.name || m.email)
+  if (names.length === 0) return ''
+  const shown = names.slice(0, NAMES_SHOWN)
+  const rest = names.length - shown.length
+  if (rest > 0) return `${shown.join(', ')} and ${rest} more`
+  return shown.length === 1
+    ? shown[0]!
+    : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`
+}
+
 /** A group this size or smaller lists everyone; a bigger one gets search. */
 export const SMALL_GROUP = 10
 export const MEMBER_PEEK = 5
-
-/** “just now” inside the first hour, then “3 hours ago”, “2 days ago”. */
-export function agoText(ms: number): string {
-  const hours = Math.floor(ms / 3_600_000)
-  if (hours < 1) return 'just now'
-  if (hours < 24) return `${plural(hours, 'hour', 'hours')} ago`
-  return `${plural(Math.floor(hours / 24), 'day', 'days')} ago`
-}

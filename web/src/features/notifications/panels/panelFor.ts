@@ -10,9 +10,9 @@ export type PanelSpec =
     }
   | { name: 'share'; artifactId: string; openUrl: string | null }
   | { name: 'share_request'; requestId: string }
-  | { name: 'schedule'; scheduleId: string | null }
   | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
   | { name: 'declines'; agentId: string }
+  | { name: 'agent_shared'; agentId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type'>>
@@ -48,12 +48,12 @@ export function replyIdFromUrl(url: string | null | undefined): string | null {
 
 export function panelFor(item: PanelItem): PanelSpec | null {
   const artifactId = item.target_id
-  if (item.kind === 'agent_schedule_attention') {
-    return { name: 'schedule', scheduleId: artifactId || null }
-  }
   if (!artifactId) return null
   if (item.kind === 'admin_queue' && item.target_type === SHARE_REQUEST_QUEUE) {
     return { name: 'share_request', requestId: artifactId }
+  }
+  if (item.kind === 'agent_shared_with_you') {
+    return { name: 'agent_shared', agentId: artifactId }
   }
   if (item.kind === 'agent_share_declined') {
     return { name: 'declines', agentId: artifactId }
@@ -71,6 +71,14 @@ export function panelFor(item: PanelItem): PanelSpec | null {
     return { name: 'share', artifactId, openUrl: item.url ?? null }
   }
   return null
+}
+
+export function agentHref(agentId: string): string {
+  return `/agents?open=${encodeURIComponent(agentId)}`
+}
+
+export function changeSharingHref(agentId: string): string {
+  return `/agents?open=${encodeURIComponent(agentId)}&share=1`
 }
 
 export function detailsSrc(artifactId: string): string {

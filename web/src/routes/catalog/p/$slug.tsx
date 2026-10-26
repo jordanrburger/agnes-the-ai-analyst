@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
 import { headerActions } from '../../../features/catalog-package-detail/HeaderActions'
 import {
@@ -40,7 +40,6 @@ function CatalogPackageDetailRoute() {
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [tableSearch, setTableSearch] = useState('')
 
   const queryKey = ['catalog-package-detail', slug, source ?? null]
@@ -116,8 +115,6 @@ function CatalogPackageDetailRoute() {
       loading="Loading package…"
       failed={<StateView state="failed" message="Failed to load this package." />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
-    >
-      <ToastStack toasts={toasts} />
-    </DetailPage>
+    ></DetailPage>
   )
 }

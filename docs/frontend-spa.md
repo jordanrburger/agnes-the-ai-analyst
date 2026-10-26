@@ -28,7 +28,7 @@ flip is what turns them on for a page.
 
 | Path | What lives there |
 |---|---|
-| `web/pages/<page>.json` | One file per page, named after its path (`/admin/tables` → `admin.tables.json`, `/` → `index.json`, a `{name:converter}` segment written `{name}`), so two PRs that touch different pages never edit the same file. It holds `path` plus up to five records: `status` (where the page stands in the migration — `state` one of `blocked`, `building`, `staged`, `jinja`, `flipped`, optional `pr`, and the open question in `blocked` when it is blocked; `python3 scripts/spa_status_table.py` prints them all as one table), `route` (below), `gate` (the gates' entry, written by `scripts/list_web_routes.py --write`), `mirror` and `staged` (the two heads and their shared files, see *Mirrors*). `app/web/page_registry.py` and `web/gates/lib/pageRegistry.ts` are the only readers; a file whose name does not match its path, or that carries an unknown key, fails to load. The `route` record of an SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `mirror` record), `sheet` (bool, default `true` for `chrome: "app"` and `false` otherwise; paints the page on the white `page-sheet` surface instead of the grey app background, and `false` opts an app page out; admin chrome has its own white container), `full_width` (opt-in bool; renders the page in `.container--full` rather than the centred, padded container, for a page with its own secondary sidebar), `app_screen` (opt-in bool; a fixed, full-bleed screen: no container padding, no footer, and the window never scrolls, so the page scrolls its own panes), `public` (opt-in bool, requires `chrome: "bare"`, and `bare` requires it; the shell serves signed-out visitors with no session lookup and an empty user in the bootstrap, so it cannot be combined with `admin`, `access` or `entity`), `redirect` (a key in `REDIRECTS`, e.g. `privacy_policy`; when its resolver returns a URL the route answers `302` to it instead of the shell). Read by `app/web/spa.py` at import. |
+| `web/pages/<page>.json` | One file per page, named after its path (`/admin/tables` → `admin.tables.json`, `/` → `index.json`, a `{name:converter}` segment written `{name}`), so two PRs that touch different pages never edit the same file. It holds `path` plus up to five records: `status` (where the page stands in the migration — `state` one of `blocked`, `building`, `staged`, `jinja`, `flipped`, optional `pr`, and the open question in `blocked` when it is blocked; `python3 scripts/spa_status_table.py` prints them all as one table), `route` (below), `gate` (the gates' entry, written by `scripts/list_web_routes.py --write`), `mirror` and `staged` (the two heads and their shared files, see *Mirrors*). `app/web/page_registry.py` and `web/gates/lib/pageRegistry.ts` are the only readers; a file whose name does not match its path, or that carries an unknown key, fails to load. The `route` record of an SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `requires` (`admin` by default; `transcript_access`, `audit_log_access` or `super_admin` swaps the route's `require_admin` for the matching dependency of `app/auth/super_admin.py`, which behaves as `admin` while super admin mode is off; a route without `admin` takes none), `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `mirror` record), `sheet` (bool, default `true` for `chrome: "app"` and `false` otherwise; paints the page on the white `page-sheet` surface instead of the grey app background, and `false` opts an app page out; admin chrome has its own white container), `full_width` (opt-in bool; renders the page in `.container--full` rather than the centred, padded container, for a page with its own secondary sidebar), `app_screen` (opt-in bool; a fixed, full-bleed screen: no container padding, no footer, and the window never scrolls, so the page scrolls its own panes), `public` (opt-in bool, requires `chrome: "bare"`, and `bare` requires it; the shell serves signed-out visitors with no session lookup and an empty user in the bootstrap, so it cannot be combined with `admin`, `access` or `entity`), `redirect` (a key in `REDIRECTS`, e.g. `privacy_policy`; when its resolver returns a URL the route answers `302` to it instead of the shell). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated and git-ignored — never commit or edit it; `pnpm --dir web gen:routes` (also run by `typecheck`, `storybook`, `build-storybook`, `build`, `dev` and `test`) writes it from `web/tsr.config.json`. |
@@ -56,8 +56,8 @@ PR rather than letting it land ungated.
 1. **Type the API it needs.** Every route the page calls must have a
    `response_model`. Run `make update-openapi-snapshot`, then
    `pnpm --dir web gen:api`; commit both generated files.
-2. **Add the route record** to the page's `web/pages/<page>.json` with `"spa": false`, the
-   page's `<title>` text, `chrome`, the flag-guard name (a key in
+2. **Add the route record** to the page's `web/pages/<page>.json` with `"spa": false` while
+   you build (step 6 flips it in the same PR, D27), the page's `<title>` text, `chrome`, the flag-guard name (a key in
    `app/web/spa.py`'s `GUARDS`), and no `stylesheets`.
 3. **Leave the page's CSS with the Jinja template.** The React page is styled
    by `@keboola/design` components and `web/src/patterns`, never by the
@@ -65,15 +65,17 @@ PR rather than letting it land ungated.
    `field.SelectField`, a button is `Button`, a table is `Table` or the
    `IndexBody` pattern. Two guards hold this, both fed by
    `web/design-system-baseline.json`: ESLint refuses a native `<select>`,
-   `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
+   `<input>`, `<button>`, `<table>`, `<textarea>`, `<a>`, `<label>`,
+   `<details>`, `<kbd>` or `<hr>` and any `.css` import in
    `web/src/routes/` and `web/src/features/`, and
    `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
    baseline does not already hold and a native element beyond the count the
-   baseline records for its file. The baseline lists only the pages that
+   baseline records for its file and tag. The baseline lists only the pages that
    predate the guard and only shrinks; when you migrate one, lower or drop its
    entries and the totals in the test. A look the DS and the patterns cannot
-   produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
-   reported to #3131, not hand-styled in the feature.
+   produce follows the ladder in `.claude/rules/frontend-patterns.md` →
+   *When nothing fits* (compose, extend, then ask), not hand-styled in the
+   feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
    (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`) — a route file is data
    hooks plus one archetype, never hand-built layout
@@ -118,7 +120,9 @@ PR rather than letting it land ungated.
    diff (`gates:parity`'s "legacy" mode) is advisory only now — a review aid
    attached to the PR, not a gate — because a deliberate visual rewrite is
    expected to diff in pixels; structural parity plus the a11y twin audit are
-   what block the flip.
+   what block the flip. The flip lands in the PR that builds the page (D27);
+   only a risky page (sign-in and sign-out, chat, the builders) is merged
+   `spa: false` and flipped in a later PR.
 
    **A parameterized route** (a path with one `{name}` segment) additionally
    needs: an `"entity"` key on the page's `route` record naming
@@ -138,8 +142,8 @@ PR rather than letting it land ungated.
    and every file the two share with a note saying what the dependency is.
    A page whose React head landed earlier behind `spa: false` already has one
    under `staged`: the flip moves it to `mirrors` and adds `legacy_route` and
-   `flipped`. A PR that builds a React head and leaves the page `spa: false`
-   adds the `staged` entry itself.
+   `flipped`. A risky page whose PR leaves it `spa: false` (D27) adds the
+   `staged` entry itself.
    `heads.jinja` lists the template first, then every page script and
    stylesheet only the Jinja head loads (`filter_toolbar.js`, a page's own
    `admin_x.js` or `admin_x.css`), so editing one of those hands you the notice
@@ -205,7 +209,8 @@ facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
 
 `Facet` models the legacy toolbar's basic multi-select only. Its
 search-spanning and toggle modes are not there yet; the first page that needs
-one adds it to `web/src/patterns/` as a pattern change.
+one extends `Facet` (the ladder in `.claude/rules/frontend-patterns.md` →
+*When nothing fits*).
 
 An **exclusive** facet — single-choice, always one value selected, no way to
 clear it, modeled on the ARIA APG automatic-activation Tabs pattern rather
@@ -305,6 +310,7 @@ decided on measured numbers rather than estimates.
 | Flip (not a gate measurement) | `/admin/mcp-tools/{tool_id}/grants` | Built earlier and left `spa: false`; flipped 2026-10-06 in one PR together with `/connections/{source_id}`, stacked on the `/admin/agents` flip | Not yet reviewed at merge time | No new Vitest `it`; 2 new pytest functions (the canonical path serves the shell, a non-admin is refused it). A gate seed (`web/gates/seed/mcp-tool.ts`) gives both twins a real tool | Structural parity and both a11y gates green with no allowlist growth. One fix: the header title now carries the tool's name, as the legacy hero does. The redesigned tool card, the origin chips (a `Badge` on its own line against an inline legacy chip), the legacy back-link arrow and the React table header are masked, with a reason in `web/gates/pages.json`. The structure gate now reads a design-system checkbox (`role="checkbox"`) as `field[checkbox]`, as it reads the legacy native one | shared chunks unchanged; no new pattern was added |
 | Flip (not a gate measurement) | `/connections/{source_id}` | Built earlier and left `spa: false`; back link fixed in the `/admin/agents` flip PR, flipped 2026-10-06 in the same PR as the tool grants page | Not yet reviewed at merge time | 2 new pytest functions (the canonical path serves the shell, an unreachable source is a 404); 4 pytest requests re-pointed to `/_legacy/connections/...`, plus the Postgres endpoint smoke; a role-parity seed for the `mcp_source` entity. A gate seed (`web/gates/seed/mcp-connection.ts`) is also pinned instance-wide, since a shared source is granted to Everyone | Structural parity and both a11y gates green with no allowlist growth. Masked, with a reason: the legacy hero meta line (`PageHeader` has no meta slot; the same facts are in the Facts section), the side-column titles (uppercased by legacy CSS, untitled Facts in React) and the React table header | shared chunks unchanged; no new pattern was added |
 | Wave page (not a gate measurement) | `/me/connections` | Built and flipped in one agent session, 2026-10-06, 1 PR | Not yet reviewed at merge time | 12 Vitest `it` (route test); pytest requests re-pointed to `/_legacy/me/connections`, plus API tests for the new `GET /api/me/connections`, a shell test and the Postgres endpoint smoke | Structure and a11y gates not run locally; `web/gates/pages.json` keeps `masks: []` for the page | shared chunks unchanged; no new pattern was added |
+| Flip (not a gate measurement) | `/agents` | Built and left `spa: false` (staged), flipped 2026-10-12 in the PR that retires `/agents/schedules`; the builder moved to `/agents/build` and stays on Jinja | Not yet reviewed at merge time | 15 pytest requests re-pointed to `/_legacy/agents` (list, cards, chat-access notice, attention notice and tab), 20 kept on `/agents/build` (builder sections, limits, pickers); the rail badge tests now run against the shell at `/agents`; 3 new pytest functions (the shell, the flag guard on both twins, a builder link redirecting to `/agents/build`) and the vacuous list check made real against `/_legacy/agents`; the phone long-names check restored against `/_legacy/agents` | Structural parity green with ten masks and a reason in `web/pages/agents.json`: the page is a redesign, so only the title is compared. One fix: `tour.js` treated `/_legacy/agents` as another page and navigated to `/agents`. `/agents/schedules` (now a redirect) and `/agents/build` (bounces to `/agents` without an agent) are skipped with reasons. Both a11y gates red on a colour pair from the theme lower in the stack (`#2563eb` on `#e9effd`, 4.48:1) on `.app-avatar` and the DS secondary button; no allowlist entry added | not measured; no new pattern was added |
 
 The number includes building `DetailPage` once. The next single-record page
 composes it instead of building it, so it should cost less.
@@ -671,7 +677,7 @@ item is something a guard or a stale assertion would otherwise keep alive:
    those handlers called, and the page-only script or stylesheet once a
    `git grep` finds no other reader. A stylesheet the React route links through
    `stylesheets` stays; so does anything shared (`filter_toolbar.js`,
-   `ds_dropdown.*`, the `_fbar_card` macros).
+   `ds_dropdown.*`).
 3. **Drop the registrations.** Remove the `GET /_legacy<path>` rows from
    `src/audit_posture.py` (the canonical row stays while the shell route is
    audited through it), set `"legacy": false` in its `route` record, and

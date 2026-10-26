@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.process_env import restore_env_after_test
+
 # ---------------------------------------------------------------------------
 # Helpers: local bare repo as a fake "remote"
 # ---------------------------------------------------------------------------
@@ -928,7 +930,8 @@ def test_is_valid_slug():
 # ---------------------------------------------------------------------------
 
 
-def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote):
+def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote, monkeypatch):
+    restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_HELLO_TOKEN")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     data_dir = Path(seeded_app["env"]["data_dir"])

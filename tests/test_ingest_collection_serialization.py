@@ -3,10 +3,12 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.coordination.memory import MemoryCoordinationBackend
+from tests._wait import wait_until
 
 
 def _new_corpus(slug: str) -> str:
@@ -36,6 +38,21 @@ def memory_coordination(monkeypatch):
     monkeypatch.setattr("src.ingest.collection_lock.coordination", lambda: backend)
     monkeypatch.setattr("src.ingest.collection_lock.POLL_INTERVAL_S", 0.01)
     return backend
+
+
+@pytest.fixture
+def advance_lock_clock(monkeypatch):
+    import src.ingest.collection_lock as lock_mod
+
+    offset = [0.0]
+    monkeypatch.setattr(
+        lock_mod, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0], sleep=time.sleep)
+    )
+
+    def advance(seconds: float) -> None:
+        offset[0] += seconds
+
+    return advance
 
 
 def _run_concurrently(file_ids: list[str]) -> dict[str, str]:
@@ -70,15 +87,25 @@ def test_concurrent_ingests_of_one_collection_serialize(e2e_env, tmp_path, monke
     file_ids = [_add_csv(corpus_id, tmp_path, f"t{i}.csv") for i in range(3)]
 
     real = tabular.ingest_tabular
-    gauge = {"inside": 0, "peak": 0}
+    real_acquire = memory_coordination.lease_acquire
+    gauge = {"inside": 0, "peak": 0, "refused": 0}
     gauge_lock = threading.Lock()
+
+    def counting_acquire(name, holder_id, *, ttl_s):
+        acquired = real_acquire(name, holder_id, ttl_s=ttl_s)
+        if not acquired:
+            with gauge_lock:
+                gauge["refused"] += 1
+        return acquired
+
+    monkeypatch.setattr(memory_coordination, "lease_acquire", counting_acquire)
 
     def tracked(*args, **kwargs):
         with gauge_lock:
             gauge["inside"] += 1
             gauge["peak"] = max(gauge["peak"], gauge["inside"])
         try:
-            time.sleep(0.05)
+            wait_until(lambda: gauge["refused"] >= len(file_ids) - 1, timeout=30)
             return real(*args, **kwargs)
         finally:
             with gauge_lock:
@@ -124,7 +151,7 @@ def test_lock_is_released_after_a_failing_ingest(memory_coordination):
 
 
 def test_missing_view_after_rebuild_is_not_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):
-    from src.ingest.runner import ingest_file
+    from src.ingest.runner import ingest_file, mark_reingest_requested
     from src.orchestrator import SyncOrchestrator
     from src.repositories import corpus_files_repo
 
@@ -137,6 +164,14 @@ def test_missing_view_after_rebuild_is_not_indexed(e2e_env, tmp_path, monkeypatc
     assert row["processing_status"] == "needs_review"
     assert row["processing_detail"]["reason"].startswith("table_view_unavailable")
     assert row["processing_detail"]["derived_table_id"]
+    assert row["processing_detail"]["view_errors"]
+    assert not row["processing_detail"].get("reingest_will_not_help")
+
+    mark_reingest_requested(file_id, row["processing_detail"])
+    assert ingest_file(file_id) == "needs_review"
+    again = corpus_files_repo().get(file_id)["processing_detail"]
+    assert again["reason"].startswith("table_view_unavailable")
+    assert again["reingest_will_not_help"] is True
 
 
 def test_failed_first_rebuild_is_retried_and_file_is_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):
@@ -204,7 +239,13 @@ def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypa
     from src.ingest import tabular as tabular_mod
 
     monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
-    monkeypatch.setattr(memory_coordination, "lease_renew", lambda *a, **k: False)
+    renewers: list[threading.Thread] = []
+
+    def refused_renew(*a, **k):
+        renewers.append(threading.current_thread())
+        return False
+
+    monkeypatch.setattr(memory_coordination, "lease_renew", refused_renew)
     statuses: list[tuple[str, dict]] = []
 
     class Repo:
@@ -225,7 +266,7 @@ def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypa
     monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
 
     def slow_ingest(*args, **kwargs):
-        time.sleep(0.1)
+        wait_until(lambda: renewers and not renewers[0].is_alive())
         return "collection_c-lost_a_fid"
 
     monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
@@ -251,16 +292,19 @@ def test_a_view_probe_that_cannot_open_the_analytics_db_is_a_missing_view_not_an
     assert master_view_answers("collection_x_t_abc") is False
 
 
-def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_path, memory_coordination):
+def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(
+    monkeypatch, tmp_path, memory_coordination, advance_lock_clock
+):
     import src.ingest.collection_lock as lock_mod
     import src.ingest.runner as runner_mod
     from src.ingest import tabular as tabular_mod
     from app.coordination.base import CoordinationUnavailable
 
-    monkeypatch.setattr(lock_mod, "LOCK_TTL_S", 0.2)
     monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
+    failed_renews: list[int] = []
 
     def unavailable(*a, **k):
+        failed_renews.append(1)
         raise CoordinationUnavailable("redis is down")
 
     monkeypatch.setattr(memory_coordination, "lease_renew", unavailable)
@@ -284,7 +328,8 @@ def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_p
     monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
 
     def slow_ingest(*args, **kwargs):
-        time.sleep(0.4)
+        wait_until(lambda: len(failed_renews) >= 2)
+        advance_lock_clock(lock_mod.LOCK_TTL_S + 1)
         return "collection_c-outage_a_fid"
 
     monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
@@ -298,11 +343,23 @@ def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_p
     assert statuses[-1][1]["reason"].startswith("collection_lock_lost")
 
 
-def test_a_renewed_lease_stays_held_past_the_original_ttl(monkeypatch, memory_coordination):
+def test_a_renewed_lease_stays_held_past_the_original_ttl(monkeypatch, memory_coordination, advance_lock_clock):
     import src.ingest.collection_lock as lock_mod
 
-    monkeypatch.setattr(lock_mod, "LOCK_TTL_S", 0.2)
     monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
+    real_renew = memory_coordination.lease_renew
+    renewals: list[bool] = []
+
+    def counting_renew(*a, **k):
+        renewed = real_renew(*a, **k)
+        renewals.append(renewed)
+        return renewed
+
+    monkeypatch.setattr(memory_coordination, "lease_renew", counting_renew)
     with lock_mod.collection_ingest_lock("c-renewed") as lock:
-        time.sleep(0.45)
+        for _ in range(2):
+            advance_lock_clock(lock_mod.LOCK_TTL_S * 0.75)
+            seen = len(renewals)
+            wait_until(lambda seen=seen: len(renewals) >= seen + 2)
+        assert all(renewals)
         lock.ensure_held()

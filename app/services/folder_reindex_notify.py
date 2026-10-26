@@ -36,6 +36,14 @@ def _title(folder: str, result: dict[str, Any] | None) -> str:
     return f"Folder “{folder}” is up to date"
 
 
+def _anonymous_title(result: dict[str, Any] | None) -> str:
+    if result is None:
+        return "Folder reindex failed"
+    if int(result.get("files_failed") or 0):
+        return "Folder reindex finished, some files could not be read"
+    return "Folder reindex finished"
+
+
 def _failure_of(error: str) -> ReindexFailure | None:
     return ReindexFailure(error) if error in {failure.value for failure in ReindexFailure} else None
 
@@ -63,18 +71,32 @@ def notify_folder_reindex_finished(
 ) -> None:
     try:
         from app.notifications import publish_notification
+        from connectors.sharepoint.folder_reindex import read_scope_for_job
         from src.repositories import file_corpora_repo
 
         user_id = str(payload["notify_user_id"])
-        folder = str(payload["rel_path"])
+        scope = read_scope_for_job(payload)
+        if scope is None:
+            return
+        projection = scope.folder_result_projection(payload, result)
+        counts = projection["counts"]
+        body = _counts_text(counts) if counts is not None else _FAILURE_TEXT[failure]
+        if projection.get("permission_check") == "waiting":
+            body += " New and changed files appear after a permission check."
         collection = file_corpora_repo().get(str(payload["collection_id"])) or {}
+        url = f"/library/{quote(str(collection.get('slug') or ''))}"
+        if "path" in projection:
+            url += f"?q={quote(projection['path'])}"
+            title = _title(projection["path"], counts)
+        else:
+            title = _anonymous_title(counts)
         publish_notification(
             user_id,
             {
                 "kind": FOLDER_REINDEX_NOTIFICATION_KIND,
-                "title": _title(folder, result),
-                "body": _counts_text(result) if result is not None else _FAILURE_TEXT[failure],
-                "url": f"/library/{quote(str(collection.get('slug') or ''))}?q={quote(folder)}",
+                "title": title,
+                "body": body,
+                "url": url,
                 "event_key": f"folder_reindex:{payload['folder_item_id']}:{datetime.now(UTC).isoformat()}",
                 "target_type": "collection",
                 "target_id": str(payload["collection_id"]),

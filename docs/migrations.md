@@ -3,7 +3,7 @@
 Agnes's app state lives in Postgres (via SQLAlchemy 2.0 + Alembic). Analytics
 stays on DuckDB. This document is the operator + developer playbook for the
 PG side; the DuckDB inline ladder in `src/db.py` is **frozen** (PG-first
-ratchet, A3 — see `CLAUDE.md` → "Dual-backend discipline"): existing
+ratchet, A3 — see "The PG-first ratchet (A3)" below): existing
 `src/repositories/*.py` ↔ `*_pg.py` pairs and DuckDB schema steps stay
 maintained, but no new one may be added. `SCHEMA_VERSION` is pinned at
 `src/db.py::FROZEN_DUCKDB_SCHEMA_VERSION`; every new migration from here on
@@ -76,8 +76,8 @@ docker compose up
 What the overlay does:
 
 - Adds a `postgres:16-alpine` service with a named volume (`postgres_data`).
-- Adds a one-shot `migrate` service that runs `alembic upgrade head`
-  against the Postgres above, then exits.
+- Adds a one-shot `migrate` service that runs `python -m app.db_migrate`
+  (shipped in the image) against the Postgres above, then exits.
 - Wires `DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes`
   into both `migrate` and `app`. The `app` service waits for `migrate`
   to exit 0 before booting uvicorn, so a botched upgrade blocks the
@@ -116,7 +116,7 @@ configparser's interpolation.
 
 ### Migration step in CI/CD
 
-Run `alembic upgrade head` against the production DB **before** the new
+Run `python -m app.db_migrate` against the production DB **before** the new
 image starts serving traffic — this is the standard expand-then-deploy
 pattern. The migration is idempotent (re-running on a head DB is a
 no-op), so a re-deploy after a failed image pull is safe.
@@ -126,7 +126,7 @@ no-op), so a re-deploy after a failed image pull is safe.
 docker run --rm \
   -e DATABASE_URL="${DATABASE_URL}" \
   ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic upgrade head
+  python -m app.db_migrate
 
 # Then deploy the app image. The image already contains alembic + the
 # migrations dir — no extra build step needed.
@@ -139,7 +139,7 @@ docker run --rm \
 > advisory lock, so concurrent replicas serialize and the late starter
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
-> pre-deploy `alembic upgrade head` above (the error names the current and
+> pre-deploy `python -m app.db_migrate` above (the error names the current and
 > head revisions). Two cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
 > image forward, never auto-downgrade), and a failed upgrade (never serve on
@@ -150,13 +150,26 @@ docker run --rm \
 
 For rollback discipline: every Alembic revision in this repo has a
 real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll back one revision in
-production:
+`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+process and use the helper, which takes the schema to the exact revision set of
+a release (run it from the image you are leaving, so it knows every applied
+revision):
 
 ```bash
+# From a checkout with the release tags (reads migrations/versions at the tag):
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0 --dry-run
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0
+
+# Inside the image there is no git history: name the target's head ids instead.
 docker run --rm -e DATABASE_URL=... ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic downgrade -1
+  python scripts/ops/alembic_downgrade.py --target-rev <head-id> --dry-run
 ```
+
+Never use `alembic downgrade -1` (or `<rev>-1`): it is a relative walk, so
+when the revision graph has more than one head it reverts an arbitrary branch,
+more than one revision, or fails with "Ambiguous walk". The helper reverts
+exactly one revision per step, only one that no other applied revision depends
+on.
 
 ### Connection-pool tuning
 
@@ -189,14 +202,14 @@ creation.
 ## Running migrations
 
 ```bash
-# Upgrade to head
-DATABASE_URL=... alembic upgrade head
+# Upgrade to every head (never `upgrade head`, which refuses several heads)
+DATABASE_URL=... alembic upgrade heads
 
-# Downgrade by one revision
-DATABASE_URL=... alembic downgrade -1
+# Downgrade to a release's revision set (never `alembic downgrade -1`)
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
 # Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade head --sql > /tmp/up.sql
+DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
 
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
@@ -224,11 +237,26 @@ that adds a revision without rewriting it, and a conflict resolved by keeping
 your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
-To resolve it, merge `main` and run:
+`scripts/dev/pr_next_step.py` reports such a pull request as
+`migration-parent-taken` and prints the steps below. When a migration lands on
+`main`, the `migration-reparent-notice` workflow
+(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
+every open, non-draft pull request it left on an old parent. It reads the
+revision files as data and never runs a pull request's code, and it edits its
+comment instead of adding one until the author pushes. To resolve it, merge
+`main` and run:
 
 ```bash
 python3 scripts/dev/renumber_migration.py
 ```
+
+Before resolving anything, list the conflicts (`git diff --name-only
+--diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
+the same id. The script cannot fix that: abort the merge and get a person to
+decide, because a database this branch's image already migrated may carry the
+id that now names `main`'s different revision (see *A database stranded by a
+renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
+by hand, then run the script.
 
 A revision `origin/main` already has is never touched: every released image
 carries it, and renumbering one strands production databases (next section).
@@ -238,7 +266,8 @@ renumbered after `main`'s highest number, keeping its name: the file,
 marker, every mention of the old id in files your branch changed, and
 `migrations/HEAD`. A revision whose parent changes always gets a new id, and a
 new id never reuses an old id of the same branch. The script then checks that
-Alembic sees a single head and stages the result for you to review and commit.
+the chain has a single head, reading the revision files without importing them,
+and stages the result for you to review and commit.
 `--dry-run` prints the plan; `--base <ref>` targets a branch other than
 `origin/main`. It refuses a branch whose own revisions are not one linear
 chain.
@@ -401,11 +430,121 @@ branch image stamped (`0179_source_user_credentials`,
 then re-stamps to `0184_source_user_credentials` or
 `0185_chat_session_origin`, and the merge brings in the rest.
 
+## A migration a patch release carries
+
+A patch release (`release_cut.py --patch` on `release/YYYY.W`, see
+[`RELEASING.md`](RELEASING.md#cutting-on-a-release-branch-release-branch-cutyml))
+is cut from the release tag, not from `main`. When the fix it carries adds an
+Alembic revision `F`, that revision names `F`'s parent on `main`, `P`, which
+the release branch does not have. `R` is the release's head
+(`git show vYYYY.W.P:migrations/HEAD`). Neither obvious pick works:
+
+- **Cherry-pick as it is.** The release tree no longer loads (`KeyError: '<P>'`),
+  so the patch image does not start.
+- **Re-parent `F` onto `R` on the release branch only.** The patched database
+  is stamped `F`. The next full release has `F` after `P`, so Alembic treats
+  every revision between `R` and `P` as applied and skips them: the instance
+  boots without an error, with those tables missing.
+
+When `P` is `R` (`F` is the first revision `main` added after the release), the
+pick needs no lift. Otherwise `F` is first **lifted** on `main`, in an ordinary
+pull request, and the patch then picks that file byte-identical to `main`, so
+every later release carries `F` exactly as the patched database has it. `C` is
+the revision whose `down_revision` is `F`:
+
+- `F`: `down_revision = "<R>"` (and `Revises: <R>` in its header).
+- `C`: `down_revision = ("<P>", "<F>")`. `C` keeps its body and becomes the
+  merge point of the two lines.
+- Only when `F` is `main`'s head, so there is no `C`: add an empty merge
+  revision `M` after it with `down_revision = ("<P>", "<F>")`, its
+  `migrations/shipped/<M>` marker, and `migrations/HEAD` set to `M`.
+
+```text
+before   R ─ … ─ P ─ F ─ C ─ … ─ head
+after    R ─ … ─ P ─ C ─ … ─ head
+         └── F ──────┘
+release  R ─ F
+```
+
+No revision id changes, so nothing goes into `migrations/renumbered/` and
+`scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
+revisions onto a moved head, the opposite of what the lift needs.
+
+After the lift, `F` and the revisions between `R` and `P` sit on two sibling
+lines, so they run in either order: the patched database runs `F` first, one
+already at `P` runs `F` after them. `F` must therefore commute with them: when
+`F` needs something one of them creates, or both touch the same table, column,
+index, constraint, default or rows (a backfill counts), treat the order as
+changing the result: proving otherwise takes more review than a patch is worth,
+so the fix waits for the next full release.
+
+A database that a `main` build migrated to exactly `F` (its build had `F` as the
+head) really holds both lines, but the lifted chain reads a lone `F` as missing
+everything between `R` and `P`. Before the lifted `main` reaches it, restamp it
+to `(P, F)` with the application stopped, in one transaction:
+`BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
+Never restamp a database the patch migrated: it is also at `F` but lacks those
+revisions. A database at any other revision upgrades without help.
+
+The full procedure, with the commands for the pick and its checks, is the fleet's
+[hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
+
+## The PG-first ratchet (A3)
+
+Postgres is the canonical app-state backend and the only one that grows. The
+DuckDB app-state backend is frozen: the existing DuckDB↔PG repository pairs
+and the `src/db.py` migration ladder stay maintained (bugfixes, contract
+tests, method parity) until a later cleanup deletes them, but no new DuckDB
+app-state surface is added — no new `src/repositories/<name>.py` DuckDB
+module, no new `_REGISTRY` entry with a DuckDB backend, and no new
+`_vN_to_v(N+1)` step in `src/db.py`. The freeze covers app-state only:
+analytics DuckDB, the `extract.duckdb` contract, `analytics.duckdb` and DuckDB
+extensions such as BigQuery or FTS are untouched and stay DuckDB-only by
+design.
+
+Static ratchets hold the freeze in place:
+
+- `tests/test_repository_registry.py::test_registry_backends_are_symmetric` —
+  a `_REGISTRY` entry carries every backend (a frozen pre-A3 pair) or
+  Postgres only, never DuckDB alone.
+- `tests/test_repository_registry_pg_first_ratchet.py` and
+  `tests/db_pg/test_repo_module_pg_first_ratchet.py` — pin the frozen keys and
+  modules, so no new full pair or DuckDB-only module appears, even a
+  well-formed one.
+- `tests/test_db_schema_version_frozen.py` — keeps `SCHEMA_VERSION` at
+  `src/db.py::FROZEN_DUCKDB_SCHEMA_VERSION`, the ceiling of the DuckDB ladder.
+
+Every caller reaches a repository through its `*_repo()` factory in
+`src/repositories/__init__.py`, never by instantiating the class or calling
+`get_system_db()` directly, whatever backends the repo has. Two guards check
+this. `tests/test_backend_split_guard.py` is static: it scans for direct repo
+instantiation and `get_system_db()` callers. The status-parity sweeps built on
+`tests/db_pg/_parity_sweep_util.py` are dynamic: they drive both backends
+through a `TestClient` and diff the HTTP status of every parameter-free route.
+A route backed by a PG-only repo is expected to diverge, so it is listed
+(route → one-line reason) in the `_PG_ONLY_ROUTE_EXEMPTIONS` dict of the sweep
+that covers it (`tests/db_pg/test_get_status_parity_sweep.py` or
+`tests/db_pg/test_mutation_status_parity_sweep.py`), and
+`assert_pg_only_exemptions_fail_clean` still requires the DuckDB side to
+answer the typed `501` with `body["error"] == "requires_postgres_backend"` —
+not a raw 500, and not an unrelated 4xx.
+
+On an existing frozen pair, a Postgres-only optimisation needs a DuckDB path
+too: if a query uses a PG-native construct such as a window function, the
+DuckDB sibling either uses the same syntax (DuckDB supports most of PG's
+window functions) or implements an equivalent in DuckDB's dialect. A schema
+change on such a pair is Alembic-only, like any other (see the end of
+"Extending an EXISTING (frozen pre-A3) pair").
+
+Future backends join through the same factory layer, whatever happens to the
+frozen DuckDB backend; `src/db_state_machine.py` already reserves the
+`DUCKDB_QUACK` value for DuckDB's multi-process protocol.
+
 ## Adding a PG-only feature (post-A3)
 
 **This is the default path for any new app-state table or repository.** The
-DuckDB app-state backend is frozen (`CLAUDE.md` → "Dual-backend
-discipline") — a new feature never touches `src/db.py` or gets a DuckDB
+DuckDB app-state backend is frozen (see "The PG-first ratchet (A3)"
+above) — a new feature never touches `src/db.py` or gets a DuckDB
 repo module.
 
 1. **Define the SQLAlchemy model** under `src/models/<cluster>.py`. Import
@@ -648,6 +787,33 @@ CI matrices that want higher fidelity should set `container` explicitly.
 | _(unset)_ / `pgserver` | userland-bundled Postgres 16 from the `pgserver` PyPI package | default — works on any dev box, no install needed |
 | `container` | testcontainers boots `postgres:16-alpine` via Docker | CI or local fidelity runs with Docker |
 | `embedded` | pytest-postgresql + system `postgres` binary | dev laptop with Postgres installed |
+
+The `pgserver` cluster is disposable, so `tests/db_pg/conftest.py` turns its
+durability off (`fsync`, `synchronous_commit` and `full_page_writes` are
+`off`) and sizes `max_connections` to 32 per xdist worker, never below the
+Postgres default of 100. At 32 workers the default 100 produced about 2,300
+`too many clients` errors in one full run. Only the shared run server
+loses durability: a server from `_start_dedicated_pgserver` keeps the Postgres
+defaults, so a test that needs crash-safe writes starts one of those.
+
+`AGNES_TEST_PGDATA_ROOT=/dev/shm` is a test-harness setting, read by the pytest
+fixtures like `AGNES_TEST_PG_BACKEND` and never by the application. It puts only the Postgres data directory on a
+RAM disk (Linux). Pytest's own temp directory stays on disk because some tests
+refuse `/dev/shm` paths. The session-start reaper sweeps orphaned data dirs
+from this root as well as from the temp dir. On macOS leave it unset or point
+it at any writable directory.
+
+Every test that takes `pg_engine`, `pg_engine_at_head` or the `pg` leg of
+`state_backend` gets a database of its own. Each xdist worker builds
+`<worker db>_tmpl` at alembic head with the baseline seeds once, and each test
+gets `CREATE DATABASE … TEMPLATE …` of it (or of `template1` when the test asked
+for an empty `public`), with `STRATEGY FILE_COPY` on Postgres 15 and later,
+dropped `WITH (FORCE)` at teardown
+(`tests/db_pg/_clone_db.py`). Commits, locks, isolation levels and separate
+connections stay real. `pg_engine_with_schema` and fixtures that take
+`_pg_url` or `_pg_engine_session` directly still share the worker database.
+`build_seeded_client` reuses one app per worker; a test that changes the app's
+routes, middleware or anything `create_app()` reads passes `fresh_app=True`.
 
 ## Future improvements
 

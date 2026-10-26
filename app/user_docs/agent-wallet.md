@@ -22,7 +22,7 @@ not assume which one your instance uses: `agnes wallet status` and the agent's
 funds, and the [wallet page](/wallet), for those who can open it, shows the
 same next to the wallet's status. It needs a Postgres-backed {{ brand }}
 instance, and an admin has to switch it on in
-[server configuration](/admin/server-config) (the `wallet` switch). Nothing is
+[Instance settings](/admin/server-config) (the `wallet` switch). Nothing is
 spent until a person gives an agent a budget.
 
 Three limits apply to every purchase, and the strictest wins: the Spending
@@ -84,7 +84,7 @@ halt anything: that network's wallets are not reconciled and purchases are
 refused (`chain_unavailable`) until the URL is fixed, and you get a notice
 naming the network.
 
-Optional settings under `wallet:` in [server configuration](/admin/server-config)
+Optional settings under `wallet:` in [Instance settings](/admin/server-config)
 include the per-purchase ceiling (`max_purchase_usd`), the low-balance
 threshold and the intent check. The intent check has a model compare each
 purchase with the task before it is signed and refuse a mismatch; it needs a
@@ -98,7 +98,7 @@ a merchant can collect a payment the wallet signs. The wallet uses the
 merchant's `maxTimeoutSeconds` (60 seconds if unset), up to this value; the
 default is 900 seconds (15 minutes). A change applies to payments signed after
 it; earlier ones keep their window. It must be a whole number of seconds above
-0: the server configuration page refuses anything else, and a hand-edited
+0: the Instance settings page refuses anything else, and a hand-edited
 invalid value stops all signing with `authorization_ceiling_invalid` until it is
 fixed, rather than signing with a guessed window.
 
@@ -468,7 +468,7 @@ A server streams only a few exports at once (`wallet.export_max_concurrent`,
 four by default); one more is refused with `429 export_busy` and can be
 retried shortly. An export whose download stalls, or whose database read takes
 longer than `wallet.export_timeout_seconds` (two minutes by default), is cut
-off. Both are set on [Server configuration](/admin/server-config).
+off. Both are set on [Instance settings](/admin/server-config).
 
 ### From the terminal
 
@@ -529,7 +529,7 @@ Do these in this order:
 1. Store a Base mainnet JSON-RPC URL with
    `agnes admin wallet rpc set --network base`. Each network keeps its own URL,
    so the Base Sepolia one stays in place for the wallet you are leaving.
-2. In [server configuration](/admin/server-config), set `wallet.network` to
+2. In [Instance settings](/admin/server-config), set `wallet.network` to
    `base`. This does not touch the live wallet; it decides the network of the
    next one.
 3. Run `agnes admin wallet key generate` (or `key set`). The previous wallet is
@@ -603,7 +603,7 @@ budget belongs to one agent and one task.
 - **Which token the CLI needs.** Creating a budget is reserved for a person.
   The token `agnes auth login` stores is a stack-surface token and is refused
   with `stack_surface_credential`. Create a full-surface token on
-  [your profile](/me/profile) and load it with `agnes auth import-token --server
+  [your settings](/settings/api) and load it with `agnes auth import-token --server
   {{ server_url }}`. That makes this CLI login able to control spending, so keep
   it on your own machine and never put it in a sandbox or chat. An agent token
   is refused too (`agent_pat_not_allowed`): the person who owns the agent makes
@@ -776,7 +776,7 @@ A merchant's own published maximum comes from its manifest, which the wallet
 reads when the merchant is first used and again a day later. When a price is
 above the maximum read earlier, the wallet reads the manifest again before it
 refuses, at most once a minute per merchant (`manifest_refetch_seconds` in the
-`wallet` section of [Server configuration](/admin/server-config)). A merchant
+`wallet` section of [Instance settings](/admin/server-config)). A merchant
 that raised its maximum is therefore paid on the next purchase; one that
 still asks more than it publishes, or cannot be reached, is refused
 `over_purchase_cap`.
@@ -807,7 +807,8 @@ searched. When the copy has not been refreshed for more than twice the
 refresh interval, the answer says so (`catalog_stale`) and the CLI prints a
 warning: results may be outdated. Right after the wallet is first switched on,
 the copy can take up to an hour to arrive; until then a search answers
-`discovery_unavailable`.
+`discovery_unavailable`. While the wallet is switched off, a search answers
+from the last copy, or `wallet_disabled` when there never was one.
 
 An admin sees how fresh the copy is, when the last refresh failed and why, and
 how many listings it holds with `agnes admin wallet catalog status` (MCP
@@ -821,7 +822,7 @@ and check the price against what the answer is worth. Discovery itself is free
 and pays nothing. While the wallet is switched off, searches still answer from
 the last copy, which is no longer refreshed. An admin can point the hourly
 refresh at another catalog with the `wallet.discovery_url` setting in
-[Server config](/admin/server-config); it must be a public https address.
+[Instance settings](/admin/server-config); it must be a public https address.
 
 Running a paid service yourself? What the wallet expects from a Merchant —
 the manifest, payment terms, delivery and how to get listed — is on

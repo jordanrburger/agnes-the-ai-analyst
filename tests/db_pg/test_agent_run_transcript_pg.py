@@ -23,8 +23,6 @@ def _auth(token: str) -> dict:
 
 @pytest.fixture
 def pg_env(seeded_app_both):
-    if seeded_app_both["backend"] != "pg":
-        pytest.skip("agent_runs and the transcript route are Postgres-only; the DuckDB 501 is asserted separately")
     return seeded_app_both
 
 
@@ -216,6 +214,7 @@ def _audit_rows(action: str) -> list[dict]:
 
 
 class TestWhoMayRead:
+    @pytest.mark.pg_only
     def test_owner_reads_a_run_they_started(self, world):
         run_id, _ = _owner_run(world)
         resp = _get(world, run_id, "owner1")
@@ -226,17 +225,20 @@ class TestWhoMayRead:
         assert body["history"] == "exact"
         assert _texts(body) == ["Find the cheapest flight to Lisbon.", "Booked TAP 1234."]
 
+    @pytest.mark.pg_only
     @pytest.mark.parametrize("kind", ["schedule", "webhook"])
     def test_owner_reads_an_unattended_run_that_ran_as_the_owner(self, world, kind):
         run_id, _ = _owner_run(world, kind=kind, starter=None)
         assert _get(world, run_id, "owner1").status_code == 200
 
+    @pytest.mark.pg_only
     def test_owner_cannot_read_a_run_a_grantee_started(self, world):
         session_id = _session(world.emails["grantee1"])
         _msg(session_id, "user", "my private question")
         run_id = _run(world, starter="grantee1", session_id=session_id)
         _forbidden(_get(world, run_id, "owner1"))
 
+    @pytest.mark.pg_only
     def test_the_grantee_who_started_it_reads_it_and_no_other_grantee_does(self, world):
         session_id = _session(world.emails["grantee1"])
         _msg(session_id, "user", "my private question")
@@ -246,6 +248,7 @@ class TestWhoMayRead:
         assert _texts(mine.json()) == ["my private question"]
         _forbidden(_get(world, run_id, "grantee2"))
 
+    @pytest.mark.pg_only
     def test_an_admin_without_a_run_grant_reads_by_agent_id_but_not_by_a_foreign_slug(self, world):
         session_id = _session(world.emails["grantee1"])
         _msg(session_id, "user", "q")
@@ -254,6 +257,7 @@ class TestWhoMayRead:
         resp = _get(world, run_id, "admin1", ref=_SLUG)
         assert resp.status_code == 404, resp.text
 
+    @pytest.mark.pg_only
     @pytest.mark.parametrize(
         "case", ["session_gone", "no_starter_on_manual", "no_starter_on_chat", "starter_not_session"]
     )
@@ -276,6 +280,7 @@ class TestWhoMayRead:
         assert admin.status_code == 200, admin.text
         assert admin.json()["history"] != "exact"
 
+    @pytest.mark.pg_only
     def test_an_agent_pat_for_another_agent_is_refused(self, world):
         from src.repositories import agents_repo
 
@@ -287,6 +292,7 @@ class TestWhoMayRead:
         assert resp.status_code == 403, resp.text
         assert resp.json()["detail"]["code"] == "agent_pat_wrong_agent"
 
+    @pytest.mark.pg_only
     def test_a_caller_without_chat_access_is_refused(self, world, monkeypatch):
         run_id, _ = _owner_run(world)
         monkeypatch.setattr("app.api.agent_runtime.can_access", lambda *a, **k: False)
@@ -294,6 +300,7 @@ class TestWhoMayRead:
         assert resp.status_code == 403, resp.text
         assert resp.json()["detail"]["code"] == "chat_access_denied"
 
+    @pytest.mark.pg_only
     def test_a_run_of_another_agent_is_a_404(self, world):
         from src.repositories import agents_repo
 
@@ -305,6 +312,7 @@ class TestWhoMayRead:
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"]["code"] == "run_not_found"
 
+    @pytest.mark.pg_only
     def test_reads_and_refusals_are_audited_without_content(self, world):
         run_id, session_id = _owner_run(world)
         assert _get(world, run_id, "owner1").status_code == 200
@@ -326,6 +334,7 @@ class TestWhoMayRead:
 
 
 class TestScoping:
+    @pytest.mark.pg_only
     def test_two_chat_runs_in_one_session_are_disjoint(self, world, wallet):
         session_id = _session(world.emails["owner1"], surface="web", agent_id=world.agent_id)
         _msg(session_id, "user", "first question", turn_id="ta")
@@ -342,6 +351,7 @@ class TestScoping:
         assert [p["id"] for p in a["purchases"]] == [first_buy]
         assert [p["id"] for p in b["purchases"]] == [second_buy]
 
+    @pytest.mark.pg_only
     def test_a_legacy_chat_row_without_a_turn_is_unavailable(self, world, wallet):
         session_id = _session(world.emails["owner1"], surface="web")
         _msg(session_id, "user", "old question", turn_id=None)
@@ -355,6 +365,7 @@ class TestScoping:
             [],
         )
 
+    @pytest.mark.pg_only
     def test_a_legacy_one_shot_whose_session_was_continued_shows_nothing_of_the_continuation(self, world, wallet):
         session_id = _session(world.emails["owner1"])
         _msg(session_id, "user", "q", turn_id=None)
@@ -369,6 +380,7 @@ class TestScoping:
         assert body["purchases"] == []
         assert "a later follow-up" not in json.dumps(body)
 
+    @pytest.mark.pg_only
     def test_a_shared_session_without_a_turn_is_unavailable(self, world):
         session_id = _session(world.emails["owner1"])
         _msg(session_id, "user", "q", turn_id=None)
@@ -376,6 +388,7 @@ class TestScoping:
         _run(world, session_id=session_id, turn_id=None)
         assert _get(world, run_id, "owner1").json()["scope"] == "unavailable"
 
+    @pytest.mark.pg_only
     def test_turn_scope_counts_unattributed_purchases_without_listing_them(self, world, wallet):
         run_id, session_id = _owner_run(world)
         attributed = _buy(wallet, world, session_id, "t1")
@@ -384,11 +397,13 @@ class TestScoping:
         assert [p["id"] for p in body["purchases"]] == [attributed]
         assert body["unattributed_purchases"] == 1
 
+    @pytest.mark.pg_only
     def test_a_purchase_in_another_session_during_the_run_is_not_included(self, world, wallet):
         run_id, _ = _owner_run(world)
         _buy(wallet, world, _session(world.emails["owner1"]), "t1")
         assert _get(world, run_id, "owner1").json()["purchases"] == []
 
+    @pytest.mark.pg_only
     def test_purchases_carry_no_url_headers_or_bodies(self, world, wallet):
         run_id, session_id = _owner_run(world)
         _buy(wallet, world, session_id, "t1", amount=1_500_000)
@@ -410,6 +425,7 @@ class TestScoping:
 
 
 class TestContent:
+    @pytest.mark.pg_only
     def test_tool_results_from_parts_are_returned_masked(self, world):
         session_id = _session(world.emails["owner1"])
         _msg(session_id, "user", "buy it")
@@ -438,6 +454,7 @@ class TestContent:
         assert "sid=1" not in json.dumps(body)
         assert "402" in tool["result"]
 
+    @pytest.mark.pg_only
     def test_a_legacy_assistant_row_has_text_and_args_only_tools(self, world):
         session_id = _session(world.emails["owner1"])
         _msg(session_id, "assistant", "Done.", tool_calls=[{"tool": "Bash", "args": {"command": "ls"}}])
@@ -454,6 +471,7 @@ class TestContent:
             },
         ]
 
+    @pytest.mark.pg_only
     def test_oversized_text_carries_a_marker(self, world):
         from src import transcript_parts
 
@@ -466,6 +484,7 @@ class TestContent:
 
 
 class TestPaging:
+    @pytest.mark.pg_only
     def test_the_page_budget_cuts_and_the_cursor_walk_returns_every_message_once(self, world, monkeypatch):
         from src import transcript_parts
 
@@ -491,6 +510,7 @@ class TestPaging:
         assert pages > 1
         assert len(seen) == 6 == len(set(seen))
 
+    @pytest.mark.pg_only
     def test_limit_pages_and_purchases_come_on_the_first_page_only(self, world, wallet):
         run_id, session_id = _owner_run(world)
         _buy(wallet, world, session_id, "t1")
@@ -502,6 +522,7 @@ class TestPaging:
         assert second["purchases"] == []
         assert second["next_cursor"] is None
 
+    @pytest.mark.pg_only
     def test_purchases_past_the_cap_are_flagged(self, world, wallet, monkeypatch):
         from src import transcript_parts
 
@@ -513,6 +534,7 @@ class TestPaging:
         assert len(body["purchases"]) == 2
         assert body["purchases_truncated"] is True
 
+    @pytest.mark.pg_only
     def test_a_cursor_naming_a_message_of_another_turn_is_refused(self, world):
         from app.cursor import encode_id_cursor
 
@@ -524,6 +546,7 @@ class TestPaging:
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"]["error"] == "invalid_cursor"
 
+    @pytest.mark.pg_only
     def test_a_limit_over_the_ceiling_and_a_foreign_cursor_are_typed_400s(self, world):
         run_id, _ = _owner_run(world)
         other_id, _ = _owner_run(world)
@@ -533,6 +556,7 @@ class TestPaging:
         assert resp.status_code == 400
         assert resp.json()["detail"]["error"] == "invalid_cursor"
 
+    @pytest.mark.pg_only
     @pytest.mark.parametrize(("status", "complete"), [("running", False), ("succeeded", True), ("failed", True)])
     def test_complete_follows_the_run_status(self, world, status, complete):
         run_id, _ = _owner_run(world, status=status)
@@ -540,6 +564,7 @@ class TestPaging:
 
 
 class TestChatRunTurnId:
+    @pytest.mark.pg_only
     def test_open_chat_run_records_the_turn(self, world):
         from app.chat.agent_run_chat import open_chat_run
         from src.repositories import agent_runs_repo
@@ -560,6 +585,7 @@ class TestRunListPrivacy:
         other = _run(w, starter="grantee2", session_id=other_session, prompt="grantee2 prompt", summary="g2 summary")
         return own, other
 
+    @pytest.mark.pg_only
     def test_a_grantee_sees_content_only_for_runs_they_started(self, world):
         own, other = self._two_grantee_runs(world)
         resp = world.client.get(f"/api/v1/agents/{world.agent_id}/runs", headers=_auth(world.tokens["grantee1"]))
@@ -575,6 +601,7 @@ class TestRunListPrivacy:
             assert withheld[field] is None, field
         assert "g2 summary" not in resp.text
 
+    @pytest.mark.pg_only
     def test_the_detail_withholds_another_grantees_prompt(self, world):
         own, other = self._two_grantee_runs(world)
         headers = _auth(world.tokens["grantee1"])
@@ -582,10 +609,13 @@ class TestRunListPrivacy:
         assert mine["prompt"] == "grantee1 prompt"
         theirs = world.client.get(f"/api/v1/agents/{world.agent_id}/runs/{other}", headers=headers).json()
         assert theirs["content_withheld"] is True
+        assert theirs["started_by"] == "someone"
+        assert mine["started_by"] == "you"
         assert theirs["prompt"] is None
         assert theirs["summary"] is None
         assert theirs["outcome"] is None
 
+    @pytest.mark.pg_only
     def test_a_grantee_run_on_someone_elses_session_is_withheld_from_them(self, world):
         session_id = _session(world.emails["owner1"])
         run_id = _run(world, starter="grantee1", session_id=session_id, summary="owner-session summary")
@@ -594,6 +624,7 @@ class TestRunListPrivacy:
         )
         assert resp.json()["content_withheld"] is True
 
+    @pytest.mark.pg_only
     def test_the_owner_still_sees_every_run(self, world):
         own, other = self._two_grantee_runs(world)
         rows = {
@@ -605,6 +636,66 @@ class TestRunListPrivacy:
         assert rows[own]["summary"] == "grantee1 summary"
         assert rows[other]["summary"] == "g2 summary"
         assert not rows[other]["content_withheld"]
+
+    @pytest.mark.pg_only
+    def test_a_grantee_sees_who_started_each_run_without_its_content(self, world):
+        own, other = self._two_grantee_runs(world)
+        scheduled = _run(world, kind="schedule", starter=None, status="failed", summary="schedule secret")
+        owner_chat = _run(world, kind="chat", starter="owner1", summary="owner chat secret")
+
+        body = world.client.get(f"/api/v1/agents/{world.agent_id}/runs", headers=_auth(world.tokens["grantee1"])).json()
+
+        rows = {r["id"]: r for r in body["data"]}
+        assert body["owner_name"] == "owner1"
+        assert rows[scheduled]["trigger_kind"] == "schedule"
+        assert rows[scheduled]["started_by"] == "owner"
+        assert rows[scheduled]["content_withheld"] is True
+        assert rows[owner_chat]["trigger_kind"] == "chat"
+        assert rows[owner_chat]["started_by"] == "someone"
+        assert rows[own]["started_by"] == "you"
+        assert rows[other]["started_by"] == "someone"
+        assert rows[other]["triggered_by_user_id"] is None
+        assert "schedule secret" not in str(body)
+        assert "owner chat secret" not in str(body)
+
+    @pytest.mark.pg_only
+    def test_mine_lists_only_the_callers_own_runs(self, world):
+        own, other = self._two_grantee_runs(world)
+        _run(world, kind="schedule", starter=None)
+
+        body = world.client.get(
+            f"/api/v1/agents/{world.agent_id}/runs", params={"mine": "true"}, headers=_auth(world.tokens["grantee1"])
+        ).json()
+
+        assert [r["id"] for r in body["data"]] == [own]
+        assert body["data"][0]["content_withheld"] is False
+        assert body["has_more"] is False
+
+    @pytest.mark.pg_only
+    def test_mine_pages_through_the_callers_runs(self, world):
+        session = _session(world.emails["grantee1"])
+        ids = [_run(world, starter="grantee1", session_id=session) for _ in range(3)]
+        _run(world, starter="grantee2")
+        headers = _auth(world.tokens["grantee1"])
+        url = f"/api/v1/agents/{world.agent_id}/runs"
+
+        first = world.client.get(url, params={"mine": "true", "limit": 2}, headers=headers).json()
+        second = world.client.get(
+            url, params={"mine": "true", "limit": 2, "cursor": first["next_cursor"]}, headers=headers
+        ).json()
+
+        assert first["has_more"] is True
+        assert second["has_more"] is False
+        assert sorted(r["id"] for r in first["data"] + second["data"]) == sorted(ids)
+
+    @pytest.mark.pg_only
+    def test_the_owner_gets_no_owner_name(self, world):
+        _run(world, kind="schedule", starter=None)
+
+        body = world.client.get(f"/api/v1/agents/{_SLUG}/runs", headers=_auth(world.tokens["owner1"])).json()
+
+        assert body["owner_name"] is None
+        assert body["data"][0]["started_by"] == "owner"
 
 
 def test_duckdb_answers_the_typed_501(seeded_app_both):

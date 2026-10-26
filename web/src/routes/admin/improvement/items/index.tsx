@@ -1,39 +1,121 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
-import { IndexPage, SectionTabs, ViewTabs } from '../../../../patterns'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AppLink, IndexPage, LoadMore, Note, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
+import { WAITING_STATUSES } from '../../../../features/improvement/format'
 import {
   itemColumns,
   itemFacets,
   ITEM_VIEWS,
-  itemSearchText,
   type ItemView,
 } from '../../../../features/improvement/item-columns'
-import { improvementTabs, itemPath, ITEMS_PATH } from '../../../../features/improvement/paths'
+import {
+  fetchItemsPage,
+  FIRST_ITEM_PAGE,
+  itemFacetCounts,
+  itemFilters,
+  mergeItemPages,
+} from '../../../../features/improvement/itemList'
+import {
+  IMPROVEMENT_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+  itemPath,
+  ITEMS_PATH,
+} from '../../../../features/improvement/paths'
 import {
   listSearch,
   useListState,
   viewHref,
   type ListSearch,
 } from '../../../../features/improvement/listState'
-import type { Item } from '../../../../features/improvement/types'
+import type {
+  Domain,
+  Item,
+  ItemPage,
+  ProposalSummary,
+} from '../../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
+
+const PROPOSAL_PAGE = 200
 
 const SUBTITLE =
-  'What memory holds today, each item with its revisions, the evidence behind it, its checks and the conversations that used it.'
+  'The approved statements agents receive in every conversation, with who each one reaches, its revisions, evidence, checks and use.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ItemView } & ListSearch {
-  return { ...listSearch(raw), ...viewSearch(raw) }
+type ItemsSearch = {
+  view?: ItemView
+  domain?: string
+  from?: 'simulate'
+  user?: string
+} & ListSearch
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
 }
 
-function viewSearch(raw: Record<string, unknown>): { view?: ItemView } {
-  return raw.view === 'retired' ? { view: 'retired' } : {}
+function validateSearch(raw: Record<string, unknown>): ItemsSearch {
+  const user = text(raw.user)
+  return {
+    ...listSearch(raw),
+    ...(raw.view === 'retired' ? { view: 'retired' as const } : {}),
+    ...(text(raw.domain) ? { domain: text(raw.domain) } : {}),
+    ...(raw.from === 'simulate' && user ? { from: 'simulate' as const, user } : {}),
+  }
+}
+
+function previewPath(userId: string): string {
+  return `/admin/users/${encodeURIComponent(userId)}#library`
 }
 
 export const Route = createFileRoute('/admin/improvement/items/')({
   validateSearch,
   component: ItemsRoute,
 })
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
+function waitingIn(proposals: ProposalSummary[], domains: Domain[], names: string[]) {
+  const ids = new Set(domains.filter((d) => names.includes(d.name)).map((d) => d.id))
+  return proposals.filter(
+    (p) =>
+      WAITING_STATUSES.includes(p.status) &&
+      (!names.length || p.domain_ids.some((id) => ids.has(id))),
+  )
+}
+
+function WaitingNote({
+  count,
+  capped,
+  names,
+  search,
+}: {
+  count: number
+  capped: boolean
+  names: string[]
+  search: ListSearch
+}) {
+  const where = names.length ? ` in ${names.join(', ')}` : ''
+  if (count === 0 && !capped)
+    return (
+      <>
+        No approved item{where} yet, and no proposal{where} is waiting in Review.
+      </>
+    )
+  return (
+    <>
+      No approved item{where} yet.{' '}
+      <AppLink href={viewHref(IMPROVEMENT_PATH, { f: search.f }, undefined)}>
+        {capped ? 'At least ' : ''}
+        {plural(count, 'proposal')}
+        {where} {count === 1 && !capped ? 'is' : 'are'} waiting in Review
+      </AppLink>
+      .
+    </>
+  )
+}
 
 function ItemsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
@@ -43,32 +125,93 @@ function ItemsRoute() {
   const view = search.view ?? 'active'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
 
-  const items = useQuery({
-    queryKey: ['improvement', 'items', view],
-    queryFn: () => client.items({ status: view }),
-  })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const [shownPage, setShownPage] = useState<ItemPage | undefined>(undefined)
+  const filters = itemFilters(view, selection, domains.data ?? [], shownPage, search.q)
+  const awaitsDomainNames = (selection.domain?.length ?? 0) > 0 && !domains.data
+  const items = useInfiniteQuery({
+    queryKey: ['improvement', 'items', filters],
+    queryFn: ({ pageParam }) => fetchItemsPage(client, filters, pageParam),
+    initialPageParam: FIRST_ITEM_PAGE,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: !awaitsDomainNames,
+  })
+  const rows = useMemo(
+    () => (items.data ? mergeItemPages(items.data.pages) : undefined),
+    [items.data],
+  )
+  const firstPage = items.data?.pages[0]
+  useEffect(() => {
+    if (firstPage) setShownPage(firstPage)
+  }, [firstPage])
+  const failedFirstPage = items.isError && !items.data
+  const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
+  const proposals = useQuery({
+    queryKey: ['improvement', 'proposals', 'memory'],
+    queryFn: () => client.proposals({ target_kind: 'memory' }),
+  })
   const open = (row: Item) => void navigate({ to: itemPath(row.id) })
+
+  const requestedDomain = search.domain
+  useEffect(() => {
+    if (!requestedDomain || !domains.data) return
+    const name = domains.data.find((d) => d.id === requestedDomain)?.name
+    void navigate({
+      resetScroll: false,
+      search: (prev) => ({
+        ...prev,
+        domain: undefined,
+        f: name ? { ...prev.f, domain: [name] } : prev.f,
+      }),
+      replace: true,
+    })
+  }, [requestedDomain, domains.data, navigate])
+
+  const domainNames = [...(selection.domain ?? [])]
+  const waiting = waitingIn(proposals.data ?? [], domains.data ?? [], domainNames)
+  const capped = (proposals.data?.length ?? 0) >= PROPOSAL_PAGE
+  const emptyActive = (
+    <WaitingNote count={waiting.length} capped={capped} names={domainNames} search={search} />
+  )
+  const preview = search.from === 'simulate' && search.user ? search.user : null
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
+      notice={
+        preview ? (
+          <Note tone="neutral">
+            Opened from a person's Library preview.{' '}
+            <AppLink href={previewPath(preview)}>Back to the person</AppLink>
+          </Note>
+        ) : undefined
+      }
       tabs={<SectionTabs items={improvementTabs(bootstrap, ITEMS_PATH)} />}
       views={
         <ViewTabs
           views={ITEM_VIEWS.map((v) => ({
             id: v.id,
             label: v.label,
+            count: firstPage?.status_counts?.[v.id],
             href: viewHref(ITEMS_PATH, search, v.id === 'active' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'retired' ? ('retired' as const) : undefined,
@@ -78,34 +221,48 @@ function ItemsRoute() {
         />
       }
       search={{
-        label: 'Search memory items',
-        placeholder: 'Search memory items',
+        label: 'Search corporate memory',
+        placeholder: 'Search corporate memory',
         value: term,
         onChange: setTerm,
-        searchText: itemSearchText,
+        server: true,
       }}
       facets={{
-        label: 'Filter memory items',
-        list: itemFacets(domains.data ?? []),
+        label: 'Filter items',
+        list: itemFacets(domains.data ?? [], itemFacetCounts(firstPage, domains.data ?? [])),
         selection,
         onChange: setSelection,
-        noun: 'memory item',
+        noun: 'item',
       }}
       query={{
-        data: items.data,
+        data: rows,
         isPending: items.isPending,
-        isError: items.isError,
+        isError: failedFirstPage,
         error: items.error,
+        total: firstPage?.total,
+        narrowed,
       }}
       body={{
         columns: itemColumns(domains.data ?? []),
         rowKey: (row) => row.id,
         onRowActivate: open,
         messages: {
-          loading: 'Loading memory items',
-          empty: view === 'active' ? 'Memory holds no items yet.' : 'No item has been retired.',
-          failed: items.error ? 'Failed to load: ' + items.error.message : undefined,
+          loading: 'Loading corporate memory',
+          empty: view === 'active' ? emptyActive : 'No item has been retired.',
+          nothingFound: view === 'active' && domainNames.length && !term ? emptyActive : undefined,
+          failed:
+            failedFirstPage && items.error ? 'Failed to load: ' + items.error.message : undefined,
         },
+        footer:
+          firstPage && rows ? (
+            <LoadMore
+              hasMore={items.hasNextPage}
+              busy={items.isFetchingNextPage}
+              onLoad={() => void items.fetchNextPage()}
+              label={items.isFetchNextPageError ? 'Could not load more. Try again' : undefined}
+              shown={{ count: rows.length, noun: `of ${plural(firstPage.total, 'item')}` }}
+            />
+          ) : undefined,
       }}
     />
   )

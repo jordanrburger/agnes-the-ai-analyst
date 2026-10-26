@@ -18,6 +18,8 @@ worker binds ``job_id`` where it already binds ``request_id``).
 from __future__ import annotations
 
 import contextvars
+import re
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
@@ -46,8 +48,24 @@ WORKLOADS: frozenset[str] = frozenset(
         # Artifacts wave 3: the optional per-version summary job.
         "artifacts",
         "wallet",
+        "personal_agent",
     }
 )
+
+
+PERSONAL_PURPOSES: frozenset[str] = frozenset(
+    {"personal_signal_pass", "personal_capture_gate", "personal_capture_covered"}
+)
+
+PERSONAL_MEMORY_PURPOSE = "personal_memory"
+
+OPAQUE_SUBJECT_PREFIX = "personal:"
+
+_OPAQUE_SUBJECT = re.compile(rf"{OPAQUE_SUBJECT_PREFIX}[0-9a-f]{{32}}")
+
+
+def opaque_subject_id() -> str:
+    return f"{OPAQUE_SUBJECT_PREFIX}{uuid.uuid4().hex}"
 
 
 @dataclass(frozen=True)
@@ -63,6 +81,14 @@ class LlmCallContext:
     agent_id: str | None = None
     job_id: str | None = None
     subject_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.purpose not in PERSONAL_PURPOSES:
+            return
+        if self.subject_id is not None and not _OPAQUE_SUBJECT.fullmatch(self.subject_id):
+            object.__setattr__(self, "subject_id", opaque_subject_id())
+        object.__setattr__(self, "session_id", None)
+        object.__setattr__(self, "turn_id", None)
 
     def merged(self, **overrides: Any) -> LlmCallContext:
         """A copy with ``overrides`` applied; a ``None`` override keeps the
@@ -106,10 +132,13 @@ def llm_context(**fields_: Any) -> Iterator[LlmCallContext]:
 
 
 __all__ = [
+    "PERSONAL_MEMORY_PURPOSE",
+    "PERSONAL_PURPOSES",
     "WORKLOADS",
     "LlmCallContext",
     "bind_llm_context",
     "current_llm_context",
     "llm_context",
+    "opaque_subject_id",
     "unbind_llm_context",
 ]

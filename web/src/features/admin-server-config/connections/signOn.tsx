@@ -6,17 +6,19 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
+import { Timestamp } from '../../../patterns'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
+type OktaBinding = components['schemas']['OktaBinding']
 type EntraStatus = components['schemas']['EntraSourceStatus']
 type EntraTest = components['schemas']['EntraTestResult']
+type AdminGroupReport = components['schemas']['AdminGroupReport']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
-const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
@@ -242,7 +244,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
       about={SSO_ABOUT}
       status={status}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -335,7 +337,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
               })
             }
           />
-        </>
+        </WriteControls>
       }
       facts={
         registration
@@ -440,13 +442,129 @@ const OKTA_ABOUT =
   "Copy each person's groups from Okta into Agnes, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change."
 const OKTA_KEY = ['server-config', 'okta-group-source']
 
+function withAdminGroup(
+  text: string,
+  login: string,
+  admin: AdminGroupReport | null | undefined,
+): { ok: boolean; text: string } {
+  if (!admin) return { ok: true, text }
+  if (admin.readable === false)
+    return {
+      ok: false,
+      text: `${text} The admin group ${admin.id} cannot be read, so nobody gets Admin from it. ${admin.hint}`,
+    }
+  const who = admin.login_is_member ? `${login} is in it.` : `${login} is not in it.`
+  return { ok: true, text: `${text} Admin group ${admin.name || admin.id}: ${who}` }
+}
+
 function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Okta did not accept the test. Check the settings.' }
   const n = t.groups.length
   const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
+}
+
+function OktaConflicts({
+  api,
+  count,
+  onChange,
+}: {
+  api: ApiClient
+  count: number
+  onChange: () => Promise<void>
+}) {
+  const queryClient = useQueryClient()
+  const [unlinking, setUnlinking] = useState<OktaBinding | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<Msg>(null)
+  const query = useQuery({
+    queryKey: ['server-config', 'okta-conflicts', count],
+    queryFn: async () =>
+      (
+        await unwrap(
+          api.GET('/api/admin/group-sources/okta/bindings', {
+            params: { query: { only_conflicts: true } },
+          }),
+        )
+      ).bindings,
+  })
+
+  const unlink = async (binding: OktaBinding) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await unwrap(
+        api.DELETE('/api/admin/group-sources/okta/bindings/{user_id}', {
+          params: { path: { user_id: binding.user_id } },
+        }),
+      )
+      await Promise.all([
+        onChange(),
+        queryClient.invalidateQueries({ queryKey: ['server-config', 'okta-conflicts'] }),
+      ])
+      setMsg({
+        ok: true,
+        text: `Unlinked ${binding.email}. Its Okta groups return at the next refresh.`,
+      })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setUnlinking(null)
+    }
+  }
+
+  return (
+    <>
+      <p className="settings__error">
+        {count} identity conflict{count === 1 ? '' : 's'}: an Okta user is linked to a different
+        account. Unlink the account so it is matched again at the next refresh.
+      </p>
+      {query.isPending ? (
+        <StateView state="loading" message="Loading identity conflicts…" />
+      ) : query.isError ? (
+        <p className="settings__error">
+          Couldn't load the conflicts. Reload the page to try again.
+        </p>
+      ) : (
+        <ul>
+          {query.data.map((b) => (
+            <li key={b.user_id}>
+              {b.email}
+              {b.last_outcome ? ` (${b.last_outcome})` : ''}{' '}
+              {b.external_id && (
+                <Button
+                  size="small"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => setUnlinking(b)}
+                >
+                  Unlink
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Message msg={msg} />
+      <ConfirmAction
+        open={unlinking !== null}
+        title="Unlink this account from Okta?"
+        body="Its Okta memberships are removed until the next refresh."
+        confirmLabel="Unlink"
+        busyLabel="Unlinking…"
+        busy={busy}
+        onCancel={() => setUnlinking(null)}
+        onConfirm={() => unlinking && void unlink(unlinking)}
+      />
+    </>
+  )
 }
 
 function OktaConnection({ api }: { api: ApiClient }) {
@@ -483,6 +601,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     group_prefix?: string
     groups?: string[]
     membership_mode?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       domain: s.domain,
@@ -593,12 +712,16 @@ function OktaConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard
@@ -609,19 +732,11 @@ function OktaConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
-          {s.conflicts > 0 && (
-            <p className="settings__error">
-              {s.conflicts} identity conflict{s.conflicts === 1 ? '' : 's'}: an Okta user is linked
-              to a different account.{' '}
-              <a href={`${CLASSIC}#group-sources-section`} target="_blank" rel="noopener">
-                Review them in classic settings ↗
-              </a>
-            </p>
-          )}
+          {s.conflicts > 0 && <OktaConflicts api={api} count={s.conflicts} onChange={refresh} />}
           <p className="settings__label tw:mt-3">What to read from Okta</p>
           <Actions>
             {[
@@ -719,7 +834,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {
@@ -756,6 +871,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 .filter(Boolean),
             }),
         },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '00g1abc',
+          hint: 'Optional. Members of this Okta group (by group ID) get the Admin role; removing them in Okta removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
+        },
       ]}
       test={{
         label: 'Test with my login',
@@ -788,7 +911,11 @@ function describeEntraTest(t: EntraTest): { ok: boolean; text: string } {
   const n = t.groups.length
   const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
 }
 
 function EntraConnection({ api }: { api: ApiClient }) {
@@ -822,6 +949,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     tenant_id?: string
     client_id?: string
     group_prefix?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       tenant_id: s.tenant_id,
@@ -922,12 +1050,16 @@ function EntraConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard
@@ -938,7 +1070,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -994,7 +1126,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {
@@ -1017,6 +1149,14 @@ function EntraConnection({ api }: { api: ApiClient }) {
           hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
           allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '11111111-2222-3333-4444-555555555555',
+          hint: 'Optional. Members of this Entra group (by group object ID, nested groups included) get the Admin role; removing them in Entra removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
         },
       ]}
       keyField={

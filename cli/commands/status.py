@@ -63,8 +63,11 @@ def _identity_for_status() -> dict:
         auth = _brokered_identity() if os.environ.get("AGNES_SESSION_ID") else _auth_status_payload()
     except Exception:  # noqa: BLE001
         auth = {"signed_in": True}
+    from cli.profile import active_profile
+
     return {
         "api_url": get_server_url(),
+        "profile": active_profile(),
         "account_id": str(auth.get("account_id") or ""),
         "instance_id": str(auth.get("instance_id") or ""),
         "signed_in": bool(auth.get("signed_in")),
@@ -152,6 +155,7 @@ def status(
         return
 
     typer.echo(f"Workspace : {workspace}")
+    typer.echo(f"Profile   : {identity['profile']} ({identity['api_url']})")
     if not signed_in and identity.get("refusal"):
         typer.echo(f"Signed in : no   ({identity['refusal']})")
     elif not signed_in and identity.get("brokered"):
@@ -205,6 +209,6 @@ def status(
                 f"This workspace holds data ({table_count + unregistered_count} tables) but "
                 "`agnes init` never ran here — no Claude Code hooks, no workspace template."
             )
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to finish setting it up.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to finish setting it up.")
         else:
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to bootstrap.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to bootstrap.")

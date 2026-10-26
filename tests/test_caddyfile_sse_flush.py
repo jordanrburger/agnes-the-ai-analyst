@@ -44,6 +44,8 @@ def _app_proxy_blocks(text: str) -> list[str]:
             i = j + len("reverse_proxy")
             continue
         brace = text.find("{", j)
+        while brace != -1 and text[brace + 1 : brace + 2] == "$":
+            brace = text.find("{", brace + 1)
         if brace == -1:
             break
         depth = 1

@@ -6,7 +6,8 @@ Three subcommands that mirror the three /api/admin/activity/* JSON endpoints:
     agnes admin activity health       # health pulse (scheduler / sync / users / memory)
     agnes admin activity sync         # cross-table sync history feed
 
-All require admin auth (the server returns 403 otherwise).
+All require audit log access, which is plain admin auth until super admin mode is on (the server
+returns 403 with the missing right otherwise).
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ def _parse_cursor(value: str) -> tuple[str, str, str | None]:
 
 def _handle_error(resp, context: str) -> None:
     """Print a clean error and exit non-zero for non-2xx responses."""
-    if resp.status_code in (401, 403):
+    if resp.status_code == 401:
         typer.echo(
             "[err] authentication required — run `agnes auth login` or import a PAT",
             err=True,
@@ -144,7 +145,7 @@ def timeline(
         'prints, e.g. --cursor \'{"ts": "...", "id": "..."}\'',
     ),
     action: str | None = typer.Option(None, "--action", help="Filter by action prefix (e.g. sync.)"),
-    user: str | None = typer.Option(None, "--user", help="Filter by user_id (full or prefix)"),
+    user: str | None = typer.Option(None, "--user", help="Filter by exact user_id"),
     resource: str | None = typer.Option(None, "--resource", help="Filter by resource (e.g. table:orders)"),
     result: str | None = typer.Option(None, "--result", help="Filter by result prefix (e.g. error)"),
     result_class: str | None = typer.Option(

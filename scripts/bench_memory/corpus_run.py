@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import argparse
 import json
 import logging
@@ -56,7 +58,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--database-url", default=None, help="a local database whose name ends in _bench; required unless --rescore"
     )
-    parser.add_argument("--model", default="claude-haiku-5-5", help="model for facets, the signal pass and the agent")
+    parser.add_argument("--model", default="claude-haiku-5-5", help="model for the signal pass and the agent")
+    parser.add_argument("--facets-model", default=None, help="model for facet extraction; default: --model")
     parser.add_argument("--judge-model", default="claude-opus-5-5", help="model that matches proposals to lessons")
     parser.add_argument("--max-usd", type=float, default=15.0, help="stop before the next conversation past this")
     parser.add_argument("--run-dir", type=Path, default=None, help="default: .bench-runs/corpus/<UTC time>")
@@ -129,7 +132,7 @@ def _reset_schema(database_url: str) -> None:
         cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
         cfg.attributes["sqlalchemy.url"] = database_url
         cfg.attributes["configure_logger"] = False
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "heads")
         with engine.begin() as conn:
             conn.execute(sa.text(f"CREATE TABLE {MARKER_TABLE} (created_at timestamptz NOT NULL DEFAULT now())"))
             conn.execute(sa.text(f"INSERT INTO {MARKER_TABLE} DEFAULT VALUES"))
@@ -139,6 +142,41 @@ def _reset_schema(database_url: str) -> None:
 
 def _user_id(email: str) -> str:
     return "corpus-" + email.split("@")[0]
+
+
+def _semantic_document(corpus: Corpus) -> dict:
+    company = corpus.company
+    glossary = [{"term": g["term"], "definition": g.get("text") or ""} for g in company.glossary if g.get("term")]
+    model = {
+        "name": "outfitters",
+        "datasets": [{"name": name, "source": name, "fields": []} for name in company.modeled_datasets],
+        "metrics": [{"name": metric.rsplit("/", 1)[-1]} for metric in company.modeled_metrics],
+        "custom_extensions": [{"vendor_name": "AGNES", "data": json.dumps({"glossary": glossary})}],
+    }
+    return {"version": "0.2.0.dev0", "semantic_model": [model]}
+
+
+def _seed_semantic_model(corpus: Corpus) -> None:
+    from src.repositories import semantic_model_repo
+
+    if not corpus.company.modeled_datasets and not corpus.company.modeled_metrics:
+        return
+    document = _semantic_document(corpus)
+    semantic_model_repo().upsert(
+        id="corpus/outfitters",
+        slug="outfitters",
+        name="Example Outfitters",
+        description="corpus semantic model",
+        document=yaml.safe_dump(document),
+        document_json=document,
+        spec_version=document["version"],
+        content_hash="corpus",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=[],
+        validated_at=datetime.now(UTC),
+    )
 
 
 def _share_domains(corpus: Corpus, domain_ids: dict[str, str]) -> None:
@@ -186,13 +224,14 @@ def _seed(corpus: Corpus, descriptions: dict[str, str]) -> tuple[dict[str, str],
             title=lesson_id.replace("-", " ").capitalize(),
             statement=lesson.statement,
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=[domain_ids.get(lesson.audience, domain_ids["company"])],
             provenance="corpus_seed",
             proposal_id=None,
             created_by="corpus",
         )
         seeded[item["id"]] = lesson_id
+    _seed_semantic_model(corpus)
     return domain_ids, seeded
 
 
@@ -205,7 +244,15 @@ class _Spend:
         return self.ledger.total_usd >= self.max_usd
 
 
-def _capture(corpus: Corpus, extractor: Any, model: str, spend: _Spend, limit: int | None) -> dict[str, dict]:
+def _capture(
+    corpus: Corpus,
+    facets_extractor: Any,
+    facets_model: str,
+    extractor: Any,
+    model: str,
+    spend: _Spend,
+    limit: int | None,
+) -> dict[str, dict]:
     from services.session_processors.facets import record_from_turns
     from src.corporate_memory.capture import capture_memory_signals
     from src.session_analysis.extract import FacetExtractionError, extract_facets
@@ -220,7 +267,7 @@ def _capture(corpus: Corpus, extractor: Any, model: str, spend: _Spend, limit: i
             break
         record = record_from_turns(conversation.turns, thread_id=conversation.id, user_id=_user_id(conversation.author))
         try:
-            facets = extract_facets(record, extractor, model=model, knowledge_signals=True)
+            facets = extract_facets(record, facets_extractor, model=facets_model, knowledge_signals=True)
         except FacetExtractionError as exc:
             captured[conversation.id] = {"error": str(exc), "refs": [], "status": "facet_error"}
             continue
@@ -250,11 +297,16 @@ def _improve(extractor: Any, spend: _Spend) -> tuple[list[dict], bool]:
 def _signals_by_conversation() -> dict[str, list[dict]]:
     from src.repositories import memory_signals_repo
 
-    rows = memory_signals_repo().list_signals(limit=10_000)
+    rows = memory_signals_repo().list_signals(limit=10_000, reader=MemoryReader.organisation())
     out: dict[str, list[dict]] = {}
     for row in rows:
         out.setdefault(row["thread_id"], []).append(
-            {"kind": row["signal_kind"], "subject": row["subject"], "statement": row["statement"]}
+            {
+                "kind": row["signal_kind"],
+                "subject": row["subject"],
+                "statement": row["statement"],
+                "entities": list(row.get("entities") or []),
+            }
         )
     return out
 
@@ -263,10 +315,10 @@ def _proposals(seeded: dict[str, str], conversation_ids: set[str]) -> list[dict]
     from src.repositories import improvement_proposals_repo
 
     repo = improvement_proposals_repo()
-    rows = [*repo.list(target_kind="memory", limit=None), *repo.list(target_kind="semantic_model", limit=None)]
+    rows = [*repo.list(target_kind="memory", limit=None, reader=MemoryReader.organisation()), *repo.list(target_kind="semantic_model", limit=None, reader=MemoryReader.organisation())]
     out = []
     for row in rows:
-        full = repo.get(row["id"]) or row
+        full = repo.get(row["id"], reader=MemoryReader.organisation()) or row
         payload = full.get("payload") or {}
         threads = sorted(
             {e.get("thread_id") for e in full.get("evidence") or [] if e.get("thread_id") in conversation_ids}
@@ -376,14 +428,20 @@ def _verdict(report: Report) -> str:
     return "meets criterion 2" if report.passes() else "misses criterion 2"
 
 
+def _held_source_gaps(meta: dict) -> int:
+    return sum(int((run or {}).get("held_source_gaps") or 0) for run in meta.get("improvement_runs") or [])
+
+
 def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str:
     lines = [
         "# Labelled corpus run",
         "",
-        f"- Run: {meta['started_at']}, model `{meta['model']}`, judge `{meta['judge_model']}`",
+        f"- Run: {meta['started_at']}, model `{meta['model']}`, facets `{meta.get('facets_model', meta['model'])}`, "
+        f"judge `{meta['judge_model']}`",
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
         f"- **Result: {_verdict(report)}**",
         f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
+        f"- Source gaps held for the semantic layer (not proposals, so not scored): {_held_source_gaps(meta)}",
         "",
         "| Measure | Value | Target |",
         "|---|---|---|",
@@ -506,11 +564,13 @@ def run(args: argparse.Namespace) -> int:
     ledger = cost.install()
     spend = _Spend(ledger, args.max_usd)
     extractor = create_extractor_from_env_or_config(None, model=args.model)
+    facets_model = args.facets_model or args.model
+    facets_extractor = create_extractor_from_env_or_config(None, model=facets_model)
     judge = create_extractor_from_env_or_config(None, model=args.judge_model)
 
     company = yaml.safe_load((args.corpus_root / "company.yaml").read_text(encoding="utf-8")) or {}
     _, seeded = _seed(corpus, dict(company.get("domain_descriptions") or {}))
-    captured = _capture(corpus, extractor, args.model, spend, args.limit)
+    captured = _capture(corpus, facets_extractor, facets_model, extractor, args.model, spend, args.limit)
     improvement_runs, improvement_stopped = _improve(extractor, spend)
     analysed = set(captured)
     proposals = _proposals(seeded, analysed)
@@ -534,6 +594,7 @@ def run(args: argparse.Namespace) -> int:
         "meta": {
             "started_at": started.isoformat(),
             "model": args.model,
+            "facets_model": facets_model,
             "judge_model": args.judge_model,
             "analysed": len(analysed),
             "total": len(corpus.conversations),

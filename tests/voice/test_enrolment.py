@@ -11,33 +11,27 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.voice.lifecycle import chat_session_id_for
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
     _pg_url,
     pg_backend,
     pg_engine,
+    pg_engine_at_head,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def engine(pg_engine, monkeypatch):  # noqa: F811
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
+def engine(pg_engine_at_head, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
     from src.repositories import users_repo
 
     for user_id in ("u1", "u2"):
         if users_repo().get_by_id(user_id) is None:
             users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
-    return pg_engine
+    return pg_engine_at_head
 
 
 class _Capture:

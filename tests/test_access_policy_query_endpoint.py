@@ -134,6 +134,37 @@ def test_cte_alias_colliding_with_policied_table_name_is_400(policied_orders):
     assert "cte" in detail["fix"].lower() or "rename" in detail["fix"].lower()
 
 
+def test_a_dry_run_binds_a_local_statement_so_an_unknown_column_is_refused_like_a_real_run(policied_orders):
+    c = policied_orders["client"]
+    for token in (policied_orders["team_a_token"], policied_orders["admin_token"]):
+        real = c.post("/api/query", json={"sql": "SELECT nonexistent FROM orders"}, headers=_auth(token))
+        dry = c.post(
+            "/api/query", json={"sql": "SELECT nonexistent FROM orders", "dry_run": True}, headers=_auth(token)
+        )
+        known = c.post("/api/query", json={"sql": "SELECT id FROM orders", "dry_run": True}, headers=_auth(token))
+
+        assert real.status_code == 400, real.text
+        assert dry.status_code == real.status_code
+        assert dry.json() == real.json()
+        assert known.status_code == 200, known.text
+        assert known.json()["engine"] == "duckdb"
+
+
+def test_a_dry_run_withholds_the_statement_only_when_it_reads_a_policied_table(policied_orders):
+    c = policied_orders["client"]
+    headers = _auth(policied_orders["team_a_token"])
+
+    literal = c.post("/api/query", json={"sql": "SELECT 'orders' AS label", "dry_run": True}, headers=headers)
+    reads = c.post("/api/query", json={"sql": "SELECT id FROM orders", "dry_run": True}, headers=headers)
+
+    assert literal.status_code == 200, literal.text
+    assert literal.json()["rewritten_sql"] == "SELECT 'orders' AS label"
+    assert literal.json()["rewritten_sql_withheld"] is None
+    assert reads.status_code == 200, reads.text
+    assert reads.json()["rewritten_sql"] is None
+    assert reads.json()["rewritten_sql_withheld"] == "access_policy"
+
+
 class _FakeQuota:
     """Minimal quota double for direct ``run_remote_select_to_arrow`` calls
     (mirrors ``tests/test_remote_select_bq_labels.py``). The policied table

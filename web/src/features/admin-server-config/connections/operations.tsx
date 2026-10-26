@@ -6,15 +6,16 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
+import { formatTimestamp } from '../../../patterns'
 import { modelOption } from '../copy'
 import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
 import {
   Loading,
   text,
   fingerprint,
-  timeAgo,
   TrackedConnectionCard,
   valueOf,
+  WriteControls,
   type ConnectionModule,
 } from './shared'
 
@@ -67,7 +68,7 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
 
 function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
-  const when = request.requested_at ? timeAgo(request.requested_at) : 'earlier'
+  const when = request.requested_at ? formatTimestamp(request.requested_at) : 'earlier'
   const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
   if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
   const declined = request.acks.every((a) => a.outcome !== 'restarting')
@@ -370,7 +371,7 @@ function SecurityCheckConnection({
       about="Before live data reaches an artifact's script, an AI model checks the code. Pick which model does it."
       status={status}
       note={
-        <>
+        <WriteControls>
           <p>{source}</p>
           <label className="settings__label" htmlFor="security-check-model">
             Model for the security check
@@ -414,7 +415,7 @@ function SecurityCheckConnection({
           >
             {message?.text}
           </p>
-        </>
+        </WriteControls>
       }
       test={{
         label: 'Test model',
@@ -486,9 +487,8 @@ function SummariesConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={[{ label: 'Model used', value: modelText }]}
       note={
-        <>
+        <WriteControls>
           <Switch
-            size="small"
             checked={s.llm_enabled}
             disabled={busy || !!s.locked_by_env}
             aria-label="Write missing summaries automatically"
@@ -515,7 +515,7 @@ function SummariesConnection({ api }: { api: ApiClient }) {
           >
             {message?.text}
           </p>
-        </>
+        </WriteControls>
       }
     />
   )
