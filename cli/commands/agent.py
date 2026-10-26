@@ -471,6 +471,7 @@ _LEFT_OUT_NOUN = {
     "data_package": ("data package", "data packages"),
     "memory_domain": ("memory domain", "memory domains"),
     "collection": ("collection", "collections"),
+    "table": ("table", "tables"),
     "connection": ("connection", "connections"),
     "skill": ("skill", "skills"),
 }
