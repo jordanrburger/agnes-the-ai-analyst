@@ -2,6 +2,7 @@
   'use strict';
 
   var KEY = 'instruction-history';
+  var SHOWN = 6;
   var esc = function (s) { return window.BuilderShell.esc(s); };
   var S = null;
   var gen = 0;
@@ -22,6 +23,7 @@
     revision_not_found: 'That version no longer exists.',
     revision_already_current: 'The agent already follows this version.',
     source_owned: 'This agent’s instructions come from a template-repo file. Change them there.',
+    instructions_follow_artifact: 'This agent follows an instruction artifact. Restore an earlier version of the artifact instead.',
     restore_needs_review: 'This change came from a suggested change on a shared agent, so restoring it needs the owner’s and an admin’s approval.'
   };
 
@@ -76,7 +78,7 @@
   }
 
   function load(g) {
-    return api(base() + '?limit=20').then(function (res) {
+    return api(base() + '?limit=' + SHOWN).then(function (res) {
       if (g !== gen || !S) return;
       S.data = res;
       S.err = '';
@@ -108,10 +110,10 @@
 
   function followNote(d) {
     if (d.instructions_follow === 'artifact') {
-      return '<p class="ag-row-desc">This agent follows an instruction artifact. These are the instructions it keeps as a fallback.</p>';
+      return '<p class="ag-row-desc">This agent follows an instruction artifact. These are the instructions it keeps as a fallback; to go back to earlier instructions, restore an earlier version of the artifact.</p>';
     }
     if (d.instructions_follow === 'git') {
-      return '<p class="ag-row-desc">This agent follows a file in the template repository. These are the instructions it keeps as a fallback.</p>';
+      return '<p class="ag-row-desc">This agent follows a file in the template repository. These are the instructions it keeps as a fallback; change the file to change what it follows.</p>';
     }
     return '';
   }
@@ -120,7 +122,7 @@
     var who = r.created_by ? (r.created_by_name || 'someone') : 'Agnes';
     var shown = S.shown[r.id];
     var actions = '<button type="button" class="cc-btn" data-aih-view="' + esc(r.id) + '">' + (shown ? 'Hide' : 'View') + '</button>';
-    if (!r.current) {
+    if (!r.current && S.data && S.data.instructions_follow === 'inline') {
       actions += ' <button type="button" class="cc-btn" data-aih-restore="' + esc(r.id) + '"' +
         (S.busy ? ' disabled' : '') + '>' + (S.busy === r.id ? 'Restoring…' : 'Restore') + '</button>';
     }
@@ -144,7 +146,7 @@
       ? '<div class="ag-rows">' + d.data.map(rowHtml).join('') + '</div>'
       : '<p class="ag-row-desc">No versions yet. Each time its instructions change, the earlier version is kept here.</p>';
     return followNote(d) + rows +
-      (d.has_more ? '<p class="ag-row-desc">Older versions: <code>agnes agent revisions list ' + esc(S.agent.slug || '') + '</code></p>' : '') +
+      (d.has_more ? '<p class="ag-row-desc">The latest ' + SHOWN + ' versions are shown. List older ones with <code>agnes agent revisions list ' + esc(S.agent.slug || '') + '</code>.</p>' : '') +
       err;
   }
 
@@ -214,16 +216,19 @@
     }
     if (!window.confirm('Restore this version? The agent follows it from the next conversation it starts. The current version stays in the history.')) return;
     var g = gen;
+    var agentId = S.agent.id;
+    var before = S.agent.instructions || '';
     S.busy = id;
     S.err = '';
     refresh();
     api(base() + '/' + encodeURIComponent(id) + '/restore', { method: 'POST' }).then(function (res) {
+      var text = res.text || '';
+      hostRestored(agentId, text, before);
+      if (window.appToast) window.appToast({ kind: 'success', msg: 'Restored. The agent follows this version from its next conversation.' });
       if (g !== gen || !S) return;
       S.busy = '';
-      S.text = res.text || '';
+      S.text = text;
       S.shown = {};
-      if (window.appToast) window.appToast({ kind: 'success', msg: 'Restored. The agent follows this version from its next conversation.' });
-      hostRestored(S.agent.id, S.text);
       return load(g);
     }).catch(function (e) {
       if (g !== gen || !S) return;

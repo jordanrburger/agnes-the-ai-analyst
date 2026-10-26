@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 
+from src.agent_instruction_history import RevisionMeta
 from src.repositories.agents_pg import scope_without_caller
 from src.repository_errors import RequiresPostgresBackend
 
@@ -99,7 +100,7 @@ class AgentsRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
-        revision: Any = None,
+        revision: Optional[RevisionMeta] = None,
     ) -> None:
         _refuse_graph_mode(graph_mode)
         now = datetime.now(timezone.utc)
@@ -272,14 +273,14 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, agent_id: str, *, revision: Any = None, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         if "graph_mode" in fields:
             _refuse_graph_mode(fields.pop("graph_mode"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
-            return
+            return None
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
         set_clauses.append("updated_at = ?")
@@ -289,6 +290,7 @@ class AgentsRepository:
             f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = ?",
             params,
         )
+        return None
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         row = self.conn.execute(

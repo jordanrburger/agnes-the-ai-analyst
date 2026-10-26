@@ -24,8 +24,9 @@ never deleted.
 ## Seeing the history
 
 Open the agent in the builder at `/agents` and expand **Instruction history**
-under **More settings**. Only the agent's owner sees the section. The newest
-version is marked **Current**. **View** shows a version's full text.
+under **More settings**. Only the agent's owner sees the section. It shows the
+latest six versions, newest first, with the newest marked **Current**. **View**
+shows a version's full text. List older versions from the CLI (below).
 
 If the agent takes its instructions from an artifact or from a file in the
 template repository, the section says so: the versions listed are the
@@ -40,8 +41,9 @@ stays in the history and you can restore it in turn.
 
 Save or discard unsaved changes in the builder before restoring.
 
-Only the agent's owner can restore. You cannot restore an agent whose
-instructions come from a file in the template repository: change them there.
+Only the agent's owner can restore. An agent that follows an artifact or a
+file in the template repository has no **Restore**: restore an earlier version
+of the artifact, or change the file.
 
 ## From the CLI
 
@@ -50,6 +52,10 @@ agnes agent revisions list my-agent
 agnes agent revisions show my-agent <revision id>
 agnes agent revisions restore my-agent <revision id>
 ```
+
+These commands need a full-access personal token or an interactive sign-in,
+like `agnes agent memory list`; the token `agnes auth login` creates by default
+is refused.
 
 `agnes agent instructions` is a different command: it manages your own
 [standing instructions](/documentation/standing-instructions) for an agent.

@@ -572,12 +572,21 @@
     return {
       isCollapsed: function (k) { return !!collapsed[k]; },
       hasUnsaved: function () { return isDirty(); },
-      onRestored: function (agentId, text) {
-        var a = current();
-        if (!a || a.id !== agentId) return;
-        a.instructions = text;
-        a.system_prompt = text;
-        setBaseline();
+      onRestored: function (agentId, text, before) {
+        var a = agents.filter(function (x) { return x.id === agentId; })[0];
+        if (!a) return;
+        var untouched = (a.instructions || '') === before;
+        if (untouched) {
+          a.instructions = text;
+          a.system_prompt = text;
+        }
+        if (a !== current()) return;
+        if (baseline !== null) {
+          var saved = JSON.parse(baseline);
+          saved.instructions = text;
+          baseline = JSON.stringify(saved);
+        }
+        touch();
         renderBuilder();
       }
     };

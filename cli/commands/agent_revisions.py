@@ -51,16 +51,21 @@ def _line(row: dict[str, Any]) -> str:
 @revisions_app.command("list")
 def revisions_list(
     slug: str = typer.Argument(..., help="Agent slug"),
-    limit: int = typer.Option(50, "--limit", help="How many revisions to show"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="How many revisions to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Show the revisions older than this one"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List earlier versions of an agent's instructions, newest first.
 
     The agent's owner and admins only. The history lives on the server, so
-    there is no --scope.
+    there is no --scope. Needs an interactive session or a full-surface
+    personal token, as memory list does: revisions are free text.
     """
     agent_id = _agent_id(slug)
-    resp = api_get(_path(agent_id), params={"limit": limit})
+    params: dict[str, Any] = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(_path(agent_id), params=params)
     if resp.status_code != 200:
         _fail(resp, slug)
     body = resp.json()
@@ -79,8 +84,8 @@ def revisions_list(
         typer.echo(_line(row))
         preview = (row.get("preview") or "").splitlines()
         typer.echo(f"    {preview[0] if preview else '(empty)'}")
-    if body.get("has_more"):
-        typer.echo(f"More revisions exist; raise --limit above {limit} to see them.")
+    if body.get("has_more") and body.get("next_cursor"):
+        typer.echo(f"Older revisions: agnes agent revisions list {slug} --cursor {body['next_cursor']}")
     typer.echo("source: server")
 
 
@@ -105,6 +110,7 @@ def revisions_show(
     typer.echo(_line(row))
     typer.echo("")
     typer.echo(row["text"])
+    typer.echo("source: server")
 
 
 @revisions_app.command("restore")

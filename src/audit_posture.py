@@ -2100,8 +2100,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
-    "GET /api/v1/agents/{agent_id}/instruction-revisions": "exempt:self",
-    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions": "agent.instructions.read",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "agent.instructions.read",
     "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
     "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",

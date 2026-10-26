@@ -427,6 +427,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An agent's instructions changed and a new Instruction Revision was recorded.",
     ),
+    "agent.instructions.read": AuditEvent(
+        "agent.instructions.read",
+        "read",
+        "Someone read an agent's instruction history or one earlier version of its instructions.",
+    ),
     "agent.instructions.restore": AuditEvent(
         "agent.instructions.restore",
         "mutation",

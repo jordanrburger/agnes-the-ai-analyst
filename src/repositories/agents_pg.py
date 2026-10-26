@@ -256,12 +256,12 @@ class AgentsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
-            return
+            return None
         set_clauses = [f"{col} = :{col}" for col in fields]
         params: Dict[str, Any] = dict(fields)
         set_clauses.append("updated_at = :updated_at")
@@ -282,6 +282,7 @@ class AgentsPgRepository:
             if before is not None:
                 recorded = record_revision_on(conn, agent_id, before[0], fields["system_prompt"], revision)
         audit_revision(recorded)
+        return recorded
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         with self._engine.begin() as conn:

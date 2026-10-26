@@ -51,7 +51,8 @@ The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder'
 owner only) are behind the `agent_instruction_history` rollout switch; the
 revisions are recorded whether it is on or off. A restore uses the same
 who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
-`409 source_owned` and, on a shared agent, refuses to restore to or away from a
+`409 source_owned` and an artifact-following one with
+`409 instructions_follow_artifact` (its rollback is an artifact version) and, on a shared agent, refuses to restore to or away from a
 `proposal` revision (`409 restore_needs_review`) until the two-key review lands.
 API: [`docs/api-reference.md`](api-reference.md), design:
 [`2026-10-22-prompts-as-a-loop-target-design.md`](superpowers/specs/2026-10-22-prompts-as-a-loop-target-design.md) §6.

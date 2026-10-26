@@ -161,6 +161,12 @@ def restore_instruction_revision(
             f"this agent's prompt is bound to {bound_path} in the template repo; "
             "edit it there, or ask an admin to unbind it",
         )
+    if _instructions_follow(agent_id) == "artifact":
+        raise _err(
+            409,
+            "instructions_follow_artifact",
+            "This agent follows an instruction artifact; restore an earlier version of the artifact instead",
+        )
     if target["text"] == (agent.get("system_prompt") or ""):
         raise _err(409, "revision_already_current", "The agent already follows this version of its instructions")
     latest = repo.latest(agent_id)
@@ -172,13 +178,13 @@ def restore_instruction_revision(
             "This agent is shared and the change came from a suggested change; restoring it needs the "
             "owner's and an admin's approval",
         )
-    agents_repo().update(
+    recorded = agents_repo().update(
         agent_id,
         system_prompt=target["text"],
         revision=RevisionMeta(source="rollback", by=user["id"], restored_from_id=revision_id),
     )
-    restored = repo.latest(agent_id)
-    if restored is None or restored["restored_from_id"] != revision_id:
+    restored = repo.get(agent_id, recorded["id"]) if recorded else None
+    if restored is None:
         raise _err(409, "revision_already_current", "The agent already follows this version of its instructions")
     from src.audit_helpers import log_safe
 
@@ -188,5 +194,7 @@ def restore_instruction_revision(
         resource=f"agent:{agent_id}",
         params={"revision_id": restored["id"], "restored_from_id": revision_id},
     )
-    return {**_summary(restored, _names([restored]), restored["id"]), "text": restored["text"]}
+    latest_now = repo.latest(agent_id)
+    current_id = latest_now["id"] if latest_now else restored["id"]
+    return {**_summary(restored, _names([restored]), current_id), "text": restored["text"]}
 
