@@ -403,7 +403,7 @@ GATED_PATHS: dict[str, str] = {
     "/channels/new": "chat_channels",
 }
 
-LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'))?"""
+LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
 _CODE_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)|~{3,}.*?~{3,}", re.DOTALL)
 
