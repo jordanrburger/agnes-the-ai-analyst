@@ -1823,6 +1823,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="open_counts",
+        purpose="rollout",
+        issue=5398,
+        introduced="2026-10-26",
+        config_keys=("features", "open_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Count opens of every artifact and hosted app, whatever its owner's tracking setting, and show "
+            "the counts (opens and distinct people) to everyone who can see the item: the artifacts list, "
+            "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
+            "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
+            "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "Postgres only. Read on every open and every list."
+        ),
+    ),
+    Switch(
         name="activity_leaderboard",
         purpose="config",
         config_keys=("instance", "activity_leaderboard"),

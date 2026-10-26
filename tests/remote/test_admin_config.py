@@ -335,6 +335,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
+    "open_counts": SweptFlag(("features", "open_counts")),
 }
 
 

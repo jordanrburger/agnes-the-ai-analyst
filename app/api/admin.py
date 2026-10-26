@@ -6639,6 +6639,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "open_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "open_counts", False),
+            "hint": (
+                "Count opens of every artifact and hosted app and show the counts to everyone who can see "
+                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
+                "only where the owner turned tracking on. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),
@@ -16601,19 +16610,12 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
     raises, just logs. The dedup entry is always released in `finally` so a
     failed run doesn't wedge the table out of ever being retried.
     """
-    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+    from src._profiler_worker import run_profiler_worker
+    from src._subprocess_runner import SubprocessJobError
 
     try:
         try:
-            profile = run_subprocess_job(
-                "src._profiler_worker",
-                {
-                    "table_name": name,
-                    "table_id": table_id,
-                    "parquet_path": parquet_target,
-                },
-                timeout_sec=60,
-            )
+            profile = run_profiler_worker(name, table_id, parquet_target, timeout_sec=60)
             profile_repo().save(table_id, profile)
         except SubprocessJobError as pe:
             logger.warning(

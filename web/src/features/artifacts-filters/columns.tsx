@@ -490,7 +490,7 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
   if (row.opens_total === null || row.opens_total === undefined)
     return {
       label: '—',
-      title: 'Readership is off for this artifact, or only its owner and managers can see it',
+      title: 'Opens are not counted for this item, or only its owner and managers can see them',
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0

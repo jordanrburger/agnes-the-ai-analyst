@@ -7,7 +7,7 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
     <AuthLayout
       asideSide="start"
       aside={
-        <div className="tw:flex tw:flex-1 tw:items-center tw:justify-center tw:bg-primary tw:px-8 tw:py-6 tw:text-white">
+        <div className="tw:flex tw:flex-1 tw:items-center tw:justify-center tw:bg-primary tw:px-8 tw:py-6 tw:text-primary-foreground">
           <div className="tw:max-w-[480px]">
             {features}
             <MadeBy />

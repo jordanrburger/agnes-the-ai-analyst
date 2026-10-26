@@ -183,6 +183,39 @@ def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, 
     assert reads == 0
 
 
+def test_a_signed_in_open_is_audited_once_per_window_and_an_anonymous_one_never(
+    client, published, pg_engine_at_head, monkeypatch
+):
+    from app.api import artifacts_reader
+    from src.audit_helpers import WindowedAuditGate
+    from src.repositories.audit_pg import AuditPgRepository
+
+    monkeypatch.setattr(artifacts_reader, "_VIEW_AUDIT_GATE", WindowedAuditGate(window_s=900))
+    monkeypatch.setattr("src.repositories.audit_repo", lambda: AuditPgRepository(pg_engine_at_head))
+    share = published["artifact"]["share_id"]
+    signed_in = {**published["commenter"], "x-forwarded-for": "203.0.113.7"}
+
+    assert client.get(f"/p/{share}").status_code == 200
+    assert client.get(f"/p/{share}", headers=signed_in).status_code == 200
+    assert client.get(f"/p/{share}/raw", headers=signed_in).status_code == 200
+
+    with pg_engine_at_head.connect() as conn:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT user_id, params, client_ip FROM audit_log "
+                    "WHERE action = 'artifact.view' AND resource = :resource"
+                ),
+                {"resource": f"artifact:{published['artifact']['id']}"},
+            )
+            .mappings()
+            .all()
+        )
+    assert [(r["user_id"], r["client_ip"], r["params"]) for r in rows] == [
+        (COMMENTER, "203.0.113.7", {"version": 2, "route": "page"})
+    ]
+
+
 def test_raw_is_byte_identical_to_the_stored_object(client, published):
     share = published["artifact"]["share_id"]
     version = published["repo"].get_version(published["artifact"]["id"], 2)

@@ -213,7 +213,7 @@ goes away when you publish or discard the working copy.
   that paragraph meanwhile. Your message, the selected text and the text of the whole document
   (without code, diagrams, web addresses behind links and images) are sent to the AI model
   your administrator configured, and the request counts against the same daily limit; a
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box. To
   change the whole document, select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
   under the selection and **Copy text** copies it.
@@ -892,7 +892,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, where your
+administrator has turned on open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
