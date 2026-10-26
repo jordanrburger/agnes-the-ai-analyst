@@ -4236,6 +4236,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-sources/{source_id}/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Source Instructions
+         * @description The instructions this MCP Source's server sent when Agnes last connected, and the approved text the model
+         *     receives. Nothing is delivered until an admin approves it; a change upstream is kept here and waits for a new
+         *     approval while the approved text stays in use.
+         */
+        get: operations["get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get"];
+        /**
+         * Approve Mcp Source Instructions
+         * @description Approve the instructions this MCP Source sent, so the model receives them wherever the caller sees the
+         *     source's tools. `received_sha` must name the text you reviewed; 409 when the source has sent different text
+         *     since.
+         */
+        put: operations["approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put"];
+        post?: never;
+        /**
+         * Revoke Mcp Source Instructions
+         * @description Stop delivering this MCP Source's instructions to the model. The received text stays on record.
+         */
+        delete: operations["revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources/{source_id}/introspect": {
         parameters: {
             query?: never;
@@ -21513,6 +21545,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/passthrough/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Passthrough Instructions
+         * @description The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as
+         *     one block the stdio MCP server (``agnes mcp``) adds to its own server instructions.
+         */
+        get: operations["list_passthrough_instructions_api_mcp_passthrough_instructions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/passthrough/sources/{source_id}": {
         parameters: {
             query?: never;
@@ -36980,6 +37033,11 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /** ApproveInstructionsRequest */
+        ApproveInstructionsRequest: {
+            /** Received Sha */
+            received_sha: string;
+        };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
             /** Archived */
@@ -51715,6 +51773,7 @@ export interface components {
             has_vault_secret: boolean;
             /** Id */
             id: string;
+            instructions?: components["schemas"]["MCPSourceInstructions"] | null;
             last_check?: components["schemas"]["MCPSourceLastCheck"];
             /** Name */
             name?: string | null;
@@ -51783,6 +51842,65 @@ export interface components {
             skipped_disabled: number;
             /** Total */
             total: number;
+        };
+        /**
+         * MCPSourceInstructions
+         * @description What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+         *     text an admin approved for delivery to the model.
+         */
+        MCPSourceInstructions: {
+            /**
+             * Approved
+             * @default false
+             */
+            approved: boolean;
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /**
+             * Approved Is Current
+             * @default false
+             */
+            approved_is_current: boolean;
+            /** Approved Text */
+            approved_text?: string | null;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /**
+             * Limit Chars
+             * @default 0
+             */
+            limit_chars: number;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Received At */
+            received_at?: string | null;
+            /**
+             * Received Chars
+             * @default 0
+             */
+            received_chars: number;
+            /** Received Sha */
+            received_sha?: string | null;
+            /**
+             * Received Text
+             * @default
+             */
+            received_text: string;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** MCPSourceIntrospection */
         MCPSourceIntrospection: {
@@ -56151,6 +56269,17 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /**
+         * PassthroughInstructionsDTO
+         * @description The approved MCP Source instructions for the sources whose tools the caller sees, composed.
+         */
+        PassthroughInstructionsDTO: {
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
         };
         /**
          * PassthroughToolDTO
@@ -77594,6 +77723,149 @@ export interface operations {
             path: {
                 source_id: string;
                 group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveInstructionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
             };
             cookie?: never;
         };
@@ -111770,6 +112042,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_passthrough_instructions_api_mcp_passthrough_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassthroughInstructionsDTO"];
                 };
             };
             /** @description Not authenticated */

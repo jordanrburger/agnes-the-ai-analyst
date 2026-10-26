@@ -2647,6 +2647,14 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    try:
+        from cli.mcp._dynamic_passthrough import add_source_instructions
+
+        add_source_instructions(mcp)
+    except Exception as exc:
+        import sys as _sys
+
+        print(f"[agnes mcp] MCP Source instructions skipped: {exc}", file=_sys.stderr)
     if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
         registered = _registered_tools()
         for name in builtin_tool_names:

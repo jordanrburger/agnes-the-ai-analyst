@@ -151,6 +151,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
     "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
     "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
+    "PUT /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.approve",
+    "DELETE /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.revoke",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -1402,6 +1404,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/instructions": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
@@ -2009,6 +2012,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
+    "GET /api/mcp/passthrough/instructions": "exempt:ui_support",
     # -- app.api.mcp_streamable --
     "GET /.well-known/oauth-authorization-server": "exempt:static",
     "GET /.well-known/oauth-authorization-server/api/mcp/http": "exempt:static",

@@ -114,6 +114,12 @@ class PassthroughToolDTO(BaseModel):
     sign_in: Literal["shared", "personal", "personal_oauth"] = "shared"
 
 
+class PassthroughInstructionsDTO(BaseModel):
+    """The approved MCP Source instructions for the sources whose tools the caller sees, composed."""
+
+    instructions: str = ""
+
+
 class InvokeRequest(BaseModel):
     arguments: dict[str, Any] = {}
     for_model: bool = False
@@ -385,6 +391,26 @@ async def list_passthrough_tools(
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     return docker_listing(authority).entries
+
+
+@router.get("/instructions", response_model=PassthroughInstructionsDTO)
+def list_passthrough_instructions(
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> PassthroughInstructionsDTO:
+    """The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as
+    one block the stdio MCP server (``agnes mcp``) adds to its own server instructions."""
+    from src import mcp_source_instructions
+
+    if not mcp_source_instructions.enabled():
+        raise HTTPException(status_code=404, detail="not_found")
+    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
+    entries = docker_listing(authority).entries
+    names = {entry.source_id: entry.source_name for entry in entries}
+    rows = [{"source_id": entry.source_id, "exposed_name": entry.exposed_name} for entry in entries]
+    visible = mcp_source_instructions.visible_sources(rows, names, prefixed=True)
+    block = mcp_source_instructions.block_for(visible)
+    return PassthroughInstructionsDTO(instructions=block)
 
 
 @router.get("/sources/{source_id}", response_model=SourceDetailDTO)

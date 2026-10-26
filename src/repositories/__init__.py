@@ -324,6 +324,7 @@ __all__ = [
     "session_saved_views_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
+    "mcp_source_instructions_repo",
     "mcp_source_member_access_repo",
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
@@ -1251,6 +1252,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "mcp_source_status": {
         PG: ("src.repositories.mcp_source_status_pg", "MCPSourceStatusPgRepository"),
+    },
+    "mcp_source_instructions": {
+        PG: ("src.repositories.mcp_source_instructions_pg", "MCPSourceInstructionsPgRepository"),
     },
     # Per-agent execution profiles (0151_agent_execution_profiles) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -2311,6 +2315,10 @@ def mcp_source_member_access_repo() -> Any:
 
 def mcp_source_status_repo() -> Any:
     return _build("mcp_source_status")
+
+
+def mcp_source_instructions_repo() -> Any:
+    return _build("mcp_source_instructions")
 
 
 # Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.

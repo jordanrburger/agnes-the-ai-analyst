@@ -1026,6 +1026,17 @@ def _observe_success(source: Dict[str, Any], probe: _Probe, pinned: Optional[Pin
     )
 
 
+def _capture_instructions(source: Dict[str, Any], session: Any, pinned: Optional[PinnedConnection]) -> None:
+    if pinned is not None:
+        return
+    from src import mcp_source_instructions
+
+    try:
+        mcp_source_instructions.capture(source.get("id"), getattr(session, "initialize_result", None))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not capture the instructions of mcp source %s", source.get("id"), exc_info=True)
+
+
 def _source_fingerprint(source: Dict[str, Any], pinned: Optional[PinnedConnection]) -> Optional[str]:
     if pinned is not None:
         return None
@@ -1207,6 +1218,7 @@ async def list_tools_async(
             probe.phase = "call"
             result = await session.list_tools()
             probe.phase = "response"
+            _capture_instructions(source, session, pinned)
             out: List[ToolInfo] = []
             allowed = _pinned_allowlist() if pinned is not None else None
             for t in result.tools:
@@ -1294,6 +1306,7 @@ async def call_tool_async(
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
             probe.phase = "response"
+            _capture_instructions(source, session, pinned)
             outcome = _to_call_result(
                 result.content,
                 structured=result.structured_content,

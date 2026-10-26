@@ -1518,6 +1518,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
     ),
+    "mcp_source.instructions.approve": AuditEvent(
+        "mcp_source.instructions.approve",
+        "mutation",
+        "An admin approved the instructions an MCP source sent, so the model receives them with its tools.",
+    ),
+    "mcp_source.instructions.revoke": AuditEvent(
+        "mcp_source.instructions.revoke",
+        "mutation",
+        "An admin stopped delivering an MCP source's instructions to the model.",
+    ),
     "mcp_source.tools.discovered": AuditEvent(
         "mcp_source.tools.discovered",
         "mutation",

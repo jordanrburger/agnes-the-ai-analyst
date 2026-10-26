@@ -29,7 +29,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
-from mcp.types import CallToolResult, ListToolsResult, ToolAnnotations
+from mcp.types import CallToolResult, InitializeResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from starlette.concurrency import run_in_threadpool
 
@@ -68,6 +68,7 @@ _SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SDK_LIST_TOOLS_ATTR = "_agnes_sdk_list_tools"
 _SDK_CALL_TOOL_ATTR = "_agnes_sdk_call_tool"
 _TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
+_SOURCE_INSTRUCTIONS_ATTR = "_agnes_source_instructions"
 _UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
 
 
@@ -683,6 +684,17 @@ def install_passthrough(
             logger.exception("passthrough tools/list failed; listing no passthrough tools")
             return []
 
+    def _source_instructions() -> str:
+        from src import mcp_source_instructions
+
+        if not mcp_source_instructions.enabled():
+            return ""
+        caller_agent_id = caller_agent_fn() if caller_agent_fn else None
+        catalog = passthrough_catalog(_is_foundation)
+        rows = _visible_catalog_rows(catalog, _caller(), caller_agent_id)
+        names = {sid: str(source.get("name") or sid) for sid, source in catalog.sources.items()}
+        return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
+
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
             all_tools,
@@ -758,6 +770,31 @@ def install_passthrough(
             for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
         }
         return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+
+    async def _add_source_instructions(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        result = await call_next(ctx)
+        if ctx.method != "initialize":
+            return result
+        from src.mcp_source_instructions import with_source_block
+
+        try:
+            block = await asyncio.to_thread(_source_instructions)
+        except Exception:
+            logger.exception("MCP Source instructions could not be composed; initializing without them")
+            return result
+        if not block:
+            return result
+        if isinstance(result, InitializeResult):
+            return result.model_copy(update={"instructions": with_source_block(result.instructions, block)})
+        if isinstance(result, dict):
+            return {**result, "instructions": with_source_block(result.get("instructions"), block)}
+        return result
+
+    previous_instructions = mcp_instance.__dict__.get(_SOURCE_INSTRUCTIONS_ATTR)
+    if previous_instructions in mcp_instance.middleware:
+        mcp_instance.middleware.remove(previous_instructions)
+    mcp_instance.__dict__[_SOURCE_INSTRUCTIONS_ATTR] = _add_source_instructions
+    mcp_instance.middleware.append(_add_source_instructions)
 
     previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
     if previous_filter in mcp_instance.middleware:
