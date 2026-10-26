@@ -167,6 +167,7 @@ jobs:
           [ "$conclusion" = success ] || { echo "::error::tag-release ended $conclusion: $url; repair it as docs/RELEASING.md describes, then open the back-merge by hand"; exit 1; }
 
       - name: Open the back-merge to main
+        id: backmerge
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -187,3 +188,18 @@ jobs:
           url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$HEAD_BRANCH" \
             --title "release: ${VERSION}" --label release-cut --body-file "$RUNNER_TEMP/body.md")"
           echo "Back-merge: $url" >> "$GITHUB_STEP_SUMMARY"
+          pr="${url##*/}"
+          [[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::could not read the back-merge PR number from '${url:-no output}'"; exit 1; }
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+      - name: Approve the back-merge now
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.backmerge.outputs.pr }}
+        run: |
+          set -euo pipefail
+          url="$(gh workflow run release-cut-approve.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="$PR")" \
+            || { echo "::error::could not dispatch release-cut-approve.yml for #$PR; its */10 schedule approves it on the next poll, or run: gh workflow run release-cut-approve.yml -f pr=$PR"; exit 1; }
+          run_id="${url##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which release-cut-approve run the dispatch started (${url:-no output}); its */10 schedule approves #$PR on the next poll"; exit 1; }
+          echo "Approval of #$PR: $url" >> "$GITHUB_STEP_SUMMARY"

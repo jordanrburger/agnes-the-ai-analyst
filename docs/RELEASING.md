@@ -500,8 +500,9 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
    `release.yml` from building a `:dev` image for it), and stops on anything but success;
 5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
    Release, the `:vYYYY.W.P` build and its `smoke-test`;
-6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
-   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
+   `release-cut-approve.yml` for it, which approves it at once (its `*/10` schedule is the fallback);
+   a person queues it like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
