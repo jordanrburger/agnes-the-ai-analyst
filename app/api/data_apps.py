@@ -181,7 +181,7 @@ _RECONCILE_PENDING = "reconcile-pending"
 # mirrors the documented defaults in config/instance.yaml.example so an
 # operator who only sets `enabled: true` still gets a working feature.
 _CONFIG_DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "subdomain_base": "",
     # Serve hosted apps on the MAIN origin (same origin as the Agnes `/api`)?
     # OFF by default, deliberately: a hosted app runs user-authored JS, and on
