@@ -179,7 +179,10 @@ def search(
         elif t == "plugin":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] plug {label}: {(r.get('description') or '')[:110]}"
-        else:
+        elif t == "table":
             line = f"[{r.get('score')}] tbl  {r.get('name')} — {r.get('pivot_hint')}"
+        else:
+            label = r.get("title") or r.get("display_name") or r.get("name") or r.get("id") or "?"
+            line = f"[{r.get('score')}] {str(t or '?')[:4]:<4} {label}"
         typer.echo(line + _open_suffix(r))
     typer.echo(sources_line)
