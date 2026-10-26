@@ -81,7 +81,8 @@ def labels_of(finding: dict) -> list[str]:
 
 
 def shown(value) -> str:
-    return "<withheld: secret-like>" if find_secrets(str(value)) else str(value)
+    items = value if isinstance(value, list) else [value]
+    return "<withheld: secret-like>" if any(find_secrets(str(item)) for item in items) else str(value)
 
 
 def evidence_paths(run: Path, finding: dict) -> list[str]:
@@ -630,7 +631,12 @@ def main() -> None:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise SystemExit("another linear_issues.py run holds this run's lock") from None
-    rows = plan(args)
+    try:
+        rows = plan(args)
+    except OSError as error:
+        raise SystemExit(
+            f"cannot read run files ({type(error).__name__}, errno {error.errno}); check permissions"
+        ) from None
     for row in rows:
         title = "<secret-like title withheld>" if row["title"] and find_secrets(row["title"]) else row["title"][:90]
         print(f"{row['finding']:8} {row['action']:7} {row['priority']:7} {row['target'] or '-':9} {title}")
