@@ -166,8 +166,10 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
-def _apps_page_available() -> bool:
-    return not get_artifacts_apps_merged_enabled() or _data_apps_nav_enabled()
+def _sharepoint_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("sharepoint"))
 
 
 def _artifact_web_editor_available() -> bool:
@@ -235,7 +237,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
-    "apps_page": _apps_page_available,
+    "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -251,7 +253,6 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
-        "apps_page",
         "password_provider",
         "password_change",
     }
