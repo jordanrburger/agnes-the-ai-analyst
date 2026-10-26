@@ -9,6 +9,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 PRIORITY = {"urgent": 1, "high": 2, "medium": 3, "low": 4}
 CLASS_LABEL = {
@@ -203,7 +204,10 @@ def issue_body(
     else:
         lines.append("Paths relative to the run directory on the operator's machine:")
     lines.append("")
-    lines += [f"* `{p}`" for p in rel_paths if (Path(meta["run_dir"]) / p).is_file()] or ["* none recorded"]
+    attached = [
+        p for p in rel_paths if (Path(meta["run_dir"]) / p).is_file() and not is_archive(Path(meta["run_dir"]) / p)
+    ]
+    lines += [f"* `{p}`" for p in attached] or ["* none recorded"]
     lines += [
         "",
         (
@@ -413,7 +417,14 @@ def plan(args) -> list[dict]:
             continue
         rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
     for fid, finding in sorted(all_findings.items()):
-        if args.priority and fid not in plain_all and finding.get("status") not in CLOSED and fid not in already:
+        unfiltered = SimpleNamespace(priority=None, confirmed_only=args.confirmed_only)
+        if (
+            args.priority
+            and fid not in plain_all
+            and fid not in grouped
+            and fid not in already
+            and eligible(fid, finding, None, unfiltered, mapping.get(fid))
+        ):
             deferred.append(fid)
             continue
         if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args, mapping.get(fid)):
