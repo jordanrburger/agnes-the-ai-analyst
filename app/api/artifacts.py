@@ -1585,35 +1585,34 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     data token enforces (``409 audience_exceeded`` otherwise)."""
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
-    from src.artifacts.live_data import live_data_service
+    from src.artifacts.live_data import live_data_service, request_reads
 
     user, pub, level = ctx
     try:
         require_audience(pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    live = live_data_service()
-    manifest = live.manifest_for(pub)
-    # Editors see each query's SQL (the detail page's Data table expands a
-    # row to it); a reader gets names and freshness only, as on the reader host.
-    if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
-        sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
-        for entry in manifest["queries"]:
-            entry["sql"] = sql_by_name.get(entry["name"])
-    snapshots = {
-        entry["name"]: live.snapshot(pub, entry["name"])
-        for entry in manifest["queries"]
-        if pub.get("data_mode") == "shared"
-    }
-    for name, snapshot in snapshots.items():
-        if snapshot is not None:
-            snapshot["verification_detail"] = live.verification_detail(
-                pub,
-                name,
-                user if isinstance(user, dict) else None,
-                (snapshot.get("verification") or {}).get("result_id"),
-            )
-    return {**manifest, "snapshots": snapshots}
+    with request_reads():
+        live = live_data_service()
+        manifest = live.manifest_for(pub)
+        if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
+            sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
+            for entry in manifest["queries"]:
+                entry["sql"] = sql_by_name.get(entry["name"])
+        snapshots = {
+            entry["name"]: live.snapshot(pub, entry["name"])
+            for entry in manifest["queries"]
+            if pub.get("data_mode") == "shared"
+        }
+        for name, snapshot in snapshots.items():
+            if snapshot is not None:
+                snapshot["verification_detail"] = live.verification_detail(
+                    pub,
+                    name,
+                    user if isinstance(user, dict) else None,
+                    (snapshot.get("verification") or {}).get("result_id"),
+                )
+        return {**manifest, "snapshots": snapshots}
 
 
 @router.post(
@@ -1760,11 +1759,13 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     still answers ``200`` with its rows emptied out, which without ``error``
     would read indistinguishably from "the query ran and found nothing"."""
     from src.artifacts.agent_access import read_query
+    from src.artifacts.live_data import request_reads
 
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user, http_request=request)
+        with request_reads():
+            return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

@@ -83,6 +83,58 @@ _LAPSE_TEXT = {
 }
 
 
+class _PinnedRegistry:
+    def __init__(self, repo: Any) -> None:
+        self._repo = repo
+        self._rows: list[dict] | None = None
+
+    def list_all(self) -> list[dict]:
+        if self._rows is None:
+            self._rows = list(self._repo.list_all())
+        return list(self._rows)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._repo, name)
+
+
+class _RequestReads:
+    def __init__(self) -> None:
+        self.registries: dict[int, _PinnedRegistry] = {}
+        self.manifests: dict[tuple, Manifest] = {}
+
+    def registry(self, repo: Any) -> _PinnedRegistry:
+        pinned = self.registries.get(id(repo))
+        if pinned is None:
+            pinned = self.registries[id(repo)] = _PinnedRegistry(repo)
+        return pinned
+
+
+_REQUEST_READS: contextvars.ContextVar[_RequestReads | None] = contextvars.ContextVar(
+    "artifact_data_request_reads", default=None
+)
+
+
+@contextlib.contextmanager
+def request_reads() -> Iterator[None]:
+    if _REQUEST_READS.get() is not None:
+        yield
+        return
+    token = _REQUEST_READS.set(_RequestReads())
+    try:
+        yield
+    finally:
+        _REQUEST_READS.reset(token)
+
+
+@contextlib.contextmanager
+def _fresh_reads() -> Iterator[None]:
+    token = _REQUEST_READS.set(None)
+    try:
+        yield
+    finally:
+        _REQUEST_READS.reset(token)
+
+
 def _aware(value: Any) -> datetime | None:
     if not isinstance(value, datetime):
         return None
@@ -188,7 +240,8 @@ class LiveDataService:
             from src.repositories import table_registry_repo
 
             self._catalog = table_registry_repo()
-        return self._catalog
+        reads = _REQUEST_READS.get()
+        return self._catalog if reads is None else reads.registry(self._catalog)
 
     # ------------------------------------------------------------------
     # reading
@@ -201,6 +254,15 @@ class LiveDataService:
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
+        reads = _REQUEST_READS.get()
+        if reads is None:
+            return self._load_manifest(artifact)
+        key = (artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
+        if key not in reads.manifests:
+            reads.manifests[key] = self._load_manifest(artifact)
+        return reads.manifests[key]
+
+    def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
@@ -743,6 +805,10 @@ class LiveDataService:
         }
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
+        with _fresh_reads():
+            return self._refresh_viewer(artifact, viewer=viewer, http_request=http_request)
+
+    def _refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
         self.refuse_view_as_passthrough(artifact, viewer)
@@ -2255,4 +2321,4 @@ def live_data_service() -> LiveDataService:
     )
 
 
-__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service"]
+__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service", "request_reads"]

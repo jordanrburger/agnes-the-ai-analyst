@@ -3248,8 +3248,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     and descriptions, never rows) but carries none of this reader's cached
     state — not even a row count — plus ``held`` with the reason the reader
     chrome shows."""
+    from src.artifacts.live_data import request_reads
+
     hold = _viewer_hold(ctx)
-    manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    with request_reads():
+        manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
     if hold or ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
         # view-as session on a shared snapshot (read-only by design), nor a
@@ -3330,7 +3333,10 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
-    snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
+    from src.artifacts.live_data import request_reads
+
+    with request_reads():
+        snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
