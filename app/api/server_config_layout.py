@@ -2072,6 +2072,15 @@ FIELDS: dict[str, _Field] = {
         "and with agnes desktop download. Off by default.",
         "control": "toggle",
     },
+    "features.marketplace_manifest_dir": {
+        "label": "Marketplace manifest folder",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Lets a registered marketplace read its manifest from a folder of its repository instead of "
+        "the root, set with agnes admin marketplace set-manifest-dir. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",

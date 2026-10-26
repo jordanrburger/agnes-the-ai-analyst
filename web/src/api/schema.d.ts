@@ -43489,6 +43489,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /** Ref */
@@ -52552,6 +52554,8 @@ export interface components {
             last_error?: string | null;
             /** Last Synced At */
             last_synced_at?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /**
@@ -66752,6 +66756,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name?: string | null;
             /** Ref */

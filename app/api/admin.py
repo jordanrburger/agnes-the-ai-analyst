@@ -6887,6 +6887,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request."
             ),
         },
+        "marketplace_manifest_dir": {
+            "kind": "bool",
+            "default": _flag_default("features", "marketplace_manifest_dir", False),
+            "hint": (
+                "Marketplace manifest folder: a registered marketplace can name manifest_dir, "
+                "a folder of its repository whose .claude-plugin/marketplace.json Agnes reads "
+                "instead of the root one. OFF by default. Off: the API refuses to set it and "
+                "a marketplace with a stored value serves none of its plugins until it syncs "
+                "from the root manifest. Read at every sync and request."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),

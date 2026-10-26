@@ -21,12 +21,15 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.resource_types import ResourceType
 from app.secrets import persist_overlay_token
+from app.switches import switch_value
 from src.marketplace import (
+    MANIFEST_DIR_SWITCH,
     MarketplaceNotFound,
     MarketplaceNotSyncable,
     delete_marketplace_dir,
     is_valid_ref,
     is_valid_slug,
+    normalize_manifest_dir,
     parse_token_expiry,
     sync_marketplaces,
     sync_one,
@@ -92,6 +95,7 @@ class CreateMarketplaceRequest(BaseModel):
     # v87: pin to a fixed tag name or full 40-char commit SHA (#781).
     # Mutually exclusive with `branch` — validated in create_marketplace.
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     token: str | None = None
     token_expires_at: str | None = None
@@ -111,6 +115,7 @@ class UpdateMarketplaceRequest(BaseModel):
     # None = leave untouched; empty string = clear the pin; non-empty = set.
     # Mutually exclusive with `branch` — validated in update_marketplace.
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     # None = leave untouched; empty string = clear token; non-empty = rotate
     token: str | None = None
@@ -129,6 +134,7 @@ class MarketplaceResponse(BaseModel):
     branch: str | None = None
     # v87: currently-pinned tag/commit ref, if any (#781).
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     registered_by: str | None = None
     registered_at: str | None = None
@@ -182,6 +188,21 @@ def _validate_branch_ref_pair(branch: str | None, ref: str | None) -> None:
         )
 
 
+def _manifest_dir_or_400(value: str | None) -> str | None:
+    try:
+        manifest_dir = normalize_manifest_dir(value)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    if manifest_dir is not None and not switch_value(MANIFEST_DIR_SWITCH):
+        raise HTTPException(
+            status_code=400,
+            detail=f"manifest_dir needs the {MANIFEST_DIR_SWITCH} switch, which is off on this instance",
+        )
+    if manifest_dir is not None and not use_pg():
+        raise RequiresPostgresBackend("marketplace.manifest_dir")
+    return manifest_dir
+
+
 def _validate_clone_userinfo(url: str) -> None:
     """400 when the clone URL's ``user[:pass]@`` part is unusable.
 
@@ -224,6 +245,7 @@ def _to_response(row: dict, plugin_count: int = 0, provenance: dict | None = Non
         url=row["url"],
         branch=row.get("branch"),
         ref=row.get("ref"),
+        manifest_dir=row.get("manifest_dir"),
         description=row.get("description"),
         registered_by=row.get("registered_by"),
         registered_at=str(row["registered_at"]) if row.get("registered_at") else None,
@@ -385,6 +407,7 @@ async def create_marketplace(
     branch = (payload.branch or "").strip() or None
     ref = (payload.ref or "").strip() or None
     _validate_branch_ref_pair(branch, ref)
+    manifest_dir = _manifest_dir_or_400(payload.manifest_dir)
 
     # v32: curator is mandatory at create time. Validation lives here (not in
     # DB schema) so legacy rows that pre-date the column survive — admins
@@ -436,6 +459,8 @@ async def create_marketplace(
     )
     if expires_at is not None:
         repo.set_token_expiry(slug, expires_at)
+    if manifest_dir is not None:
+        repo.set_manifest_dir(slug, manifest_dir)
     _audit(
         conn,
         user["id"],
@@ -445,6 +470,7 @@ async def create_marketplace(
             "url": payload.url,
             "has_token": bool(payload.token),
             "token_expires_at": expires_at.isoformat() if expires_at else None,
+            "manifest_dir": manifest_dir,
         },
     )
     return _to_response(repo.get(slug), provenance=token_provenance([slug]).get(slug))
@@ -507,6 +533,9 @@ async def update_marketplace(
     # just touched) — an admin who only PATCHes `branch` while a `ref` pin
     # from an earlier request is still on the row must also be caught here.
     _validate_branch_ref_pair(updated["branch"], updated["ref"])
+    manifest_dir_change: tuple[str | None] | None = None
+    if payload.manifest_dir is not None:
+        manifest_dir_change = (_manifest_dir_or_400(payload.manifest_dir),)
     if payload.description is not None:
         updated["description"] = payload.description
         changed["description"] = payload.description
@@ -583,6 +612,9 @@ async def update_marketplace(
     if expiry_change is not None and (expiry_change[0] is not None or existing.get("token_expires_at") is not None):
         repo.set_token_expiry(marketplace_id, expiry_change[0])
         changed["token_expires_at"] = expiry_change[0].isoformat() if expiry_change[0] else None
+    if manifest_dir_change is not None and manifest_dir_change[0] != existing.get("manifest_dir"):
+        repo.set_manifest_dir(marketplace_id, manifest_dir_change[0])
+        changed["manifest_dir"] = manifest_dir_change[0]
     _audit(conn, user["id"], "marketplace.update", marketplace_id, changed)
     counts = marketplace_plugins_repo().count_by_marketplace()
     return _to_response(

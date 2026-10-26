@@ -29233,6 +29233,17 @@
             ],
             "title": "Description"
           },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -54647,6 +54658,17 @@
               }
             ],
             "title": "Last Synced At"
+          },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
           },
           "name": {
             "title": "Name",
@@ -97214,6 +97236,17 @@
               }
             ],
             "title": "Description"
+          },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
           },
           "name": {
             "anyOf": [
