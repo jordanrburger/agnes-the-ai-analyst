@@ -16551,19 +16551,12 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
     raises, just logs. The dedup entry is always released in `finally` so a
     failed run doesn't wedge the table out of ever being retried.
     """
-    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+    from src._profiler_worker import run_profiler_worker
+    from src._subprocess_runner import SubprocessJobError
 
     try:
         try:
-            profile = run_subprocess_job(
-                "src._profiler_worker",
-                {
-                    "table_name": name,
-                    "table_id": table_id,
-                    "parquet_path": parquet_target,
-                },
-                timeout_sec=60,
-            )
+            profile = run_profiler_worker(name, table_id, parquet_target, timeout_sec=60)
             profile_repo().save(table_id, profile)
         except SubprocessJobError as pe:
             logger.warning(

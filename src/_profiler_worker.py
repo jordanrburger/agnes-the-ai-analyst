@@ -4,8 +4,7 @@ Invoked from `app/api/sync.py` profile loop via
 ``python -m src._profiler_worker`` with JSON args on stdin.
 
 Why a separate worker process: ``profile_table`` opens a DuckDB
-connection that allocates anon mmap arenas for query buffers (capped at
-2 GiB by ``SET memory_limit`` since PR #434). When called repeatedly in
+connection that allocates anon mmap arenas for query buffers. When called repeatedly in
 a loop inside the same Python interpreter, those arenas don't reliably
 return to the OS between iterations — Python's allocator keeps them in
 its free-list, libc's malloc keeps them in its heap, and after N
@@ -36,8 +35,33 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
+
+
+def run_profiler_worker(table_name: str, table_id: str, parquet_path: str, *, timeout_sec: int) -> Any:
+    from src._subprocess_runner import run_subprocess_job
+    from src.db import _get_state_dir
+
+    spill_parent = _get_state_dir() / "duckdb-tmp"
+    spill_parent.mkdir(parents=True, exist_ok=True)
+    spill_dir = tempfile.mkdtemp(prefix="profiler-", dir=spill_parent)
+    try:
+        return run_subprocess_job(
+            "src._profiler_worker",
+            {
+                "table_name": table_name,
+                "table_id": table_id,
+                "parquet_path": parquet_path,
+                "spill_dir": spill_dir,
+            },
+            timeout_sec=timeout_sec,
+        )
+    finally:
+        shutil.rmtree(spill_dir, ignore_errors=True)
 
 
 def main() -> int:
@@ -60,9 +84,10 @@ def main() -> int:
     table_name = args["table_name"]
     table_id = args["table_id"]
     parquet_path = Path(args["parquet_path"])
+    spill_dir = Path(args["spill_dir"]) if args.get("spill_dir") else None
 
     table_info = TableInfo(name=table_name, table_id=table_id)
-    profile = profile_table(table_info, parquet_path, [], {}, {})
+    profile = profile_table(table_info, parquet_path, [], {}, {}, spill_dir=spill_dir)
     # default=str matches the parent-side profile writer (src/profiler.py) —
     # DECIMAL/NUMERIC columns yield decimal.Decimal stats that json.dumps
     # cannot serialize natively.

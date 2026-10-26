@@ -38,6 +38,13 @@ __all__ = ["quote_ident"]
 # ---------------------------------------------------------------------------
 # Profiler configuration (loaded from instance.yaml, with defaults)
 # ---------------------------------------------------------------------------
+def _valid_sample_size(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    logger.warning("Invalid profiler.sample_size %r: expected a positive integer. Using 500000.", value)
+    return 500_000
+
+
 def _load_profiler_config():
     """Load profiler config from instance.yaml with sensible defaults."""
     try:
@@ -46,7 +53,7 @@ def _load_profiler_config():
         profiler_cfg = get_value("profiler", default=None) or {}
 
         return {
-            "sample_size": profiler_cfg.get("sample_size", 500_000),
+            "sample_size": _valid_sample_size(profiler_cfg.get("sample_size", 500_000)),
             "max_categorical_distinct": profiler_cfg.get("max_categorical_distinct", 50),
             "top_values_limit": profiler_cfg.get("top_values_limit", 10),
             "histogram_bins": profiler_cfg.get("histogram_bins", 15),
@@ -609,10 +616,6 @@ def _batch_base_stats(
     view_name: str,
     columns: list[str],
 ) -> dict[str, tuple[int, int]]:
-    """Get non_null and unique counts for all columns in a single query.
-
-    Returns: {col_name: (non_null_count, unique_count)}
-    """
     if not columns:
         return {}
 
@@ -635,10 +638,6 @@ def _batch_numeric_stats(
     view_name: str,
     numeric_cols: list[str],
 ) -> dict[str, dict[str, Any]]:
-    """Get aggregate statistics for all numeric columns in a single query.
-
-    DuckDB aggregations ignore NULLs, so no WHERE filter needed.
-    """
     if not numeric_cols:
         return {}
 
@@ -809,6 +808,7 @@ def profile_table(
     sync_state: dict[str, Any],
     metrics_map: dict[str, list[str]],
     metric_file_map: dict[str, str] | None = None,
+    spill_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Profile a single table and return its complete profile dict.
 
@@ -822,6 +822,8 @@ def profile_table(
     con = _open_duckdb(":memory:")
 
     _apply_memory_caps(con, _PROFILER_MEMORY_LIMIT, label="profiler")
+    if spill_dir is not None:
+        con.execute(f"SET temp_directory='{str(spill_dir).replace(chr(39), chr(39) * 2)}'")
 
     # Determine read expression. Use a recursive ``**`` glob so a directory of
     # parquets is read whether they are flat (``<dir>/*.parquet``) or nested in
@@ -841,9 +843,13 @@ def profile_table(
     if sampled:
         sample_pct = 100.0 * SAMPLE_SIZE / total_rows
         con.execute(
-            f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {sample_pct:.6f}% (bernoulli)"
+            f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {sample_pct!r}% (bernoulli)"
         )
         working_rows = con.execute(f"SELECT COUNT(*) FROM {view_name}").fetchone()[0]
+        if working_rows == 0:
+            con.execute(f"DROP TABLE {view_name}")
+            con.execute(f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {SAMPLE_SIZE} ROWS")
+            working_rows = con.execute(f"SELECT COUNT(*) FROM {view_name}").fetchone()[0]
     else:
         con.execute(f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr}")
         working_rows = total_rows
