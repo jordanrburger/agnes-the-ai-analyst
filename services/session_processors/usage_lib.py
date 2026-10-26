@@ -150,14 +150,17 @@ _LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-rem
 def is_typed_prompt(turn: dict) -> bool:
     if turn.get("type") != "user" or turn.get("isMeta") is True or turn.get("isCompactSummary") is True:
         return False
-    origin = turn.get("origin")
-    if isinstance(origin, dict) and origin.get("kind", "human") != "human":
-        return False
     msg = turn.get("message")
     if not isinstance(msg, dict) or msg.get("role", "user") != "user":
         return False
-    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(_user_text_parts(msg.get("content")))).lstrip()
-    return bool(text) and not text.startswith(_INJECTED_PROMPT_PREFIXES)
+    parts = _user_text_parts(msg.get("content"))
+    if not parts:
+        return False
+    origin = turn.get("origin")
+    if isinstance(origin, dict):
+        return origin.get("kind", "human") == "human"
+    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
+    return not text.startswith(_INJECTED_PROMPT_PREFIXES)
 
 
 def _typed_chat_command(text_parts: list[str]) -> str | None:

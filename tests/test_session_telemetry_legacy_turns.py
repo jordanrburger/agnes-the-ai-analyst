@@ -35,10 +35,14 @@ def _summary(turns):
     return compute_summary(turns, events)
 
 
-def _telemetry_turns(name, include_agents):
+def _telemetry_events(name):
     logs = [r for s, b in batches(name) if s == "logs" for r in decode_logs(b)]
     spans = [x for s, b in batches(name) if s == "traces" for x in decode_traces(b)]
-    events = events_from_logs(logs) + events_from_spans(spans) + codex.events_from_logs(logs)
+    return events_from_logs(logs) + events_from_spans(spans) + codex.events_from_logs(logs)
+
+
+def _telemetry_turns(name, include_agents, events=None):
+    events = events or _telemetry_events(name)
     sid = events[0].client_session_id
     rows = rows_from_events(events, source="telemetry")
     return legacy_turns(rows, client_session_id=sid, include_agents=include_agents)
@@ -74,6 +78,16 @@ def test_prompts_count_only_what_the_person_typed():
         assert _summary(transcript_lines(name))["user_messages"] == 1, name
     for name in ("codex_basic", "codex_multi"):
         assert _summary(convert(transcript_lines(name)))["user_messages"] == 1, name
+
+
+def test_a_private_session_keeps_its_prompt_count():
+    from src.repositories.client_sessions_pg import _private_event
+
+    for name in ("claude_slash", "claude_subagent_tool"):
+        scrubbed = [_private_event(e) for e in _telemetry_events(name)]
+        assert not any(e.content for e in scrubbed if e.kind == "prompt")
+        turns = _telemetry_turns(name, include_agents=False, events=scrubbed)
+        assert _summary(turns)["user_messages"] == 1, name
 
 
 def test_with_agents_the_tool_calls_are_the_main_and_the_subagent_files():
