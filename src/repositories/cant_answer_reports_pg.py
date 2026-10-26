@@ -249,23 +249,41 @@ class CantAnswerReportsPgRepository:
             "all": "",
         }[state]
         terms = _fold(q).split()
-        params: dict[str, Any] = {} if terms else {"limit": limit + 1, "offset": offset}
-        page = "" if terms else " LIMIT :limit OFFSET :offset"
+        order = (
+            f"ORDER BY (p.status IN {OPEN_SQL}) DESC, p.support_distinct_users DESC, p.created_at ASC, p.id ASC"
+        )
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"{_REQUEST_SELECT}{clause} "
-                        f"ORDER BY (p.status IN {OPEN_SQL}) DESC, p.support_distinct_users DESC, "
-                        f"p.created_at ASC, p.id ASC{page}"
-                    ),
-                    params,
+            if not terms:
+                rows = (
+                    conn.execute(
+                        sa.text(f"{_REQUEST_SELECT}{clause} {order} LIMIT :limit OFFSET :offset"),
+                        {"limit": limit + 1, "offset": offset},
+                    )
+                    .mappings()
+                    .all()
                 )
-                .mappings()
-                .all()
-            )
-        if terms:
-            rows = [row for row in rows if all(term in _fold(row["subject"]) for term in terms)][offset:]
+            else:
+                subjects = conn.execute(
+                    sa.text(
+                        f"SELECT p.id, p.subject FROM improvement_proposals p "
+                        f"WHERE p.target_kind = '{TARGET_KIND_DATA_REQUEST}'{clause} {order}"
+                    )
+                ).all()
+                matched = [row.id for row in subjects if all(term in _fold(row.subject) for term in terms)]
+                wanted = matched[offset : offset + limit + 1]
+                found = (
+                    {
+                        row["id"]: row
+                        for row in conn.execute(
+                            sa.text(f"{_REQUEST_SELECT} AND p.id = ANY(CAST(:ids AS text[]))"), {"ids": wanted}
+                        )
+                        .mappings()
+                        .all()
+                    }
+                    if wanted
+                    else {}
+                )
+                rows = [found[request_id] for request_id in wanted if request_id in found]
         items = [_request_view(row) for row in rows[:limit]]
         return items, len(rows) > limit
 
