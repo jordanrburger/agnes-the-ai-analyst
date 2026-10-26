@@ -122,12 +122,7 @@ def _append(
     links.set_attached(cluster.key, attached, now=now)
     try:
         comment = issues.add_comment(
-            issue["id"],
-            author_id=SYSTEM_REPORTER_ID,
-            author_email=None,
-            author_kind="reporter",
-            body=body,
-            refuse_when_replies_closed=True,
+            issue["id"], author_id=SYSTEM_REPORTER_ID, author_email=None, author_kind="reporter", body=body
         )
     except IssueRepliesClosed:
         return "replies_closed"

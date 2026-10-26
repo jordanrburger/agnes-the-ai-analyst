@@ -26,7 +26,13 @@ def env(state_backend, seeded_app_both, monkeypatch):
         raise AssertionError("a test reached the real HTTP layer")
 
     monkeypatch.setattr(sender, "_post", _no_wire)
+    from app import switches
+
+    real = switches.switch_value
+    flags = {"issue_reply_follow_up": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     client = seeded_app_both["client"]
+    seeded_app_both = {**seeded_app_both, "flags": flags}
     row = file_report(client, seeded_app_both["analyst_token"])
     return seeded_app_both, client, row
 
@@ -126,21 +132,51 @@ class TestRepliesAreTaken:
         assert r.status_code == 201, r.text
         assert [cm["id"] for cm in repo().list_comments(row["id"])] == [comment["id"]]
 
-    def test_an_auto_filed_report_still_refuses_at_the_insert(self, env):
+    def test_a_system_writer_is_still_refused_at_the_insert(self, env):
         from src.repositories.issue_reports_pg import IssueRepliesClosed
 
         _, c, row = env
         _close(c, row["id"])
         with pytest.raises(IssueRepliesClosed):
-            repo().add_comment(
-                row["id"],
-                author_id="u",
-                author_email=None,
-                author_kind="reporter",
-                body="evidence",
-                refuse_when_replies_closed=True,
-            )
+            repo().add_comment(row["id"], author_id="u", author_email=None, author_kind="reporter", body="evidence")
         assert repo().list_comments(row["id"]) == []
+
+    def test_a_report_closed_without_a_key_still_refuses(self, env):
+        app, c, row = env
+        _close(c, row["id"])
+        repo().clear_external_link(row["id"])
+        r = c.post(
+            "/api/support/changes",
+            json={
+                "contract_version": 1,
+                "changes": [
+                    {
+                        "issue_id": row["id"],
+                        "issue_key": None,
+                        "status": "resolved",
+                        "category": None,
+                        "updated_at": "2026-09-10T12:05:00+00:00",
+                        "comments": [],
+                        "replies_closed": True,
+                    }
+                ],
+            },
+            headers=auth(SUPPORT_PUSH_SECRET),
+        )
+        assert r.status_code == 200, r.text
+        r = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hi"}, headers=auth(app["analyst_token"]))
+        assert r.status_code == 409, r.text
+        detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
+        assert detail["replies_open"] is False
+
+    def test_with_the_switch_off_a_closed_report_refuses(self, env):
+        app, c, row = env
+        app["flags"]["issue_reply_follow_up"] = False
+        _close(c, row["id"])
+        r = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hi"}, headers=auth(app["analyst_token"]))
+        assert r.status_code == 409, r.text
+        detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
+        assert detail["replies_open"] is False
 
 
 class TestTheSender:
@@ -225,13 +261,27 @@ class TestTheSender:
             headers={**auth(app["analyst_token"]), "Content-Type": "application/octet-stream"},
         )
         assert r.status_code == 201, r.text
-        assert repo().list_pending_uploads() == []
+        assert repo().list_pending_uploads(hold_closed=True) == []
         calls = _wire(monkeypatch, rebind="EXT-42")
 
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
 
         assert [op for op, _ in calls] == ["rebind", "comment_attachment", "comment"]
         assert calls[1][1]["key_at_send"] == "EXT-42"
+
+    def test_with_the_switch_off_a_queued_reply_goes_to_the_closed_ticket(self, env, monkeypatch):
+        import app.services.support_sender as sender
+
+        app, c, row = env
+        comment = add_comment(c, row["id"], app["analyst_token"], "sent before the close")
+        _close(c, row["id"])
+        app["flags"]["issue_reply_follow_up"] = False
+        calls = _wire(monkeypatch, rebind="EXT-42")
+
+        assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
+
+        assert [op for op, _ in calls] == ["comment"]
+        assert calls[0][1]["key_at_send"] == "EXT-9"
 
 
 class TestTheHistoryIsShown:
@@ -253,3 +303,10 @@ class TestTheHistoryIsShown:
         item = body if "data" not in body else next(i for i in body["data"] if i["id"] == row["id"])
         assert item["external_key"] == "EXT-42"
         assert item["external_key_history"] == ["EXT-9"]
+
+    def test_unlinking_clears_it(self, env):
+        _, c, row = env
+        _close(c, row["id"])
+        repo().rebind_external_key(row["id"], from_key="EXT-9", to_key="EXT-42")
+        repo().clear_external_link(row["id"])
+        assert repo().get(row["id"])["external_key_history"] == []

@@ -49,6 +49,7 @@ interface ComposerOptions {
   postComment: (issueId: string, body: string, attachmentCount: number) => Promise<IssueComment>
   onChanged: () => unknown
   toast: (message: string, kind?: ToastKind) => void
+  repliesClosed?: boolean
   maxUploadBytes?: number
 }
 
@@ -75,6 +76,7 @@ export function useCommentComposer({
   postComment,
   onChanged,
   toast,
+  repliesClosed = false,
   maxUploadBytes = MAX_UPLOAD_BYTES,
 }: ComposerOptions): CommentComposer {
   const [draft, setDraft] = useState('')
@@ -124,6 +126,15 @@ export function useCommentComposer({
     },
     [],
   )
+
+  useEffect(() => {
+    if (!repliesClosed) return
+    setDraft('')
+    const drafts = entriesRef.current.filter((e) => !e.commentId && !e.posting)
+    if (drafts.length === 0) return
+    drafts.forEach(releasePreview)
+    commit(entriesRef.current.filter((e) => e.commentId || e.posting))
+  }, [repliesClosed, commit])
 
   const refresh = useCallback(() => {
     void Promise.resolve(onChanged()).catch(() => undefined)

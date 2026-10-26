@@ -41,12 +41,12 @@ function ExternalTracker({
           ? 'Tracked as ' +
             detail.external_key +
             ". That tracker owns this report's status." +
-            (closed
+            (closed && detail.replies_open
               ? ' The ticket is closed there, so the next reply moves this report to a follow-up ticket.'
               : '')
           : parked
             ? 'Never filed. The sender stopped retrying this report, so it is out of the outbound queue and nothing will put it back on its own.'
-            : 'The support tracker closed this report without naming a ticket.'}
+            : 'The support tracker closed replies on this report without naming a ticket. Clearing the link turns replies back on.'}
       </p>
       {parked && (
         <p className="tw:font-mono tw:text-xs" style={EXTERNAL_ERROR}>

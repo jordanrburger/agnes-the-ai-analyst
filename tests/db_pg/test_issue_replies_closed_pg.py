@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.api.issues import _REPLIES_CLOSED_MESSAGE
 from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
 SUPPORT_PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
@@ -72,6 +73,11 @@ def _upload(client, issue_id: str, comment_id: str, token: str):
     )
 
 
+def _assert_replies_closed(r) -> None:
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == {"error": "replies_closed", "message": _REPLIES_CLOSED_MESSAGE}
+
+
 class TestReceiver:
     def test_true_sets_the_flag_and_status_stays_as_sent(self, env):
         app, c, row = env
@@ -138,7 +144,23 @@ class TestUnlink:
         assert _flag(row["id"]) is False
 
 
-class TestAccess:
+class TestRefusals:
+    @pytest.mark.parametrize("who", ["analyst_token", "admin_token"])
+    def test_a_comment_is_refused(self, env, who):
+        app, c, row = env
+        _close(c, row["id"])
+        r = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hello?"}, headers=auth(app[who]))
+        _assert_replies_closed(r)
+        assert repo().list_comments(row["id"]) == []
+
+    @pytest.mark.parametrize("who", ["analyst_token", "admin_token"])
+    def test_an_upload_is_refused(self, env, who):
+        app, c, row = env
+        comment = add_comment(c, row["id"], app[who], "a file follows")
+        _close(c, row["id"])
+        _assert_replies_closed(_upload(c, row["id"], comment["id"], app[who]))
+        assert repo().list_comment_uploads(comment["id"]) == []
+
     def test_an_open_report_still_takes_both(self, env):
         app, c, row = env
         _push(c, row["id"], replies_closed=False)
@@ -169,3 +191,33 @@ class TestModelField:
         app, c, row = env
         detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
         assert detail["external_replies_closed"] is False
+
+
+class TestTheRepositoryIsTheGuard:
+    def test_a_comment_racing_the_close_is_refused_at_the_insert(self, env):
+        from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+        _, c, row = env
+        _close(c, row["id"])
+        with pytest.raises(IssueRepliesClosed):
+            repo().add_comment(row["id"], author_id="u", author_email=None, author_kind="reporter", body="late")
+        assert repo().list_comments(row["id"]) == []
+
+    def test_an_upload_racing_the_close_is_refused_at_the_insert(self, env):
+        from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+        app, c, row = env
+        comment = add_comment(c, row["id"], app["analyst_token"], "a file follows")
+        _close(c, row["id"])
+        with pytest.raises(IssueRepliesClosed):
+            repo().create_upload(
+                upload_id="a" * 32,
+                comment_id=comment["id"],
+                issue_id=row["id"],
+                filename="a.png",
+                media_type="image/png",
+                size_bytes=1,
+                stored_path="x",
+                max_uploads=5,
+            )
+        assert repo().list_comment_uploads(comment["id"]) == []

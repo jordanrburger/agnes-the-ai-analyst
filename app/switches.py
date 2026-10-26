@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_reply_follow_up",
+        purpose="rollout",
+        issue=None,
+        introduced="2026-10-26",
+        config_keys=("features", "issue_reply_follow_up"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A reply on an issue report whose support ticket was closed for good opens a follow-up "
+            "ticket: the reply is stored, the outbound sender asks the support intake to move the "
+            "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
+            "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
+            "409 replies_closed, as before."
+        ),
+    ),
+    Switch(
         name="knowledge_search_relevance_floor",
         purpose="rollout",
         issue=5272,

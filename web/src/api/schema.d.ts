@@ -20221,6 +20221,9 @@ export interface paths {
          *     taken from the caller: ``reporter`` when the author filed the report,
          *     ``admin`` otherwise. The third kind, ``support``, is written only by the
          *     inbound push and is never one of these.
+         *
+         *     ``409 replies_closed`` once the support tracker has closed the report:
+         *     neither the reporter nor an admin can reply on it any more.
          */
         post: operations["add_comment_api_issues__issue_id__comments_post"];
         delete?: never;
@@ -20277,6 +20280,9 @@ export interface paths {
          *     comment would attribute it to them. Nothing legitimate does it — a client
          *     uploads onto the comment it has just been handed a 201 for — and the
          *     answer is 404 rather than 403, like every other ownership refusal here.
+         *
+         *     ``409 replies_closed`` once the support tracker has closed the report,
+         *     the same refusal ``add_comment`` gives.
          */
         post: operations["post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post"];
         delete?: never;
@@ -49930,6 +49936,11 @@ export interface components {
             page_url?: string | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
+            /**
+             * Replies Open
+             * @default true
+             */
+            replies_open: boolean;
             /** Resolution Note */
             resolution_note?: string | null;
             /** Resolved At */

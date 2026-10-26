@@ -523,7 +523,7 @@ class IssueReportsPgRepository:
         author_kind: str,
         body: str,
         attachments_expected: int = 0,
-        refuse_when_replies_closed: bool = False,
+        replies_on_closed: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -540,7 +540,10 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text("SELECT created_by, external_replies_closed FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    sa.text(
+                        "SELECT created_by, external_replies_closed, external_key FROM issue_reports "
+                        "WHERE id = :id FOR UPDATE"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -548,7 +551,7 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
-            if refuse_when_replies_closed and report["external_replies_closed"]:
+            if report["external_replies_closed"] and not (replies_on_closed and report["external_key"]):
                 raise IssueRepliesClosed(issue_id)
             owner = report["created_by"]
             conn.execute(
@@ -1158,6 +1161,7 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
+        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -1180,6 +1184,16 @@ class IssueReportsPgRepository:
         is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
+            report = (
+                conn.execute(
+                    sa.text("SELECT external_replies_closed, external_key FROM issue_reports WHERE id = :id FOR SHARE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report and report["external_replies_closed"] and not (replies_on_closed and report["external_key"]):
+                raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()
@@ -1292,7 +1306,7 @@ class IssueReportsPgRepository:
     # non-retryable outcomes only. Same exponential backoff as every other
     # queue here, and for the same starvation.
 
-    def list_pending_uploads(self, *, limit: int = 10) -> list[dict[str, Any]]:
+    def list_pending_uploads(self, *, limit: int = 10, hold_closed: bool = False) -> list[dict[str, Any]]:
         """Files that are SENDABLE NOW, oldest schedule first.
 
         **Joined to the comment and the report, so this means "sendable" and
@@ -1338,12 +1352,12 @@ class IssueReportsPgRepository:
                        AND c.external_error IS NULL
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
-                       AND NOT r.external_replies_closed
+                       AND NOT (:hold_closed AND r.external_replies_closed)
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
                 ),
-                {"limit": max(1, min(int(limit), 500))},
+                {"limit": max(1, min(int(limit), 500)), "hold_closed": hold_closed},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -2107,6 +2121,7 @@ class IssueReportsPgRepository:
         "external_error",
         "external_category",
         "external_replies_closed",
+        "external_key_history",
     )
 
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
@@ -2286,7 +2301,7 @@ class IssueReportsPgRepository:
                         "  FROM issue_comments c "
                         " WHERE c.id = u.comment_id AND u.issue_id = :id "
                         "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
-                        "   AND u.removed_at IS NULL"
+                        "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
                     ),
                     {"id": issue_id},
                 )

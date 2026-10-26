@@ -369,30 +369,97 @@ describe('MyIssuesPage', () => {
   })
 })
 
+const CLOSED = 'This report is closed. If you still need help, report a new problem.'
+const REFUSED = { detail: { error: 'replies_closed', message: CLOSED } }
+
 function mountClosed(closed: boolean) {
   mount(
-    {
-      'GET /api/issues/i1': () =>
-        json({
-          ...DETAIL,
-          external_key: 'EXT-42',
-          external_key_history: ['EXT-9'],
-          external_replies_closed: closed,
-        }),
-    },
+    { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }) },
     PILOT + '?report=i1',
   )
 }
 
-describe('MyIssuesPage closed ticket', () => {
-  it('keeps the reply box and names the earlier ticket the report follows', async () => {
+describe('MyIssuesPage closed report', () => {
+  it('replaces the reply box with a button that closes the panel and opens Report a problem', async () => {
     mountClosed(true)
     const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Post comment' })).toBeNull()
+    expect(document.getElementById('iss-attach-input')).toBeNull()
+    expect(within(panel).getByText('Replies closed')).toBeInTheDocument()
+    expect(within(panel).getByText(CLOSED)).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Report a new problem' }))
+    expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('keeps the sentence without a dead button when the dialog is absent', async () => {
+    delete window.AgnesIssueReport
+    mountClosed(true)
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(CLOSED)
+    expect(within(panel).queryByRole('button', { name: /report a new problem/i })).toBeNull()
+    expect(within(panel).queryByRole('link', { name: /report a new problem/i })).toBeNull()
+  })
+
+  it('keeps the reply box on a report whose replies are open', async () => {
+    mountClosed(false)
+    const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeInTheDocument()
     expect(within(panel).queryByText(/This report is closed/)).toBeNull()
     expect(within(panel).queryByText('Replies closed')).toBeNull()
-    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
+  })
+
+  it('swaps the form for the notice and toasts the message when a comment is refused', async () => {
+    let closed = false
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
+        'POST /api/issues/i1/comments': () => {
+          closed = true
+          return json(REFUSED, 409)
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    await userEvent.upload(
+      document.getElementById('iss-attach-input') as HTMLInputElement,
+      new File(['d'], 'draft.txt', { type: 'text/plain' }),
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await within(panel).findByRole('button', { name: 'Report a new problem' })
+    expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
+    await toastShown('Comment failed: ' + CLOSED, 'error')
+    expect(within(panel).queryByText('draft.txt')).toBeNull()
+  })
+
+  it('keeps a file refused as closed on screen with the reason and shows the notice', async () => {
+    let closed = false
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
+        'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
+        'POST /api/issues/i1/comments/c2/uploads': () => {
+          closed = true
+          return json(REFUSED, 409)
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByLabelText('Add a comment')
+    await userEvent.upload(
+      document.getElementById('iss-attach-input') as HTMLInputElement,
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await within(panel).findByRole('button', { name: 'Report a new problem' })
+    expect(within(panel).getByText('a.txt')).toBeInTheDocument()
+    expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
+    expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
   })
 })
 
