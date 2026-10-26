@@ -827,6 +827,10 @@ _Avoid_: duplicate session, combined session
 The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
 _Avoid_: platform, device
 
+**Folder Fingerprint**:
+A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
+_Avoid_: folder hash, project id, anonymous folder
+
 ## Session Analysis
 
 Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.

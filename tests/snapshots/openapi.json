@@ -46279,6 +46279,10 @@
             "title": "Projects",
             "type": "integer"
           },
+          "projects_covered": {
+            "title": "Projects Covered",
+            "type": "integer"
+          },
           "prompts": {
             "title": "Prompts",
             "type": "integer"
@@ -46305,7 +46309,8 @@
           "sessions",
           "prompts",
           "tokens",
-          "projects"
+          "projects",
+          "projects_covered"
         ],
         "title": "HomeStatsResponse",
         "type": "object"

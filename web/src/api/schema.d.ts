@@ -49268,6 +49268,8 @@ export interface components {
             last_pull_at: string | null;
             /** Projects */
             projects: number;
+            /** Projects Covered */
+            projects_covered: number;
             /** Prompts */
             prompts: number;
             /** Sessions */
