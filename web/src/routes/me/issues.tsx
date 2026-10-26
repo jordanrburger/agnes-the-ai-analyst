@@ -87,7 +87,6 @@ function MyIssuesRoute() {
     postComment: client.comment,
     onChanged: refresh,
     toast,
-    repliesClosed: Boolean(detail.data?.external_replies_closed),
     maxUploadBytes: detail.data?.max_upload_bytes,
   })
 
@@ -155,14 +154,6 @@ function MyIssuesRoute() {
           loading={detail.isPending}
           error={detail.isError ? detail.error.message : null}
           composer={composer}
-          onReportNew={
-            window.AgnesIssueReport
-              ? () => {
-                  openReport(null)
-                  window.AgnesIssueReport?.open()
-                }
-              : undefined
-          }
         />
       </SidePanel>
     </IndexPage>

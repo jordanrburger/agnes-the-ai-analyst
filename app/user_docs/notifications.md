@@ -9,7 +9,7 @@ requires: notifications
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it. Your agents that failed or ask you something are listed here too, grouped under **Agents** at the head of the tab, with a count of what they did today.
-- **Updates** is everything that asks nothing of you: mentions, shares, news about problems you reported (a support reply, or the report resolved, waiting for you or closed to replies), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
+- **Updates** is everything that asks nothing of you: mentions, shares, news about problems you reported (a support reply, or the report resolved, waiting for you or closed), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
 

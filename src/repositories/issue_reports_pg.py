@@ -523,6 +523,7 @@ class IssueReportsPgRepository:
         author_kind: str,
         body: str,
         attachments_expected: int = 0,
+        refuse_when_replies_closed: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -547,7 +548,7 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
-            if report["external_replies_closed"]:
+            if refuse_when_replies_closed and report["external_replies_closed"]:
                 raise IssueRepliesClosed(issue_id)
             owner = report["created_by"]
             conn.execute(
@@ -1179,10 +1180,6 @@ class IssueReportsPgRepository:
         is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
-            if conn.execute(
-                sa.text("SELECT external_replies_closed FROM issue_reports WHERE id = :id FOR SHARE"), {"id": issue_id}
-            ).scalar():
-                raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()
@@ -1341,6 +1338,7 @@ class IssueReportsPgRepository:
                        AND c.external_error IS NULL
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
+                       AND NOT r.external_replies_closed
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
@@ -2248,6 +2246,51 @@ class IssueReportsPgRepository:
         if row is None:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
+
+    def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
+        moved = from_key != to_key
+        with self._engine.begin() as conn:
+            if not conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_reports
+                       SET external_key = :to_key,
+                           external_key_history = CASE
+                               WHEN :moved THEN array_append(external_key_history, CAST(:from_key AS text))
+                               ELSE external_key_history
+                           END,
+                           external_replies_closed = false,
+                           removed_attachment_ids = CASE WHEN :moved THEN NULL ELSE removed_attachment_ids END,
+                           status = CASE WHEN :moved AND status = 'resolved' THEN 'open' ELSE status END,
+                           resolved_at = CASE WHEN :moved AND status = 'resolved' THEN NULL ELSE resolved_at END,
+                           resolved_by = CASE WHEN :moved AND status = 'resolved' THEN NULL ELSE resolved_by END,
+                           resolution_note = CASE
+                               WHEN :moved AND status = 'resolved' THEN NULL
+                               ELSE resolution_note
+                           END,
+                           last_activity_at = CASE WHEN :moved THEN current_timestamp ELSE last_activity_at END,
+                           updated_at = current_timestamp
+                     WHERE id = :id
+                       AND external_key = :from_key
+                       AND (:moved OR external_replies_closed)
+                    """
+                ),
+                {"id": issue_id, "from_key": from_key, "to_key": to_key, "moved": moved},
+            ).rowcount:
+                return False
+            if moved:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                        "       attempts = 0, next_attempt_at = current_timestamp "
+                        "  FROM issue_comments c "
+                        " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                        "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                        "   AND u.removed_at IS NULL"
+                    ),
+                    {"id": issue_id},
+                )
+        return True
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:
         """Record the id the tracker gave a comment Agnes sent.

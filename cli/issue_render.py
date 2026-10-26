@@ -42,11 +42,15 @@ def header_line(row: dict[str, Any]) -> str:
     one would promise a ticket nobody has filed.
     """
     parts = [f"#{row.get('number')}"]
-    for optional in (row.get("external_key"), row.get("external_category")):
-        if optional:
-            parts.append(str(optional))
+    if row.get("external_key"):
+        parts.append(str(row["external_key"]))
+        history = row.get("external_key_history") or []
+        if history:
+            parts.append("follows " + ", ".join(reversed([str(key) for key in history])))
+    if row.get("external_category"):
+        parts.append(str(row["external_category"]))
     parts.append(str(row.get("status")))
     if row.get("external_replies_closed"):
-        parts.append("replies closed")
+        parts.append("ticket closed")
     who = row.get("created_by_email") or row.get("created_by")
     return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}"

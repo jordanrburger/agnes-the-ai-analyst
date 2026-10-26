@@ -4968,17 +4968,15 @@ chat conversation to the comment in the same request, with the same rules and
 refusals as `screenshot_file` on the report and the comment upload's size cap
 (`413 upload_too_large`); it counts toward the five files a comment may carry.
 
-Once the support tracker has closed a report's replies
+Once the support tracker has closed a report's ticket
 (`external_replies_closed`, set only by `/api/support/changes` below), both
-`POST /api/issues/{issue_id}/comments` and the comment upload route answer
-`409 replies_closed` with the message "This report is closed. If you still
-need help, report a new problem." The reporter and an admin are refused
-alike, and the CLI and MCP comment commands go through the same route. A
-comment stored before the flag arrived is still sent, without any file the
-reporter tries to upload onto it after the flag arrived. The refusal is
-decided under the report's row lock in the same transaction as the insert, so
-a reply cannot slip in while a closing push is being applied. Every issue row carries
-`external_replies_closed` (`false` unless a push set it).
+`POST /api/issues/{issue_id}/comments` and the comment upload route still
+accept a reply, for the reporter and an admin alike. Before the reply is
+delivered the outbound sender moves the report to a follow-up ticket
+(`op: "rebind"`, see [`issue-reporting.md`](issue-reporting.md)); the
+earlier keys are kept in `external_key_history`. Every issue row carries
+`external_replies_closed` (`false` unless a push set it) and
+`external_key_history` (oldest first, empty unless the report moved).
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -4998,7 +4996,7 @@ linkage on the report (`external_key`, `external_filed_at`,
 `external_updated_at`, `external_error`, `external_category`, and
 `external_replies_closed` back to `false`) and answers the
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
-is deliberately untouched. `reason` is required and recorded on the audit
+and `external_key_history` are deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
 a convenience.
 

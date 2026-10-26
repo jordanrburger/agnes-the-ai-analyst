@@ -1,6 +1,5 @@
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  Alert,
   Badge,
   Button,
   ButtonInline,
@@ -15,7 +14,6 @@ import {
   ExpandableImage,
   FactList,
   StateView,
-  StatusMark,
   Timestamp,
   formatTimestamp,
   type Fact,
@@ -78,8 +76,10 @@ export function issueDetailSubtitle(detail: IssueDetail | undefined): string | u
   if (detail.source_surface) parts.push(detail.source_surface)
   if (detail.last_activity_at)
     parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
-  const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
-  return prefix + parts.join(' · ')
+  const history = detail.external_key ? (detail.external_key_history ?? []) : []
+  const prefix = detail.external_key ? ['#' + detail.number] : []
+  if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
+  return [...prefix, ...parts].join(' · ')
 }
 
 function text(value: unknown): string | null {
@@ -302,13 +302,7 @@ function PendingChip({
   )
 }
 
-function PendingChips({
-  attachments,
-  closed = false,
-}: {
-  attachments: CommentComposer['attachments']
-  closed?: boolean
-}) {
+function PendingChips({ attachments }: { attachments: CommentComposer['attachments'] }) {
   if (attachments.entries.length === 0) return null
   return (
     <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
@@ -317,29 +311,10 @@ function PendingChips({
           key={entry.key}
           entry={entry}
           onRemove={attachments.onRemove}
-          onRetry={closed ? undefined : attachments.onRetry}
+          onRetry={attachments.onRetry}
         />
       ))}
     </ul>
-  )
-}
-
-function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
-  return (
-    <Alert>
-      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
-        <p>
-          {admin
-            ? 'This report is closed in the support tracker, so replies are turned off.'
-            : 'This report is closed. If you still need help, report a new problem.'}
-        </p>
-        {!admin && onReportNew && (
-          <Button type="button" onClick={onReportNew}>
-            Report a new problem
-          </Button>
-        )}
-      </div>
-    </Alert>
   )
 }
 
@@ -350,7 +325,6 @@ export interface IssueDetailSheetBodyProps {
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
-  onReportNew?: () => void
 }
 
 export function IssueDetailSheetBody({
@@ -360,7 +334,6 @@ export function IssueDetailSheetBody({
   composer,
   viewer = 'reporter',
   adminPanel,
-  onReportNew,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -393,7 +366,6 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
-          {detail.external_replies_closed && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
         {reply && (
@@ -454,54 +426,47 @@ export function IssueDetailSheetBody({
           )}
         </section>
 
-        {detail.external_replies_closed ? (
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            <RepliesClosed admin={reply} onReportNew={onReportNew} />
-            <PendingChips attachments={attachments} closed />
+        <form
+          className={
+            'tw:flex tw:flex-col tw:gap-2' +
+            (replyDrop.dragging ? ' tw:rounded-md tw:ring-2 tw:ring-primary' : '')
+          }
+          data-dropping={replyDrop.dragging || undefined}
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (canSend) composer.submit()
+          }}
+          {...replyDrop.form}
+        >
+          <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+            <IssueCommentEditor
+              id="issue-comment-draft"
+              label={reply ? 'Reply' : 'Add a comment'}
+              value={composer.draft}
+              onChange={composer.setDraft}
+              onSubmit={() => {
+                if (canSend) composer.submit()
+              }}
+              placeholder={
+                reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+              }
+              maxLength={COMMENT_MAX_LENGTH}
+            />
+          </Suspense>
+          <PendingChips attachments={attachments} />
+          <div ref={dropZone}>
+            <FileUpload multiple onFilesChange={attachments.onPick}>
+              <FileUpload.DropZone inputId="iss-attach-input">
+                Attach files — click to browse, drop them here, or paste a screenshot
+              </FileUpload.DropZone>
+            </FileUpload>
           </div>
-        ) : (
-          <form
-            className={
-              'tw:flex tw:flex-col tw:gap-2' +
-              (replyDrop.dragging ? ' tw:rounded-md tw:ring-2 tw:ring-primary' : '')
-            }
-            data-dropping={replyDrop.dragging || undefined}
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (canSend) composer.submit()
-            }}
-            {...replyDrop.form}
-          >
-            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
-              <IssueCommentEditor
-                id="issue-comment-draft"
-                label={reply ? 'Reply' : 'Add a comment'}
-                value={composer.draft}
-                onChange={composer.setDraft}
-                onSubmit={() => {
-                  if (canSend) composer.submit()
-                }}
-                placeholder={
-                  reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
-                }
-                maxLength={COMMENT_MAX_LENGTH}
-              />
-            </Suspense>
-            <PendingChips attachments={attachments} />
-            <div ref={dropZone}>
-              <FileUpload multiple onFilesChange={attachments.onPick}>
-                <FileUpload.DropZone inputId="iss-attach-input">
-                  Attach files — click to browse, drop them here, or paste a screenshot
-                </FileUpload.DropZone>
-              </FileUpload>
-            </div>
-            <div>
-              <Button type="submit" disabled={!canSend}>
-                {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
-              </Button>
-            </div>
-          </form>
-        )}
+          <div>
+            <Button type="submit" disabled={!canSend}>
+              {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
+            </Button>
+          </div>
+        </form>
       </div>
       {deleting && (
         <ConfirmAction
