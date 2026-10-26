@@ -7347,6 +7347,12 @@
             "title": "Pending Review",
             "type": "boolean"
           },
+          "review_blocked": {
+            "default": false,
+            "description": "True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.",
+            "title": "Review Blocked",
+            "type": "boolean"
+          },
           "role": {
             "anyOf": [
               {
@@ -7558,6 +7564,12 @@
           "pending_review": {
             "default": false,
             "title": "Pending Review",
+            "type": "boolean"
+          },
+          "review_blocked": {
+            "default": false,
+            "description": "True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.",
+            "title": "Review Blocked",
             "type": "boolean"
           },
           "schedule_text": {
