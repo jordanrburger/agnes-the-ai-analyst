@@ -10212,17 +10212,20 @@ def _head_content_system(ref: str | None, user: dict) -> Markup | None:
     return _system_link(f"{found.title} v{number}", f"/artifacts/content-systems/{quote(found.ref, safe='/@')}")
 
 
-def _head_design_system(ref: str | None) -> Markup | None:
+def _head_design_system(ref: str | None, state: str | None) -> Markup | None:
     if not ref:
         return None
     from src.repositories import design_systems_repo
 
     ds_id, _, number = ref.partition("@")
-    row = design_systems_repo().get(ds_id)
-    if not row:
+    if state == "unresolved" or not number.isdigit():
+        return _system_link(ref, None)
+    repo = design_systems_repo()
+    row = repo.get(ds_id)
+    if not row or repo.get_version(row["id"], int(number)) is None:
         return _system_link(ref, None)
     key = row.get("slug") or row["id"]
-    label = f"{row.get('name') or key} v{number}" if number else str(row.get("name") or key)
+    label = f"{row.get('name') or key} v{number}"
     return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
 
 
@@ -10652,7 +10655,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "head_summary": head_row.get("summary"),
             "head_keywords": list(head_row.get("keywords") or []),
             "head_content_system": _head_content_system(head_row.get("content_system_ref"), user),
-            "head_design_system": _head_design_system(head_row.get("design_system_ref")),
+            "head_design_system": _head_design_system(head_row.get("design_system_ref"), head_row.get("design_system_ref_state")),
             "head_summary_source": head_row.get("summary_source"),
             # Editing a summary is for a manager or the head version's own
             # author — the same rule `ArtifactsService.set_version_summary`
