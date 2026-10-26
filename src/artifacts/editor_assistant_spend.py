@@ -13,6 +13,7 @@ from src.observability.llm_ledger import expect_attempts, take_attempts
 log = logging.getLogger(__name__)
 
 REQUEST_WINDOW_SECONDS = 75.0
+DIAGRAM_REQUEST_WINDOW_SECONDS = 160.0
 PROVIDER_OVERHEAD_TOKENS = 2000
 
 
@@ -84,7 +85,7 @@ def reserve(
     attempt_id = f"eas_{uuid4().hex}"
     with repo.engine.begin() as conn:
         repo.lock_user(conn, user_id)
-        if repo.in_flight(conn, user_id, working_copy_id, REQUEST_WINDOW_SECONDS):
+        if repo.in_flight(conn, user_id, working_copy_id, REQUEST_WINDOW_SECONDS, DIAGRAM_REQUEST_WINDOW_SECONDS):
             raise AssistInProgress(
                 "the assistant is still working on a request for this document",
                 hint="wait for the answer, then ask again",

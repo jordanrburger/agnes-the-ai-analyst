@@ -210,6 +210,11 @@ goes away when you publish or discard the working copy.
   end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  {{ brand }} draws what you ask for, in the style you ask for: a plain diagram, a colourful illustration with gradients, patterns, soft
+  shadows or textures, whatever the request describes. She refuses only what could harm a reader of the page: a drawing
+  cannot contain scripts, animation or event handlers, and cannot load anything from outside itself, so no external images,
+  links or fonts inside a drawing; a drawing that is too large or too heavy to display (too many elements or very
+  expensive effects) is refused too.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
   The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
   she answers a question about the document, rewrites the selected text, adds new text, or
