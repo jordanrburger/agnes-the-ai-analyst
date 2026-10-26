@@ -403,7 +403,19 @@ GATED_PATHS: dict[str, str] = {
     "/channels/new": "chat_channels",
 }
 
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
+LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'))?"""
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
+_CODE_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)|~{3,}.*?~{3,}", re.DOTALL)
+
+
+def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _CODE_RE.finditer(markdown):
+        out += [fn(markdown[pos : m.start()]), m.group(0)]
+        pos = m.end()
+    out.append(fn(markdown[pos:]))
+    return "".join(out)
 
 
 def live_slugs() -> set[str]:
@@ -432,7 +444,7 @@ def drop_dead_links(markdown: str, visible_slugs: set[str]) -> str:
     def _link(m: re.Match[str]) -> str:
         return m.group(0) if link_is_live(m.group(2), visible_slugs) else m.group(1)
 
-    return _LINK_RE.sub(_link, markdown)
+    return outside_code(markdown, lambda part: _LINK_RE.sub(_link, part))
 
 
 # ── Rendering ────────────────────────────────────────────────────────────

@@ -15,7 +15,9 @@ from app.auth.dependencies import get_current_user
 from app.instance_config import get_agnes_features_enabled
 
 HIGHLIGHT_LIMIT = 5
-_UNROUTABLE_LINK_RE = re.compile(r"(?<!!)\[([^\[\]]+)\]\((?!/|#|[A-Za-z][A-Za-z0-9+.-]*:)[^)\s]*\)")
+_UNROUTABLE_LINK_RE = re.compile(
+    r"(?<!!)\[([^\[\]]+)\]\((?!/|#|[A-Za-z][A-Za-z0-9+.-]*:)[^)\s]*" + documentation.LINK_TITLE + r"\)"
+)
 
 
 def require_agnes_features(user: dict = Depends(get_current_user)) -> None:
@@ -199,7 +201,7 @@ class _Resolver:
 
 def _block(block: content.Block, resolve: _Resolver):
     if isinstance(block, content.Prose):
-        markdown = _UNROUTABLE_LINK_RE.sub(r"\1", block.markdown)
+        markdown = documentation.outside_code(block.markdown, lambda part: _UNROUTABLE_LINK_RE.sub(r"\1", part))
         return FeatureProseBlock(markdown=documentation.drop_dead_links(markdown, resolve.live_slugs))
     if isinstance(block, content.Capabilities):
         return FeatureCapabilitiesBlock(
