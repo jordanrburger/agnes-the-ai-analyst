@@ -1663,11 +1663,6 @@ def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     return f"{base.replace('://', f'://agnes:{jwt_token}@')}/data-apps.git/{slug}"
 
 
-# Cookie carrying a `data-app-preview:<slug>` token — see `_mint_preview_token`.
-# Name PREFIX only: the real name is per-app (`preview_cookie_name`), which is
-# what keeps two apps' credentials from colliding in the browser jar now that
-# the cookie is `Path=/`. Kept as a module constant because the proxy also
-# accepts the bare legacy name during a rollout.
 _PREVIEW_COOKIE_NAME = "adp_preview"
 
 

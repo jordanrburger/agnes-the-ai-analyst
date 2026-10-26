@@ -182,7 +182,7 @@ _HOP_BY_HOP = {
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
-_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview")
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
 
 
 def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
@@ -279,11 +279,6 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
     """
     auth_header = request.headers.get("authorization")
 
-    # Every syntactically-present preview-shaped credential: bearer first,
-    # then the per-app cookie (`preview_cookie_name`), then the bare legacy
-    # cookie name (still accepted so a preview already open across an
-    # upgrade keeps working for the rest of its 30-minute TTL). Merely
-    # carrying a candidate grants nothing — the scope pin below decides.
     candidates = []
     if auth_header and auth_header.startswith("Bearer "):
         candidates.append(auth_header.removeprefix("Bearer "))

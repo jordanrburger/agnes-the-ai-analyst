@@ -1054,7 +1054,7 @@ write. Over HTTPS (`cookie_secure()`), `POST /api/data-apps/{slug}/preview-grant
 sets it as `__Host-adp_preview_<slug>`, and `_resolve_proxy_caller` reads only
 that name. A browser accepts a `__Host-` cookie only host-only, `Secure` and
 with `Path=/`, so an app host cannot plant it for the main host. Without this,
-an app could plant its author's preview token, together with the author's
+an app could plant its author's preview token, optionally with the author's
 session, and get itself served on the main origin with the viewer's session,
 bypassing the origin isolation above. Over plain HTTP the bare names are still
 read, because browsers refuse the prefix there; subdomain serving over plain
