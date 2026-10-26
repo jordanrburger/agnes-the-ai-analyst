@@ -687,8 +687,8 @@ def test_an_agent_approval_is_decided_only_by_a_run_of_the_named_agent(svc, pg_e
         for run_id, agent_id in (("ar-good", "agent-approver"), ("ar-other", "agent-other")):
             conn.execute(
                 sa.text(
-                    "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, status) "
-                    "VALUES (:id, :agent, :owner, 'manual', 'p', 'succeeded')"
+                    "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, status, started_at) "
+                    "VALUES (:id, :agent, :owner, 'manual', 'p', 'succeeded', CURRENT_TIMESTAMP)"
                 ),
                 {"id": run_id, "agent": agent_id, "owner": OWNER},
             )
