@@ -3443,8 +3443,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Access policies",
         "tier": "advanced",
         "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
-        "the usage tables and hidden data packages only as their groups allow, until "
-        "they resume. Which tables they see at all does not change; commands signed in with a token stay admins.",
+        "the usage tables, hidden data packages and other people's collections only as their groups allow, and "
+        "sees only the tables and plugins their groups reach, until they resume. Commands signed in with a "
+        "token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {
