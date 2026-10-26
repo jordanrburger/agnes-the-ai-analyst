@@ -100,8 +100,12 @@ Review the printed plan and a few rendered bodies before `--apply`. Before any
 Linear write, `--apply` scans every body it is about to send and every file in
 every evidence zip with `scripts/rc/scan_secrets.py` and stops on a hit; it
 renders the bodies again from the run's files, so fix a hit in the source
-finding or evidence, never in the rendered body. A finding triage marked
-`status: duplicate` is filed only as a comment on its mapped issue. Each child carries: a header naming the
+finding, plain text or evidence, never in the rendered body; for a pending
+attachment also delete its `<finding>-evidence.zip` so it is rebuilt. Issue
+titles are scanned too. A finding triage marked
+`status: duplicate` is filed only as a comment on its mapped issue, and counts
+as confirmed for `--confirmed-only` when it was reproduced twice. A merge
+group missing plain text blocks `--apply` only when the run selects it. Each child carries: a header naming the
 finding, candidate, baseline, parent and release; a summary; a fact table
 (class, severity, release-blocking, status with reproduction count, baseline
 result, surface and route, persona, charter); steps, expected and actual; the

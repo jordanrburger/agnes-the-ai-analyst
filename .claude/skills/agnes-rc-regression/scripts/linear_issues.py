@@ -231,7 +231,10 @@ def eligible(fid: str, finding: dict | None, plain: dict | None, args, match: di
         return False
     if finding.get("status") == "duplicate" and not is_reuse(match or {}):
         return False
-    if args.confirmed_only and finding.get("status") != "confirmed":
+    reproduced = (finding.get("repro_count") or 0) >= 2
+    if args.confirmed_only and not (
+        finding.get("status") == "confirmed" or (finding.get("status") == "duplicate" and reproduced)
+    ):
         return False
     return not args.priority or priority_of(finding, plain or {}) in args.priority
 
@@ -359,16 +362,6 @@ def plan(args) -> list[dict]:
             if not is_reuse(mapping.get(fid, {}))
             and (all_findings.get(fid) or {}).get("status") not in (*CLOSED, "duplicate")
         ]
-        incomplete = [
-            fid for fid in members if not SAFE_ID.match(fid) or fid not in all_findings or fid not in plain_all
-        ]
-        if incomplete:
-            grouped.update(members)
-            deferred.extend(incomplete)
-            print(
-                f"merge group {group['findings']}: {incomplete} lack a finding or plain text; deferred", file=sys.stderr
-            )
-            continue
         if len(members) < 2:
             continue
         grouped.update(members)
@@ -377,7 +370,16 @@ def plan(args) -> list[dict]:
             if len(done) != len(members) or len({already[m] for m in members}) != 1:
                 print(f"merge group {members}: {done} already filed separately; not filed again", file=sys.stderr)
             continue
-        if not any(eligible(fid, all_findings[fid], plain_all[fid], args) for fid in members):
+        if not any(eligible(fid, all_findings.get(fid), plain_all.get(fid), args) for fid in members):
+            continue
+        incomplete = [
+            fid for fid in members if not SAFE_ID.match(fid) or fid not in all_findings or fid not in plain_all
+        ]
+        if incomplete:
+            deferred.extend(incomplete)
+            print(
+                f"merge group {group['findings']}: {incomplete} lack a finding or plain text; deferred", file=sys.stderr
+            )
             continue
         rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
     for fid, finding in sorted(all_findings.items()):
@@ -472,9 +474,12 @@ def preflight(out: Path, rows: list[dict], ledger_rows: list[dict]) -> None:
     files += [
         p for r in ledger_rows if r.get("attach_pending") for p in [out / f"{r['finding']}-evidence.zip"] if p.is_file()
     ]
-    hits = secret_hits(files)
+    hits = secret_hits(files) + [r["finding"] for r in rows if r["title"] and find_secrets(r["title"])]
     if hits:
-        raise SystemExit(f"secret-like content in {hits}; fix the source finding or evidence, then re-run")
+        raise SystemExit(
+            f"secret-like content in {hits}; fix the source finding, plain text or evidence; for a pending "
+            "attachment also delete its <finding>-evidence.zip in triage/linear/ so it is rebuilt; then re-run"
+        )
 
 
 def apply(args, rows: list[dict]) -> None:
