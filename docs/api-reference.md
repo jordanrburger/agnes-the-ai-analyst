@@ -1181,8 +1181,10 @@ interactive session and never Admin-group-eligible.
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
   PAT FOR the account. Session-token-only (a PAT-authenticated admin gets
-  403), same boundary as `POST /auth/tokens`. With super admin mode on, a
-  service account that holds Transcript access or Audit log access is a
+  403), same boundary as `POST /auth/tokens`. `scope` is `general` (the
+  default), `bootstrap-analyst` or `telemetry`; any other scope is `400`.
+  With super admin mode on, a service account that holds Transcript access
+  or Audit log access is a
   protected account: minting for it and the `PATCH` below need a super admin
   (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
@@ -7371,8 +7373,9 @@ personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with
 `{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP
 tool by design, since minting a credential is never MCP-exposed. This is the
-only route a person mints a telemetry token through: `POST /auth/tokens` with
-`scope: "telemetry"` answers `400`, whatever the expiry.
+only route a person mints a telemetry token through: `POST /auth/tokens`
+accepts only `scope` `general` (the default) or `bootstrap-analyst` and
+answers `400` to any other scope, `telemetry` included, whatever the expiry.
 
 ### `/api/data-apps` — Hosted data apps control plane
 

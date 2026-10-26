@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 MAX_PAT_TTL_DAYS = 365
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
+SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -230,10 +231,13 @@ async def create_token(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if payload.scope == TELEMETRY_SCOPE:
+    if payload.scope not in SELF_SERVICE_SCOPES:
         raise HTTPException(
             status_code=400,
-            detail="A telemetry token is issued only by POST /auth/tokens/telemetry (agnes telemetry enable)",
+            detail=(
+                "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
+                "POST /auth/tokens/telemetry (agnes telemetry enable)"
+            ),
         )
     result = mint_pat(user["id"], user["email"], payload)
     _audit(
