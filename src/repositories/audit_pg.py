@@ -680,7 +680,7 @@ class AuditPgRepository:
                               COALESCE(SUM(CAST(params ->> 'bytes_scanned' AS BIGINT)), 0) AS bytes_scanned,
                               COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed
                          FROM audit_log
-                        WHERE action IN ('query.remote', 'query.local')
+                        WHERE action IN ('query.remote', 'query.local', 'query.internal')
                           AND params ->> 'data_app_slug' = :slug
                           AND timestamp >= :since AND timestamp < :until
                         GROUP BY 1, 2"""

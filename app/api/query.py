@@ -982,7 +982,7 @@ def _run_internal_query(
         user_id=audit_user_id,
         action="query.internal",
         resource=("table:" + ",".join(internal_refs))[:256],
-        params=params,
+        params=with_data_app_slug(params, user),
         result="success",
         client_kind=client_kind_from_user(user),
     )

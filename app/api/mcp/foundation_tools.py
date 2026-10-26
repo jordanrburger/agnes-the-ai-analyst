@@ -9826,7 +9826,7 @@ def register_foundation_tools(
         failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
         bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
         bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
-        every query as its owner, so ``by_user`` holds one person. Mirrors
+        its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
         ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
         """
         async with httpx.AsyncClient() as c:

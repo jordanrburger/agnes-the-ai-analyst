@@ -328,7 +328,9 @@ When an admin turns on **Track query cost per data app** in Server settings, the
 
 Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs every query as the owner, so all of its spend shows under the owner. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+
+The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 
 ```bash
 agnes app query-cost <slug> --period last_7_days   # also: today, yesterday, last_30_days, last_90_days

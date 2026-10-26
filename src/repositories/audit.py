@@ -672,7 +672,7 @@ class AuditRepository:
                       COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_scanned') AS BIGINT)), 0) AS bytes_scanned,
                       COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed
                  FROM audit_log
-                WHERE action IN ('query.remote', 'query.local')
+                WHERE action IN ('query.remote', 'query.local', 'query.internal')
                   AND json_extract_string(params, '$.data_app_slug') = ?
                   AND timestamp >= ? AND timestamp < ?
                 GROUP BY 1, 2""",

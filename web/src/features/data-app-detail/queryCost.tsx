@@ -79,7 +79,7 @@ function QueryCostReport({ cost, isAdmin }: { cost: DataAppQueryCost; isAdmin: b
         title="Spend by person"
         description={
           ownerMode
-            ? 'This app reads data as its owner, so every query is counted under the owner. Switch the data identity to viewer to split by the person using the app.'
+            ? 'This app reads data as its owner, so its queries are counted under the owner. Queries from before it was switched may still show the people who ran them. Switch the data identity to viewer to split by the person using the app.'
             : 'Who was using the app when the query ran.'
         }
         kind="bar"

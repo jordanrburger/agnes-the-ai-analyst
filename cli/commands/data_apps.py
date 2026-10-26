@@ -1081,7 +1081,10 @@ def query_cost_app(
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
     if body["data_identity"] == "owner":
-        typer.echo("This app reads data as its owner, so every query is counted under the owner.")
+        typer.echo(
+            "This app reads data as its owner, so its queries are counted under the owner. "
+            "Queries from before it was switched may still show the people who ran them."
+        )
     if not body["by_user"]:
         return
     typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
