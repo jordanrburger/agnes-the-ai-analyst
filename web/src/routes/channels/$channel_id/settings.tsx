@@ -12,7 +12,7 @@ import {
 } from '../../../features/channels/api'
 import { channelErrorText } from '../../../features/channels/errors'
 import { MembersSection } from '../../../features/channels/MembersSection'
-import { Note, StateView } from '../../../patterns'
+import { Note, StateView, type PageHeaderStatus } from '../../../patterns'
 import {
   FormPage,
   type DangerAction,
@@ -66,11 +66,12 @@ function ScopeList({ scope }: { scope: ChannelScopeItem[] | null }) {
   )
 }
 
-function statusFor(channel: Channel) {
-  if (channel.status === 'archived') return { label: 'Archived' }
-  if (channel.status === 'sealed') return { label: 'Sealed', color: 'red' as const }
-  if (channel.status === 'blocked') return { label: 'Agent paused', color: 'orange' as const }
-  if (channel.status === 'agent_unavailable') return { label: 'Agent unavailable' }
+function statusFor(channel: Channel): PageHeaderStatus | undefined {
+  if (channel.status === 'archived') return { label: 'Archived', tone: 'stopped' }
+  if (channel.status === 'sealed') return { label: 'Sealed', tone: 'failed' }
+  if (channel.status === 'blocked') return { label: 'Agent paused', tone: 'needs-you' }
+  if (channel.status === 'agent_unavailable')
+    return { label: 'Agent unavailable', tone: 'unavailable' }
   return undefined
 }
 

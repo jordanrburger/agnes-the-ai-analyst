@@ -201,15 +201,19 @@ class WebChat:
         self.base_url = base_url.rstrip("/")
         self.session_token = session_token
 
-    def open(self) -> tuple[str, str]:
-        response = httpx.post(
-            f"{self.base_url}/api/chat/sessions",
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        response = httpx.request(
+            method,
+            f"{self.base_url}{path}",
             headers={"Authorization": f"Bearer {self.session_token}"},
-            json={"surface": "web"},
             timeout=60.0,
+            **kwargs,
         )
         response.raise_for_status()
-        body = response.json()
+        return response
+
+    def open(self) -> tuple[str, str]:
+        body = self._request("POST", "/api/chat/sessions", json={"surface": "web"}).json()
         parsed = urlparse(self.base_url)
         scheme = "wss" if parsed.scheme == "https" else "ws"
         return str(body["id"]), f"{scheme}://{parsed.netloc}{body['ws_url']}"
@@ -221,10 +225,60 @@ class WebChat:
 
         session_id, ws_url = self.open()
         started = time.monotonic()
-        with connect(ws_url, max_size=None, open_timeout=60) as socket:
-            for text in messages:
-                metered(partial(_turn, socket, text, timeout_s=timeout_s))
+        try:
+            with connect(ws_url, max_size=None, open_timeout=60) as socket:
+                for text in messages:
+                    metered(partial(_turn, socket, text, timeout_s=timeout_s))
+        except BaseException:
+            self.archive_quietly(session_id)
+            raise
         return {"session_id": session_id, "seconds": round(time.monotonic() - started, 1), "turns": len(messages)}
+
+    def ask(self, text: str, *, timeout_s: float) -> dict[str, Any]:
+        from src.tool_call_capture import extract_tool_calls
+
+        result = self.conversation([text], timeout_s=timeout_s)
+        try:
+            messages = self.messages(result["session_id"])
+        finally:
+            self.archive_quietly(result["session_id"])
+        replies = [m for m in messages if m.get("role") == "assistant"]
+        return result | {
+            "answer": str((replies[-1].get("content") if replies else "") or ""),
+            "tools": [call.name for call in extract_tool_calls(messages)],
+        }
+
+    def messages(self, session_id: str) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"limit": 500}
+        out: list[dict[str, Any]] = []
+        while True:
+            body = self._request("GET", f"/api/chat/sessions/{session_id}/messages", params=params).json()
+            out += body["messages"]
+            if not body.get("next_cursor"):
+                return out
+            params = {"limit": 500, "cursor": body["next_cursor"]}
+
+    def archive(self, session_id: str) -> None:
+        self._request("DELETE", f"/api/chat/sessions/{session_id}")
+
+    def archive_quietly(self, session_id: str) -> None:
+        try:
+            self.archive(session_id)
+        except httpx.HTTPError:
+            pass
+
+    def archive_history(self) -> int:
+        live: list[str] = []
+        params: dict[str, Any] = {"limit": 100}
+        while True:
+            body = self._request("GET", "/api/chat/sessions", params=params).json()
+            live += [str(session["id"]) for session in body["sessions"]]
+            if not body.get("next_cursor"):
+                break
+            params = {"limit": 100, "cursor": body["next_cursor"]}
+        for session_id in live:
+            self.archive(session_id)
+        return len(live)
 
 
 def _turn(socket: Any, text: str, *, timeout_s: float) -> None:

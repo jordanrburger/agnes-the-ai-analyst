@@ -20,9 +20,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from dataclasses import dataclass
 
-from connectors.internal.access import INTERNAL_TABLES, InternalTable
-from src.repositories import data_packages_repo, table_registry_repo, use_pg
+from connectors.internal.access import INTERNAL_TABLES, InternalTable, is_aggregate_table
+from src.grant_sources import SYSTEM_SEED
+from src.repositories import (
+    data_packages_repo,
+    resource_grants_repo,
+    table_registry_repo,
+    use_pg,
+    user_groups_repo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +69,8 @@ USAGE_PACKAGE_DESCRIPTION = (
     "telemetry, and the audit trail of actions performed against this "
     "instance — plus, for admins, the extraction and fact-ingest pipelines' "
     "own operational history. Members see only their own rows on the "
-    "usage tables; admins see everything, including the two admin-only "
+    "usage tables, or also other people's sessions (not the ones marked private) when "
+    "the instance turns on usage_visible_to_everyone; admins see everything, including the two admin-only "
     "operational tables no member row ever appears on."
 )
 # The guidance fields below are what the catalog UI and any LLM (chat agent,
@@ -88,7 +97,11 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "status, progress, LLM token usage; Postgres-backed instances only) and "
     "`agnes_facts_ingest_runs` (one row per fact-graph ingest batch, "
     "including the real LLM spend ledger; Postgres-backed instances only). "
-    "The first seven are filtered to YOUR rows — admins see everyone. The "
+    "The first seven are filtered to YOUR rows — admins see everyone. When "
+    "the instance turns on usage_visible_to_everyone, agnes_sessions also "
+    "shows other people's sessions, except the ones their owner marked private; "
+    "agnes_turns, agnes_telemetry, agnes_llm_calls, agnes_audit and the two "
+    "issue tables stay yours. The "
     "last two are admin/operator data, not a per-user table: they carry no "
     "row for anyone (not even an admin's own activity) unless the caller is "
     "an admin, because a run belongs to a connection or a set of "
@@ -107,7 +120,10 @@ USAGE_PACKAGE_WHEN_TO_USE = [
     "Admins: auditing an extraction run's or a fact-ingest batch's true LLM cost (agnes_extraction_runs.usage, agnes_facts_ingest_runs.llm_usage) instead of trusting one dashboard's arithmetic",
 ]
 USAGE_PACKAGE_WHEN_NOT_TO_USE = [
-    "Team- or instance-wide reporting — you only see your own rows; admins use /admin/telemetry and /admin/adoption",
+    (
+        "Team- or instance-wide reporting — you only see your own rows (with usage_visible_to_everyone on, "
+        "everyone's non-private sessions in agnes_sessions); admins use /admin/telemetry and /admin/adoption"
+    ),
     "Local analysis of these tables via `agnes pull` — they are server-side only; use `agnes query` instead",
     "Reading conversation content — transcripts are admin-only; these tables hold metadata and token counts",
     "A non-admin looking for extraction/ingest run history — agnes_extraction_runs and agnes_facts_ingest_runs return zero rows for anyone who is not an admin, regardless of this grant",
@@ -123,15 +139,100 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 ]
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
+OPS_PACKAGE_SLUG = "agnes-ops"
+
+MAINTAINER_GROUP = "Maintainer"
+MAINTAINER_GROUP_DESCRIPTION = (
+    "System: people who operate this instance. Holds the agnes-ops package of aggregate "
+    "operating numbers and nothing else; add members from Access."
+)
+SEED_ACTOR = "system:seed"
+
+SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, OPS_PACKAGE_SLUG)
+
+
+@dataclass(frozen=True)
+class _PackageSpec:
+    slug: str
+    name: str
+    description: str
+    long_description: str
+    when_to_use: list[str]
+    when_not_to_use: list[str]
+    example_questions: list[str]
+    tags: list[str]
+
+
+USAGE_PACKAGE = _PackageSpec(
+    slug=USAGE_PACKAGE_SLUG,
+    name=USAGE_PACKAGE_NAME,
+    description=USAGE_PACKAGE_DESCRIPTION,
+    long_description=USAGE_PACKAGE_LONG_DESCRIPTION,
+    when_to_use=USAGE_PACKAGE_WHEN_TO_USE,
+    when_not_to_use=USAGE_PACKAGE_WHEN_NOT_TO_USE,
+    example_questions=USAGE_PACKAGE_EXAMPLE_QUESTIONS,
+    tags=USAGE_PACKAGE_TAGS,
+)
+
+OPS_PACKAGE = _PackageSpec(
+    slug=OPS_PACKAGE_SLUG,
+    name="Agnes Ops",
+    description=(
+        "Instance-wide operating numbers for the people who run this Agnes: LLM spend and errors, "
+        "session outcomes, tool and action counts, extraction runs, issue counts, people counts, "
+        "analysed-conversation outcomes and the memory loop. Mostly daily totals, plus lists of the most recent "
+        "calls, sessions and failures with opaque ids; no account, e-mail, prompt or message column. "
+        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; "
+        "admins can grant it to any other group."
+    ),
+    long_description=(
+        "Aggregate operating numbers over the whole instance, mostly one row per UTC day over the last 90 days "
+        "(analysed-conversation tables cover 30 days). Every table is named `agnes_ops_<name>`: "
+        "`llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, "
+        "`extraction_runs_daily`, `issues_daily` and `users_summary` are totals; `llm_errors_recent`, "
+        "`llm_calls_recent`, `audit_errors_recent` and `sessions_recent` list the most recent calls, failures "
+        "and sessions with their opaque call, session, trace and correlation ids; `facets_daily`, "
+        "`facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment` and `facets_by_source` count "
+        "analysed conversations; `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent` "
+        "and `memory_checks_active` describe corporate memory without its text; `memory_jobs_daily`, "
+        "`memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, "
+        "`memory_capture_status_daily`, `memory_delivered_daily` and `memory_health` are the memory loop's health. "
+        "They carry no account id, e-mail, prompt, message, title, body or query-text column; text labels pass a "
+        "short identifier-like filter, and on a one-person instance they are that person's numbers. They are not "
+        'scoped to the caller. All tables are server-side only: query them with `agnes query "SELECT …"`; '
+        "they never appear in `agnes pull`."
+    ),
+    when_to_use=[
+        "Checking an instance's LLM spend, error rate and latency by day, model or workload",
+        "Seeing how many sessions, tool calls and MCP calls ran, and how many failed",
+        "Counting active people, new accounts and people who pulled data recently",
+        "Watching extraction run outcomes and the issue-report backlog without opening any report",
+    ],
+    when_not_to_use=[
+        "Anything about one person, session, conversation or document — these tables hold no such row",
+        "Your own usage — use the agnes-usage package, which is scoped to you",
+        "History beyond 90 days — each table holds the last 90 UTC days only",
+    ],
+    example_questions=[
+        "How much did LLM calls cost per day over the last 30 days, by model?",
+        "Which workload has the highest error rate this week?",
+        "How many distinct people were active each day this month?",
+        "Which MCP tools error most often?",
+        "How many extraction runs failed this week?",
+    ],
+    tags=["ops", "usage", "spend", "errors", "aggregate"],
+)
+
+
+def maintainer_ops_enabled() -> bool:
+    from app.switches import switch_value
+
+    return use_pg() and bool(switch_value("maintainer_ops"))
+
 
 def internal_table_available(table_id: str) -> bool:
-    """True when *table_id* can exist in ``table_registry`` on THIS instance.
-
-    False only for a :data:`PG_ONLY_INTERNAL_TABLE_IDS` member while the
-    active app-state backend is DuckDB. Callers that need to explain a denial
-    (``src.rbac.table_not_in_stack_message``) use this to say "not available
-    here" rather than pointing at a Data Package that cannot carry the table.
-    """
+    if is_aggregate_table(table_id):
+        return maintainer_ops_enabled()
     return table_id not in PG_ONLY_INTERNAL_TABLE_IDS or use_pg()
 
 
@@ -287,30 +388,33 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
     package (the tables stay registered, only ungranted).
     """
     fresh = set(newly_registered or ())
+    registrable = registrable_internal_tables()
+    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if not is_aggregate_table(t.registry_id)), fresh)
+    if not maintainer_ops_enabled():
+        return
+    ops_package_id = _seed_package(
+        OPS_PACKAGE, tuple(t for t in registrable if is_aggregate_table(t.registry_id)), fresh
+    )
+    if ops_package_id is not None:
+        _seed_maintainer_group(ops_package_id)
+
+
+def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: set[str]) -> str | None:
     try:
         repo = data_packages_repo()
-        pkg = repo.get_by_slug(USAGE_PACKAGE_SLUG)
+        pkg = repo.get_by_slug(spec.slug)
         if pkg is None:
-            if repo.get_by_slug(USAGE_PACKAGE_SLUG, include_deleted=True) is not None:
-                logger.debug(
-                    "ensure_internal_package_seeded: '%s' is soft-deleted; leaving it deleted",
-                    USAGE_PACKAGE_SLUG,
-                )
-                return
-            pkg_id = _create_usage_package(repo)
+            if repo.get_by_slug(spec.slug, include_deleted=True) is not None:
+                logger.debug("ensure_internal_package_seeded: '%s' is soft-deleted; leaving it deleted", spec.slug)
+                return None
+            pkg_id = _create_package(repo, spec)
             if pkg_id is None:
-                return
-            # First creation owns the full membership — of the tables this
-            # backend actually registered. The junction has an FK onto
-            # ``table_registry``, so offering an unregistered Postgres-only id
-            # here would just log a constraint violation every boot.
-            member_ids = [t.registry_id for t in registrable_internal_tables()]
+                return None
+            member_ids = [t.registry_id for t in tables]
         else:
             pkg_id = pkg["id"]
-            member_ids = [t.registry_id for t in registrable_internal_tables() if t.registry_id in fresh]
+            member_ids = [t.registry_id for t in tables if t.registry_id in fresh]
         for table_id in member_ids:
-            # Per-member so one failure doesn't cost the others their only
-            # chance: add-once means a member skipped here is never retried.
             try:
                 repo.add_table(pkg_id, table_id, added_by="system_seed")
             except Exception:
@@ -318,16 +422,55 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
                     "ensure_internal_package_seeded: could not add %s to '%s'; "
                     "add it from /admin/data-packages if it is still missing",
                     table_id,
-                    USAGE_PACKAGE_SLUG,
+                    spec.slug,
                 )
+        return pkg_id
     except Exception:
         logger.exception(
             "ensure_internal_package_seeded: seeding the '%s' package failed; continuing",
-            USAGE_PACKAGE_SLUG,
+            spec.slug,
+        )
+        return None
+
+
+def _seed_maintainer_group(ops_package_id: str) -> None:
+    from src.db_pg import get_engine
+
+    groups = user_groups_repo()
+    try:
+        with get_engine().begin() as conn:
+            existing = groups.get_by_name(MAINTAINER_GROUP, conn=conn)
+            if existing is not None:
+                if not (existing.get("is_system") and existing.get("created_by") == SEED_ACTOR):
+                    logger.warning(
+                        "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
+                        "the seed; not granting it the '%s' package",
+                        MAINTAINER_GROUP,
+                        OPS_PACKAGE_SLUG,
+                    )
+                return
+            group_id = groups.create_if_absent(
+                MAINTAINER_GROUP, MAINTAINER_GROUP_DESCRIPTION, SEED_ACTOR, True, conn=conn
+            )
+            if group_id is None:
+                return
+            resource_grants_repo().create(
+                group_id=group_id,
+                resource_type="data_package",
+                resource_id=ops_package_id,
+                assigned_by=SEED_ACTOR,
+                requirement="required",
+                source=SYSTEM_SEED,
+                conn=conn,
+            )
+    except Exception:
+        logger.exception(
+            "ensure_internal_package_seeded: seeding the '%s' group failed; the next boot retries",
+            MAINTAINER_GROUP,
         )
 
 
-def _create_usage_package(repo) -> str | None:
+def _create_package(repo, spec: _PackageSpec) -> str | None:
     """Create the package, tolerating a lost slug race.
 
     Role-split deployments boot api / gateway / worker against one database at
@@ -339,28 +482,27 @@ def _create_usage_package(repo) -> str | None:
     try:
         return str(
             repo.create(
-                name=USAGE_PACKAGE_NAME,
-                slug=USAGE_PACKAGE_SLUG,
-                description=USAGE_PACKAGE_DESCRIPTION,
+                name=spec.name,
+                slug=spec.slug,
+                description=spec.description,
                 icon=None,
                 color=None,
                 created_by="system_seed",
                 status="prod",
                 publisher_kind="organization",
-                long_description=USAGE_PACKAGE_LONG_DESCRIPTION,
-                when_to_use=USAGE_PACKAGE_WHEN_TO_USE,
-                when_not_to_use=USAGE_PACKAGE_WHEN_NOT_TO_USE,
-                example_questions=USAGE_PACKAGE_EXAMPLE_QUESTIONS,
-                tags=USAGE_PACKAGE_TAGS,
+                long_description=spec.long_description,
+                when_to_use=spec.when_to_use,
+                when_not_to_use=spec.when_not_to_use,
+                example_questions=spec.example_questions,
+                tags=spec.tags,
             )
         )
     except Exception:
-        winner = repo.get_by_slug(USAGE_PACKAGE_SLUG)
+        winner = repo.get_by_slug(spec.slug)
         if winner is not None:
             logger.debug(
                 "ensure_internal_package_seeded: '%s' created concurrently; using the existing row",
-                USAGE_PACKAGE_SLUG,
+                spec.slug,
             )
-            # The winner seeded the full membership; nothing to add here.
             return None
         raise

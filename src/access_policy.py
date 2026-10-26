@@ -50,6 +50,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+import duckdb
 import sqlglot
 from sqlglot import exp
 
@@ -218,6 +219,8 @@ def assert_policied_reads_unique(conn, policied_table_ids, principal) -> None:
             continue
         try:
             described = conn.execute(f"DESCRIBE ({catalog_relation_sql(relation)})", relation.params).fetchall()
+        except duckdb.InterruptException:
+            raise
         except Exception as exc:
             raise PolicyError(table_id) from exc
         assert_unique_output_columns([r[0] for r in described], table_id)

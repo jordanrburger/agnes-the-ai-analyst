@@ -376,7 +376,7 @@ def _recheck_item(
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS
-    if not budget.has_room() or executor.chat_cap_reached():
+    if budget.spent():
         return STOPPED
     evaluation = _open_or_resume(item, config, owner)
     if evaluation is None:

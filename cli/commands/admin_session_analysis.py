@@ -287,3 +287,120 @@ def taxonomy_refit(as_json: bool = typer.Option(False, "--json")):
     else:
         typer.echo(f"Not queued ({data.get('status')}): {_plain(data.get('reason'))}")
         raise typer.Exit(1)
+
+
+findings_app = typer.Typer(
+    help="Topic Findings: Conversation Topics and Categories that need attention.", no_args_is_help=True
+)
+session_analysis_app.add_typer(findings_app, name="findings")
+
+_FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching")
+_FINDING_STATUSES = ("open", "acted", "dismissed", "resolved")
+_FINDING_LIST_HINT = "Run `agnes admin session-analysis findings list` to see finding ids."
+
+
+def _check_choices(values: list[str] | None, allowed: tuple[str, ...], what: str) -> None:
+    for value in values or []:
+        if value not in allowed:
+            typer.echo(f"Unknown {what} {value!r}: expected one of {', '.join(allowed)}", err=True)
+            raise typer.Exit(2)
+
+
+def _finding_summary(finding: dict) -> str:
+    metrics = finding.get("metrics") or {}
+    kind = finding.get("kind")
+    if kind == "low_success":
+        rate, instance = metrics.get("success_rate"), metrics.get("instance_success_rate")
+        detail = (
+            f"{rate:.0%} succeeded vs {instance:.0%} instance-wide" if rate is not None and instance is not None else ""
+        )
+    elif kind == "recurring_missing_knowledge":
+        detail = (
+            f"{metrics.get('knowledge_missing', 0)} knowledge_missing signals from {metrics.get('users', 0)} people"
+        )
+    else:
+        multiple = metrics.get("multiple")
+        detail = f"{multiple}x the instance's teaching per conversation" if multiple is not None else ""
+    return detail
+
+
+@findings_app.command("list")
+def findings_list(
+    status: list[str] | None = typer.Option(
+        None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open and acted."
+    ),
+    kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_FINDING_KINDS)}."),
+    level: str | None = typer.Option(None, "--level", help="topic or category."),
+    node: str | None = typer.Option(None, "--node", help="Only findings on this node (id or prefix)."),
+    limit: int = typer.Option(200, "--limit", min=1, max=1000),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List Topic Findings, newest first, with the sample conversations behind each."""
+    _check_choices(status, _FINDING_STATUSES, "status")
+    _check_choices(kind, _FINDING_KINDS, "kind")
+    if level is not None and level not in ("topic", "category"):
+        typer.echo(f"Unknown level {level!r}: expected topic or category", err=True)
+        raise typer.Exit(2)
+    params: dict = {"limit": limit, "status": status or ["open", "acted"]}
+    if kind:
+        params["kind"] = kind
+    if level:
+        params["level"] = level
+    if node:
+        params["node_id"] = _resolve(node)
+    resp = api_get(f"{_ROOT}/findings", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "list Topic Findings")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    availability = data.get("availability") or {}
+    if not availability.get("available"):
+        typer.echo(f"Topic Findings are not running: {_plain(availability.get('reason'))}")
+    findings = data.get("findings") or []
+    if not findings:
+        typer.echo("No Topic Findings match.")
+    for finding in findings:
+        name = _plain(finding.get("node_name")) or "(unnamed)"
+        typer.echo(
+            f"{finding['id'][:8]}  {finding['kind']:<27} {finding['status']:<9} "
+            f"{finding['level']} {finding['node_id'][:8]} {name}  {_plain(_finding_summary(finding))}"
+        )
+        for key in finding.get("evidence") or []:
+            typer.echo(f"    {_plain(key)}")
+
+
+def _resolve_finding(ref: str) -> str:
+    if len(ref) >= 32:
+        return ref
+    resp = api_get(f"{_ROOT}/findings", params={"limit": 1000})
+    if resp.status_code != 200:
+        _fail(resp, "list Topic Findings")
+    matches = [f["id"] for f in resp.json().get("findings") or [] if f["id"].startswith(ref)]
+    if len(matches) == 1:
+        return matches[0]
+    problem = "matches no finding" if not matches else f"matches {len(matches)} findings; give more characters"
+    typer.echo(f"Finding id prefix {ref!r} {problem}.", err=True)
+    typer.echo(_FINDING_LIST_HINT, err=True)
+    raise typer.Exit(1)
+
+
+@findings_app.command("dismiss")
+def findings_dismiss(
+    finding: str = typer.Argument(..., help="Finding id, or a unique prefix of one."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Dismiss an open or acted-on finding.
+
+    Its node is flagged again only after the condition clears for a full window and then returns.
+    """
+    finding_id = _resolve_finding(finding)
+    resp = api_post(f"{_ROOT}/findings/{finding_id}/dismiss", json={})
+    if resp.status_code != 200:
+        _fail(resp, "dismiss the finding")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {_plain(data.get('node_name')) or data['node_id'][:8]}")

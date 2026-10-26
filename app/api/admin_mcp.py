@@ -35,16 +35,20 @@ import asyncio
 import logging
 import os
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -72,6 +76,7 @@ from src.repositories import (
     audit_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     tool_registry_repo,
 )
@@ -1199,6 +1204,34 @@ def _resolve_member_access_groups(group_ids: list[str] | None) -> list[str] | No
         raise HTTPException(status_code=status, detail={"error": exc.code, "message": exc.message}) from None
 
 
+_NETWORK_TRANSPORTS = ("http", "sse")
+
+
+def _stdio_launch(row: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    if not row or (row.get("transport") or "") != "stdio":
+        return None
+    return (
+        row.get("command") or None,
+        tuple(row.get("args") or ()),
+        tuple(sorted((row.get("env") or {}).items())),
+        row.get("auth_secret_env") or None,
+    )
+
+
+def _refuse_secret_env_outside_allowlist(auth_secret_env: str | None) -> None:
+    from app.api.admin import _validate_secret_env_names_in_patch
+
+    _validate_secret_env_names_in_patch({"mcp_source": {"auth_secret_env": auth_secret_env}})
+
+
+def require_new_source_authority(user: dict, conn: Any, *, transport: str | None, auth_secret_env: str | None) -> None:
+    kind = str(transport or "").strip().lower()
+    if kind == "stdio":
+        require_super_admin(user, conn)
+    elif kind in _NETWORK_TRANSPORTS:
+        _refuse_secret_env_outside_allowlist(auth_secret_env)
+
+
 def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
     from app.api.mcp_policy import refuse_purchased_access_source
 
@@ -1224,6 +1257,15 @@ async def create_mcp_source(
     ``name`` is unique (DB constraint); the repo's ``upsert`` keys on ``id``,
     so we generate one and translate UNIQUE-name collisions to 409.
     """
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
@@ -1487,6 +1529,9 @@ async def update_mcp_source(
             raise HTTPException(status_code=409, detail="name_exists")
 
     merged = _merge_source_patch(existing, payload)
+    launch = _stdio_launch(merged)
+    if launch is not None and launch != _stdio_launch(existing):
+        await run_in_threadpool(require_super_admin, user, conn)
     if new_name is not None:
         # Store the STRIPPED name. _merge_source_patch passes the raw payload
         # value through, so a padded " valid_name" would validate above (on
@@ -1563,6 +1608,10 @@ async def update_mcp_source(
     was_network = (existing.get("transport") or "") in ("http", "sse")
     url_repointed = now_network and ((existing.get("url") or "") != (merged.get("url") or "") or not was_network)
     becoming_enabled = bool(merged.get("enabled")) and not bool(existing.get("enabled"))
+    if now_network and (
+        url_repointed or (merged.get("auth_secret_env") or None) != (existing.get("auth_secret_env") or None)
+    ):
+        _refuse_secret_env_outside_allowlist(merged.get("auth_secret_env"))
     if merged.get("enabled") and (url_repointed or becoming_enabled):
         url_warning = await _check_source_url_or_400(merged)
     else:
@@ -1721,6 +1770,7 @@ async def delete_mcp_source(
     tool_count = len(tool_repo.list_for_source(source_id))
     tool_repo.delete_for_source(source_id)
     src_repo.delete(source_id)
+    resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id)
     # Clean up vault secrets so a deleted source leaves no orphaned encrypted
     # blobs — the shared secret plus any per-user rows. (Devin Review on #530.)
     shared_secrets_repo().delete(source_id)
@@ -2363,6 +2413,15 @@ async def preview_introspect_mcp_source(
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     row = {
         "id": "",
         "name": "(preview)",

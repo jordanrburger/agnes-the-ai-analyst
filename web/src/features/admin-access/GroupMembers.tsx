@@ -13,6 +13,7 @@ import {
   type Column,
   type PersonOption,
 } from '../../patterns'
+import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
 import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
@@ -76,6 +77,10 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     setBusy(true)
     try {
       const response = await client.invite(email)
+      if (rawDetail(response.error) === 'link_needs_super_admin')
+        throw new Error(
+          'email is not configured on this server, so only a super admin can invite someone',
+        )
       if (!response.response.ok && response.response.status !== 409)
         throw new Error(`the account could not be created (${response.response.status})`)
       try {
@@ -177,6 +182,11 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
         />
+      ) : group.super_admin_only ? (
+        <Note tone="neutral">
+          Only a super admin changes who is in {name}. What this group can use is still yours to set
+          below.
+        </Note>
       ) : (
         <Note tone="neutral">
           Read-only here: {syncLabel(group)?.toLowerCase() ?? 'managed elsewhere'}. Add or remove
@@ -228,9 +238,9 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       )}
       <ConfirmAction
         open={adding !== null}
-        title={`Add ${adding?.email ?? ''} to Admin?`}
-        body="Admin is not an ordinary group: it grants full access to all data and every admin action on this instance, regardless of what is granted to it. You can remove them again."
-        confirmLabel="Add to Admin"
+        title={`Add ${adding?.email ?? ''} to ${name}?`}
+        body={`${name} is not an ordinary group: its members reach all data and can use the admin actions on this instance, whatever is granted to it. Where super admin mode is on, changing admins, instance settings and system secrets stays with super admins, and reading other people's conversations or the audit log needs its own right. You can remove them again.`}
+        confirmLabel={`Add to ${name}`}
         busyLabel="Adding…"
         tone="primary"
         busy={busy}

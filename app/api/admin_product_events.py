@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.artifacts.errors import QuotaExceeded
 from src.audit_helpers import log_safe
@@ -347,7 +348,7 @@ def get_auth_header(user: dict = Depends(require_admin), _repo: Any = Depends(re
 
 @router.put("/auth-header", status_code=204)
 def set_auth_header(
-    body: ProductEventsSecretBody, user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)
+    body: ProductEventsSecretBody, user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)
 ) -> None:
     """Store or rotate the receiver's auth header, one `Name: value` line, in
     the vault. Write-only: the value is never returned or audited."""
@@ -355,7 +356,7 @@ def set_auth_header(
 
 
 @router.delete("/auth-header", status_code=204)
-def clear_auth_header(user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)) -> None:
+def clear_auth_header(user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)) -> None:
     _clear_secret(sink.AUTH_HEADER_SECRET, "product_events.auth_header.clear", user)
 
 
@@ -367,7 +368,7 @@ def get_endpoint_secret(user: dict = Depends(require_admin), _repo: Any = Depend
 
 @router.put("/endpoint-secret", status_code=204)
 def set_endpoint_secret(
-    body: ProductEventsSecretBody, user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)
+    body: ProductEventsSecretBody, user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)
 ) -> None:
     """Store or rotate the secret appended to the endpoint as its last path
     segment, for receivers whose URL carries the credential. One URL path
@@ -376,5 +377,5 @@ def set_endpoint_secret(
 
 
 @router.delete("/endpoint-secret", status_code=204)
-def clear_endpoint_secret(user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)) -> None:
+def clear_endpoint_secret(user: dict = Depends(require_super_admin), _repo: Any = Depends(repo_dependency)) -> None:
     _clear_secret(sink.ENDPOINT_SECRET, "product_events.endpoint_secret.clear", user)

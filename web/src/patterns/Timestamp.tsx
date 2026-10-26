@@ -8,6 +8,7 @@ export interface TimestampProps {
   now?: Date
   empty?: string
   label?: string
+  focusable?: boolean
 }
 
 export function Timestamp({
@@ -17,11 +18,18 @@ export function Timestamp({
   now,
   empty = '—',
   label,
+  focusable = true,
 }: TimestampProps) {
   const date = parseTimestamp(value)
   if (!date) return <span className="timestamp timestamp--empty">{empty}</span>
   const text = label ?? formatTimestamp(value, { mode, dateOnly, now })
   const exact = formatExact(value, { dateOnly })
+  if (!focusable)
+    return (
+      <time className="timestamp" dateTime={date.toISOString()} title={exact}>
+        {text}
+      </time>
+    )
   return (
     <TooltipProvider>
       <Tooltip tooltip={exact} placement="top">

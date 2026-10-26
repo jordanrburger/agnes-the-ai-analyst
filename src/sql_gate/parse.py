@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -19,6 +22,7 @@ _PIVOT_MESSAGE = (
     "for example SUM(CASE WHEN b = 1 THEN a END) AS b_1 ... GROUP BY <keys>."
 )
 _NOT_SELECT_MESSAGE = "Only read-only SELECT/WITH statements are allowed; query registered views by name instead."
+_EMPTY_MESSAGE = "The statement is empty. Enter a SELECT statement."
 _MULTI_STATEMENT_MESSAGE = "Only single SELECT queries are allowed; this statement contains more than one."
 _UNINSPECTABLE_MESSAGE = (
     "This statement could not be checked against your access rules, so it is refused. "
@@ -249,14 +253,46 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
     return ParsedSql(tuple(relations), tuple(functions), catalog_listing)
 
 
-def all_base_table_names(sql: str, *, max_bytes: int) -> set[str] | None:
-    if len(sql.encode("utf-8", "surrogatepass")) > max_bytes:
-        return None
+class _SerializeFailed(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class _Inspection:
+    parsed: ParsedSql | Refusal
+    base_table_names: frozenset[str] | None
+
+
+_inspections: contextvars.ContextVar[dict[str, _Inspection] | None] = contextvars.ContextVar(
+    "sql_inspections", default=None
+)
+
+
+@contextmanager
+def inspection_scope() -> Iterator[None]:
+    token = _inspections.set({})
+    try:
+        yield
+    finally:
+        _inspections.reset(token)
+
+
+def _inspect(sql: str) -> _Inspection:
+    memo = _inspections.get()
+    if memo is not None and sql in memo:
+        return memo[sql]
     try:
         document = _serialize(sql)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         _warn_serialize_failure(exc)
-        return None
+        raise _SerializeFailed from exc
+    inspection = _Inspection(_parsed(sql, document), _base_table_names(document))
+    if memo is not None:
+        memo[sql] = inspection
+    return inspection
+
+
+def _base_table_names(document: Any) -> frozenset[str] | None:
     if not isinstance(document, dict) or document.get("error") or not document.get("statements"):
         return None
     names: set[str] = set()
@@ -271,7 +307,35 @@ def all_base_table_names(sql: str, *, max_bytes: int) -> set[str] | None:
                 if name:
                     names.add(name)
             stack.extend(node.values())
-    return names
+    return frozenset(names)
+
+
+def _parsed(sql: str, document: Any) -> ParsedSql | Refusal:
+    if not isinstance(document, dict):
+        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+    if document.get("error"):
+        return _classify_unserializable(sql, document)
+    statements = document.get("statements")
+    if not isinstance(statements, list):
+        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+    if not statements:
+        return Refusal("sql_empty", 400, _EMPTY_MESSAGE)
+    if len(statements) > 1:
+        return Refusal("sql_multi_statement", 400, _MULTI_STATEMENT_MESSAGE)
+    try:
+        return _walk(document)
+    except Exception:  # noqa: BLE001
+        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+
+
+def all_base_table_names(sql: str, *, max_bytes: int) -> set[str] | None:
+    if len(sql.encode("utf-8", "surrogatepass")) > max_bytes:
+        return None
+    try:
+        names = _inspect(sql).base_table_names
+    except _SerializeFailed:
+        return None
+    return None if names is None else set(names)
 
 
 def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
@@ -283,20 +347,6 @@ def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
             "query.max_inspected_sql_bytes). Split it into smaller queries or ask an admin to raise the limit.",
         )
     try:
-        document = _serialize(sql)
-    except Exception as exc:  # noqa: BLE001
-        _warn_serialize_failure(exc)
-        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
-    if not isinstance(document, dict):
-        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
-    if document.get("error"):
-        return _classify_unserializable(sql, document)
-    statements = document.get("statements")
-    if not isinstance(statements, list) or not statements:
-        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
-    if len(statements) > 1:
-        return Refusal("sql_multi_statement", 400, _MULTI_STATEMENT_MESSAGE)
-    try:
-        return _walk(document)
-    except Exception:  # noqa: BLE001
+        return _inspect(sql).parsed
+    except _SerializeFailed:
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)

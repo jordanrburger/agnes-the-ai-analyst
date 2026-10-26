@@ -36,9 +36,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "app" / "web" / "static" / "js" / "components" / "table_policy.js"
 ACCESS_JS = REPO_ROOT / "app" / "web" / "static" / "js" / "admin_access.js"
-USER_DETAIL = REPO_ROOT / "app" / "web" / "templates" / "admin_user_detail.html"
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -333,13 +330,27 @@ class TestTheReadOutRenders:
             "table_id": "tbl_remote",
             "readable": True,
             "policy": {
-                "applies": True, "rows_visible": None, "reason": "ok",
+                "applies": True,
+                "rows_visible": None,
+                "reason": "ok",
                 "note": "row count skipped for a remote (BigQuery) table to avoid a live scan",
             },
         }
-        full = {"table_id": "tbl_full", "readable": True, "policy": {"applies": True, "rows_visible": 5, "reason": "ok"}}
-        blind = {"table_id": "tbl_blind", "readable": True, "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"}}
-        plain = {"table_id": "tbl_plain", "readable": True, "policy": {"applies": False, "rows_visible": None, "reason": "ok"}}
+        full = {
+            "table_id": "tbl_full",
+            "readable": True,
+            "policy": {"applies": True, "rows_visible": 5, "reason": "ok"},
+        }
+        blind = {
+            "table_id": "tbl_blind",
+            "readable": True,
+            "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"},
+        }
+        plain = {
+            "table_id": "tbl_plain",
+            "readable": True,
+            "policy": {"applies": False, "rows_visible": None, "reason": "ok"},
+        }
 
         html = self._render({"tables": [remote, full, plain]})
         assert "shows them rows" not in html, "an uncounted table was reported as confirmed data"
@@ -349,7 +360,9 @@ class TestTheReadOutRenders:
         assert "1 of 3 tables show them nothing. 1 table could not be counted." in html
 
         html = self._render({"tables": [full, plain]})
-        assert "Every one of 2 tables shows them rows." in html, "unpolicied and counted tables still read as showing rows"
+        assert "Every one of 2 tables shows them rows." in html, (
+            "unpolicied and counted tables still read as showing rows"
+        )
 
     def test_a_zero_count_under_reason_ok_still_counts_as_blind(self):
         """`reason: "ok"` with `rows_visible: 0` is a real server shape — an
@@ -507,41 +520,6 @@ class TestTheThreeSurfacesDrawIt:
         "via_groups": [{"group_id": "g1", "group_name": "Finance", "kind": "group"}],
     }
 
-    def _user_detail_html(self, payload: dict) -> str:
-        """`loadEffectiveAccess`, run with a stubbed fetch and DOM."""
-        tpl = USER_DETAIL.read_text(encoding="utf-8")
-        fn = _extract(tpl, "async function loadEffectiveAccess() {")
-        script = (
-            "global.window = {};"
-            f"require({str(COMPONENT)!r});"
-            "const nodes = {};"
-            "const mk = () => ({ innerHTML: '', textContent: '', hidden: false });"
-            "global.document = { getElementById: (id) => (nodes[id] = nodes[id] || mk()) };"
-            f"global.fetch = async () => ({{ ok: true, json: async () => ({json.dumps(payload)}) }});"
-            "const EFFECTIVE_API = '/api/admin/users/u1/effective-access';"
-            "const esc = (s) => String(s ?? '');"
-            "const count = (n, one) => `${n} ${one}`;"
-            "const KIND_ACCENT = {};"
-            "const AgnesKindGlyph = { groupGlyph: () => '' };"
-            f"{fn}\n"
-            "loadEffectiveAccess().then(() =>"
-            " console.log(JSON.stringify({ html: nodes['effective-content'].innerHTML })));"
-        )
-        return _node(script)["html"]
-
-    def test_the_user_detail_page_writes_the_band(self):
-        html = self._user_detail_html({"is_admin": False, "items": [self._ONE_GRANT], "tables": [self._SECRETS_TABLE]})
-        assert "tbl_secrets" in html, f"/admin/users/<id> dropped the per-table read-out: {html}"
-        assert "Not shared" in html
-
-    def test_the_user_detail_page_draws_it_with_nothing_granted_too(self):
-        """The empty-grant-list branch is its own render path, and it is
-        exactly the state in which somebody asks why they see nothing."""
-        html = self._user_detail_html({"is_admin": False, "items": [], "tables": [self._SECRETS_TABLE]})
-        assert "No resource access yet" in html
-        assert "tbl_secrets" in html, f"the empty branch dropped the read-out: {html}"
-
-
 # ===========================================================================
 # 3 — bundleFootnote(): the lens says what it does not list
 # ===========================================================================
@@ -635,45 +613,10 @@ class TestTheBundleLensNamesWhatItOmits:
 # 4 — /admin/activity can filter to the prefixes it records
 # ===========================================================================
 
-ACTIVITY_TPL = REPO_ROOT / "app" / "web" / "templates" / "activity_center.html"
-
-#: The stub <select> the two node tests below drive. Enough of the real
-#: element's contract for `fillSelect` / `openPanel` to be exercised
-#: unchanged: an option list, `value` that only takes a value it HAS an
-#: option for (the browser rule the panel-button fix exists for), and
-#: `querySelector('option[value="x"]')`.
-_SELECT_STUB = """
-class Sel {
-  constructor(id) { this.id = id; this._opts = []; this._value = ''; }
-  get options() { return this._opts; }
-  appendChild(o) { this._opts.push(o); return o; }
-  remove(i) { this._opts.splice(i, 1); }
-  querySelector(sel) {
-    const m = /option\\[value="(.*)"\\]/.exec(sel);
-    return m ? (this._opts.find((o) => o.value === m[1]) || null) : null;
-  }
-  get value() { return this._value; }
-  set value(v) {
-    // A real <select> silently refuses a value it has no option for.
-    this._value = this._opts.some((o) => o.value === v) ? v : '';
-  }
-  get selectedIndex() { return this._opts.findIndex((o) => o.value === this._value); }
-}
-global.document = {
-  createElement: () => ({ value: '', textContent: '', setAttribute() {}, classList: { toggle() {}, add() {} } }),
-  querySelector: () => null,
-  querySelectorAll: () => [],
-};
-"""
-
 
 class TestTheActivityResourceFilterKnowsRbacWrites:
     """The page's copy advertises RBAC writes, both prefixes are what
     `app/api/access.py` logs them under, and neither was on the dropdown."""
-
-    def _template_fn(self, *signatures: str) -> str:
-        tpl = ACTIVITY_TPL.read_text(encoding="utf-8")
-        return "\n".join(_extract(tpl, sig) for sig in signatures)
 
     def test_the_endpoint_reports_the_prefixes_a_grant_write_leaves(self, seeded_app):
         """End to end: write a grant through the API, then ask the facets
@@ -719,154 +662,6 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         assert "group:" in prefixes2, (
             f"picking `grant:` narrowed the Resource dropdown's own option set to just itself: {sorted(prefixes2)}"
         )
-
-    def test_loadfacets_builds_the_options_from_the_payload(self):
-        """`loadFacets` executed, with the production `fillSelect` behind it:
-        the options the page ends up with, not the source that makes them."""
-        fns = self._template_fn(
-            "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk, missingLabel) {",
-        )
-        payload = {
-            "users": [],
-            "actions": [],
-            "sources": [],
-            "resource_prefixes": [
-                {"value": "grant:", "count": 12},
-                {"value": "memory_domain_suggestion:", "count": 2},
-            ],
-        }
-        script = (
-            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
-            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
-            "const state = { resource_prefix: '' };"
-            "const filterParams = () => new URLSearchParams();"
-            f"const get = async () => ({json.dumps(payload)});"
-            "const syncObsFacetDropdown = () => {};"
-            f"{fns}\n"
-            "loadFacets().then(() => console.log(JSON.stringify({"
-            " values: fResource.options.map((o) => o.value),"
-            " labels: fResource.options.map((o) => o.textContent) })));"
-        )
-        got = _node(script)
-        assert "grant:" in got["values"], got
-        assert "grant (12)" in got["labels"], got
-        # The colon is the filter's unit and stays on the VALUE; the label is
-        # what a reader scans, so it loses the colon and the underscores.
-        assert "memory domain suggestion (2)" in got["labels"], got
-
-    def test_the_active_prefix_survives_a_rebuild_that_drops_it(self):
-        """Every facet bucket honours the OTHER active filters, so the prefix
-        the reader is filtering ON can be missing from the rebuilt list —
-        pick `grant:`, then a user with no grant events. A real <select>
-        refuses a value it has no option for, so the control fell back to
-        Any while `state.resource_prefix` kept filtering every request: the
-        dropdown said no filter, the table showed one."""
-        fns = self._template_fn(
-            "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk, missingLabel) {",
-        )
-        payload = {
-            "users": [],
-            "actions": [],
-            "sources": [],
-            # The bucket came back WITHOUT the selected prefix.
-            "resource_prefixes": [{"value": "table:", "count": 4}],
-        }
-        script = (
-            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
-            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
-            # The real select ships `<option value="">Any</option>` at index 0;
-            # fillSelect's reset loop keeps it and clears the rest.
-            "fResource.appendChild({ value: '', textContent: 'Any' });"
-            "const state = { resource_prefix: 'grant:' };"
-            "const filterParams = () => new URLSearchParams();"
-            f"const get = async () => ({json.dumps(payload)});"
-            "const syncObsFacetDropdown = () => {};"
-            f"{fns}\n"
-            "loadFacets().then(() => console.log(JSON.stringify({"
-            " value: fResource.value,"
-            " labels: fResource.options.map((o) => o.textContent) })));"
-        )
-        got = _node(script)
-        assert got["value"] == "grant:", (
-            f"the rebuilt select dropped the active filter and read Any: {got}"
-        )
-        # It is shown for what it is — on, and matching nothing in this view.
-        assert "grant (0)" in got["labels"], got
-
-    def test_a_rebuild_that_keeps_the_prefix_does_not_duplicate_it(self):
-        """The zero-count fallback must only fire when the bucket really
-        omits the value — otherwise every refresh grows the list."""
-        fns = self._template_fn(
-            "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk, missingLabel) {",
-        )
-        payload = {
-            "users": [],
-            "actions": [],
-            "sources": [],
-            "resource_prefixes": [{"value": "grant:", "count": 7}],
-        }
-        script = (
-            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
-            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
-            "fResource.appendChild({ value: '', textContent: 'Any' });"
-            "const state = { resource_prefix: 'grant:' };"
-            "const filterParams = () => new URLSearchParams();"
-            f"const get = async () => ({json.dumps(payload)});"
-            "const syncObsFacetDropdown = () => {};"
-            f"{fns}\n"
-            "loadFacets().then(() => loadFacets()).then(() => console.log(JSON.stringify({"
-            " value: fResource.value,"
-            " values: fResource.options.map((o) => o.value),"
-            " labels: fResource.options.map((o) => o.textContent) })));"
-        )
-        got = _node(script)
-        assert got["value"] == "grant:", got
-        assert got["values"].count("grant:") == 1, got
-        assert "grant (0)" not in got["labels"], got
-        assert "grant (7)" in got["labels"], got
-
-    def _open_panel(self, resource: str, options: list[str]) -> dict:
-        fn = self._template_fn("function openPanel(r) {", "function meta(label, value) {")
-        opts = ", ".join(json.dumps(o) for o in options)
-        script = (
-            _SELECT_STUB
-            + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'), fResource = new Sel('f-resource');"
-            f"for (const v of [{opts}]) fResource.appendChild({{ value: v, textContent: v }});"
-            "const state = { user_id: '', action_prefix: '', resource_prefix: '' };"
-            "const nodes = {};"
-            "const mk = () => ({ hidden: true, onclick: null, textContent: '', innerHTML: '' });"
-            "const $ = (id) => (nodes[id] = nodes[id] || mk());"
-            "const panelTitle = mk(), panelMeta = mk(), panelP = mk(), panelR = mk(), panel = mk();"
-            "const formatTime = (t) => String(t);"
-            "const prettyJson = (v) => String(v);"
-            "const escapeHtml = (s) => String(s == null ? '' : s);"
-            "let refreshed = 0;"
-            "const writeUrl = () => {};"
-            "const refreshAll = () => { refreshed += 1; };"
-            "const syncDropdownFromSelect = () => {};"
-            "const syncObsFacetDropdown = () => {};"
-            "global.event = { currentTarget: { classList: { add() {} } } };"
-            f"{fn}\n"
-            f"openPanel({{ action: 'resource_grant.created', resource: {json.dumps(resource)} }});"
-            "const btn = $('obs-panel-filter-resource');"
-            "const hiddenBefore = btn.hidden;"
-            "if (btn.onclick) btn.onclick();"
-            "console.log(JSON.stringify({ hiddenBefore, applied: state.resource_prefix,"
-            " selected: fResource.value, refreshed }));"
-        )
-        return _node(script)
-
-    def test_the_pivot_survives_a_prefix_the_dropdown_has_not_seen(self):
-        """The failure this fixes: the control withdrew itself on exactly the
-        rows an access-responsible admin opened the page for."""
-        got = self._open_panel("grant:1234", options=["", "table:"])
-        assert got["hiddenBefore"] is False, "the pivot hid itself on a grant row"
-        assert got["applied"] == "grant:"
-        assert got["selected"] == "grant:", "the option was never created, so the select refused the value"
-        assert got["refreshed"] == 1
 
 
 # ===========================================================================
@@ -1044,8 +839,10 @@ class TestADanglingGrantIsVisibleInstanceWide:
         by_rid2 = {r["resource_id"]: r for r in overview2["grants"] if r["group_id"] == gid}
         assert by_rid2[live_pkg]["dangling_status"] is None
 
-    def _render_group_lens(self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False) -> str:
-        tier_check = 'k === "tier"' if tier_filter else 'false'
+    def _render_group_lens(
+        self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False
+    ) -> str:
+        tier_check = 'k === "tier"' if tier_filter else "false"
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
         its own."""
@@ -1062,7 +859,8 @@ class TestADanglingGrantIsVisibleInstanceWide:
         # `itemOf` is an arrow const, not a function declaration — lifted by
         # its own anchor rather than by the brace walker.
         item_of = js[js.index("  const itemOf = (type, rid) => {") : js.index("  //: Does an everyone-wide grant")]
-        fns = f"{item_of}\n{fns}"
+        status_mark = js[js.index("  const STATUS_SHAPE = ") : js.index("  // datetime.js is loaded `defer`")]
+        fns = f"{status_mark}\n{item_of}\n{fns}"
         overview = {
             "groups": [{"id": "g1", "name": "Finance", "member_count": 3}],
             "families": [{"key": "knowledge", "display_name": "Knowledge", "blurb": ""}],
@@ -1087,6 +885,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const esc = (s) => String(s ?? '');"
             "const renderIdentity = () => {};"
             "const paintBucketBoxes = () => {};"
+            "const capsStripHtml = () => '';"
             "const findWrap = mk();"
             "const selectedGroup = 'g1';"
             "const scopeSelected = false;"
@@ -1110,7 +909,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const SHARE_REQUESTS_PAGE = '/admin/agents/requests';"
             "const requestHref = (req) => `/admin/agents/requests#request-${req.id}`;"
             "const askedLine = (req) => `Asked by ${req.requested_by_email}`;"
-            "const reviewLink = (req) => `<a href=\"${requestHref(req)}\" data-review-request=\"${req.id}\">Review →</a>`;"
+            'const reviewLink = (req) => `<a href="${requestHref(req)}" data-review-request="${req.id}">Review →</a>`;'
             f"const waitingForGroup = () => {json.dumps(waiting or [])};"
             f"const overview = {json.dumps(overview)};"
             f"{fns}\n"
@@ -1174,7 +973,15 @@ class TestADanglingGrantIsVisibleInstanceWide:
         html = self._render_group_lens(
             grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
             items=[{"resource_id": "pkg_live", "name": "Sales"}],
-            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                }
+            ],
             tier_filter=True,
         )
         assert "Close checker" in html
@@ -1183,7 +990,15 @@ class TestADanglingGrantIsVisibleInstanceWide:
         html = self._render_group_lens(
             grants=[],
             items=[{"resource_id": "pkg_other", "name": "Other"}],
-            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                }
+            ],
         )
         assert "Close checker" in html
         assert "nothing granted yet" not in html

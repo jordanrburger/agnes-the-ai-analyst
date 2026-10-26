@@ -178,7 +178,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'push' && needs.decide.outputs.build != 'false')
       )
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
@@ -464,6 +464,8 @@ jobs:
           AR_CHANNEL: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.channel) || '' }}
           AR_RAPID: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'stable' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:rapid', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) || '' }}
           AR_VERSIONED: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
+          AR_DEV_SLUG: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.branch_slug) || '' }}
+          AR_DEV_PREFIX_LATEST: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}-latest', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.user_prefix) || '' }}
         run: |
           set -euo pipefail
           if [ -n "${GHCR_RELEASE:-}" ]; then
@@ -479,7 +481,8 @@ jobs:
             echo "list<<TAGS_EOF"
             for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
-                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED"; do
+                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED" \
+                     "$AR_DEV_SLUG" "$AR_DEV_PREFIX_LATEST"; do
               if [ -n "$t" ]; then echo "$t"; fi
             done
             echo "TAGS_EOF"
@@ -530,6 +533,10 @@ jobs:
       #    because the failure then cleared on its own with provenance still
       #    on — so it is not established as the cause, and a change to what
       #    the published image IS does not belong in a flake workaround.
+      - name: Pick the build cache date
+        id: cachedate
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         id: push
         continue-on-error: true
@@ -544,7 +551,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       - name: Build and push (retry)
         id: push_retry
@@ -560,7 +572,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       # Without this the job would be green whenever the first attempt was
       # skipped-by-continue-on-error and the retry never ran or also failed

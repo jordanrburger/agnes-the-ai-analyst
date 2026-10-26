@@ -185,8 +185,11 @@ def test_viewer_principal_gets_no_internal_table_carveout(conn):
         owner_email="owner@example.com",
         intersection={},
     )
-    assert can_access_table(agent, internal_ids[0], conn) is True
-    assert set(internal_ids) <= set(get_accessible_tables(agent, conn))
+    per_user = [t.registry_id for t in INTERNAL_TABLES if t.filter_kind != "aggregate"]
+    aggregate = set(internal_ids) - set(per_user)
+    assert can_access_table(agent, per_user[0], conn) is True
+    assert set(per_user) <= set(get_accessible_tables(agent, conn))
+    assert not aggregate & set(get_accessible_tables(agent, conn))
 
 
 def test_client_kind_and_identity_for_audit(conn):

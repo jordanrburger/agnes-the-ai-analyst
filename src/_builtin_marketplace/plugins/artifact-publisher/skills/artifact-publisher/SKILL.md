@@ -59,8 +59,8 @@ id, or the reader link — pass whatever the user gave you.
 A rerun of a report is a new version of the same artifact, not a new
 artifact. Search first:
 `artifact_list(q="q3 revenue")` / `agnes artifact list "q3 revenue"`. It
-searches every artifact you can read (title, owner, your tags, the current
-summary and keywords and the text of the current version: a hit in the
+searches every artifact you can read (title, owner, your labels, the current
+summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
 
@@ -86,7 +86,15 @@ cannot read never appear.
 
 - **Markdown first.** `markdown=` renders with Agnes's own template: GFM
   tables, task lists, fenced `mermaid` diagrams, highlighted code, light
-  and dark mode, no CSS to write.
+  and dark mode, no CSS to write. Size an image with `{width=NN%}` right
+  after it (`![alt](url){width=50%}`, whole percent 10-100 of the page
+  width); no other attribute is honoured.
+- **Slides from Markdown.** Where the instance has the web editor switched on
+  (`features.artifact_web_editor`), a Markdown document whose front matter
+  says `agnes:` / `  mode: slides` renders each part between top-level `---`
+  rules as one slide (rules inside code fences, quotes and lists stay
+  content); the first version of such a deck opens as a presentation. Without
+  the key, or with the switch off, `---` is an ordinary rule.
 - **HTML when the layout needs it** (a dashboard, interactive charts, a
   branded design). Then ALWAYS send `markdown_source` — the same document
   as Markdown. Readers still see exactly your HTML; other agents and the
@@ -110,29 +118,57 @@ Policy blocks every external host:
 - Images and any font that is not bundled go in as `data:` URIs; `img-src`
   accepts only `data:` and `blob:`.
 - Fonts: prefer the bundled families —
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo,
-  Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono,
-  Manrope, Nunito and Source Serif 4. External font stylesheets (Google
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
   workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
 
-### Title, summary, keywords
+### Title, summary, tags (keywords)
 
 Send on every create AND every update:
 
 - `summary` — one or two sentences: what the document is and who it is
   for (max 2000 characters). The artifacts list shows it and search matches
   it. A new version inherits no summary.
-- `keywords` — 3-8 short search terms (max 20, each max 40 characters,
-  stored lower-case).
+- `keywords` — the artifact's public **tags**, seen and filtered by
+  everyone: put the tracker id the work belongs to (for example
+  `feat-123`) and 3-8 short topic words (max 20, each max 40 characters,
+  stored lower-case). Omitted on a new version, the current tags carry
+  over; `[]` removes them. Change tags without a new version with
+  `artifact_set_summary(keywords=[...])` / `agnes artifact summary <id>
+  --keywords a,b`. These are not your private labels (`artifact_tag`).
 - `title` — or give the document a `<title>` / first `<h1>` (Markdown:
   front-matter `title:` or the first heading), which is used when `title`
   is omitted.
 
 Fix a summary later with `artifact_set_summary`; `artifact_suggest_summary`
 drafts one with the instance's model (show it to the user before applying).
+
+### Cover image
+
+The cover is the picture on the artifact's card in the artifacts list, in
+Library tiles and in link previews (always shown at 1200x630). Only a public
+link without a password shows a link preview; a link that needs sign-in or a
+password shows none. Agnes never picks a cover from the pictures in the
+document, so supply it yourself:
+
+1. An uploaded cover wins: `artifact_set_cover` / `agnes artifact cover set
+   ID FILE`. MCP has no cover on `artifact_create`, so publish first and then
+   set it; the CLI (`--cover`) and REST (`cover`) also take it on create. It
+   is an artifact attribute, not part of a version, so it survives every new
+   version; `artifact_clear_cover` removes it.
+2. Otherwise, for an HTML artifact, the document's own link-preview image:
+   put `<meta property="og:image" content="data:image/png;base64,...">` in
+   the `<head>`, ideally 1200x630. Only a `data:` URI counts; Agnes never
+   fetches an `http(s)` image. A Markdown artifact has no `<head>` you can
+   write, so upload its cover instead.
+3. With neither, Agnes draws a card from the title and summary.
+
+For a slide deck, use the title slide (a rendered image of it) as the
+cover, not a photo from inside the deck. A cover extracted from a published
+version stays with that version: to change it, publish a new version with a
+new `og:image`, or upload a cover.
 
 ### Examples
 

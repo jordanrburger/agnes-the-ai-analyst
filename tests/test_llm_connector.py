@@ -407,6 +407,32 @@ class TestAnthropicExtractor:
         assert last_kwargs["max_tokens"] == 4096
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_does_not_escalate_a_truncated_response(self, mock_client_cls):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.return_value = _anthropic_response('{"items": [', stop_reason="max_tokens")
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMFormatError, match="truncated"):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 1
+        assert mock_client.messages.create.call_args.kwargs["max_tokens"] == 1024
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_makes_at_most_the_given_attempts_on_transient_errors(self, mock_client_cls, _sleep):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.APITimeoutError(request=MagicMock())
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMTimeoutError):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 2
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_invalid_json_raises_format_error(self, mock_client_cls):
         """Non-JSON response raises LLMFormatError."""
         mock_client = MagicMock()

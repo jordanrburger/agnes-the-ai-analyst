@@ -476,7 +476,8 @@ def _clear_updating(config_dir: str) -> None:
 
 def run(parent_pid: int, staged_wheel: str, expected_version: str,
         config_dir: str, rollback_wheel: str | None = None,
-        install_state_dir: str | None = None) -> int:
+        install_state_dir: str | None = None, mode: str = "",
+        python: str = "") -> int:
     """Full deferred-update flow. Returns process exit code (0 success)."""
     state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
@@ -493,10 +494,75 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
         return _DEFERRED_RC
     _set_updating(state_dir)
     try:
+        if mode == "relocate":
+            return _relocate(staged_wheel, expected_version, config_dir, state_dir, python)
         return _swap(staged_wheel, expected_version, config_dir, state_dir, rollback_wheel)
     finally:
         _clear_updating(state_dir)
         lock.close()
+
+
+def _launcher_path() -> str | None:
+    try:
+        out = subprocess.run(["uv", "tool", "dir", "--bin"], capture_output=True, text=True,
+                             timeout=10, creationflags=_NO_WINDOW, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    return os.path.join(out.stdout.strip(), "agnes.exe")
+
+
+def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
+              state_dir: str, python: str) -> int:
+    venv = _venv_dir()
+    aside = f"{venv}.old-{os.getpid()}" if venv and os.path.isdir(venv) else None
+    if venv and aside and not _move_aside(venv, aside):
+        _log(config_dir, f"relocate: the agnes install at {venv} is in use; left it untouched, "
+                         "staged wheel kept for the next session")
+        _write_deferred(config_dir, expected_version)
+        return _DEFERRED_RC
+    launcher = _launcher_path()
+    backup = f"{launcher}.relocate-backup" if launcher else None
+    try:
+        if launcher and backup and os.path.isfile(launcher):
+            shutil.copyfile(launcher, backup)
+        else:
+            backup = None
+    except OSError:
+        backup = None
+    rc, detail = _uv_install(staged_wheel, python=python or None, config_dir=config_dir)
+    if rc == 0:
+        ok, detail = _installed_version_ok(expected_version)
+        if ok:
+            _record_last_known_good(state_dir, staged_wheel, expected_version)
+            _write_status(config_dir, success=True)
+            _log(config_dir, f"SUCCESS: moved agnes {expected_version} out of the packaged app's folder")
+            if backup:
+                try:
+                    os.remove(backup)
+                except OSError:
+                    pass
+            if aside:
+                shutil.rmtree(aside, ignore_errors=True)
+            return 0
+        _log(config_dir, f"relocate: verify failed: {detail}")
+    if venv and aside:
+        if _restore(venv, aside):
+            _log(config_dir, f"relocate: restored the agnes install at {venv}")
+        else:
+            _log(config_dir, f"relocate: could not restore the agnes install at {venv} from {aside}")
+            if not _looks_like_app_control(detail):
+                detail = _reinstall_reason(staged_wheel)
+    if launcher and backup:
+        try:
+            shutil.copyfile(backup, launcher)
+            os.remove(backup)
+            _log(config_dir, "relocate: kept the previous launcher")
+        except OSError as e:
+            _log(config_dir, f"relocate: previous launcher left in place ({e})")
+    _write_status(config_dir, success=False, reason=detail or f"windows relocation failed rc={rc}")
+    return 2 if rc != 0 else 1
 
 
 def _swap(staged_wheel: str, expected_version: str, config_dir: str,
@@ -553,7 +619,10 @@ def main(argv: list[str] | None = None) -> int:
     config_dir = args[3]
     rollback_wheel = args[4] if len(args) > 4 and args[4] else None
     install_state_dir = args[5] if len(args) > 5 and args[5] else config_dir
-    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir)
+    mode = args[6] if len(args) > 6 else ""
+    python = args[7] if len(args) > 7 else ""
+    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir,
+               mode, python)
 
 
 if __name__ == "__main__":

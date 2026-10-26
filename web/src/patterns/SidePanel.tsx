@@ -1,4 +1,4 @@
-import { Button, Sheet, ToggleGroup, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -7,6 +7,7 @@ import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
 import { useElementWidth } from './useElementWidth'
 import { useNarrow } from './useNarrow'
+import { Segmented } from './Segmented'
 
 export interface SidePanelBar {
   buttons?: ReactNode
@@ -82,7 +83,7 @@ function TabbedBody({
     <TooltipProvider>
       <div className="side-panel__tabbed">
         <div className="side-panel__tabrow">
-          <ToggleGroup
+          <Segmented
             type="single"
             size="small"
             aria-label={tabs.label ?? 'Panel view'}
@@ -93,14 +94,14 @@ function TabbedBody({
             }}
           >
             {tabs.items.map((tab) => (
-              <ToggleGroup.Item key={tab.value} value={tab.value}>
+              <Segmented.Item key={tab.value} value={tab.value}>
                 {tab.label}
                 {tab.flag ? (
                   <span className="side-panel__flag" role="img" aria-label={tab.flag} />
                 ) : null}
-              </ToggleGroup.Item>
+              </Segmented.Item>
             ))}
-          </ToggleGroup>
+          </Segmented>
           <div className="side-panel__tabbed-end">
             {bar?.buttons}
             {bar?.icons}
@@ -165,6 +166,7 @@ export interface SidePanelProps {
   tabs?: SidePanelTabs
   bar?: SidePanelBar
   closeLabel?: string
+  fill?: boolean
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
 }
@@ -204,6 +206,7 @@ function SheetPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -294,7 +297,7 @@ function SheetPanel({
         }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onOpenAutoFocus={(event) => {
-          if (!tabs) return
+          if (!tabs && !bar) return
           event.preventDefault()
           ;(event.currentTarget as HTMLElement | null)?.focus()
         }}
@@ -333,11 +336,13 @@ function SheetPanel({
                 <Sheet.Body
                   ref={bodyRef}
                   onScroll={onBodyScroll}
-                  className={
-                    footer
-                      ? 'side-panel__tabbed-body'
-                      : 'side-panel__tabbed-body side-panel__body--end'
-                  }
+                  className={[
+                    'side-panel__tabbed-body',
+                    footer ? '' : 'side-panel__body--end',
+                    fill ? 'side-panel__body--fill' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
                   {content}
                 </Sheet.Body>
@@ -386,7 +391,11 @@ function SheetPanel({
             <Sheet.Body
               ref={bodyRef}
               onScroll={onBodyScroll}
-              className={footer ? undefined : 'side-panel__body--end'}
+              className={
+                [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
             >
               {children}
             </Sheet.Body>
@@ -411,6 +420,7 @@ function DockedPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -447,7 +457,15 @@ function DockedPanel({
             ) : undefined
           }
           body={(content) => (
-            <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+            <div
+              ref={bodyRef}
+              className={
+                fill
+                  ? 'side-panel--docked__body side-panel__body--fill'
+                  : 'side-panel--docked__body'
+              }
+              onScroll={onBodyScroll}
+            >
               {content}
             </div>
           )}
@@ -468,7 +486,13 @@ function DockedPanel({
             {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
             {!hasRow && close}
           </div>
-          <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+          <div
+            ref={bodyRef}
+            className={
+              fill ? 'side-panel--docked__body side-panel__body--fill' : 'side-panel--docked__body'
+            }
+            onScroll={onBodyScroll}
+          >
             {children}
           </div>
         </>

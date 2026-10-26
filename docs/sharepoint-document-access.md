@@ -110,9 +110,10 @@ not yet follow each person's SharePoint permissions in every case:
   not record which SharePoint documents they came from; the person who saves
   or publishes the copy is responsible for who can read it.
 - **Admin views of conversations** — #4063, [third case, extended](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Session transcripts, session analysis and
-  the conversation export are admin-only, and they show tool results with
-  document passages without the document check, also to an admin whose
-  credential is limited to the data stack.
+  the conversation export are admin-only (with super admin mode on, they need
+  Transcript access instead), and they show tool results with document
+  passages without the document check, also to a reader whose credential is
+  limited to the data stack.
 - **Collection details** — #5243 "SharePoint: collection details and file actions check
   documents". A person who can read one document of a collection
   sees its name, description and the full list of SharePoint folders it
@@ -444,6 +445,7 @@ every use, no restart.
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
+| `drive_lock_wait_ms` | 2000 | 100–10000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on

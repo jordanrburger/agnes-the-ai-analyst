@@ -25,6 +25,8 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 }
 
 export const FACET_KEYS = [
+  'kind',
+  'hosting',
   'tags',
   'state',
   'data',
@@ -70,6 +72,9 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
     'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
 
+export const SYSTEMS_SHORT_DESCRIPTION =
+  'How artifacts look and read: design systems, document types and writing styles.'
+
 export const SORT_LABELS: Record<Sort, string> = {
   updated: 'Last edited',
   created: 'Created',
@@ -82,6 +87,7 @@ export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
+export const REPORT = 'Report'
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -128,7 +134,7 @@ export function splitValues(raw: unknown): string[] {
   return out
 }
 
-function joinValues(values: readonly string[]): string | undefined {
+export function joinValues(values: readonly string[]): string | undefined {
   return values.length > 0
     ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')
     : undefined
@@ -285,6 +291,8 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (search.watching) query.watching = true
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
+  const kinds = splitValues(search.kind)
+  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]

@@ -99,7 +99,7 @@ def _print_secret_once(secret: str) -> None:
 
 
 _WHEN_HELP = (
-    "Run only when the payload satisfies '<path> <op> [value]' (repeatable, all must hold). "
+    "Run only when the payload satisfies '<path> <op> \\[value]' (repeatable, all must hold). "
     "Ops: eq, ne, in, contains, not_contains, exists, missing. "
     "Example: --when 'data.labels[].name contains bot'"
 )

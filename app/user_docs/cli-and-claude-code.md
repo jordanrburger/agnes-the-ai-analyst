@@ -48,6 +48,16 @@ There is no one-line installer for Windows. Install `uv` first
 (`winget install --id=astral-sh.uv`), then use step 2 of the guided setup.
 If `agnes` isn't found in a new terminal, add `~/.local/bin` to your `PATH`.
 
+On Windows the CLI and the Python it runs on are kept in `.agnes\uv` in your
+user folder, not in AppData. Packaged Windows apps (MSIX, which includes apps
+from the Microsoft Store), the Claude desktop app among them, keep everything
+written to AppData from inside them in a private folder no other program can
+see, so a CLI installed there works only inside that app. The guided setup
+installs to `.agnes\uv` even when it runs inside the desktop app.
+If you set up the CLI inside the Claude desktop app before this change and
+`agnes` fails in a normal terminal, see
+[Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app).
+
 To sign in and set up a workspace by hand:
 
 ```bash
@@ -64,7 +74,10 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
 `agnes auth login --password` signs in with your email and password in the
-terminal instead. If an administrator set your password, it is refused until
+terminal instead. A wrong address, a wrong password and an account without a
+password all fail with the same message; an account that signs in with Google,
+SSO or a magic link has no password, so use `agnes auth login` without
+`--password`. If an administrator set your password, it is refused until
 you choose your own: sign in once with that password in the browser, set a new
 one on the page it takes you to, then run the command again.
 
@@ -108,7 +121,7 @@ never lands in your shell history.
 | `agnes version` | Shows your CLI version, the newest one on the server and how the last update went |
 | `agnes status` | Shows whether your workspace is set up and when data last synced |
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
-| `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
+| `agnes docs list [TERM]` | Lists these documentation pages, or searches them (up to 2,000 characters) |
 | `agnes docs show <slug>` | Reads one documentation page in the terminal |
 | `agnes memory notes list` | Shows what {{ brand }} remembers about you |
 | `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `suggest` offers a fact to everyone |
@@ -261,7 +274,10 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
-narrow the `--where` or switch to a snapshot.
+narrow the `--where` or switch to a snapshot. A server-side answer also has a
+size limit (256 MiB unless your admin changed it): when the rows reach it, you
+get the rows that fit and a note saying the result was truncated at a
+server limit. Select fewer columns or filter the rows.
 
 **See what a query would cost before you run it.** `agnes query --dry-run
 "SELECT …"` runs nothing. It prints where the statement would run, how much

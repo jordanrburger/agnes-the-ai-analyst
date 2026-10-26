@@ -352,16 +352,39 @@ def metric_approval_preview(
         "--time-column-cast",
         help="DATE or TIMESTAMP: convert a text time column; rows that cannot be converted are counted in the preview",
     ),
+    draft_file: Path | None = typer.Option(
+        None,
+        "--draft",
+        help="JSON file with the contract draft to check (time_column, time_column_cast, required_predicates, dimensions, grains) instead of the metric's stored values",
+    ),
 ):
     """Show the contract prefilled from the metric and the hash to approve against.
 
     The time column must be a DATE or TIMESTAMP column, or a text column approved with a
     time_column_cast of DATE or TIMESTAMP in the contract.
     """
-    resp = api_get(
-        f"/api/metric-approvals/{metric_id}/preview",
-        params={"time_column_cast": time_column_cast} if time_column_cast else None,
-    )
+    if draft_file is not None:
+        try:
+            loaded = json_lib.loads(draft_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            typer.echo(f"Error: cannot read the draft file: {e}", err=True)
+            raise typer.Exit(2)
+        if not isinstance(loaded, dict):
+            typer.echo("Error: the draft file must hold a JSON object.", err=True)
+            raise typer.Exit(2)
+        draft = {
+            key: loaded[key]
+            for key in ("time_column", "time_column_cast", "required_predicates", "dimensions", "grains")
+            if key in loaded
+        }
+        if time_column_cast:
+            draft["time_column_cast"] = time_column_cast
+        resp = api_post(f"/api/metric-approvals/{metric_id}/preview", json=draft)
+    else:
+        resp = api_get(
+            f"/api/metric-approvals/{metric_id}/preview",
+            params={"time_column_cast": time_column_cast} if time_column_cast else None,
+        )
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

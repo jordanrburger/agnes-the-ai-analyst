@@ -92,13 +92,13 @@ def list_queue(
         typer.echo("No issues in the queue.")
         return
 
-    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28}TITLE")
+    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28} TITLE")
     for r in rows:
         reporter = r.get("created_by_email") or r.get("created_by") or ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
             f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
-            f"{reporter:<28}{r.get('title', '')}"
+            f"{reporter:<28} {r.get('title', '')}"
         )
     truncated = body.get("truncated")
     if truncated:

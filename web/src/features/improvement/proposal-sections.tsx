@@ -23,14 +23,14 @@ import {
   proposalChange,
   SIGNAL_LABELS,
   STATUS_LABELS,
-  statusColor,
+  statusTone,
   WAITING_STATUSES,
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { itemPath, SOURCE_GAPS_PATH } from './paths'
+import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { ReachCell } from './ReachCell'
-import type { Domain, Item, Proposal } from './types'
+import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
@@ -44,6 +44,7 @@ export interface ProposalHandlers {
   edit: () => void
   retarget: () => void
   promote: () => void
+  merge: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
@@ -101,12 +102,13 @@ export function proposalHeader(
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
+  if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
-    status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    status: { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
       ...(proposal.target_kind === 'memory'
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
@@ -174,7 +176,13 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
           conversations about data a domain's curators cannot read.
         </Note>
       )}
-      {proposal.decision_note && (
+      {proposal.status === 'merged' && proposal.merged_into && (
+        <Note tone="neutral" heading="Merged into another proposal">
+          Its knowledge and evidence now wait in one proposal, so this one is never approved or
+          delivered. <AppLink href={proposalPath(proposal.merged_into)}>Open that proposal</AppLink>
+        </Note>
+      )}
+      {proposal.decision_note && proposal.status !== 'merged' && (
         <Note tone="neutral" heading="Decision note">
           {proposal.decision_note}
         </Note>
@@ -288,10 +296,40 @@ export function proposalSections(
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal),
+    teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function teachingSection(proposal: Proposal): DetailSection | null {
+  const findings = proposal.topic_findings ?? []
+  if (findings.length === 0) return null
+  return {
+    id: 'topic-findings',
+    title: 'Repeated teaching',
+    body: (
+      <>
+        <Note tone="neutral">
+          People in these places keep teaching or correcting the assistant, more than elsewhere on
+          this instance. Weigh the statement against what they taught.
+        </Note>
+        <FactList
+          facts={findings.map((finding) => ({
+            label: finding.node_name ?? 'Not named yet',
+            value: teachingText(finding),
+          }))}
+        />
+      </>
+    ),
+  }
+}
+
+function teachingText(finding: ProposalTopicFinding): string {
+  const where = finding.level === 'category' ? 'Conversation Category' : 'Conversation Topic'
+  const own = `${finding.conversations} of this proposal's conversation${finding.conversations === 1 ? '' : 's'}`
+  return `${where}; ${own} sit here.`
 }
 
 function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
@@ -356,6 +394,14 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                 />
               ),
             },
+            ...(proposal.topic
+              ? [
+                  {
+                    label: 'Conversation Topic',
+                    value: proposal.topic.topic_name ?? 'Not named yet',
+                  },
+                ]
+              : []),
             ...(proposal.who_decides
               ? [
                   {

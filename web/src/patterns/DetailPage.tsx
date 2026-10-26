@@ -14,6 +14,7 @@ export interface DetailSection {
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   body: ReactNode
   footer?: ReactNode
@@ -23,7 +24,7 @@ export interface DetailSection {
   tone?: 'danger'
 }
 
-export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
+export type DetailHeader = PageHeaderProps
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>
@@ -98,6 +99,9 @@ function Section({
           {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
         </div>
         {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
+        {section.description && (
+          <p className="pattern-section__description">{section.description}</p>
+        )}
         <div className="detail-page__open-body">{section.body}</div>
         {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
       </section>
@@ -109,6 +113,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.meta}
+      description={section.description}
       actions={section.actions}
       collapsible={section.collapsible}
       icon={section.icon}

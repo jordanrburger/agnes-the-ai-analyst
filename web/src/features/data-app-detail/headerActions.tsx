@@ -1,7 +1,7 @@
-import { Link, TextInput } from '@keboola/design'
+import { Checkbox, Link, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { useNavigate } from '@tanstack/react-router'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
@@ -10,7 +10,9 @@ import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
-import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS } from './keys'
+import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
+import { canOpenApp } from '../artifacts-filters/appRows'
+import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 
 export interface DataAppHeaderActions {
@@ -37,7 +39,15 @@ export function useDataAppHeaderActions(
   const [sharing, setSharing] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [typedSlug, setTypedSlug] = useState('')
+  const [deleteTables, setDeleteTables] = useState(false)
+  const ownedTables = useQuery({
+    queryKey: TABLES_QUERY_KEY(slug),
+    queryFn: () => client.tables(slug),
+    enabled: confirmingDelete && app?.kind === 'hosted' && !app.is_draft,
+  })
+  const tableCount = ownedTables.data?.tables.length ?? 0
   const navigate = useNavigate()
+  const lookNext = useLookNext()
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
@@ -69,7 +79,7 @@ export function useDataAppHeaderActions(
     mutationFn: () =>
       app?.is_draft && app.parent_slug
         ? client.removeDraft(app.parent_slug, slug)
-        : client.remove(slug),
+        : client.remove(slug, deleteTables),
     onSuccess: () => {
       toast('App deleted', 'success')
       void navigate({ to: '/apps' })
@@ -82,11 +92,13 @@ export function useDataAppHeaderActions(
 
   if (!app) return undefined
 
-  const secondaryAction = app.reachable ? (
-    <IconButton asChild variant="secondary" label="Open the app in a new tab">
-      <Link href={app.url}>Open ↗</Link>
-    </IconButton>
-  ) : undefined
+  const openButton = (variant: 'primary' | 'secondary') =>
+    canOpenApp(app) ? (
+      <IconButton asChild variant={variant} label="Open the app in a new tab">
+        <Link href={app.url}>Open ↗</Link>
+      </IconButton>
+    ) : undefined
+  const secondaryAction = openButton('secondary')
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
     onSelect: () => {
@@ -96,7 +108,10 @@ export function useDataAppHeaderActions(
     },
   }
 
-  if (!canManage) return { secondaryAction, menu: [copyLinkItem], dialog: null }
+  if (!canManage)
+    return lookNext
+      ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
+      : { secondaryAction, menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
@@ -155,7 +170,11 @@ export function useDataAppHeaderActions(
       <ConfirmAction
         open={confirmingDelete}
         title={`Delete "${app.name}"?`}
-        body="This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+        body={
+          app.is_draft
+            ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+            : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. Type the app's slug to confirm."
+        }
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={remove.isPending}
@@ -164,6 +183,7 @@ export function useDataAppHeaderActions(
         onCancel={() => {
           setConfirmingDelete(false)
           setTypedSlug('')
+          setDeleteTables(false)
         }}
         onConfirm={() => remove.mutate()}
       >
@@ -173,6 +193,12 @@ export function useDataAppHeaderActions(
           onValueChange={setTypedSlug}
           placeholder={app.slug}
         />
+        {tableCount > 0 && (
+          <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
+            Also delete the {tableCount} {tableCount === 1 ? 'table' : 'tables'} this app collected.
+            Left unchecked, they stay in the catalog.
+          </Checkbox>
+        )}
       </ConfirmAction>
       {shareDialog}
     </>

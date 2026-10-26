@@ -68,6 +68,8 @@ class ResourceType(StrEnum):
     MCP_SOURCE = "mcp_source"
     ARTIFACT = "artifact"
     DESIGN_SYSTEM = "design_system"
+    TRANSCRIPT_ACCESS = "transcript_access"
+    AUDIT_LOG_ACCESS = "audit_log_access"
 
 
 class ResourceFamily(StrEnum):
@@ -665,14 +667,51 @@ def _data_app_authoring_blocks() -> list[Block]:
     return [
         {
             "id": "data_app_authoring",
-            "name": "Data app authoring",
+            "name": "Build apps",
             "items": [
                 {
                     "resource_id": "data_app_authoring",
-                    "name": "Author data apps",
+                    "name": "Build apps",
                     "description": (
                         "Create data apps, push code to their repositories and deploy them. "
                         "Viewing an app someone else authored is granted per app instead."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _transcript_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "transcript_access",
+            "name": "Transcript access",
+            "items": [
+                {
+                    "resource_id": "transcript_access",
+                    "name": "Transcript access",
+                    "description": (
+                        "Read other people's conversations and what is derived from them while "
+                        "super admin mode is on. Granted only by a super admin."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _audit_log_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "audit_log_access",
+            "name": "Audit log access",
+            "items": [
+                {
+                    "resource_id": "audit_log_access",
+                    "name": "Audit log access",
+                    "description": (
+                        "Read the audit trail of everyone while super admin mode is on. Granted only by a super admin."
                     ),
                 }
             ],
@@ -1385,7 +1424,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,
         family=ResourceFamily.CAPABILITY,
-        display_name="Data app authoring",
+        display_name="Build apps",
         description=(
             "Who may create, push to and deploy data apps. With no grant it "
             "is denied to everyone (except admins); grant it to a group to "
@@ -1394,6 +1433,32 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="data_app_authoring",
         list_blocks=_data_app_authoring_blocks,
+    ),
+    ResourceType.TRANSCRIPT_ACCESS: ResourceTypeSpec(
+        key=ResourceType.TRANSCRIPT_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Transcript access",
+        description=(
+            "Who may read other people's conversations and what is derived from them "
+            "while super admin mode is on. Only a super admin grants it, and only while "
+            "the mode is on; with the mode off admins read them as before."
+        ),
+        id_format="transcript_access",
+        list_blocks=_transcript_access_blocks,
+        offered_on_access=False,
+    ),
+    ResourceType.AUDIT_LOG_ACCESS: ResourceTypeSpec(
+        key=ResourceType.AUDIT_LOG_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Audit log access",
+        description=(
+            "Who may read the audit trail of everyone while super admin mode is on. "
+            "Only a super admin grants it, and only while the mode is on; with the mode "
+            "off admins read it as before."
+        ),
+        id_format="audit_log_access",
+        list_blocks=_audit_log_access_blocks,
+        offered_on_access=False,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,

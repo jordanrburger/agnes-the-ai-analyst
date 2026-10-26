@@ -87,74 +87,7 @@ def test_first_time_setup_serves_spa_shell_on_empty_instance(client):
     assert resp.status_code == 200
 
 
-def test_first_time_setup_renders_all_wizard_fields(client):
-    """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
-    still renders every field end-to-end through the real Jinja/route stack
-    after the base_login.html → base_ds.html migration (#586).
-
-    The `client` fixture builds a fresh app rooted at tmp_path with no seeded
-    users, so /first-time-setup serves the wizard rather than redirecting to
-    /login. We assert all four steps, the four progress dots, the key inputs,
-    and that the page rides the design-system narrow shell — proving no field
-    was lost when the login-card wrapper divs were removed and that the page
-    is genuinely on base_ds (footer copyright + nav header), not base_login.
-    """
-    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
-    assert resp.status_code == 200
-    text = resp.text
-    # Every wizard field marker survives the wrapper-div removal.
-    for marker in (
-        'id="admin-email"',
-        'id="admin-password"',
-        'id="data-source"',
-        'id="step-1"',
-        'id="step-2"',
-        'id="step-3"',
-        'id="step-4"',
-        'id="step-dot-1"',
-        'id="step-dot-2"',
-        'id="step-dot-3"',
-        'id="step-dot-4"',
-    ):
-        assert marker in text, f"wizard field marker missing: {marker}"
-    # Design-system shell marker — the page now opts into the narrow container.
-    assert "container--narrow" in text
-    # base_ds-only chrome the old base_login lacked: the shared page footer
-    # confirms the page is genuinely on the design-system base, not just
-    # textually edited. Was keyed on `&copy;` / a bare `<footer>`, both of
-    # which the footer rewrite retired — the credit line is gone and the tag
-    # now carries a class. `site-footer` is the stable marker.
-    assert "site-footer" in text
-    # The bespoke login-card chrome is gone.
-    assert "max-width: 520px" not in text
 
 
-def test_first_time_setup_has_no_csv_dead_end(client):
-    """There is no CSV connector (see docs/DATA_SOURCES.md) — the wizard used
-    to offer "Local / CSV" as a Step 2 data source, which dead-ended at "Start
-    First Sync" with no upload UI. It is replaced by the same honest-guidance
-    pattern already shipped on `/admin/data-sources`: files enter through the
-    Library, not a connector."""
-    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
-    assert resp.status_code == 200
-    text = resp.text
-    # The dead-end tile is gone from both the native select and the custom
-    # dropdown.
-    assert "Local / CSV" not in text
-    assert 'value="local"' not in text
-    assert 'data-value="local"' not in text
-    # Honest guidance pane in its place.
-    assert "ds-wguide" in text
-    assert "/library" in text
 
 
-def test_first_time_setup_ignores_seeded_system_identities(client):
-    from app.auth.system_users import (
-        ensure_memory_check_runner_user,
-        ensure_memory_curator_user,
-    )
-
-    ensure_memory_curator_user()
-    ensure_memory_check_runner_user()
-    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
-    assert resp.status_code == 200

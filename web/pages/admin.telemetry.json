@@ -7,46 +7,11 @@
     "spa": true,
     "title": "Telemetry",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/telemetry",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_usage.html",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/telemetry.tsx",
-        "web/src/features/admin-telemetry/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".obs-topbar",
-      ".obs-narrative",
-      ".obs-kpis",
-      ".obs-filters",
-      ".fbar",
-      "thead",
-      ".obs-table-footer",
-      ".obs-section-head",
-      ".apg-sechead__title",
-      ".apg-sechead__end",
-      ".state-panel",
-      ".page-header__subtitle",
-      ".kpi-tiles",
-      ".pattern-section__header",
-      ".detail-page__open-head",
-      ".page-header__actions",
-      ".fact-strip",
-      "#events [role=\"tablist\"]",
-      ".obs-empty"
-    ],
-    "reason": "The twin's five Any-selects and a search box become one search, one Filter menu with server counts and applied chips; Window and Group by move into the section head. KPI cards are quick-filter tiles (a click groups by user or tool or shows errors only), the table footer's offset readout is the Pager's row range, column headers are renamed, dates go through Timestamp and empty states are the StateView's. The hero subtitle and the narrative line merge into one subtitle with the Audit log link, and the KPI tiles and the query section's head are masked because their links and title are new."
+    "masks": []
   }
 }

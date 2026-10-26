@@ -830,6 +830,19 @@ def _product_events_schedules() -> "tuple[str, str] | None":
     return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10"
 
 
+def _ops_export_schedule() -> "str | None":
+    try:
+        from src.repositories import ops_export_repo, use_pg
+
+        if not use_pg():
+            return None
+        provisioned = ops_export_repo().is_provisioned()
+    except Exception:
+        logger.exception("scheduler: could not read the ops export state; no ops-export row")
+        return None
+    return "every 1h" if provisioned else None
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -877,6 +890,19 @@ def _session_failure_issues_schedule() -> "str | None":
         logger.exception("scheduler: failed to read session_analysis.failure_issues config")
         return None
     return "daily 06:30"
+
+
+def _session_topic_findings_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_findings_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_findings_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.findings config")
+        return None
+    return "daily 07:00"
 
 
 def _corpus_chunks_embed_schedule() -> "str | None":
@@ -1098,6 +1124,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
     },
+    "session-topic-findings": {
+        "kind": "session-topic-findings",
+        "idempotency_key": "session-topic-findings",
+    },
     "corpus-chunks-embed": {
         "kind": "corpus-chunks-embed",
         "idempotency_key": "corpus-chunks-embed",
@@ -1191,6 +1221,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "product-events-prune": {
         "kind": "product-events-prune",
         "idempotency_key": "product-events-prune",
+    },
+    "ops-export": {
+        "kind": "ops-export",
+        "idempotency_key": "ops-export",
     },
 }
 
@@ -1701,6 +1735,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    topic_findings_sched = _session_topic_findings_schedule()
+    if topic_findings_sched is not None:
+        jobs.append(
+            (
+                "session-topic-findings",
+                topic_findings_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topic-findings"],
+            )
+        )
+
     # Artifact expiry reminders (spec 2026-09-26 §1) — Postgres only, see
     # `_artifacts_expiry_reminders_schedule`.
     expiry_sched = _artifacts_expiry_reminders_schedule()
@@ -1934,6 +1981,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if product_events_scheds is not None:
         for name, sched in zip(("product-events-flush", "product-events-prune"), product_events_scheds):
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
+    ops_export_sched = _ops_export_schedule()
+    if ops_export_sched is not None:
+        jobs.append(
+            ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
 
     return jobs
 

@@ -502,10 +502,23 @@ def list_apps(
     search: str = typer.Argument("", help="Words to find in an app's name, slug, description or owner"),
     limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
+    view: str = typer.Option(
+        "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List data apps you can see (owner, Admin, or a granted group)."""
-    params = {**({"kind": "linked"} if linked else {}), **({"q": search} if search else {})} or None
+    """List the apps you can see; an admin sees every app, marked as such.
+
+    You see apps you own, collaborate on or were granted access to.
+    """
+    if view not in ("mine", "shared", "all", "instance"):
+        typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
+        raise typer.Exit(2)
+    params = {
+        **({"kind": "linked"} if linked else {}),
+        **({"q": search} if search else {}),
+        **({"view": view} if view != "all" else {}),
+    } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -1066,14 +1079,19 @@ def stop_app(
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app (runner stop + service-token revoke + registry row delete)."""
+    """Delete a data app with the code Agnes hosts for it and its sharing."""
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:
             raise typer.Abort()
 
-    resp = api_delete(f"/api/data-apps/{slug}")
+    resp = (
+        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"})
+        if keep_tables
+        else api_delete(f"/api/data-apps/{slug}")
+    )
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:

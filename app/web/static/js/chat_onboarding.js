@@ -486,7 +486,7 @@ function renderJourneyPanel() {
       ${complete ? '<span class="cloud-chat-journey-badge">Complete ✓</span>' : ""}
       <div class="cloud-chat-journey-actions">
         <button type="button" class="cloud-chat-journey-iconbtn" data-journey-replay
-          title="Replay the ${brand} tour" aria-label="Replay the tour">↻</button>
+          data-tip="Replay the ${brand} tour" aria-label="Replay the ${brand} tour"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
         ${
           inRailPopover
             ? // The collapse chevron, LAST in the row so it sits furthest
@@ -507,9 +507,9 @@ function renderJourneyPanel() {
               // collapse there — it keeps the "×" instead, which is a
               // different action (dismiss for the page load).
               `<button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
-          title="Collapse" aria-label="Collapse onboarding checklist">⌄</button>`
+          data-tip="Close the checklist" aria-label="Close the getting started checklist"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`
             : `<button type="button" class="cloud-chat-journey-iconbtn" data-journey-close
-          title="Close" aria-label="Close onboarding">×</button>`
+          data-tip="Close the checklist" aria-label="Close the getting started checklist"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>`
         }
       </div>
     </div>
@@ -529,7 +529,7 @@ function renderJourneyPanel() {
     }
     <div class="cloud-chat-journey-list">${rows}</div>
     <button type="button" class="cloud-chat-journey-finish" ${complete ? "data-journey-restart" : "data-journey-finish-all"}>
-      ${complete ? "Start over" : "Skip onboarding"}
+      ${complete ? "Restart getting started" : "Hide getting started"}
     </button>`;
 
   // No guard on the click: the rows ARE the panel's actions now. The separate
@@ -574,7 +574,7 @@ function renderJourneyPanel() {
         // sidebar IA pass, and a toast naming the wrong menu is worse than one
         // naming none — it sends the reader to open the account dropdown and
         // find nothing there.
-        toast("Onboarding hidden — bring it back from the Help menu");
+        toast("Getting started hidden — bring it back from the Help menu");
       } else {
         finishAllBtn.textContent = "Hidden ✓";
         finishAllBtn.disabled = true;
@@ -582,12 +582,6 @@ function renderJourneyPanel() {
     });
   }
 
-  // "Start over" — only rendered once every step is done ("Skip onboarding"
-  // has nothing left to skip in that state, and "↻" only relaunches the
-  // coach-mark tour, not the journey checklist itself, so there was no way back
-  // to the start). patchJourney's optimistic merge + synchronous re-render is
-  // the feedback: the checklist unchecks, the "Complete ✓" badge drops, and this
-  // button reverts to "Skip onboarding" — no separate toast needed.
   const restartBtn = el.querySelector("[data-journey-restart]");
   if (restartBtn) restartBtn.addEventListener("click", restartJourney);
 
@@ -602,9 +596,6 @@ function renderJourneyPanel() {
 // its glyph swaps back to the checklist icon) before the PUT has even landed.
 // `dismissed` is cleared too — a soft "not now" from earlier in this page
 // load must not swallow a checklist the caller just asked to restart.
-//
-// Shared by the checklist's own "Start over" button and the `?` menu's
-// "Start over onboarding" (the rail's only route back once the row is gone).
 function restartJourney() {
   dismissed = false;
   // Clears the DISMISSAL as well as the progress, so this single entry is the
@@ -630,10 +621,6 @@ function restartJourney() {
   });
 }
 
-// Wire the `?` menu's "Start over onboarding" entry (rail chrome only; the
-// topnav journey card keeps its own inline button). Called from both boot paths
-// so the entry works on /chat and on every other rail page.
-//
 // Restarting from a menu needs feedback the checklist's own button doesn't: the
 // caller is looking at a menu, not at the checklist. So close the menu and pin
 // the onboarding popover open — the card they were told exists is then on
@@ -674,7 +661,7 @@ function wireRestartOnboardingMenuItem() {
     // holds the slot the Help menu offers "Show setup steps" instead
     // (_app_rail.html), so there is no "reset with nothing to show" case left
     // for a second message to cover.
-    toast("Onboarding restarted");
+    toast("Getting started restarted");
   });
 }
 
@@ -1150,12 +1137,15 @@ async function showNotifyNudge() {
         method: "POST",
         body: JSON.stringify({ code }),
       });
-    } catch (_) {
-      // The endpoint's only failure for a well-formed request is an invalid or
-      // expired code (400) — say that rather than surfacing a status number.
+    } catch (err) {
       verifyBtn.disabled = false;
       verifyBtn.textContent = "Verify";
-      errEl.textContent = "That code didn't work — it may have expired. Send /start again for a fresh one.";
+      const status = String(err && err.message).slice(-3);
+      errEl.textContent = status === "429"
+        ? "Too many wrong codes. Wait a few minutes, then try again."
+        : status === "409"
+          ? "This Telegram chat is linked to another account. Unlink it there, then send /start for a new code."
+          : "That code didn't work — it may have expired. Send /start again for a fresh one.";
       errEl.hidden = false;
       return;
     }
@@ -1399,8 +1389,6 @@ function escapeAttr(s) {
 export async function initChatOnboarding(h) {
   hooks = h;
   chatMode = true;
-  // Before the await: the `?` menu's "Start over onboarding" must work from
-  // the moment the page is interactive, not only once /api/chat/journey answers.
   wireRestartOnboardingMenuItem();
   wireRefreshListener();
   await loadJourney();

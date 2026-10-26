@@ -10,7 +10,6 @@ column must never crash a login for anyone, service account or not.
 
 from __future__ import annotations
 
-
 import pytest
 
 _SECRET = "test-secret-key-minimum-32-characters!!"
@@ -585,3 +584,37 @@ def test_telemetry_scope_mint_refuses_ttl_seconds(tmp_path, monkeypatch, pg_engi
         headers=admin_headers,
     )
     assert r.status_code == 400, r.text
+
+
+def test_admin_can_manage_service_account_with_legacy_managed_by(tmp_path, monkeypatch, pg_engine):
+    from sqlalchemy import text
+
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    account = _create_service_account(client, admin_headers, "ops-bot")
+    group = user_groups_repo().create(name="ops-bot-group")
+    members = user_group_members_repo()
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    with pg_engine.begin() as conn:
+        conn.execute(text("UPDATE users SET managed_by = 'legacy' WHERE id = :id"), {"id": account["id"]})
+
+    response = client.delete(f"/api/admin/groups/{group['id']}/members/{account['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.remove_user_from_all_groups(account["id"])
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    response = client.delete(f"/api/admin/groups/{group['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 0
+    response = client.patch(
+        f"/api/admin/service-accounts/{account['id']}", json={"active": False}, headers=admin_headers
+    )
+    assert response.status_code == 200, response.text
+    assert users_repo().get_by_id(account["id"])["active"] is False
+    response = client.delete(f"/api/users/{account['id']}?hard=true", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert users_repo().get_by_id(account["id"]) is None

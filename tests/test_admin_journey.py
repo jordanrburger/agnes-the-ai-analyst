@@ -23,11 +23,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import markupsafe
 import pytest
 
 from app.services import admin_dashboard
 from app.services.admin_dashboard import resolve_journey
+from app.web.spa import load_spa_routes
 
 _SERVICE_SRC = Path("app/services/admin_dashboard.py").read_text(encoding="utf-8")
 
@@ -327,6 +327,7 @@ class TestChainShape:
         router_src = Path("app/web/router.py").read_text(encoding="utf-8")
         declared = {d.split("?", 1)[0] for d in re.findall(r'"(/admin[^"]*)"', _SERVICE_SRC)}
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
+        routes |= {r.path for r in load_spa_routes() if r.spa}
         prefixes = tuple(routes)
         missing = [d for d in declared if d not in routes and not d.startswith(prefixes)]
         assert not missing, f"journey hrefs with no matching /admin route: {missing}"
@@ -347,14 +348,14 @@ class TestStepIsolation:
         assert steps["verify"]["failed"] is True
         assert steps["verify"]["done"] is False
 
-    def test_a_raising_repo_never_500s_the_admin_page(self, seeded_app, monkeypatch):
+    def test_a_raising_repo_never_500s_the_admin_overview(self, seeded_app, monkeypatch):
         import src.repositories as repos
 
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Raises())
         c = seeded_app["client"]
-        resp = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/api/admin/dashboard/overview", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
-        assert "Could not be checked" in resp.text
+        assert any(step["failed"] for step in resp.json()["setup"]["steps"])
 
 
 class TestChainSemantics:
@@ -388,20 +389,6 @@ class TestChainSemantics:
         active = [u for u in users_repo().list_all() if u.get("active", True)]
         people = next(s for s in resolve_journey()["setup"]["steps"] if s["key"] == "people")
         assert people["done"] == (len(active) > 1)
-
-
-class TestHubRendersTheChain:
-    def test_the_open_panel_leads_with_the_next_step(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
-        setup = resolve_journey()["setup"]
-        if setup["complete"]:
-            pytest.skip("fixture instance is fully set up")
-        current = next(s for s in setup["steps"] if s["current"])
-        assert "Do this next" in body
-        # The current step's WHY is on the page — the reason the panel exists.
-        # Escaped: the copy carries apostrophes, which Jinja renders as `&#39;`.
-        assert markupsafe.escape(current["why"])[:40] in body
 
 
 @pytest.fixture(autouse=True)
