@@ -88,7 +88,7 @@ jobs:
   tlc:
     name: tlc (${{ matrix.spec }})
     needs: specs
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && github.event_name != 'schedule' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: ${{ github.event_name == 'schedule' && 300 || 30 }}
     strategy:
       fail-fast: false
