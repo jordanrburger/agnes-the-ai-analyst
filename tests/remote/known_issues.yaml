@@ -70,10 +70,6 @@ test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
   issue: TEAG-716
   note: agnes whoami reports a revoked token as expired instead of rejected
   match: "whoami must report a revoked token as rejected, got error='credential_expired'"
-test_findings.py::test_whats_new_links_resolve:
-  issue: TEAG-541
-  note: What's new links to documentation pages that answer 404
-  match: 'W2B-18: /whats-new links to \d+ missing same-origin page'
 ui/test_pages.py::test_no_console_errors[chromium-768-agent_builder]: &teag521_console
   issue: TEAG-521
   note: the agents pages request /api/chat/agents/<ref>/conversation twice and log two 404s

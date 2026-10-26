@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import functools
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app import documentation
 from app.agnes_features import content
 from app.agnes_features.availability import CapabilityContext, FeatureAvailability, resolve_capability
 from app.agnes_features.content import EditorialStatus, Maturity
@@ -188,10 +190,14 @@ class _Resolver:
             self._seen[key] = resolve_capability(key, self._ctx)
         return self._seen[key]
 
+    @functools.cached_property
+    def live_slugs(self) -> set[str]:
+        return documentation.live_slugs()
+
 
 def _block(block: content.Block, resolve: _Resolver):
     if isinstance(block, content.Prose):
-        return FeatureProseBlock(markdown=block.markdown)
+        return FeatureProseBlock(markdown=documentation.drop_dead_links(block.markdown, resolve.live_slugs))
     if isinstance(block, content.Capabilities):
         return FeatureCapabilitiesBlock(
             cards=[

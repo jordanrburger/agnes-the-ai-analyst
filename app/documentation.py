@@ -406,7 +406,11 @@ GATED_PATHS: dict[str, str] = {
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
 
 
-def _link_is_live(target: str, visible_slugs: set[str]) -> bool:
+def live_slugs() -> set[str]:
+    return {p.slug for p in visible_pages()} | RESERVED_SLUGS
+
+
+def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path, _, anchor = target.partition("#")
     path = path.split("?", 1)[0].rstrip("/") or "/"
     if path.startswith("/documentation/"):
@@ -421,12 +425,14 @@ def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
     substituted, and a link whose destination is switched off here — a hidden
     docs page, or an in-app page in :data:`GATED_PATHS` — reduced to its
     text, so no page links into a 404 or a redirect home."""
-    visible = {p.slug for p in visible_pages()} | RESERVED_SLUGS
+    return substitute(drop_dead_links(page.body, live_slugs()), brand=brand, server_url=server_url)
 
+
+def drop_dead_links(markdown: str, visible_slugs: set[str]) -> str:
     def _link(m: re.Match[str]) -> str:
-        return m.group(0) if _link_is_live(m.group(2), visible) else m.group(1)
+        return m.group(0) if link_is_live(m.group(2), visible_slugs) else m.group(1)
 
-    return substitute(_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
+    return _LINK_RE.sub(_link, markdown)
 
 
 # ── Rendering ────────────────────────────────────────────────────────────

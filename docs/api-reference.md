@@ -11113,7 +11113,9 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   `page=<n>` for one page of the changelog as the `/whats-new` page shows it
   (not combinable with `limit`/`since`; only then does the response carry
   `page` and `total_pages`, which are `null` otherwise). Each entry also carries `headline_html`/`detail_html`,
-  rendered by the server's sanitizer, and each section `is_removed`. Also
+  rendered by the server's sanitizer with a link to a repository path or to a
+  page switched off on this instance reduced to its text, and each section
+  `is_removed`. Also
   `agnes changelog`. Deliberately narrower than the web page: it never mixes
   in the admin-authored news item the page pins on top when that feature is
   enabled — no parity claim with the page's rendered content, product
