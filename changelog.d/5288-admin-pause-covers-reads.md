@@ -7,5 +7,4 @@
   `GET /api/me/effective-access`, the same way a `surface='stack'` token already is; the same
   pause also drops the full-surface admin reading of the usage tables and hidden data packages.
   Commands and tokens without the pause cookie and background jobs
-  stay elevated, which tables the admin sees at all does not change, and the admin policy
-  preview endpoints stay unfiltered. See [`table-access-policies.md`](docs/table-access-policies.md#the-admin-bypass).
+  stay elevated, and the admin policy preview endpoints stay unfiltered. See [`table-access-policies.md`](docs/table-access-policies.md#the-admin-bypass).
