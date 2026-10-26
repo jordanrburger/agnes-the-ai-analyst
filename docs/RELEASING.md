@@ -501,7 +501,8 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
 5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
    Release, the `:vYYYY.W.P` build and its `smoke-test`;
 6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
-   `release-cut-approve.yml` for it, which approves it at once (its `*/10` schedule is the fallback);
+   `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
+   retries any cut a run left unapproved;
    a person queues it like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 

@@ -199,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           url="$(gh workflow run release-cut-approve.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="$PR")" \
-            || { echo "::error::could not dispatch release-cut-approve.yml for #$PR; its */10 schedule approves it on the next poll, or run: gh workflow run release-cut-approve.yml -f pr=$PR"; exit 1; }
+            || { echo "::error::could not dispatch release-cut-approve.yml for #$PR; its */10 schedule retries it, or run: gh workflow run release-cut-approve.yml -f pr=$PR"; exit 1; }
           run_id="${url##*/}"
-          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which release-cut-approve run the dispatch started (${url:-no output}); its */10 schedule approves #$PR on the next poll"; exit 1; }
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which release-cut-approve run the dispatch started (${url:-no output}); its */10 schedule retries #$PR"; exit 1; }
           echo "Approval of #$PR: $url" >> "$GITHUB_STEP_SUMMARY"
