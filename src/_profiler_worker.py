@@ -46,9 +46,13 @@ def run_profiler_worker(table_name: str, table_id: str, parquet_path: str, *, ti
     from src._subprocess_runner import run_subprocess_job
     from src.db import _get_state_dir
 
-    spill_parent = _get_state_dir() / "duckdb-tmp"
-    spill_parent.mkdir(parents=True, exist_ok=True)
-    spill_dir = tempfile.mkdtemp(prefix="profiler-", dir=spill_parent)
+    try:
+        spill_parent = _get_state_dir() / "duckdb-tmp"
+        spill_parent.mkdir(parents=True, exist_ok=True)
+        spill_dir: str | None = tempfile.mkdtemp(prefix="profiler-", dir=spill_parent)
+    except OSError as e:
+        logging.getLogger(__name__).warning("profiler spill directory unavailable (%s); profiling without one", e)
+        spill_dir = None
     try:
         return run_subprocess_job(
             "src._profiler_worker",
@@ -61,7 +65,8 @@ def run_profiler_worker(table_name: str, table_id: str, parquet_path: str, *, ti
             timeout_sec=timeout_sec,
         )
     finally:
-        shutil.rmtree(spill_dir, ignore_errors=True)
+        if spill_dir is not None:
+            shutil.rmtree(spill_dir, ignore_errors=True)
 
 
 def main() -> int:

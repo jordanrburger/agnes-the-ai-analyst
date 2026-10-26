@@ -22,7 +22,7 @@ from typing import Any
 import duckdb
 import yaml
 
-from src.db import _apply_memory_caps, _open_duckdb
+from src.db import _DUCKDB_MAX_TEMP_DIR_SIZE, _apply_memory_caps, _open_duckdb
 from src.profile_json import profile_json_safe
 from src.sql_ident import quote_ident
 
@@ -824,6 +824,7 @@ def profile_table(
     _apply_memory_caps(con, _PROFILER_MEMORY_LIMIT, label="profiler")
     if spill_dir is not None:
         con.execute(f"SET temp_directory='{str(spill_dir).replace(chr(39), chr(39) * 2)}'")
+        con.execute(f"SET max_temp_directory_size='{_DUCKDB_MAX_TEMP_DIR_SIZE}'")
 
     # Determine read expression. Use a recursive ``**`` glob so a directory of
     # parquets is read whether they are flat (``<dir>/*.parquet``) or nested in
