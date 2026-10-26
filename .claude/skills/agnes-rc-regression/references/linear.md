@@ -106,7 +106,10 @@ titles are scanned too, and a hit is never printed. Every selected finding
 needs a line in `linear_map.jsonl` (relation null when nothing matches);
 `--apply` refuses to run without it. Evidence paths may be relative to the
 charter directory or absolute inside it; a listed file that is missing is
-reported and left out of the zip and the body. An attachment upload that
+reported and left out of the zip and the body, and so is a compressed file
+(zip, gzip, bzip2, xz), which the scan cannot read: extract, scan and attach
+it by hand. With `--priority`, a finding without plain-language text cannot
+be classified and blocks `--apply` like any other missing text. An attachment upload that
 times out after Linear stored it is uploaded again on the next run, which
 leaves a second copy of the same zip on the issue. A finding triage marked
 `status: duplicate` is filed only as a comment on its mapped issue; one that

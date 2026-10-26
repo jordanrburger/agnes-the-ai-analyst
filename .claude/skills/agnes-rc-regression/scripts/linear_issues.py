@@ -103,9 +103,21 @@ def evidence_paths(run: Path, finding: dict) -> list[str]:
     return paths
 
 
+def is_archive(path: Path) -> bool:
+    with path.open("rb") as handle:
+        head = handle.read(6)
+    return zipfile.is_zipfile(path) or head[:2] == b"\x1f\x8b" or head[:3] == b"BZh" or head == b"\xfd7zXZ\x00"
+
+
 def build_zip(run: Path, out: Path, name: str, rel_paths: list[str]) -> Path | None:
-    existing = [p for p in rel_paths if (run / p).is_file()]
-    missing = [p for p in rel_paths if p not in existing]
+    existing = [p for p in rel_paths if (run / p).is_file() and not is_archive(run / p)]
+    packed = [p for p in rel_paths if (run / p).is_file() and is_archive(run / p)]
+    if packed:
+        print(
+            f"{name}: compressed evidence left out, extract and attach it by hand after a scan: {packed}",
+            file=sys.stderr,
+        )
+    missing = [p for p in rel_paths if p not in existing and p not in packed]
     if missing:
         print(f"{name}: evidence files missing, not attached: {missing}", file=sys.stderr)
     if not existing:
@@ -401,6 +413,9 @@ def plan(args) -> list[dict]:
             continue
         rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
     for fid, finding in sorted(all_findings.items()):
+        if args.priority and fid not in plain_all and finding.get("status") not in CLOSED and fid not in already:
+            deferred.append(fid)
+            continue
         if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args, mapping.get(fid)):
             continue
         if fid not in mapping:
