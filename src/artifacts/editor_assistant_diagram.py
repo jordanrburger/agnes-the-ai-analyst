@@ -9,6 +9,9 @@ from src.artifacts.errors import AssistDailyLimit, InvalidContent, ProposalRejec
 
 MAX_CONTEXT_CHARS = 2000
 MAX_OUTPUT_TOKENS = 16000
+MIN_OUTPUT_TOKENS = 6000
+OUTPUT_STEP_TOKENS = 500
+PROBE_REQUEST = "Draw a cat"
 TIMEOUT_SECONDS = 150.0
 MAX_ATTEMPTS = 2
 ACTION = "diagram"
@@ -89,6 +92,21 @@ OUTPUT_SCHEMA: dict = {
 }
 
 
+def output_cap(extractor: Any, model: str) -> int:
+    limit = spend.daily_limit()
+    size = core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, build_prompt(PROBE_REQUEST, "", ""))
+    attempts = spend.max_attempts(extractor, MAX_ATTEMPTS)
+    cap = MAX_OUTPUT_TOKENS
+    while cap > MIN_OUTPUT_TOKENS:
+        bound = spend.reservation_bound(
+            model, size, spend.worst_case_output_tokens(extractor, cap, MAX_ATTEMPTS), attempts
+        )
+        if bound <= limit:
+            break
+        cap -= OUTPUT_STEP_TOKENS
+    return max(cap, MIN_OUTPUT_TOKENS)
+
+
 def build_prompt(instruction: str, selection_markdown: str, context: str) -> str:
     parts = []
     if selection_markdown.strip():
@@ -156,12 +174,13 @@ def generate(
         request = SELECTION_REQUEST
     extractor, model = core._model_client()
     prompt = build_prompt(request, selection, context_markdown)
+    max_tokens = output_cap(extractor, model)
 
     def turn(turn_prompt: str) -> tuple[Any, dict]:
         bound = spend.reservation_bound(
             model,
             core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, turn_prompt),
-            spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS, MAX_ATTEMPTS),
+            spend.worst_case_output_tokens(extractor, max_tokens, MAX_ATTEMPTS),
             spend.max_attempts(extractor, MAX_ATTEMPTS),
         )
         return core.run_turn(
@@ -175,7 +194,7 @@ def generate(
             prompt=turn_prompt,
             schema=OUTPUT_SCHEMA,
             schema_name="editor_assistant_diagram",
-            max_output_tokens=MAX_OUTPUT_TOKENS,
+            max_output_tokens=max_tokens,
             action=ACTION,
             from_comment=False,
             followup=False,

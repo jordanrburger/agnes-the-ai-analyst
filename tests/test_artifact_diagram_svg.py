@@ -114,3 +114,39 @@ def test_server_outputs_are_the_committed_fixture_the_browser_check_reads():
         figure = diagram_svg.build_figure(CAPTION, expand(entry), prefix="dtest0000")
         assert figure == OUTPUTS[entry["name"]], entry["name"]
         assert not re.search(r"\n[ \t]*\n", figure), entry["name"]
+
+
+class _Native:
+    _model = "claude-opus-4-6"
+
+
+class _AutoMode:
+    _model = "claude-opus-4-6"
+
+    def _get_strategies(self):
+        return ["a", "b", "c"]
+
+
+def test_the_output_cap_keeps_a_minimal_drawing_within_the_daily_limit(monkeypatch):
+    from decimal import Decimal
+
+    from src.artifacts import editor_assistant as core
+    from src.artifacts import editor_assistant_diagram as diagram
+    from src.artifacts import editor_assistant_spend as spend
+
+    monkeypatch.setattr(spend, "daily_limit", lambda: Decimal(2))
+    size = core.encoded_size(diagram.SYSTEM_PROMPT, diagram.OUTPUT_SCHEMA, diagram.build_prompt("Draw a cat", "", ""))
+    caps = {}
+    for label, extractor in (("native", _Native()), ("auto", _AutoMode())):
+        cap = diagram.output_cap(extractor, extractor._model)
+        caps[label] = cap
+        assert diagram.MIN_OUTPUT_TOKENS <= cap <= diagram.MAX_OUTPUT_TOKENS
+        bound = spend.reservation_bound(
+            extractor._model,
+            size,
+            spend.worst_case_output_tokens(extractor, cap, diagram.MAX_ATTEMPTS),
+            spend.max_attempts(extractor, diagram.MAX_ATTEMPTS),
+        )
+        assert bound <= Decimal(2)
+    assert caps["native"] == diagram.MAX_OUTPUT_TOKENS
+    assert diagram.MIN_OUTPUT_TOKENS < caps["auto"] < diagram.MAX_OUTPUT_TOKENS

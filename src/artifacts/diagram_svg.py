@@ -18,6 +18,8 @@ MAX_ELEMENTS = 5000
 MAX_DEPTH = 12
 MAX_REFERENCE_DEPTH = 100
 MAX_REFERENCE_CHAIN = 8
+MAX_MARKER_VERTICES = 400
+MIN_DASH = 0.5
 MAX_REGION_PERCENT = 300
 MAX_REGION_FRACTION = 3
 MAX_REGION_SPAN = 2
@@ -102,6 +104,7 @@ _ASPECT = re.compile(
 _FONT_WEIGHT = re.compile(r"normal|bold|bolder|lighter|[1-9]00", re.ASCII)
 _LIST_ITEM = re.compile(rf"\s*({_NUM})(?:\s*,\s*|\s+|\s*$)", re.ASCII)
 _PATH_TOKEN = re.compile(rf"\s*(?:([MmLlHhVvCcSsQqTtAaZz])|({_NUM}))\s*,?", re.ASCII)
+_PATH_NUMBER = re.compile(_NUM, re.ASCII)
 _TRANSFORM = re.compile(r"\s*(translate|scale|rotate|matrix|skewX|skewY)\s*\(([^()]*)\)\s*,?", re.ASCII)
 _PROLOGUE = re.compile(
     r'\A\s*<\?xml\s+version="1\.[0-9]"(?:\s+encoding="[A-Za-z0-9._-]+")?(?:\s+standalone="(?:yes|no)")?\s*\?>', re.ASCII
@@ -405,7 +408,7 @@ def _is_points(value: str) -> bool:
 
 def _is_dasharray(value: str) -> bool:
     found = _numbers(value)
-    return found is not None and 1 <= len(found) <= MAX_DASHES and all(item >= 0 for item in found)
+    return found is not None and 1 <= len(found) <= MAX_DASHES and all(item >= MIN_DASH for item in found)
 
 
 def _is_path(value: str) -> bool:
@@ -570,6 +573,7 @@ _EFFECTS: dict[str, object] = {
 }
 _ALL: dict[str, object] = {**_INHERITED, **_TEXT, **_EFFECTS, "transform": _is_transform}
 PRESENTATION = frozenset(_ALL)
+_ROOT: dict[str, object] = {key: check for key, check in _ALL.items() if key != "transform"}
 _REGION: dict[str, object] = {
     "x": _is_length,
     "y": _is_length,
@@ -581,7 +585,7 @@ _ASPECT_ATTRIBUTE: dict[str, object] = {"preserveAspectRatio": lambda value: boo
 _POSITION: dict[str, object] = {"x": _is_number, "y": _is_number, "dx": _is_number, "dy": _is_number}
 
 ELEMENT_ATTRIBUTES: dict[str, dict[str, object]] = {
-    "svg": {**_ALL, "viewBox": _is_view_box, "width": _is_root_size, "height": _is_root_size, **_ASPECT_ATTRIBUTE},
+    "svg": {**_ROOT, "viewBox": _is_view_box, "width": _is_root_size, "height": _is_root_size, **_ASPECT_ATTRIBUTE},
     "g": dict(_ALL),
     "defs": {},
     "title": {},
@@ -656,7 +660,7 @@ ELEMENT_ATTRIBUTES: dict[str, dict[str, object]] = {
     },
     "clipPath": {**_INHERITED, **_TEXT, "clipPathUnits": _UNITS, "transform": _is_transform},
     "mask": {**_INHERITED, **_TEXT, **_REGION, "maskUnits": _UNITS, "maskContentUnits": _UNITS},
-    "filter": {**_REGION, "filterUnits": _UNITS, "primitiveUnits": _UNITS},
+    "filter": {**_REGION, "filterUnits": _UNITS, "primitiveUnits": _one_of("userSpaceOnUse")},
     "feGaussianBlur": {**_PRIMITIVE, "in": _is_input, "stdDeviation": _bounded_list(1, 2, MAX_BLUR)},
     "feOffset": {**_PRIMITIVE, "in": _is_input, "dx": _is_number, "dy": _is_number},
     "feFlood": {**_PRIMITIVE, "flood-color": _is_color, "flood-opacity": _is_unit},
@@ -805,6 +809,7 @@ class _Context:
         self.elements = elements
         self.edges: dict[int, list[tuple[str, str]]] = {}
         self.extent = 0.0
+        self.in_marker = 0
 
 
 def _collect_ids(flat: list[tuple[Element, str, int]]) -> tuple[dict[str, str], dict[str, Element]]:
@@ -832,7 +837,9 @@ def _resolve(check: _Ref, key: str, value: str, element: Element, ctx: _Context)
     target = match.group(1)
     if ctx.ids.get(target) not in check.types:
         raise _reject("the diagram referred to something that is not in the drawing or is of the wrong kind")
-    kind = "use" if key == "href" else "filter" if key == "filter" else "ref"
+    if key.startswith("marker-") and ctx.in_marker:
+        raise _reject("a marker in the diagram uses another marker")
+    kind = "use" if key == "href" else "filter" if key == "filter" else "marker" if key.startswith("marker-") else "ref"
     ctx.edges.setdefault(id(element), []).append((target, kind))
     rewritten = f"{ctx.prefix}-{target}"
     return f"#{rewritten}" if check.hashed else f"url(#{rewritten})"
@@ -865,6 +872,7 @@ def _check_region(node: Element, units: str, ctx: _Context) -> None:
             continue
         text = value.strip(_WS)
         percent = _percent(text)
+        limit: float
         if percent is not None:
             limit = MAX_REGION_PERCENT
             found = abs(percent)
@@ -935,6 +943,18 @@ def _emit(element: Element, ctx: _Context, root: bool, parent: str | None) -> st
         raise _reject("the diagram placed an element where it is not allowed")
     if name == "filter":
         _check_filter(element, ctx)
+    if name == "use" and ctx.in_marker:
+        raise _reject("a marker in the diagram reuses other shapes")
+    if name == "marker":
+        ctx.in_marker += 1
+    try:
+        return _emit_body(element, name, ctx, root)
+    finally:
+        if name == "marker":
+            ctx.in_marker -= 1
+
+
+def _emit_body(element: Element, name: str, ctx: _Context, root: bool) -> str:
     attributes = _attributes(element, name, ctx)
     if root:
         keys = {key for key, _ in attributes}
@@ -967,6 +987,18 @@ def _emit(element: Element, ctx: _Context, root: bool, parent: str | None) -> st
     return f"<{name}{rendered}>{''.join(parts)}</{name}>"
 
 
+def _vertices(element: Element) -> int:
+    name = _local(element.tag)
+    if name == "line":
+        return 2
+    if name in ("polyline", "polygon"):
+        return len(_numbers(element.attrib.get("points", "")) or []) // 2
+    if name == "path":
+        text = element.attrib.get("d", "")
+        return len(_PATH_NUMBER.findall(text)) + len(re.findall(r"[Zz]", text))
+    return 1
+
+
 def _check_references(root: Element, ctx: _Context) -> None:
     memo: dict[int, tuple[int, int, int]] = {}
     active: set[int] = set()
@@ -990,6 +1022,11 @@ def _check_references(root: Element, ctx: _Context) -> None:
             target_nodes, target_filtered, target_chain = visit(ctx.elements[target], depth + 1)
             if ctx.ids.get(target) in GRADIENTS:
                 continue
+            if kind == "marker":
+                vertices = _vertices(element)
+                if vertices > MAX_MARKER_VERTICES:
+                    raise _reject("a shape with markers has too many points")
+                target_nodes *= max(1, vertices)
             nodes += target_nodes
             filtered += target_filtered + (1 if kind == "filter" else 0)
             chain = max(chain, target_chain + 1)

@@ -4,6 +4,8 @@ export const MAX_ELEMENTS = 5000
 export const MAX_DEPTH = 12
 export const MAX_REFERENCE_DEPTH = 100
 export const MAX_REFERENCE_CHAIN = 8
+export const MAX_MARKER_VERTICES = 400
+export const MIN_DASH = 0.5
 export const MAX_REGION_PERCENT = 300
 export const MAX_REGION_FRACTION = 3
 export const MAX_REGION_SPAN = 2
@@ -105,6 +107,7 @@ const FONT_SIZE = new RegExp(`^(${NUM})(?:px)?$`)
 const FONT_WEIGHT = /^(?:normal|bold|bolder|lighter|[1-9]00)$/
 const LIST_ITEM = new RegExp(`${S}*(${NUM})(?:${S}*,${S}*|${S}+|${S}*$)`, 'y')
 const PATH_TOKEN = new RegExp(`${S}*(?:([MmLlHhVvCcSsQqTtAaZz])|(${NUM}))${S}*,?`, 'y')
+const PATH_NUMBER = new RegExp(NUM, 'g')
 const TRANSFORM = new RegExp(
   `${S}*(translate|scale|rotate|matrix|skewX|skewY)${S}*\\(([^()]*)\\)${S}*,?`,
   'y',
@@ -285,7 +288,7 @@ function isPoints(value: string): boolean {
 function isDasharray(value: string): boolean {
   const found = numbers(value)
   return (
-    found !== null && found.length >= 1 && found.length <= MAX_DASHES && found.every((n) => n >= 0)
+    found !== null && found.length >= 1 && found.length <= MAX_DASHES && found.every((n) => n >= MIN_DASH)
   )
 }
 
@@ -458,6 +461,9 @@ const EFFECTS: Spec = {
   mask: new Ref(new Set(['mask']), isNone),
 }
 const ALL: Spec = { ...INHERITED, ...TEXT, ...EFFECTS, transform: isTransform }
+const ROOT_ATTRIBUTES: Spec = Object.fromEntries(
+  Object.entries(ALL).filter(([key]) => key !== 'transform'),
+)
 const REGION: Spec = {
   x: isLength,
   y: isLength,
@@ -470,7 +476,7 @@ const POSITION: Spec = { x: isNumber, y: isNumber, dx: isNumber, dy: isNumber }
 
 const ELEMENT_ATTRIBUTES: Record<string, Spec> = {
   svg: {
-    ...ALL,
+    ...ROOT_ATTRIBUTES,
     viewBox: isViewBox,
     width: isRootSize,
     height: isRootSize,
@@ -550,7 +556,7 @@ const ELEMENT_ATTRIBUTES: Record<string, Spec> = {
   },
   clipPath: { ...INHERITED, ...TEXT, clipPathUnits: UNITS, transform: isTransform },
   mask: { ...INHERITED, ...TEXT, ...REGION, maskUnits: UNITS, maskContentUnits: UNITS },
-  filter: { ...REGION, filterUnits: UNITS, primitiveUnits: UNITS },
+  filter: { ...REGION, filterUnits: UNITS, primitiveUnits: oneOf('userSpaceOnUse') },
   feGaussianBlur: { ...PRIMITIVE, in: isInput, stdDeviation: boundedList(1, 2, MAX_BLUR) },
   feOffset: { ...PRIMITIVE, in: isInput, dx: isNumber, dy: isNumber },
   feFlood: { ...PRIMITIVE, 'flood-color': isColor, 'flood-opacity': isUnit },
@@ -693,6 +699,7 @@ interface Context {
   elements: Map<string, Element>
   edges: Map<Element, [string, string][]>
   extent: number
+  inMarker: number
 }
 
 function collectIds(flat: Flat[], rules: IdRules): Pick<Context, 'ids' | 'elements'> {
@@ -720,7 +727,17 @@ function resolve(check: Ref, key: string, value: string, element: Element, ctx: 
   if (kind === undefined || !check.types.has(kind)) {
     reject('the diagram referred to something that is not in the drawing or is of the wrong kind')
   }
-  const edgeKind = key === 'href' ? 'use' : key === 'filter' ? 'filter' : 'ref'
+  if (key.startsWith('marker-') && ctx.inMarker > 0) {
+    reject('a marker in the diagram uses another marker')
+  }
+  const edgeKind =
+    key === 'href'
+      ? 'use'
+      : key === 'filter'
+        ? 'filter'
+        : key.startsWith('marker-')
+          ? 'marker'
+          : 'ref'
   const list = ctx.edges.get(element) ?? []
   list.push([target, edgeKind])
   ctx.edges.set(element, list)
@@ -813,6 +830,16 @@ function emit(element: Element, ctx: Context, root: boolean, parent: string | nu
     reject('the diagram placed an element where it is not allowed')
   }
   if (name === 'filter') checkFilter(element, ctx)
+  if (name === 'use' && ctx.inMarker > 0) reject('a marker in the diagram reuses other shapes')
+  if (name === 'marker') ctx.inMarker += 1
+  try {
+    return emitBody(element, name, ctx, root)
+  } finally {
+    if (name === 'marker') ctx.inMarker -= 1
+  }
+}
+
+function emitBody(element: Element, name: string, ctx: Context, root: boolean): string {
   const attributes = attributesOf(element, name, ctx)
   if (root) {
     const keys = new Set(attributes.map(([key]) => key))
@@ -846,6 +873,19 @@ function emit(element: Element, ctx: Context, root: boolean, parent: string | nu
   return `<${name}${rendered}>${parts.join('')}</${name}>`
 }
 
+function countVertices(element: Element): number {
+  const name = element.localName
+  if (name === 'line') return 2
+  if (name === 'polyline' || name === 'polygon') {
+    return Math.floor((numbers(element.getAttribute('points') ?? '') ?? []).length / 2)
+  }
+  if (name === 'path') {
+    const text = element.getAttribute('d') ?? ''
+    return (text.match(PATH_NUMBER) ?? []).length + (text.match(/[Zz]/g) ?? []).length
+  }
+  return 1
+}
+
 function checkReferences(root: Element, ctx: Context): void {
   const memo = new Map<Element, [number, number, number]>()
   const active = new Set<Element>()
@@ -865,11 +905,17 @@ function checkReferences(root: Element, ctx: Context): void {
       chain = Math.max(chain, childChain)
     }
     for (const [target, kind] of ctx.edges.get(element) ?? []) {
-      const [targetNodes, targetFiltered, targetChain] = visit(
+      const [rawNodes, targetFiltered, targetChain] = visit(
         ctx.elements.get(target) as Element,
         depth + 1,
       )
       if (GRADIENTS.has(ctx.ids.get(target) ?? '')) continue
+      let targetNodes = rawNodes
+      if (kind === 'marker') {
+        const vertices = countVertices(element)
+        if (vertices > MAX_MARKER_VERTICES) reject('a shape with markers has too many points')
+        targetNodes *= Math.max(1, vertices)
+      }
       nodes += targetNodes
       filtered += targetFiltered + (kind === 'filter' ? 1 : 0)
       chain = Math.max(chain, targetChain + 1)
@@ -904,7 +950,7 @@ export function sanitizeSvg(text: string, idChars = MODEL_ID_CHARS): Sanitized {
     const box = numbers(root.getAttribute('viewBox') ?? '')
     const extent =
       box !== null && box.length === 4 ? Math.max(box[2] as number, box[3] as number) : 0
-    const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map(), extent }
+    const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map(), extent, inMarker: 0 }
     const svg = emit(root, ctx, true, null)
     checkReferences(root, ctx)
     if (byteLength(svg) > MAX_BYTES) reject('the diagram is larger than allowed')
