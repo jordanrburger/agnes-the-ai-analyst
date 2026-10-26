@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_THIS = "0396_agent_instruction_revisions"
+_THIS = "0397_agent_instruction_revisions"
 
 
 def _cfg(db_url: str):

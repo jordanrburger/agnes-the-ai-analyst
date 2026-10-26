@@ -2908,8 +2908,15 @@ async def agents_page(
         report_actions_enabled=_report_actions_enabled(),
         standing_instructions_enabled=_standing_instructions_enabled(),
         agent_artifact_reach=_agent_artifact_reach_enabled(),
+        instruction_history_enabled=_instruction_history_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _instruction_history_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_instruction_history"))
 
 
 def _agent_artifact_reach_enabled() -> bool:

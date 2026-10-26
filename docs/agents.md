@@ -28,6 +28,34 @@ accepts your own full-surface token is the settings update behind
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
 
+## Instruction history
+
+Every write of `agents.system_prompt` records an Instruction Revision in
+`agent_instruction_revisions` (Postgres only), in the same transaction as the
+write: `AgentsPgRepository.create` and `update` take a `revision=RevisionMeta(...)`
+naming the source (`manual`, `proposal`, `rollback`, `import`) and the actor, and
+`src/agent_instruction_history.py::record_revision_on` writes the row and an
+`agent.instructions.revise` audit entry (ids, source and length, never the text).
+Every writer goes through it: agent create and `PUT /api/v1/agents/{id}` (the
+builder, the CLI, the builder conversation, duplicate), the template preview,
+Personal agent provisioning and its built-in-rules refresh, and the seeded
+memory-improvement profile. A write that leaves the text unchanged records
+nothing. An agent with no revision yet, or whose latest revision no longer
+matches its text, gets its current text recorded as `import` before the change.
+The DuckDB twin accepts `revision` and ignores it. `agents.system_prompt` stays
+the live copy, so `build_profile` is unchanged and a restore reaches a
+conversation at its next spawn.
+
+The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder's
+**Instruction history** section (`app/web/static/js/agents_instruction_history.js`,
+owner only) are behind the `agent_instruction_history` rollout switch; the
+revisions are recorded whether it is on or off. A restore uses the same
+who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
+`409 source_owned` and, on a shared agent, refuses to restore to or away from a
+`proposal` revision (`409 restore_needs_review`) until the two-key review lands.
+API: [`docs/api-reference.md`](api-reference.md), design:
+[`2026-10-22-prompts-as-a-loop-target-design.md`](superpowers/specs/2026-10-22-prompts-as-a-loop-target-design.md) §6.
+
 ## Action policy and action mode
 
 An agent can carry an **action policy**: the exact MCP tool ids it may call
