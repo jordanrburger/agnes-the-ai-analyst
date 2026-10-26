@@ -61,7 +61,6 @@ from app.instance_config import (
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
-    get_app_detail_viewer_compact_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
@@ -1519,7 +1518,6 @@ def build_bootstrap(
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
-        "app_detail_viewer_compact": get_app_detail_viewer_compact_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

@@ -62,7 +62,6 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { appStatusLabel, sharingReadout } from './present'
 import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -185,7 +184,6 @@ interface SectionsContext {
   isAdmin: boolean
   form: FormSections
   canChat: boolean
-  compactViewer: boolean
   openShare?: () => void
 }
 
@@ -1057,7 +1055,6 @@ interface AsideContext {
   isAdmin: boolean
   isOwner: boolean
   instanceName: string
-  compactViewer: boolean
   openShare?: () => void
 }
 
@@ -1116,14 +1113,8 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     ROLE_LABELS[app.my_role ?? (ctx.isOwner ? 'owner' : ctx.isAdmin ? 'admin' : 'viewer')]
   const collaborators = useCollaborators(ctx.api, app.slug, ctx.canManage)
   const collaboratorNames = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
-  const compact = ctx.compactViewer
   const canChangeIdentity = ctx.canManage && app.my_role !== 'collaborator'
-  const facts: Fact[] = compact
-    ? []
-    : [
-        { label: 'Status', value: appStatusLabel(app) },
-        { label: 'Reach', value: sharingReadout(app) },
-      ]
+  const facts: Fact[] = []
   if (hosted) {
     facts.push({
       label: 'Head',
@@ -1135,9 +1126,8 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
-  if (!compact && owner) facts.push({ label: 'Owner', value: owner })
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 18 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
@@ -1161,7 +1151,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           <strong style={{ fontSize: 14 }}>
             {app.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"}
           </strong>
-          {!compact || canChangeIdentity ? (
+          {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
               {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
             </InfoTip>
@@ -1246,10 +1236,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
-  if (
-    app.kind === 'hosted' &&
-    (!ctx.compactViewer || (ctx.canManage && app.my_role !== 'collaborator'))
-  ) {
+  if (app.kind === 'hosted' && ctx.canManage && app.my_role !== 'collaborator') {
     sections.push({
       id: 'identity',
       icon: <Database aria-hidden size={16} />,

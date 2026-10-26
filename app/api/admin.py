@@ -7050,14 +7050,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "runs, and one-click fixes on failed runs. OFF by default."
             ),
         },
-        "app_detail_viewer_compact_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "app_detail_viewer_compact_enabled", False),
-            "hint": (
-                "A shorter Who sees what panel on an app page, and the Data identity section only for "
-                "people who can change it. OFF by default."
-            ),
-        },
         "agent_instruction_history": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
