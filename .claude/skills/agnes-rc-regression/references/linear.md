@@ -72,8 +72,12 @@ and finishes a pending attachment first, so a run interrupted by a CLI error
 continues where it stopped. Seed the ledger with a child filed by hand
 earlier in the run, one line each:
 `{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "attached": true}`.
-Merge groups must be disjoint, and a group whose members were already filed
-separately is refused instead of filed again.
+Merge groups must be disjoint. A group is filed whole when any member passes
+`--priority` / `--confirmed-only`, at the highest priority of its members. A
+group with a member already filed on its own is not filed again: the script
+names it, and the operator regroups the rest in `merge.json`. The ledger is
+replaced atomically, and a pending attachment whose zip is gone is rebuilt
+from the evidence or reported, never marked done.
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts

@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -306,13 +307,21 @@ def plan(args) -> list[dict]:
     merge_file = run / "triage" / "merge.json"
     groups = validated_groups(json.loads(merge_file.read_text()) if merge_file.exists() else [])
     all_findings = findings(run)
+    for pending in [r for r in load_jsonl(out / "filed.jsonl") if r.get("attached") is False]:
+        members = pending.get("members") or pending["finding"].split("+")
+        rel_paths = [p for m in members if m in all_findings for p in evidence_paths(run, all_findings[m])]
+        build_zip(run, out, pending["finding"], rel_paths)
     rows = []
     grouped: set[str] = set()
     for group in groups:
         members = [
             fid
             for fid in group["findings"]
-            if eligible(fid, all_findings.get(fid), plain_all.get(fid), args) and not is_reuse(mapping.get(fid, {}))
+            if SAFE_ID.match(fid)
+            and fid in all_findings
+            and fid in plain_all
+            and all_findings[fid].get("status") not in CLOSED
+            and not is_reuse(mapping.get(fid, {}))
         ]
         if len(members) < 2:
             continue
@@ -320,7 +329,9 @@ def plan(args) -> list[dict]:
         done = [m for m in members if m in already]
         if done:
             if len(done) != len(members) or len({already[m] for m in members}) != 1:
-                raise SystemExit(f"merge group {members}: {done} already filed separately; regroup or drop them")
+                print(f"merge group {members}: {done} already filed separately; not filed again", file=sys.stderr)
+            continue
+        if not any(eligible(fid, all_findings[fid], plain_all[fid], args) for fid in members):
             continue
         rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
     for fid, finding in sorted(all_findings.items()):
@@ -375,7 +386,12 @@ def record(ledger: Path, row: dict, issue: str, attached: bool) -> None:
             "attached": attached,
         }
     )
-    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp = ledger.with_name(f".{ledger.name}.tmp")
+    with tmp.open("w") as handle:
+        handle.write("".join(json.dumps(r) + "\n" for r in rows))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, ledger)
 
 
 def attach(out: Path, issue: str, archive: str) -> None:
@@ -389,9 +405,13 @@ def apply(args, rows: list[dict]) -> None:
     out = Path(args.run_dir) / "triage" / "linear"
     ledger = out / "filed.jsonl"
     for pending in [r for r in load_jsonl(ledger) if r.get("attached") is False]:
-        match = next((p for p in sorted(out.glob(f"{pending['finding']}-evidence.zip"))), None)
-        if match:
-            attach(out, pending["issue"], str(match))
+        archive = out / f"{pending['finding']}-evidence.zip"
+        if not archive.is_file():
+            raise SystemExit(
+                f"{pending['finding']}: {pending['issue']} still lacks its evidence zip and {archive.name} is gone; "
+                "its findings have no evidence files left to rebuild it from"
+            )
+        attach(out, pending["issue"], str(archive))
         record(ledger, {**pending, "members": pending.get("members") or [pending["finding"]]}, pending["issue"], True)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
     for row in rows:
