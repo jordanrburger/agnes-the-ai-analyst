@@ -111,7 +111,6 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
-    expect(screen.queryByText('Open in your local AI')).not.toBeInTheDocument()
   })
 
   it('omits the subtitle when the app has no description', async () => {
@@ -380,27 +379,14 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(navigator.clipboard).toBeDefined())
   })
 
-  it('copies the handoff prompt to the clipboard', async () => {
-    const user = userEvent.setup()
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
-    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
-    mount()
-    await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Copy local AI command' }))
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SLUG))
-  })
-
   it('does not offer Stop app when the app is already stopped', async () => {
-    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, state: 'stopped' }))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
-    expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Discuss in Agnes' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More actions for My App' })).toBeNull()
   })
 
   it('shows the not-found state for a missing app', async () => {
@@ -410,15 +396,13 @@ describe('DataAppDetailPage', () => {
   })
 
   it('hides manage-only sections for a caller who is neither owner nor admin', async () => {
-    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount({}, 'someone_else')
     await screen.findByText('My App')
     expect(screen.queryByRole('button', { name: 'Redeploy' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy local AI command' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Discuss in Agnes' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
-    expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More actions for My App' })).toBeNull()
   })
 
   it('shows the data identity explanation to a viewer who cannot change it', async () => {

@@ -1,11 +1,10 @@
-import { Button, ClipboardButton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { useAppToast } from '../../components/Toaster'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { dataAppDetailApi } from './api'
-import { handoffPrompt } from './handoff'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY } from './keys'
 import type { DataAppDetail } from './types'
 
@@ -60,20 +59,11 @@ export function useDataAppHeaderActions(
   if (!app) return undefined
 
   const secondaryAction = (
-    <ClipboardButton
-      text={handoffPrompt(app.slug, app.data_package_ids)}
-      tooltip="Copied — paste into Claude Code"
-      variant="secondary"
-    >
-      Copy local AI command
-    </ClipboardButton>
+    <Button asChild variant="secondary">
+      <a href={`/chat?data_app=${encodeURIComponent(app.slug)}`}>Discuss in Agnes</a>
+    </Button>
   )
-  const discussItem: OverflowMenuItem = {
-    label: 'Discuss in Agnes',
-    href: `/chat?data_app=${encodeURIComponent(app.slug)}`,
-  }
-  if (!canManage || app.kind !== 'hosted')
-    return { secondaryAction, menu: [discussItem], dialog: null }
+  if (!canManage || app.kind !== 'hosted') return { secondaryAction, dialog: null }
 
   const primaryAction = (
     <Button
@@ -102,11 +92,8 @@ export function useDataAppHeaderActions(
     secondaryAction,
     menu:
       app.state === 'stopped'
-        ? [discussItem]
-        : [
-            discussItem,
-            { label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) },
-          ],
+        ? undefined
+        : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
     dialog,
   }
 }
