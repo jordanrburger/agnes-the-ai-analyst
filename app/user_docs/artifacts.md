@@ -164,7 +164,7 @@ goes away when you publish or discard the working copy.
   {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
   the AI model with the request. If a follow-up fails or you cancel the wait, the previous
   proposal stays and can still be accepted. A request keeps running when you click
-  elsewhere, select other text or switch tabs; only **Cancel waiting** stops it, and the answer waits
+  elsewhere, select other text or switch tabs; only **Cancel** next to "Agnes is working on it" stops it, and the answer waits
   in the conversation until you accept or reject it. Follow-ups on a proposal end when you select
   other text, edit the document, accept, reject or close the tab. Nothing changes until you
   accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
