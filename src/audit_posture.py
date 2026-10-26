@@ -1169,7 +1169,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
     "POST /api/workflows": "workflow.create",
     "POST /api/workflows/validate": "exempt:ui_support",
-    "POST /api/workflows/import/bpmn": "exempt:ui_support",
+    "POST /api/workflows/bpmn-drafts": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/versions": "workflow.version.create",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",

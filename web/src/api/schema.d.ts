@@ -31692,6 +31692,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/bpmn-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Bpmn
+         * @description Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing.
+         */
+        post: operations["import_bpmn_api_workflows_bpmn_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/dsl": {
         parameters: {
             query?: never;
@@ -31706,26 +31726,6 @@ export interface paths {
         get: operations["get_dsl_api_workflows_dsl_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflows/import/bpmn": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Import Bpmn
-         * @description Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing.
-         */
-        post: operations["import_bpmn_api_workflows_import_bpmn_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -136236,7 +136236,7 @@ export interface operations {
             };
         };
     };
-    get_dsl_api_workflows_dsl_get: {
+    import_bpmn_api_workflows_bpmn_drafts_post: {
         parameters: {
             query?: never;
             header?: {
@@ -136245,7 +136245,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BpmnImportBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -136253,7 +136257,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DslOut"];
+                    "application/json": components["schemas"]["BpmnImportOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136281,7 +136285,7 @@ export interface operations {
             };
         };
     };
-    import_bpmn_api_workflows_import_bpmn_post: {
+    get_dsl_api_workflows_dsl_get: {
         parameters: {
             query?: never;
             header?: {
@@ -136290,11 +136294,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BpmnImportBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -136302,7 +136302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BpmnImportOut"];
+                    "application/json": components["schemas"]["DslOut"];
                 };
             };
             /** @description Not authenticated */

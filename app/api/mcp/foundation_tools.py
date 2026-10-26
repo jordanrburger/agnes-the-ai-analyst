@@ -13958,10 +13958,10 @@ def register_foundation_tools(
 
         Returns ``{"draft", "yaml", "report": {"process", "summary", "elements": [{"id", "type", "name", "outcome",
         "became", "reason", "step", "needs_binding"}], "bindings_to_fill", "notes"}, "validation"}``. Mirrors
-        ``POST /api/workflows/import/bpmn`` and ``agnes workflow import-bpmn``.
+        ``POST /api/workflows/bpmn-drafts`` and ``agnes workflow import-bpmn``.
         """
         payload = {k: v for k, v in {"xml": xml, "process": process}.items() if v is not None}
-        return await _artifact_call("post", "/api/workflows/import/bpmn", json=payload)
+        return await _artifact_call("post", "/api/workflows/bpmn-drafts", json=payload)
 
     @tool(read_only=True, title="List Workflows")
     async def workflow_list(limit: int = 100) -> dict:

@@ -23,7 +23,7 @@ saving a version never makes it run.
 |---|---|
 | `GET /api/workflows/dsl`, `agnes workflow dsl`, `workflow_dsl` | The JSON Schema and the action contracts |
 | `POST /api/workflows/validate`, `agnes workflow validate`, `workflow_validate` | Every problem of a definition, each with a code and a path; saves nothing |
-| `POST /api/workflows/import/bpmn`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
+| `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
@@ -88,7 +88,7 @@ that is stored as JSON Schema.
 
 ## Importing a BPMN file
 
-`POST /api/workflows/import/bpmn` (`agnes workflow import-bpmn FILE`, `workflow_import_bpmn`) reads a BPMN 2.0
+`POST /api/workflows/bpmn-drafts` (`agnes workflow import-bpmn FILE`, `workflow_import_bpmn`) reads a BPMN 2.0
 file and answers with a **draft** definition, a **report** of every element and the validator's verdict on the
 draft. It saves nothing; the person reviews the draft and saves it through the normal create path. Any signed-in
 person may use it while the switch is on.

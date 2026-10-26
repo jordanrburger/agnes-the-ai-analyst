@@ -104,11 +104,14 @@ def workflow_import_bpmn(
     draft_out: str | None = typer.Option(None, "--draft-out", help="Write the draft workflow (YAML) to this file."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Convert a BPMN file into a workflow draft and a report of what each element became. Saves nothing."""
+    """Turn a BPMN file into a workflow draft; nothing is saved.
+
+    Prints a report of what each element became and which ones were not carried over.
+    """
     payload: dict[str, Any] = {"xml": _read(file)}
     if process:
         payload["process"] = process
-    resp = api_post("/api/workflows/import/bpmn", json=payload)
+    resp = api_post("/api/workflows/bpmn-drafts", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

@@ -63,7 +63,7 @@ class BpmnImportOut(BaseModel):
     validation: ValidationOut
 
 
-@router.post("/import/bpmn", response_model=BpmnImportOut)
+@router.post("/bpmn-drafts", response_model=BpmnImportOut)
 def import_bpmn(body: BpmnImportBody, user: Any = Depends(get_current_user)) -> dict:
     """Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing."""
     try:

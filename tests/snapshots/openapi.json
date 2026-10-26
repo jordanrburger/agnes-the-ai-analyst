@@ -203327,66 +203327,10 @@
         ]
       }
     },
-    "/api/workflows/dsl": {
-      "get": {
-        "description": "The workflow language: its JSON Schema and the action contracts a call step may use.",
-        "operationId": "get_dsl_api_workflows_dsl_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DslOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Dsl",
-        "tags": [
-          "workflows"
-        ]
-      }
-    },
-    "/api/workflows/import/bpmn": {
+    "/api/workflows/bpmn-drafts": {
       "post": {
         "description": "Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing.",
-        "operationId": "import_bpmn_api_workflows_import_bpmn_post",
+        "operationId": "import_bpmn_api_workflows_bpmn_drafts_post",
         "parameters": [
           {
             "in": "header",
@@ -203444,6 +203388,62 @@
           }
         },
         "summary": "Import Bpmn",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/dsl": {
+      "get": {
+        "description": "The workflow language: its JSON Schema and the action contracts a call step may use.",
+        "operationId": "get_dsl_api_workflows_dsl_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DslOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dsl",
         "tags": [
           "workflows"
         ]

@@ -46,7 +46,7 @@ def test_import_answers_with_a_draft_and_a_report_saves_nothing_and_the_draft_sa
 ):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
-    r = c.post("/api/workflows/import/bpmn", json={"xml": BPMN}, headers=tok)
+    r = c.post("/api/workflows/bpmn-drafts", json={"xml": BPMN}, headers=tok)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["validation"]["valid"] and body["draft"]["workflow"] == "expense-check"
@@ -69,10 +69,10 @@ def test_import_refuses_hostile_and_malformed_files_with_400_and_stops_when_the_
         "<bpmn:definitions", '<!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><bpmn:definitions', 1
     ).replace('name="Expense check"', 'name="&x;"')
     for xml in (xxe, "<root/>", "<a><b></a>"):
-        refused = c.post("/api/workflows/import/bpmn", json={"xml": xml}, headers=tok)
+        refused = c.post("/api/workflows/bpmn-drafts", json={"xml": xml}, headers=tok)
         assert (refused.status_code, refused.json()["detail"]["error"]) == (400, "invalid_bpmn")
-    assert c.post("/api/workflows/import/bpmn", json={"xml": "x" * (1024 * 1024 + 1)}, headers=tok).status_code == 422
+    assert c.post("/api/workflows/bpmn-drafts", json={"xml": "x" * (1024 * 1024 + 1)}, headers=tok).status_code == 422
 
     switch["on"] = False
-    off = c.post("/api/workflows/import/bpmn", json={"xml": BPMN}, headers=tok)
+    off = c.post("/api/workflows/bpmn-drafts", json={"xml": BPMN}, headers=tok)
     assert (off.status_code, off.json()["detail"]["error"]) == (404, "feature_disabled")
