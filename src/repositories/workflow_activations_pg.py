@@ -146,6 +146,15 @@ class WorkflowActivationsPgRepository:
 
     def retire(self, activation_id: str) -> bool:
         with self._engine.begin() as conn:
+            artifact_id = conn.execute(
+                sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
+            ).scalar()
+            if artifact_id is None:
+                return False
+            lock_workflow(conn, artifact_id)
+            conn.execute(
+                sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
+            ).all()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'retired', retired_at = CURRENT_TIMESTAMP "

@@ -1102,3 +1102,50 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         time.sleep(max(0.0, (expires - datetime.now(UTC)).total_seconds()) + 0.3)
     worker.join(timeout=30)
     assert outcome == [False]
+
+
+def _wait_until_waiting_on(pg_engine, class_id: int, key: str, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with pg_engine.connect() as conn:
+            waiting = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND classid::bigint = :class_id AND objid::bigint = (hashtext(:key)::bigint & 4294967295)"
+                ),
+                {"class_id": class_id, "key": key},
+            ).scalar()
+        if waiting:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"nobody is waiting on advisory lock class {class_id:#x} for {key}")
+
+
+def test_nested_run_creation_takes_the_workflow_lock_first_and_the_root_lock_second(svc, pg_engine):
+    from src.repositories import workflow_runs_repo
+    from src.repositories.workflow_locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_root, lock_workflow
+
+    runs = workflow_runs_repo()
+    parent_saved, child_saved = _save(svc), _save(svc)
+    parent_activation, child_activation = _activate(parent_saved), _activate(child_saved)
+    parent = _running_run(parent_activation)
+    errors: list[BaseException] = []
+
+    def create() -> None:
+        try:
+            runs.create_child_run(
+                parent_run_id=parent["id"], parent_invocation_key="c1", activation_id=child_activation["id"]
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    worker = threading.Thread(target=create)
+    with pg_engine.begin() as root_holder:
+        lock_root(root_holder, parent["root_run_id"])
+        with pg_engine.begin() as workflow_holder:
+            lock_workflow(workflow_holder, child_saved["artifact_id"])
+            worker.start()
+            _wait_until_waiting_on(pg_engine, WORKFLOW_LOCK_CLASS, child_saved["artifact_id"])
+        _wait_until_waiting_on(pg_engine, ROOT_RUN_LOCK_CLASS, parent["root_run_id"])
+    worker.join(timeout=30)
+    assert not worker.is_alive() and errors == []

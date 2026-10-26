@@ -25,7 +25,10 @@ def consume_in(
     authority_epoch: int,
     attempt_id: str | None,
 ) -> bool:
-    conn.execute(sa.text("SELECT id FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval_id}).all()
+    conn.execute(
+        sa.text("SELECT id FROM workflow_approvals WHERE id = :id AND invocation_id = :invocation FOR UPDATE"),
+        {"id": approval_id, "invocation": invocation_id},
+    ).all()
     row = conn.execute(
         sa.text(
             "UPDATE workflow_approvals SET state = 'consumed', consumed_at = CURRENT_TIMESTAMP, "
@@ -278,6 +281,13 @@ class WorkflowApprovalsPgRepository:
     def cancel_open_for_root(self, root_run_id: str) -> int:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_approvals WHERE root_run_id = :root "
+                    "AND state IN ('pending', 'approved') ORDER BY id FOR UPDATE"
+                ),
+                {"root": root_run_id},
+            ).all()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_approvals SET state = 'cancelled' WHERE root_run_id = :root "

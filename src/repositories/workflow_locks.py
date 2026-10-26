@@ -6,18 +6,21 @@ import sqlalchemy as sa
 
 from src.workflows.errors import WorkflowError
 
+WORKFLOW_LOCK_CLASS = 0x5746574B
+ROOT_RUN_LOCK_CLASS = 0x57465254
+
 
 def lock_root(conn: Any, root_run_id: str) -> None:
     conn.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended('workflow_root:' || CAST(:key AS TEXT), 0))"),
-        {"key": root_run_id},
+        sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+        {"class_id": ROOT_RUN_LOCK_CLASS, "key": root_run_id},
     )
 
 
 def lock_workflow(conn: Any, artifact_id: str) -> None:
     conn.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended('workflow:' || CAST(:key AS TEXT), 0))"),
-        {"key": artifact_id},
+        sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+        {"class_id": WORKFLOW_LOCK_CLASS, "key": artifact_id},
     )
 
 

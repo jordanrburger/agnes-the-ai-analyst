@@ -36,6 +36,11 @@ class WorkflowRunsPgRepository:
         return self._engine
 
     def _runnable_activation(self, conn: Connection, activation_id: str) -> dict[str, Any]:
+        artifact_id = conn.execute(
+            sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
+        ).scalar()
+        if artifact_id is not None:
+            lock_workflow(conn, artifact_id)
         row = (
             conn.execute(
                 sa.text(

@@ -188,9 +188,9 @@ repositories already enforce.
 
 ### Lock order
 
-Two transaction-scoped advisory locks decide every ordering question; row locks taken after them need no further rule.
+Two transaction-scoped advisory locks decide every ordering question; row locks taken after them need no further rule. Both use the two-key form `pg_advisory_xact_lock(class, hashtext(key))`, whose key space is disjoint from the one-key form: class `0x5746574B` ("WFWK") for the workflow lock and `0x57465254` ("WFRT") for the root-run lock.
 
-1. **Workflow lock**, keyed by the workflow's artifact id. Every write that changes a workflow's authority or definition state takes it first: consent grant and revoke, activation, pause, ownership handover and epoch bumps (so also the trash hook), and creating a nested run (for the child's workflow).
+1. **Workflow lock**, keyed by the workflow's artifact id. Every write that changes a workflow's authority or definition state takes it first: consent grant and revoke, activation and its retirement, pause, ownership handover and epoch bumps (so also the trash hook), and starting a root run and creating a nested run (each for the workflow it runs).
 2. **Root-run lock**, keyed by the root run id. Every write anywhere in a run tree takes it first: cancel, nested-run creation, step-run writes, run transitions, invocation planning, claim, mark-sent, record-result, reconcile, approval request, decision, expiry and cancellation, and budget reserve, settle, mark-unknown and release.
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
