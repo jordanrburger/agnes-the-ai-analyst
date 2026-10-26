@@ -9459,19 +9459,33 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' has exhausted its monthly token budget; continuing without it.",
             }
 
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, target["id"])
         try:
             # The child's depth is written on its row at creation, before it
             # is ever attached, so every later rebuild of it — this process
             # or another, after a restart or a takeover — reads it back.
-            child = await self.create_session(
-                user_email=caller_email,
-                surface=Surface.API,
-                agent_id=target["id"],
-                delegation_depth=live.delegation_depth + 1,
-                origin=await asyncio.to_thread(inherited_origin, chat_id),
-                delegated_from=chat_id,
-                private=child_private,
-            )
+            if in_process is not None:
+                child = await asyncio.to_thread(
+                    tool_runtime.open_session,
+                    user_email=caller_email,
+                    agent=in_process,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegation_depth=live.delegation_depth + 1,
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
+            else:
+                child = await self.create_session(
+                    user_email=caller_email,
+                    surface=Surface.API,
+                    agent_id=target["id"],
+                    delegation_depth=live.delegation_depth + 1,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
         except ConcurrencyCapHit:
             return {
                 "status": "degraded",
@@ -9481,19 +9495,31 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
 
-        from app.chat.headless import HeadlessSink, _wait_for_sink
+        failure: dict | None = None
+        if in_process is not None:
+            delegated = await tool_runtime.run_one_shot(
+                user_email=caller_email,
+                agent=in_process,
+                prompt=message,
+                timeout_s=_DELEGATION_TIMEOUT_S,
+                session=child,
+            )
+            answer, timed_out, failure = delegated["answer"], delegated["timed_out"], delegated["error"]
+        else:
+            from app.chat.headless import HeadlessSink, _wait_for_sink
 
-        sink = HeadlessSink()
-        await self.attach(child.id, sink, is_primary=True)
-        await self.send_user_message(child.id, message, sender_email=caller_email)
-        timed_out = await _wait_for_sink(
-            self,
-            child.id,
-            sink,
-            _DELEGATION_TIMEOUT_S,
-            agent_id=target["id"],
-            owner_user_id=caller_user_id,
-        )
+            sink = HeadlessSink()
+            await self.attach(child.id, sink, is_primary=True)
+            await self.send_user_message(child.id, message, sender_email=caller_email)
+            timed_out = await _wait_for_sink(
+                self,
+                child.id,
+                sink,
+                _DELEGATION_TIMEOUT_S,
+                agent_id=target["id"],
+                owner_user_id=caller_user_id,
+            )
+            answer = sink.answer
 
         try:
             await turn_record.fold_child(_executing_turn_id(live), child.id)
@@ -9506,7 +9532,6 @@ class ChatManager:
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' answered, but its sources could not be recorded; continuing without it.",
             }
-        answer = sink.answer
         if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
             write_audit(
                 user_email=caller_email,
@@ -9545,6 +9570,15 @@ class ChatManager:
                 "answer": None,
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' did not answer in time.",
+            }
+        if failure is not None and not answer:
+            return {
+                "status": "degraded",
+                "reason": str(failure.get("kind") or "turn_failed"),
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": f"Agent '{target_slug}' could not finish: {failure.get('message')}",
             }
         return {
             "status": "ok",

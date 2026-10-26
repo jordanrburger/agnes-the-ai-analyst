@@ -1054,6 +1054,8 @@ async def _create_agent_response_impl(
                 }
                 if run_result.get("turn_id"):
                     continue_payload["expected_turn_id"] = run_result["turn_id"]
+                if run_result.get("runtime"):
+                    continue_payload["runtime"] = run_result["runtime"]
                 job = jobs_repo().enqueue(
                     JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
@@ -1742,7 +1744,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent"] | None = None
+    engine: Literal["claude-code", "kai-agent", "agnes-tools"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None

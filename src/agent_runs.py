@@ -435,7 +435,7 @@ def report_for(
     return kind, headline
 
 
-END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
+END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent", "agnes-tools"})
 END_DETAIL_LOCAL_CAUSES = frozenset(
     {
         "human_input_timeout",
