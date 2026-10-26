@@ -779,7 +779,6 @@ describe('ArtifactsFiltersPage', () => {
         {
           'GET /api/artifacts': listHandler(rows),
           'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }),
-          'POST /api/artifacts/working-copies': () => json({ id: 'wc-1' }, 201),
         },
         '/artifacts',
         false,
@@ -794,11 +793,7 @@ describe('ArtifactsFiltersPage', () => {
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc-1'))
-      const post = requests.find(
-        (r) => r.method === 'POST' && new URL(r.url).pathname === '/api/artifacts/working-copies',
-      )
-      expect(await post?.json()).toEqual({ artifact_id: 'd9' })
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
     })
 
     it('offers no Edit with the web editor off, on a final artifact or without edit rights', async () => {
@@ -825,7 +820,7 @@ describe('ArtifactsFiltersPage', () => {
       await user.keyboard('{Shift>}')
       await user.click(title)
       await user.keyboard('{/Shift}')
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc-1'))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
       await user.keyboard('{Alt>}')
       await user.click(title)
       await user.keyboard('{/Alt}')
@@ -841,28 +836,6 @@ describe('ArtifactsFiltersPage', () => {
       expect(assign).not.toHaveBeenCalled()
     })
 
-    it('follows the page edit route when the web editor refuses the artifact', async () => {
-      const { assign, user } = mountEditable(true)
-      handlers.set('POST /api/artifacts/working-copies', () =>
-        json({ message: 'this artifact is not written in Markdown' }, 422),
-      )
-      await screen.findByText('Board pack')
-      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
-      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
-    })
-
-    it('says so when the editor cannot be reached', async () => {
-      const { assign, user } = mountEditable(true)
-      handlers.set('POST /api/artifacts/working-copies', () =>
-        json({ message: 'Server down' }, 500),
-      )
-      await screen.findByText('Board pack')
-      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
-      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      expect(await screen.findByText(/Could not open the editor/)).toBeInTheDocument()
-      expect(assign).not.toHaveBeenCalled()
-    })
   })
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {

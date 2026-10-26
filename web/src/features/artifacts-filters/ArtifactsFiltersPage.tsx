@@ -82,7 +82,6 @@ import {
   type ContentSystemRow,
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
-import { openInEditor } from '../artifact-editor/WorkingCopiesSection'
 import { dataAppsApi } from '../data-apps-index/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
@@ -1062,7 +1061,7 @@ export function ArtifactsFiltersPage({
       row.capabilities?.edit === true &&
       row.status !== 'final' &&
       row.status !== 'trashed',
-    onWebEdit: (row) => void openInEditor(client, row.id),
+    onWebEdit: (row) => window.location.assign(`/artifacts/${encodeURIComponent(row.id)}?edit=1`),
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,

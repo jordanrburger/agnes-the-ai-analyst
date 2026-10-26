@@ -239,7 +239,11 @@ function useRowActivation<T>(
         const origin = pointerOrigin.current
         pointerOrigin.current = null
         if (isModifiedClick(event)) {
-          if (event.button === 0 && !isRowActivateExempt(event.target))
+          if (
+            event.button === 0 &&
+            !isRowActivateExempt(event.target) &&
+            !endedTextSelection(origin, event)
+          )
             onRowModifiedActivate?.(row, event)
           return
         }
