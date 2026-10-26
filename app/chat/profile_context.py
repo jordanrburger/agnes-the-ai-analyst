@@ -440,7 +440,7 @@ def profile_subject_summary(
 
     Resolved as ``user`` under the SAME rule the discuss context and the agent
     read routes use (``resolve_agent_artifact`` + ``agent_read_level``, or for
-    a data app the owner-or-Admin + authoring gate ``_data_app_discuss_context``
+    a data app the editor + authoring gate ``_data_app_discuss_context``
     uses), so a grant holder and a grantless public-link reader addressing by
     the current share id both get it, and a caller who has lost access gets
     nothing. The title is untrusted author text: it goes to the client (which
