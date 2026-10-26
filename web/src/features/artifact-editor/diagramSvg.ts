@@ -869,6 +869,7 @@ function checkReferences(root: Element, ctx: Context): void {
         ctx.elements.get(target) as Element,
         depth + 1,
       )
+      if (GRADIENTS.has(ctx.ids.get(target) ?? '')) continue
       nodes += targetNodes
       filtered += targetFiltered + (kind === 'filter' ? 1 : 0)
       chain = Math.max(chain, targetChain + 1)

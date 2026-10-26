@@ -988,6 +988,8 @@ def _check_references(root: Element, ctx: _Context) -> None:
             chain = max(chain, child_chain)
         for target, kind in ctx.edges.get(key, ()):
             target_nodes, target_filtered, target_chain = visit(ctx.elements[target], depth + 1)
+            if ctx.ids.get(target) in GRADIENTS:
+                continue
             nodes += target_nodes
             filtered += target_filtered + (1 if kind == "filter" else 0)
             chain = max(chain, target_chain + 1)
