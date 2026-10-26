@@ -220,6 +220,7 @@ class UsageTurnDay(Base):
     session_file: Mapped[str] = mapped_column(String, nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     day: Mapped[_date | None] = mapped_column(Date, nullable=True)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
     turns: Mapped[int] = mapped_column(BigInteger, nullable=False)
     placed: Mapped[int] = mapped_column(BigInteger, nullable=False)
     input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -229,10 +230,10 @@ class UsageTurnDay(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "session_file", "user_id", "day", name="uq_usage_turn_days", postgresql_nulls_not_distinct=True
+            "session_file", "user_id", "day", "model", name="uq_usage_turn_days", postgresql_nulls_not_distinct=True
         ),
     )
-    __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day]}
+    __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day, model]}
 
 
 class UsageToolDaily(Base):

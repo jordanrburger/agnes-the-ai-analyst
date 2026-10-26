@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from app.services import usage_stats
+from src.repositories import usage_repo, usage_turns_repo
+
+USERS = ("u1", "u2", "u3")
+MODELS = ("claude-sonnet-5", "claude-haiku-4-5", "claude-haiku-5-5")
+PERIODS = (1, 7, 30, 90)
+USD = 1e-6
+
+_turn = st.tuples(
+    st.integers(0, 4),
+    st.integers(0, 23),
+    st.sampled_from(MODELS),
+    st.integers(0, 120_000),
+    st.integers(0, 5_000),
+    st.booleans(),
+)
+_session = st.fixed_dictionaries(
+    {
+        "user": st.sampled_from((*USERS, None)),
+        "days_ago": st.integers(0, 100),
+        "hour": st.integers(0, 23),
+        "length": st.integers(0, 4),
+        "model": st.sampled_from(MODELS),
+        "turns": st.lists(_turn, max_size=4),
+        "recording": st.sampled_from(("full", "partial", "none")),
+        "turn_user": st.sampled_from(("owner", "null")),
+        "chat": st.sampled_from((None, "a", "b")),
+    }
+)
+_orphan = st.tuples(st.sampled_from(USERS), st.integers(0, 40), st.sampled_from(MODELS), st.integers(1, 9_000))
+
+
+@pytest.fixture
+def backend(state_backend, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    if state_backend == "duckdb":
+        from src.db import close_system_db
+
+        close_system_db()
+    yield state_backend
+    if state_backend == "duckdb":
+        from src.db import close_system_db
+
+        close_system_db()
+
+
+def _clear(backend: str) -> None:
+    if backend == "pg":
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            for table in ("usage_turn_days", "usage_turns", "usage_session_summary"):
+                conn.execute(sa.text(f"DELETE FROM {table}"))
+    else:
+        from src.db import get_system_db
+
+        get_system_db().execute("DELETE FROM usage_session_summary")
+
+
+def _seed(backend: str, sessions: list[dict], orphans: list[tuple]) -> None:
+    now = datetime.now(UTC) - timedelta(minutes=1)
+    turns: list[dict] = []
+    seen: set[str] = set()
+    for n, s in enumerate(sessions):
+        owner = s["user"] or "legacy"
+        session_id = s["chat"] or f"s{n}"
+        session_file = f"{owner}/chat-{session_id}.jsonl" if s["chat"] else f"{owner}/{session_id}.jsonl"
+        if session_file in seen:
+            continue
+        seen.add(session_file)
+        started = min(now, now - timedelta(days=s["days_ago"]) + timedelta(hours=s["hour"]))
+        ended = min(now, started + timedelta(days=s["length"]))
+        recorded = []
+        for k, (offset, hour, model, input_tokens, output_tokens, placed) in enumerate(s["turns"]):
+            at = min(ended, started + timedelta(days=min(offset, s["length"]), hours=hour))
+            recorded.append(
+                {
+                    "session_file": f"chat-{session_id}.jsonl" if s["chat"] else session_file,
+                    "session_id": session_id,
+                    "user_id": s["user"] if s["turn_user"] == "owner" else None,
+                    "turn_uuid": f"{session_file}#{k}",
+                    "model": model,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "occurred_at": at if placed else None,
+                }
+            )
+        input_total = sum(t["input_tokens"] for t in recorded)
+        output_total = sum(t["output_tokens"] for t in recorded)
+        if s["recording"] == "partial":
+            input_total += 777
+        usage_repo().upsert_summary(
+            {
+                "session_file": session_file,
+                "session_id": session_id,
+                "username": owner,
+                "user_id": s["user"],
+                "started_at": started,
+                "ended_at": ended,
+                "user_messages": 1,
+                "primary_model": s["model"],
+                "input_tokens": input_total,
+                "output_tokens": output_total,
+            },
+            processor_version=13,
+        )
+        if s["recording"] != "none":
+            turns.extend(recorded)
+    for k, (user, days_ago, model, tokens) in enumerate(orphans):
+        turns.append(
+            {
+                "session_file": f"{user}/orphan-{k}.jsonl",
+                "user_id": user,
+                "turn_uuid": f"orphan-{k}",
+                "model": model,
+                "input_tokens": tokens,
+                "occurred_at": now - timedelta(days=days_ago),
+            }
+        )
+    if backend == "pg" and turns:
+        usage_turns_repo().insert_batch(turns)
+
+
+def _assert_surfaces_agree() -> None:
+    repo = usage_repo()
+    for period in PERIODS:
+        since = usage_stats.period_start(period)
+        board = {r["user_id"]: r for r in repo.summary_active_days_by_user(since)}
+        costs = usage_stats.costs_for_users(list(USERS), since)
+        for user in USERS:
+            strip = repo.summary_active_days_by_user(since, user_id=user)
+            strip_tokens = strip[0]["tokens"] if strip else 0
+            view = usage_stats.tokens_view(user, period)
+            assert view["total"] == strip_tokens == board.get(user, {"tokens": 0})["tokens"], (user, period)
+            assert view["total"] == sum(d["total"] for d in view["daily"]) == sum(m["total"] for m in view["by_model"])
+            assert view["sessions"] == (strip[0]["sessions"] if strip else 0), (user, period)
+            if view["by_model"]:
+                assert costs[user] == pytest.approx(view["cost_usd"], abs=USD)
+                assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
+            else:
+                assert user not in costs or costs[user] == 0
+        instance = usage_stats.cost_usd_for_user(None, period)
+        assert instance == pytest.approx(sum(costs.values()), abs=USD * len(USERS))
+
+
+@settings(
+    max_examples=int(os.environ.get("AGNES_PROPERTY_EXAMPLES", "25")),
+    deadline=None,
+    database=None,
+    derandomize=bool(os.environ.get("CI")),
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
+)
+@given(sessions=st.lists(_session, max_size=6), orphans=st.lists(_orphan, max_size=2))
+def test_every_surface_reports_the_same_tokens_and_cost(backend, sessions, orphans):
+    _clear(backend)
+    _seed(backend, sessions, orphans)
+    _assert_surfaces_agree()

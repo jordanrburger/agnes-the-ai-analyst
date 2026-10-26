@@ -118,6 +118,42 @@ def _activity_days(rows: Sequence) -> list[dict]:
     return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
 
 
+_TOKEN_GROUPS = """
+    SELECT
+        user_id,
+        session,
+        day,
+        model,
+        basis,
+        SUM(turns),
+        SUM(input_tokens),
+        SUM(output_tokens),
+        SUM(cache_read_tokens),
+        SUM(cache_creation_tokens)
+    FROM token_groups
+    GROUP BY user_id, session, day, model, basis
+    ORDER BY user_id, session, day, basis, model
+"""
+
+
+def _token_group_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "session": r[1],
+            "day": r[2].isoformat() if hasattr(r[2], "isoformat") else str(r[2]),
+            "model": r[3],
+            "basis": r[4],
+            "turns": None if r[5] is None else int(r[5]),
+            "input": int(r[6] or 0),
+            "output": int(r[7] or 0),
+            "cache_read": int(r[8] or 0),
+            "cache_creation": int(r[9] or 0),
+        }
+        for r in rows
+    ]
+
+
 class UsageRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -213,7 +249,11 @@ class UsageRepository:
                 ended_at,
                 user_messages,
                 distinct_tools,
-                {token_sum} AS tokens
+                primary_model,
+                COALESCE(input_tokens, 0) AS input_tokens,
+                COALESCE(output_tokens, 0) AS output_tokens,
+                COALESCE(cache_read_tokens, 0) AS cache_read_tokens,
+                COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens
             FROM usage_session_summary
             WHERE user_id IS NOT NULL {user_filter}
         ),
@@ -229,8 +269,8 @@ class UsageRepository:
             FROM owned
             WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
         ),
-        active AS (
-            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END AS tokens
+        span_days AS (
+            SELECT s.*, d.day, d.day = s.start_day AND s.in_window AS priced
             FROM summaries s, LATERAL (
                 SELECT CAST(unnest(generate_series(
                     CAST(GREATEST(s.start_day, CAST($since_day AS DATE)) AS TIMESTAMP),
@@ -239,6 +279,28 @@ class UsageRepository:
                 )) AS DATE) AS day
             ) d
         ),
+        token_groups AS (
+            SELECT
+                user_id,
+                session,
+                day,
+                CASE WHEN priced THEN primary_model END AS model,
+                CASE WHEN priced THEN 'session' ELSE 'span' END AS basis,
+                CAST(NULL AS BIGINT) AS turns,
+                CASE WHEN priced THEN input_tokens ELSE 0 END AS input_tokens,
+                CASE WHEN priced THEN output_tokens ELSE 0 END AS output_tokens,
+                CASE WHEN priced THEN cache_read_tokens ELSE 0 END AS cache_read_tokens,
+                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens
+            FROM span_days
+        ),
+        active AS (
+            SELECT
+                user_id,
+                session,
+                day,
+                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens
+            FROM token_groups
+        ),
         active_sessions AS (
             SELECT DISTINCT user_id, session FROM active
         )
@@ -246,8 +308,17 @@ class UsageRepository:
 
     def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
         user_filter = "" if user_id is None else "AND user_id = $user_id"
-        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, token_sum=self._TOKENS_SUM)
-        return ctes, _activity_params(since, user_id)
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
+
+    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+        if user_ids is not None and not user_ids:
+            return []
+        user_filter = "" if user_ids is None else "AND list_contains($user_ids, user_id)"
+        params = _activity_params(since)
+        if user_ids is not None:
+            params["user_ids"] = list(user_ids)
+        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter)
+        return _token_group_rows(self.conn.execute(f"WITH {ctes} {_TOKEN_GROUPS}", params).fetchall())
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Per-user activity over ``[since, now)``, grouped by ``user_id``
@@ -1327,88 +1398,12 @@ class UsageRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
-        """Per-day token sums. ``since`` is the window's opening instant
-        (the Activity center's calendar-day ``period_start``); without it the
-        window is the rolling last ``days`` days, as before."""
-        if since is not None:
-            window, params = "started_at >= ?", [user_id, since]
-        else:
-            window, params = "started_at >= current_timestamp - INTERVAL (?) DAY", [user_id, days]
-        rows = self.conn.execute(
-            f"""
-            SELECT
-                CAST(started_at AS DATE) AS day,
-                COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                COUNT(*) AS sessions
-            FROM usage_session_summary
-            WHERE user_id = ?
-              AND {window}
-            GROUP BY 1
-            ORDER BY 1
-            """,
-            params,
-        ).fetchall()
-        return [
-            {
-                "day": d.isoformat() if hasattr(d, "isoformat") else str(d),
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (d, i, o, cr, cc, s) in rows
-        ]
-
-    def tokens_by_model(self, user_id: str) -> list[dict]:
-        rows = self.conn.execute(
-            """
-            SELECT
-                COALESCE(primary_model, '(unknown)') AS model,
-                COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                COUNT(*) AS sessions
-            FROM usage_session_summary
-            WHERE user_id = ?
-            GROUP BY 1
-            ORDER BY (
-                COALESCE(SUM(input_tokens), 0)
-                + COALESCE(SUM(output_tokens), 0)
-                + COALESCE(SUM(cache_read_tokens), 0)
-                + COALESCE(SUM(cache_creation_tokens), 0)
-            ) DESC
-            """,
-            [user_id],
-        ).fetchall()
-        return [
-            {
-                "model": m,
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (m, i, o, cr, cc, s) in rows
-        ]
-
     def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
-        """The caller's heaviest sessions by total tokens. ``since`` narrows
-        to sessions started at or after it — the Activity center's period —
-        and ``None`` keeps the lifetime read older callers rely on."""
         where = ["user_id = ?"]
         params: list = [user_id]
         if since is not None:
-            where.append("started_at >= ?")
-            params.append(since)
+            where.append("(started_at >= ? OR ended_at >= ?)")
+            params.extend([since, since])
         params.append(limit)
         rows = self.conn.execute(
             f"""
@@ -1440,89 +1435,6 @@ class UsageRepository:
             }
             for (sf, sid, st, pm, i, o, cr, cc, tt) in rows
         ]
-
-    def tokens_by_model_for_users(self, since, user_ids: list) -> list[dict]:
-        """Windowed per-model token sums for one or more users, in ONE query.
-
-        Exists because the windowed by-model read used to be a Python fold
-        over each user's FULL session list — fine for one user's own page,
-        ruinous for a leaderboard that repeated it per row (Devin Review on
-        #2375: ~3-4 reads per row, one of them unpaginated, up to 100 rows).
-
-        Keyed on ``user_id`` only, like every pricing read: a legacy row with
-        no id has no user to attribute spend to. Rows are grouped by
-        ``(user_id, primary_model)`` because prices are per model, and a
-        caller that needs one number sums the priced groups rather than
-        pricing a lump total.
-
-        **No ``REAL_SESSION_PREDICATE``, deliberately.** That predicate drops
-        an EMPTY ``<synthetic>`` placeholder (synthetic, no tool calls, no
-        active time) and belongs to the ADOPTION reads — ``adoption_kpis``,
-        ``adoption_top_users``, ``adoption_user_kpis`` and the two series —
-        which count activity. Not one of the four summary reads the per-user
-        pricing path uses applies it (``tokens_totals``, ``tokens_by_model``,
-        ``tokens_daily_series``, ``list_sessions_for_user_self``), so adding
-        it here made the leaderboard's cost column drop a token-bearing
-        placeholder that the drill-down's cost still prices — the two
-        surfaces disagreeing about one user's spend in one window (Devin
-        review on #2520). Whether such a row should be priced at all is a
-        real question; it is the same question for both surfaces and belongs
-        in the change that moves both.
-        """
-        if not user_ids:
-            return []
-        placeholders = ", ".join("?" for _ in user_ids)
-        rows = self.conn.execute(
-            f"""
-            SELECT user_id, primary_model,
-                   COALESCE(SUM(input_tokens), 0),
-                   COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(cache_read_tokens), 0),
-                   COALESCE(SUM(cache_creation_tokens), 0),
-                   COUNT(*)
-              FROM usage_session_summary
-             WHERE started_at >= ?
-               AND user_id IN ({placeholders})
-            GROUP BY user_id, primary_model
-            """,
-            [since, *user_ids],
-        ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "model": r[1],
-                "input": int(r[2] or 0),
-                "output": int(r[3] or 0),
-                "cache_read": int(r[4] or 0),
-                "cache_creation": int(r[5] or 0),
-                "sessions": int(r[6] or 0),
-            }
-            for r in rows
-        ]
-
-    def tokens_totals(self, user_id: str) -> dict:
-        row = self.conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(input_tokens), 0),
-                COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cache_read_tokens), 0),
-                COALESCE(SUM(cache_creation_tokens), 0),
-                COUNT(*)
-            FROM usage_session_summary
-            WHERE user_id = ?
-            """,
-            [user_id],
-        ).fetchone()
-        ti, to, tcr, tcc, tses = row or (0, 0, 0, 0, 0)
-        return {
-            "input": int(ti or 0),
-            "output": int(to or 0),
-            "cache_read": int(tcr or 0),
-            "cache_creation": int(tcc or 0),
-            "total": int((ti or 0) + (to or 0) + (tcr or 0) + (tcc or 0)),
-            "sessions": int(tses or 0),
-        }
 
     # ------------------------------------------------------------------
     # adoption dashboard reads (DuckDB).  Mirrored in UsagePgRepository.

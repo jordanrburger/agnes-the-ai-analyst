@@ -237,8 +237,12 @@ function UsersTable({
 
 export const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
   value: choice,
-  label: choice,
-  title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],
+  label: { '24h': 'Today', '7d': '7d', '30d': '30d' }[choice],
+  title: {
+    '24h': 'Today (UTC)',
+    '7d': 'Last 7 calendar days (UTC)',
+    '30d': 'Last 30 calendar days (UTC)',
+  }[choice],
 }))
 
 export interface AdoptionContext {
