@@ -556,8 +556,7 @@ def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
     folder.mkdir(parents=True)
     tools = env.home / "bin"
     tools.mkdir()
-    for name in ("cat",):
-        (tools / name).symlink_to(shutil.which(name))
+    (tools / "cat").symlink_to(shutil.which("cat"))
 
     def headers_sent(path: str) -> dict:
         done = subprocess.run([*shell, str(helper)], cwd=folder, env={"PATH": path}, capture_output=True, check=True)

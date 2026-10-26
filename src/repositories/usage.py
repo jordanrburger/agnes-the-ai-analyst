@@ -711,17 +711,19 @@ class UsageRepository:
         sess = self.conn.execute(
             """
             SELECT
-                COUNT(*) FILTER (WHERE started_at >= $since)                          AS sessions,
-                COALESCE(SUM(user_messages) FILTER (WHERE started_at >= $since), 0)   AS prompts,
-                COALESCE(SUM(input_tokens) FILTER (WHERE started_at >= $since), 0)    AS input_tokens,
-                COALESCE(SUM(output_tokens) FILTER (WHERE started_at >= $since), 0)   AS output_tokens,
-                COALESCE(SUM(cache_read_tokens) FILTER (WHERE started_at >= $since), 0) AS cache_read,
-                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE started_at >= $since), 0) AS cache_creation,
-                LIST(session_file ORDER BY session_file)                              AS files,
-                LIST(COALESCE(started_at >= $since, false) ORDER BY session_file)     AS counted
-            FROM usage_session_summary
-            WHERE (user_id = $uid OR username = $uname)
-              AND (started_at >= $since OR ended_at >= $since)
+                COUNT(*) FILTER (WHERE counted)                          AS sessions,
+                COALESCE(SUM(user_messages) FILTER (WHERE counted), 0)   AS prompts,
+                COALESCE(SUM(input_tokens) FILTER (WHERE counted), 0)    AS input_tokens,
+                COALESCE(SUM(output_tokens) FILTER (WHERE counted), 0)   AS output_tokens,
+                COALESCE(SUM(cache_read_tokens) FILTER (WHERE counted), 0) AS cache_read,
+                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE counted), 0) AS cache_creation,
+                LIST(session_file ORDER BY session_file)                 AS files,
+                LIST(counted ORDER BY session_file)                      AS counted
+            FROM (
+                SELECT *, started_at >= $since AS counted FROM usage_session_summary
+                WHERE (user_id = $uid OR username = $uname)
+                  AND (started_at >= $since OR ended_at >= $since)
+            )
             """,
             {"uid": user_id, "uname": username, "since": since},
         ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)

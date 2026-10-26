@@ -922,20 +922,21 @@ class UsagePgRepository:
                 sa.text(
                     """
                     SELECT
-                        COUNT(*) FILTER (WHERE s.started_at >= :since)                          AS sessions,
-                        COALESCE(SUM(s.user_messages) FILTER (WHERE s.started_at >= :since), 0) AS prompts,
-                        COALESCE(SUM(s.input_tokens) FILTER (WHERE s.started_at >= :since), 0)  AS input_tokens,
-                        COALESCE(SUM(s.output_tokens) FILTER (WHERE s.started_at >= :since), 0) AS output_tokens,
-                        COALESCE(SUM(s.cache_read_tokens) FILTER (WHERE s.started_at >= :since), 0) AS cache_read,
-                        COALESCE(SUM(s.cache_creation_tokens) FILTER (WHERE s.started_at >= :since), 0)
-                                                                                                AS cache_creation,
-                        ARRAY_AGG(s.session_file ORDER BY s.session_file)                       AS files,
-                        ARRAY_AGG(cs.folder ORDER BY s.session_file)                            AS folders,
-                        ARRAY_AGG(COALESCE(s.started_at >= :since, false) ORDER BY s.session_file) AS counted
-                    FROM usage_session_summary s
+                        COUNT(*) FILTER (WHERE s.counted)                          AS sessions,
+                        COALESCE(SUM(s.user_messages) FILTER (WHERE s.counted), 0) AS prompts,
+                        COALESCE(SUM(s.input_tokens) FILTER (WHERE s.counted), 0)  AS input_tokens,
+                        COALESCE(SUM(s.output_tokens) FILTER (WHERE s.counted), 0) AS output_tokens,
+                        COALESCE(SUM(s.cache_read_tokens) FILTER (WHERE s.counted), 0) AS cache_read,
+                        COALESCE(SUM(s.cache_creation_tokens) FILTER (WHERE s.counted), 0) AS cache_creation,
+                        ARRAY_AGG(s.session_file ORDER BY s.session_file)          AS files,
+                        ARRAY_AGG(cs.folder ORDER BY s.session_file)               AS folders,
+                        ARRAY_AGG(s.counted ORDER BY s.session_file)               AS counted
+                    FROM (
+                        SELECT *, started_at >= :since AS counted FROM usage_session_summary
+                        WHERE (user_id = :uid OR username = :uname)
+                          AND (started_at >= :since OR ended_at >= :since)
+                    ) s
                     LEFT JOIN client_sessions cs ON cs.legacy_key = s.session_file
-                    WHERE (s.user_id = :uid OR s.username = :uname)
-                      AND (s.started_at >= :since OR s.ended_at >= :since)
                     """
                 ),
                 {"uid": user_id, "uname": username, "since": since},

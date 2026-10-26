@@ -4,10 +4,11 @@ import hashlib
 import re
 from collections.abc import Iterable
 
-_DOMAIN = b"agnes-folder-v1:"
+FOLDER_DOMAIN = "agnes-folder-v1:"
+FINGERPRINT_LENGTH = 32
 _WINDOWS = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)")
 _DRIVE_ROOT = re.compile(r"[a-z]:")
-_FINGERPRINT = re.compile(r"[0-9a-f]{32}")
+_FINGERPRINT = re.compile(rf"[0-9a-f]{{{FINGERPRINT_LENGTH}}}")
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -23,7 +24,8 @@ def _normalise(path: str) -> str:
 def folder_fingerprint(path: str | None) -> str | None:
     if not path or not path.strip():
         return None
-    return hashlib.sha256(_DOMAIN + _normalise(path).encode("utf-8", "surrogateescape")).hexdigest()[:32]
+    data = (FOLDER_DOMAIN + _normalise(path)).encode("utf-8", "surrogateescape")
+    return hashlib.sha256(data).hexdigest()[:FINGERPRINT_LENGTH]
 
 
 def parse_fingerprint(value: str | None) -> str | None:
