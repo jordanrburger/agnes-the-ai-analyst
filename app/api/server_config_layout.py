@@ -1308,7 +1308,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows every Theme, Category and Topic with its health on Session "
         "analysis, with what changed, renaming, moving, merging and retiring, and "
-        "Theme, Topic and text search on Conversations. Off by default.",
+        "Theme, Topic and text search on Conversations. Off by default; while off, "
+        "the taxonomy CLI commands and the agent tool refuse as well.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -3400,6 +3401,22 @@ FIELDS: dict[str, _Field] = {
         "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
         "publishing as before.",
         "control": "toggle",
+    },
+    "features.data_app_query_cost": {
+        "label": "Track query cost per data app",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "basic",
+        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "control": "toggle",
+    },
+    "features.data_app_query_cost_usd_per_tib": {
+        "label": "Price per TiB for app query spend",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "USD per TiB",
+        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",

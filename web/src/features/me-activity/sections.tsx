@@ -481,7 +481,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           <IndexBody
             columns={leaderboardColumns}
             rows={board.rows}
-            rowKey={(row) => `${row.rank}-${row.display_name}`}
+            rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"
             tableClassName="ds-table"
             messages={{ loading: 'Loading the leaderboard…', empty: 'Nobody on the board yet.' }}

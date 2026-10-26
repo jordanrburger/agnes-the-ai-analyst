@@ -770,6 +770,7 @@ from app.api.knowledge_repository_git import router as knowledge_repository_git_
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
@@ -4102,6 +4103,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
+    app.include_router(data_apps_query_cost_router)
 
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
@@ -4353,24 +4355,31 @@ def create_app() -> FastAPI:
         if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
             explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
-        # A non-admin opening an admin entity URL (a teammate copied their
-        # own address bar) used to dead-end on a generic 403 — but the
-        # id→slug mapping is one repo read, so the page can bridge to the
-        # surface the caller IS allowed to try. The catalog page enforces
-        # its own grant check, so this reveals only what that page's 403
-        # already reveals (data packages are the deliberately-403,
-        # existence-visible kind — collections 404 instead).
         bridge = None
-        if code == 403:
+        if code == 403 and user:
             import re as _re
 
             m = _re.match(r"^/admin/data-packages/([\w\-]+)$", request.url.path)
             if m:
                 try:
+                    from contextlib import contextmanager
+
+                    from fastapi.concurrency import run_in_threadpool
+
+                    from app.api.stack_views import require_readable_package
+                    from app.auth.dependencies import _get_db
                     from src.repositories import data_packages_repo as _dp_repo
 
-                    _pkg = _dp_repo().get(m.group(1))
-                    if _pkg and _pkg.get("slug"):
+                    def _readable_package(pkg_id: str) -> dict | None:
+                        pkg = _dp_repo().get(pkg_id)
+                        if not pkg or not pkg.get("slug"):
+                            return None
+                        with contextmanager(_get_db)() as bridge_conn:
+                            require_readable_package(user, pkg, bridge_conn)
+                        return pkg
+
+                    _pkg = await run_in_threadpool(_readable_package, m.group(1))
+                    if _pkg:
                         bridge = {
                             "href": f"/catalog/p/{_pkg['slug']}",
                             "name": _pkg.get("name") or _pkg["slug"],

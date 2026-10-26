@@ -1209,6 +1209,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deploy",
     "data_app_logs",
     "data_app_usage",
+    "data_app_query_cost",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
     # Stack MEMBERSHIP data only (see the module note on stack_subscribe) —
@@ -1423,6 +1424,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deploy",
     "data_app_logs",
     "data_app_usage",
+    "data_app_query_cost",
     "data_app_create_draft",
     "data_app_delete_draft",
     "data_app_git_credential",
@@ -6119,8 +6121,8 @@ def register_foundation_tools(
         ``{"available": false}`` with nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
-        (aggregates only). Requires an admin PAT and the Postgres app-state
-        backend.
+        (aggregates only). Requires an admin PAT, the Postgres app-state
+        backend and the ``session_analysis_hierarchy`` switch.
         """
         root = f"{base_url}/api/admin/session-analysis/taxonomy"
         async with _self_call_client() as c:
@@ -9801,6 +9803,37 @@ def register_foundation_tools(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/usage",
                 headers=headers_fn(),
                 params={"days": days},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+        """Show what a hosted data app's queries cost - app owner, collaborator or Admin only.
+
+        Available only after an admin turns on "Track query cost per data app" in Server
+        settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+        sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
+        times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+
+        Args:
+            slug: The app's slug.
+            period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+                ``last_90_days``.
+
+        Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
+        failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
+        bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
+        bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+        its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
+        ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/query-cost",
+                headers=headers_fn(),
+                params={"period": period},
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

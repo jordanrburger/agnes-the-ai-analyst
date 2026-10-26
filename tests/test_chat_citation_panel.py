@@ -382,15 +382,16 @@ def test_a_table_outside_every_package_the_caller_holds_is_a_denial(seeded_app):
     c = seeded_app["client"]
     from src.repositories import table_registry_repo
 
-    table_registry_repo().register(id="salaries", name="salaries", source_type="keboola")
+    table_registry_repo().register(id="salaries", name="HR Salaries Q3", source_type="keboola")
 
     denied = _cite(c, seeded_app["analyst_token"], "table", "salaries")
     assert denied.status_code == 403
     assert "salaries" in denied.json()["detail"]
+    assert "HR Salaries Q3" not in denied.json()["detail"]
 
     allowed = _cite(c, seeded_app["admin_token"], "table", "salaries").json()
     assert allowed["status"] == "ok"
-    assert allowed["title"] == "salaries"
+    assert allowed["title"] == "HR Salaries Q3"
 
     from tests.test_api_catalog_table_detail import _stack_surface_pat
 

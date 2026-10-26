@@ -18430,6 +18430,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/query-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data App Query Cost
+         * @description Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
+         *
+         *     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
+         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
+         *     billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
+         */
+        get: operations["get_data_app_query_cost_api_data_apps__slug__query_cost_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/readiness": {
         parameters: {
             query?: never;
@@ -36512,6 +36536,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Role */
             role?: string | null;
             /** Schedule Text */
@@ -36579,6 +36609,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Schedule Text */
             schedule_text?: string | null;
             /**
@@ -44043,6 +44079,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44282,6 +44323,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44393,6 +44439,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Redeploy */
@@ -44435,6 +44486,77 @@ export interface components {
              * @default false
              */
             usage_tracking: boolean;
+        };
+        /** DataAppQueryCostDay */
+        DataAppQueryCostDay: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Day */
+            day: string;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
+        };
+        /** DataAppQueryCostOut */
+        DataAppQueryCostOut: {
+            /** By User */
+            by_user: components["schemas"]["DataAppQueryCostPerson"][];
+            /** Daily */
+            daily: components["schemas"]["DataAppQueryCostDay"][];
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            /** Since */
+            since: string;
+            /** Slug */
+            slug: string;
+            summary: components["schemas"]["DataAppQueryCostSummary"];
+            /** Until */
+            until: string;
+            /** Usd Per Tib */
+            usd_per_tib: number;
+        };
+        /** DataAppQueryCostPerson */
+        DataAppQueryCostPerson: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name: string;
+            /** Queries */
+            queries: number;
+            /** Share */
+            share: number;
+            /** Spend Usd */
+            spend_usd: number;
+            /** User Id */
+            user_id: string;
+        };
+        /** DataAppQueryCostSummary */
+        DataAppQueryCostSummary: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Failed */
+            failed: number;
+            /** People */
+            people: number;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
         };
         /**
          * DataAppResources
@@ -105633,6 +105755,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_query_cost_api_data_apps__slug__query_cost_get: {
+        parameters: {
+            query?: {
+                period?: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppQueryCostOut"];
                 };
             };
             /** @description Not authenticated */

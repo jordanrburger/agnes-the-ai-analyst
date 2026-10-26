@@ -77,6 +77,7 @@ from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers,
 from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
+from app.auth.public_url import cookie_secure
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
@@ -181,7 +182,7 @@ _HOP_BY_HOP = {
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
-_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview")
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
 
 
 def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
@@ -278,15 +279,13 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
     """
     auth_header = request.headers.get("authorization")
 
-    # Every syntactically-present preview-shaped credential: bearer first,
-    # then the per-app cookie (`preview_cookie_name`), then the bare legacy
-    # cookie name (still accepted so a preview already open across an
-    # upgrade keeps working for the rest of its 30-minute TTL). Merely
-    # carrying a candidate grants nothing — the scope pin below decides.
     candidates = []
     if auth_header and auth_header.startswith("Bearer "):
         candidates.append(auth_header.removeprefix("Bearer "))
-    cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
+    if cookie_secure(request) or request.url.scheme == "wss":
+        cookie_token = request.cookies.get(preview_cookie_name(slug, secure=True))
+    else:
+        cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
     if cookie_token:
         candidates.append(cookie_token)
 

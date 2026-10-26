@@ -148,6 +148,27 @@ def client_kind_from_user(user) -> str:
     return "web"
 
 
+def data_app_slug_of(user) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("data_app_query_cost"):
+        return None
+    from app.auth.session_principal import DataAppViewerPrincipal
+
+    if isinstance(user, DataAppViewerPrincipal):
+        return user.slug or None
+    if isinstance(user, dict):
+        return user.get("data_app_slug") or None
+    return None
+
+
+def with_data_app_slug(params: dict, user) -> dict:
+    slug = data_app_slug_of(user)
+    if slug:
+        params["data_app_slug"] = slug
+    return params
+
+
 def identity_for_audit(user) -> tuple:
     """``(user_id, email)`` for audit-log rows and quota-key bookkeeping
     only — NEVER for an authorization decision (a narrowed principal must

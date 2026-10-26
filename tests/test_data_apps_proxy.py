@@ -1111,6 +1111,26 @@ def test_preview_token_authorizes_iframe(proxy_client, fake_runner, respx_upstre
     assert r.text == "hello from app"
 
 
+def test_over_https_only_the_host_prefixed_preview_cookie_is_read(
+    fake_runner, respx_upstream, running_app, mint_preview, proxy_env
+):
+    from fastapi.testclient import TestClient
+
+    _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
+    client = TestClient(proxy_env["app"], base_url="https://testserver")
+    tok = mint_preview("s", ttl_s=1800)
+    for planted in (f"adp_preview_s={tok.jwt}", f"adp_preview={tok.jwt}"):
+        r = client.get(
+            "/apps/s/hello",
+            headers={"cookie": f"{_session_cookie()}; {planted}", "accept": "application/json"},
+        )
+        assert r.status_code == 403, planted
+        assert r.json()["detail"] == "data_app_same_origin_disabled"
+    r = client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; __Host-adp_preview_s={tok.jwt}"})
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
+
+
 def test_preview_token_serves_same_origin_without_global_ack(
     proxy_client, fake_runner, respx_upstream, running_app, mint_preview, proxy_env
 ):

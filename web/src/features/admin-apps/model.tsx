@@ -8,8 +8,16 @@ export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
     label: 'Days unused',
     compare: (a, b) => (b.idle_days ?? -1) - (a.idle_days ?? -1),
   },
-  { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
-  { id: 'owner', label: 'Owner', compare: (a, b) => a.owner_email.localeCompare(b.owner_email) },
+  {
+    id: 'name',
+    label: 'Name',
+    compare: (a, b) => a.name.localeCompare(b.name),
+  },
+  {
+    id: 'owner',
+    label: 'Owner',
+    compare: (a, b) => a.owner_email.localeCompare(b.owner_email),
+  },
 ]
 
 export function stateWord(row: AdminAppRow): string {
@@ -40,6 +48,7 @@ function idleText(days: number | null | undefined): string | null {
 }
 
 function LastUsedCell({ row }: { row: AdminAppRow }) {
+  if (row.kind === 'linked') return <span className="tw:text-muted-foreground">—</span>
   const idle = idleText(row.idle_days)
   return (
     <span className="tw:flex tw:flex-col">
@@ -72,7 +81,11 @@ export const COLUMNS: Column<AdminAppRow>[] = [
   },
   { id: 'owner', header: 'Owner', cell: (row) => row.owner_email },
   { id: 'state', header: 'State', cell: (row) => <StateCell row={row} /> },
-  { id: 'last_used', header: 'Last used', cell: (row) => <LastUsedCell row={row} /> },
+  {
+    id: 'last_used',
+    header: 'Last used',
+    cell: (row) => <LastUsedCell row={row} />,
+  },
   {
     id: 'opens',
     header: 'Opens',

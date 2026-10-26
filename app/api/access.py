@@ -1138,6 +1138,8 @@ async def update_group(
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
     _guard_google_managed(g)
+    if payload.name is not None and not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Group name is required")
     if g.get("is_system") and payload.name is not None and payload.name.strip() != g["name"]:
         # System groups: block renames (the canonical names "Admin" /
         # "Everyone" are referenced from app.auth.access and the
@@ -1175,7 +1177,7 @@ async def update_group(
                 status_code=409,
                 detail="System groups cannot be renamed",
             )
-        except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        except duckdb.ConstraintException as exc:
             # A rename of a group that has members or grants cannot be done
             # in place on the DuckDB app-state backend: `user_groups.name`
             # is UNIQUE, so DuckDB rewrites the row as delete+insert, and the
@@ -1202,6 +1204,9 @@ async def update_group(
                     "want. Its description can still be edited here."
                 ),
             )
+        except sa_exc.IntegrityError as exc:
+            logger.warning("group update rejected by a database constraint: %s", exc)
+            raise HTTPException(status_code=409, detail=f"Group {new_name or g['name']!r} already exists")
         _audit(conn, user["id"], "user_group.updated", f"group:{group_id}", updates)
     return _single_group_response(repo.get(group_id), user)
 

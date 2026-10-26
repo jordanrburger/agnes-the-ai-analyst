@@ -4194,7 +4194,7 @@ async def memory_domain_detail(
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
-        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
+        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{slug}")
 
     source_hint = request.query_params.get("source", "direct")
     try:

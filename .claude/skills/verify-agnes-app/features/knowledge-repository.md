@@ -95,6 +95,8 @@ Preconditions:
 
 - The SSE and streamable MCP self-calls go to `AGNES_MCP_INTERNAL_URL`, default
   `http://localhost:8000`: without the override the tools call whatever runs there.
+  `launch.sh` sets it to its own port; the second server of the session-boundary
+  check needs `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<its port>` too.
 - Under `LOCAL_DEV_MODE` every bearer is ignored, so a chat-session token reads as
   the owner outside chat and nothing is claimed: drive `kr-session` and `kr-withheld`
   on the second, non-dev server.

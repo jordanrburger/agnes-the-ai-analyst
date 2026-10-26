@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, refuse_unless_hierarchy
+from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, require_hierarchy
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
 from app.instance_config import get_memory_config, get_session_analysis_clustering_config
@@ -16,7 +16,11 @@ from src.corporate_memory.impact import empty_node_impact, node_impact
 from src.repositories import session_taxonomy_repo, session_topics_repo
 from src.repositories.session_taxonomy_pg import TaxonomyEditRefused
 
-router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
+router = APIRouter(
+    prefix="/api/admin/session-analysis/taxonomy",
+    tags=["admin-session-analysis"],
+    dependencies=[Depends(require_hierarchy)],
+)
 
 Level = Literal["theme", "category", "topic"]
 NodeStatus = Literal["active", "dormant", "retired", "merged"]
@@ -256,7 +260,6 @@ def get_tree(
     grouped, or in a Topic with no Category yet), or were set aside as probe
     and test traffic (`probe`).
     """
-    refuse_unless_hierarchy(trend=trend)
     tree = session_taxonomy_repo().tree()
     nodes = _with_health(tree["nodes"], days)
     return {
