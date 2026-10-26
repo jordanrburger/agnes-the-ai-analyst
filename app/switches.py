@@ -2455,7 +2455,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="mcp_source_instructions",
         purpose="rollout",
-        issue=5620,
+        issue=5623,
         introduced="2026-10-26",
         config_keys=("features", "mcp_source_instructions"),
         env_var="",
