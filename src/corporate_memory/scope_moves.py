@@ -31,6 +31,7 @@ class ScopeMovePermit:
     source: str
     target: str
     issuer: object = field(repr=False, compare=False)
+    actor_user_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.issuer is not _ISSUER:
@@ -107,7 +108,13 @@ def promote(
         return None
     promotion.check_promotable(note, actor_user_id)
     refuse_leaving(note, ORGANISATION_REVIEW)
-    permit = ScopeMovePermit(note_id=note_id, source=str(note["scope"]), target=ORGANISATION_REVIEW, issuer=_ISSUER)
+    permit = ScopeMovePermit(
+        note_id=note_id,
+        source=str(note["scope"]),
+        target=ORGANISATION_REVIEW,
+        issuer=_ISSUER,
+        actor_user_id=actor_user_id,
+    )
     return promotion.submit(permit, note, statement, actor_user_id=actor_user_id, writes_per_hour=writes_per_hour)
 
 

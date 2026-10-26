@@ -25,6 +25,9 @@ def world(pg_engine_at_head, monkeypatch, tmp_path):
     db_pg.get_engine()
     monkeypatch.setattr(explicit_capture, "_enqueue", lambda: True)
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="a1", owner_user_id="owner1", name="Finance desk", slug="finance-desk")
     return pg_engine_at_head
 
 
@@ -212,3 +215,23 @@ def test_a_withdrawn_suggestion_leaves_review_even_when_the_pipeline_holds_it(wo
     with pytest.raises(ValueError, match="promotion_withdrawn"):
         proposals.create(action="create", subject="revenue", payload=payload, evidence=[_evidence(claimed)])
     assert _status("claimed", U1) == "withdrawn"
+
+
+def test_a_promotion_rechecks_who_curates_the_note_when_it_is_written(world):
+    from src.corporate_memory import promotion, scope_moves
+    from src.repositories import memory_item_links_repo, memory_notes_repo
+
+    _note("handover", "agent:a1", written_by="owner1")
+    note = memory_notes_repo().get("handover", reader=AGENT)
+    permit = scope_moves.ScopeMovePermit(
+        note_id="handover",
+        source="agent:a1",
+        target=scope_moves.ORGANISATION_REVIEW,
+        issuer=scope_moves._ISSUER,
+        actor_user_id="owner1",
+    )
+    with world.begin() as conn:
+        conn.execute(sa.text("UPDATE agents SET owner_user_id = 'owner2' WHERE id = 'a1'"))
+
+    _refused("memory_not_shareable", promotion.submit, permit, note, STATEMENT, actor_user_id="owner1", writes_per_hour=20)
+    assert memory_item_links_repo().latest_for_items(["handover"], reader=AGENT) == {}

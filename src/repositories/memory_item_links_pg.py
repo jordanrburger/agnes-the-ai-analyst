@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.scope import MemoryReader
+from src.models.agents import Agent
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_items import MemoryItem, MemoryItemLink, MemoryItemRevision
 from src.models.memory_signals import MemorySignal
@@ -26,6 +27,7 @@ PROMOTION_SOURCE = "promotion"
 
 _links = cast(sa.Table, MemoryItemLink.__table__)
 _items = cast(sa.Table, MemoryItem.__table__)
+_agents = cast(sa.Table, Agent.__table__)
 _revisions = cast(sa.Table, MemoryItemRevision.__table__)
 _signals = cast(sa.Table, MemorySignal.__table__)
 _proposals = cast(sa.Table, ImprovementProposal.__table__)
@@ -93,10 +95,29 @@ class MemoryItemLinksPgRepository:
             raise ScopeMoveRefused(409, "memory_not_shareable")
         if item.status != "active":
             raise ScopeMoveRefused(409, "memory_not_active")
+        if not self._still_curates(conn, item, permit.actor_user_id):
+            raise ScopeMoveRefused(409, "memory_not_shareable")
         refuse_leaving(
             {"scope": scope, "source_kind": item.source_kind, "private_source_at": item.private_source_at},
             permit.target,
         )
+
+    def _still_curates(self, conn: Connection, item: Any, actor_user_id: str | None) -> bool:
+        from app.agents_model import is_admin_manageable_system_agent
+        from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, KIND_USER
+
+        if actor_user_id is None:
+            return False
+        if item.scope_kind in (KIND_USER, KIND_AGENT_USER):
+            return item.scope_user_id == actor_user_id
+        if item.scope_kind != KIND_AGENT:
+            return False
+        agent = conn.execute(
+            sa.select(_agents).where(_agents.c.id == item.scope_agent_id).with_for_update(read=True)
+        ).first()
+        if agent is None:
+            return False
+        return agent.owner_user_id == actor_user_id or is_admin_manageable_system_agent(dict(agent._mapping))
 
     def latest_for_items(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_notebook()
