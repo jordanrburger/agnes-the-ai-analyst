@@ -87,6 +87,7 @@ from app.auth.dependencies import (
 )
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
+from app.auth.public_url import cookie_secure
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
@@ -1662,15 +1663,10 @@ def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     return f"{base.replace('://', f'://agnes:{jwt_token}@')}/data-apps.git/{slug}"
 
 
-# Cookie carrying a `data-app-preview:<slug>` token — see `_mint_preview_token`.
-# Name PREFIX only: the real name is per-app (`preview_cookie_name`), which is
-# what keeps two apps' credentials from colliding in the browser jar now that
-# the cookie is `Path=/`. Kept as a module constant because the proxy also
-# accepts the bare legacy name during a rollout.
 _PREVIEW_COOKIE_NAME = "adp_preview"
 
 
-def preview_cookie_name(slug: str) -> str:
+def preview_cookie_name(slug: str, *, secure: bool = False) -> str:
     """Browser cookie name carrying ``slug``'s preview credential.
 
     Per-app, and that is load-bearing: a browser keys a cookie on
@@ -1687,7 +1683,7 @@ def preview_cookie_name(slug: str) -> str:
     total — an unknown/malformed slug just yields a name no cookie carries.
     Header-safety is enforced where the header is actually built, at mint.
     """
-    return f"{_PREVIEW_COOKIE_NAME}_{slug}"
+    return f"{'__Host-' if secure else ''}{_PREVIEW_COOKIE_NAME}_{slug}"
 
 
 # What a slug may contain before it is interpolated into a `Set-Cookie` NAME.
@@ -1736,6 +1732,7 @@ def _mint_preview_token(
     chat_session_id: str | None = None,
     parent_token_id: str | None = None,
     anchor_claims: dict[str, Any] | None = None,
+    secure: bool = False,
 ) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
@@ -1815,7 +1812,10 @@ def _mint_preview_token(
     # unset). In subdomain mode the app is served on a different origin whose
     # paths start at `/`, so subdomain-mode preview remains a follow-up — it
     # needs a cross-origin cookie the same-origin fetch cannot set.
-    cookie = f"{preview_cookie_name(slug)}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    name = preview_cookie_name(slug, secure=secure)
+    cookie = f"{name}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    if secure:
+        cookie += "; Secure"
     return jwt_token, cookie
 
 
@@ -3410,6 +3410,7 @@ async def create_preview_grant(
             chat_session_id=chat_session_id,
             parent_token_id=revocable_credential_id(request),
             anchor_claims=request_credential_anchor_claims(request),
+            secure=cookie_secure(request),
         )
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
