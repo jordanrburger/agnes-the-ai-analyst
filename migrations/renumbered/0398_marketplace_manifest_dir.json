@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0398_agent_instruction_revisions"
+    "0398_agent_instruction_revisions",
+    "0399_client_sessions_folder"
   ],
-  "stamp": "0399_marketplace_manifest_dir"
+  "stamp": "0400_marketplace_manifest_dir"
 }

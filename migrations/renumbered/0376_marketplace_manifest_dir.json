@@ -22,7 +22,8 @@
     "0395_assist_followup",
     "0396_orphan_resource_grants",
     "0397_session_topic_findings",
-    "0398_agent_instruction_revisions"
+    "0398_agent_instruction_revisions",
+    "0399_client_sessions_folder"
   ],
-  "stamp": "0399_marketplace_manifest_dir"
+  "stamp": "0400_marketplace_manifest_dir"
 }

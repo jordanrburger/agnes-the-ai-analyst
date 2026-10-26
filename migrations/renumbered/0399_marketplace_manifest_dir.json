@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0399_client_sessions_folder"
+  ],
+  "stamp": "0400_marketplace_manifest_dir"
+}
