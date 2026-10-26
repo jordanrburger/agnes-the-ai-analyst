@@ -151,14 +151,15 @@
   }
 
   /** One changed query, with WHAT changed: the server compares every
-   *  published field (SQL, description, row limit), so a version that only
-   *  raises a limit is a change and is said as one. */
+   *  published field (SQL, description, row limit, reader parameters), so a
+   *  version that only raises a limit is a change and is said as one. */
   function changedQuery(entry) {
     if (typeof entry === "string") { return entry; }
     if (!entry || typeof entry !== "object" || typeof entry.name !== "string") { return null; }
     var what = [];
     if (entry.sql === true) { what.push("SQL changed"); }
     if (entry.description === true) { what.push("description changed"); }
+    if (entry.parameters === true) { what.push("reader parameters changed"); }
     var limit = entry.max_rows && typeof entry.max_rows === "object" ? entry.max_rows : null;
     if (limit && (formatRows(limit.from) || formatRows(limit.to))) {
       what.push("row limit " + (formatRows(limit.from) || "instance limit") + " \u2192 " + (formatRows(limit.to) || "instance limit"));

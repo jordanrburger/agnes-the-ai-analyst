@@ -660,6 +660,20 @@ filter a reader chose is shown separately from any limit their access puts on
 the data. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
+**A date range readers pick.** When your admin has turned on reader
+parameters, a query in your own SQL can let readers choose the period: it
+declares `from` and `to` dates with a default and the earliest date allowed,
+and the report's period control gets a *Custom range* with From and To (inclusive) dates
+next to presets such as *Last 30 days*. The report opens on the default
+period; each period a reader picks runs the query again, as that reader in a
+report that uses each reader's own access, so what they may see still
+applies. Numbers from your own SQL stay marked *Not verified*. A period
+someone already picked is answered from a short-lived cache, and each new one
+counts against the report's hourly limit. From the command line use `agnes
+artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`. A
+read-only report with a period control is an artifact; an app is for readers
+who need to type free-form input or change data.
+
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
 *verified* only while that certification stands and its daily check passes.

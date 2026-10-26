@@ -12007,7 +12007,11 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Query Artifact Data")
     async def artifact_query(
-        artifact_id: str, name: str, filters: dict | None = None, time_range: dict | None = None
+        artifact_id: str,
+        name: str,
+        filters: dict | None = None,
+        time_range: dict | None = None,
+        params: dict | None = None,
     ) -> dict:
         """Read one published query's current result — the numbers you see are the ones the caller sees.
 
@@ -12023,6 +12027,14 @@ def register_foundation_tools(
         the same shape plus ``run_key``, ``result_id`` and the effective
         ``filters``; a viewer-mode result stays unverified. Mirrors
         ``POST /api/artifacts/{id}/data/{name}/runs``.
+
+        Pass ``params`` to run a sql entry that declares parameters (its
+        ``parameters`` in ``artifact_data``) with your own values, for example
+        ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
+        within each parameter's min and max, ``from`` not after ``to``; a date
+        may also be ``"today"`` or ``{"days_ago": N}`` (UTC). Parameters you
+        leave out take their defaults. The result is the author's own SQL,
+        so it stays unverified.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
@@ -12059,13 +12071,13 @@ def register_foundation_tools(
         artifact_id = _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
-            if filters is None and time_range is None:
+            if filters is None and time_range is None and params is None:
                 r = await c.get(data_url, headers=headers_fn(), timeout=300)
                 _raise_for_status_with_detail(r)
                 return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
             r = await c.post(
                 f"{data_url}/runs",
-                json={"filters": filters, "time_range": time_range},
+                json={"filters": filters, "time_range": time_range, "params": params},
                 headers=headers_fn(),
                 timeout=300,
             )

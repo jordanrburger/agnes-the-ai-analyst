@@ -3363,6 +3363,15 @@ FIELDS: dict[str, _Field] = {
         "so the list opens faster.",
         "control": "toggle",
     },
+    "features.artifact_reader_parameters": {
+        "label": "Reader parameters for artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
+        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
+        "control": "toggle",
+    },
     "features.artifact_comment_emails": {
         "label": "Email replies to comment threads",
         "area": "integrations",

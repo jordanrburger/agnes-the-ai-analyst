@@ -2340,6 +2340,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_reader_parameters",
+        purpose="rollout",
+        issue=5400,
+        introduced="2026-10-26",
+        config_keys=("features", "artifact_reader_parameters"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A SQL entry in an artifact's queries.json may declare typed parameters (`parameters`, the certified "
+            'query format, with relative date defaults and bounds such as `today` or `{"days_ago": 30}`) and use '
+            "them as `$name` placeholders. The published snapshot binds the defaults, and a reader picks other "
+            "values, such as a From/To range in `<agnes-time-filter>`, which re-runs the entry as a filtered run "
+            "under the reader's own access in viewer mode or the artifact's data identity in shared mode, with the "
+            "filtered-run cache, in-flight lease and budgets. "
+            "Off: publishing an entry with `parameters` answers `422 feature_disabled`, existing entries still "
+            "render with their defaults, a run with reader parameters answers `404 feature_disabled` and the "
+            "data manifest leaves the parameters out, so the time filter hides."
+        ),
+    ),
+    Switch(
         name="artifact_comment_emails",
         purpose="rollout",
         issue=2982,

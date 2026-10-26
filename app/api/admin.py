@@ -7064,6 +7064,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_reader_parameters": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_reader_parameters", False),
+            "hint": (
+                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_comment_emails": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_comment_emails", False),

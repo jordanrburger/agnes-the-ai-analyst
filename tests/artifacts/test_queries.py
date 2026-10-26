@@ -322,3 +322,44 @@ def test_concurrent_cold_validations_compute_each_verdict_once(monkeypatch):
     assert len(results) == workers
     assert arrivals == Counter({q["sql"]: workers for q in manifest})
     assert sorted(calls) == sorted(q["sql"] for q in manifest)
+
+
+RANGE_SQL = "SELECT SUM(n) AS n FROM orders WHERE day BETWEEN $from AND $to"
+RANGE = [
+    {"name": "from", "type": "date", "min": {"days_ago": 365}, "default": {"days_ago": 30}},
+    {"name": "to", "type": "date", "min": {"days_ago": 365}, "max": "today", "default": "today"},
+]
+
+
+def _with_gate(queries, **kw) -> Manifest:
+    return validate_manifest(queries, remote_allowed=False, catalog=CATALOG, parameters_gate=lambda: None, **kw)
+
+
+@pytest.mark.parametrize(
+    ("sql", "parameters", "error"),
+    [
+        ("SELECT * FROM $from", RANGE[:1], "only stand for a value"),
+        ("SELECT n FROM orders WHERE day >= $from - INTERVAL 1 YEAR", RANGE[:1], "comparison operand"),
+        ("SELECT n FROM orders WHERE day >= $from -- c", RANGE[:1], "comments"),
+        (RANGE_SQL, RANGE[:1], "undeclared parameter: to"),
+        (RANGE_SQL, [*RANGE, {"name": "x", "type": "int", "default": 1}], "unused parameter: x"),
+        (RANGE_SQL, [{**RANGE[0], "default": None}, RANGE[1]], "needs a default"),
+        (RANGE_SQL, [{**RANGE[0], "min": None}, RANGE[1]], "needs a min"),
+        (RANGE_SQL, [{**RANGE[0], "default": {"days_ago": -1}}, RANGE[1]], "days_ago"),
+        (RANGE_SQL, [{**RANGE[0], "default": "today"}, {**RANGE[1], "default": {"days_ago": 3}}], "after"),
+        ("SELECT n FROM orders WHERE day >= $from", [{**RANGE[0], "type": "string"}], "a string, use allowed"),
+        ("SELECT n FROM web_sessions WHERE day BETWEEN $from AND $to", RANGE, "remote table"),
+    ],
+)
+def test_reader_parameters_are_declared_like_a_certified_query_and_unsafe_ones_are_refused(sql, parameters, error):
+    with pytest.raises(InvalidQueries) as exc:
+        _with_gate([_q(sql=sql, parameters=parameters)])
+    assert error in exc.value.findings[0]["error"]
+
+
+def test_reader_parameters_are_stored_as_written_and_need_the_gate_at_publish():
+    manifest = _with_gate([_q(sql=RANGE_SQL, parameters=RANGE)])
+    assert manifest.as_dict()["queries"][0]["parameters"] == RANGE
+    assert parse_manifest(json.loads(manifest.to_json())).queries[0].parameters == tuple(RANGE)
+    assert "not supported here" in _findings([_q(sql=RANGE_SQL, parameters=RANGE)])[0]["error"]
+    assert "certified query" in _findings([_q(params={"from": "2026-01-01"})])[0]["error"]

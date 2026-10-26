@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import provenance, reader_filters, result_records, verified_metrics
+from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
 from src.artifacts.queries import Query
@@ -36,6 +36,10 @@ class Plan:
     filter_keys: tuple[str, ...]
     used_range: bool
     ttl_s: int
+    kind: str = "metric"
+    sql: str | None = None
+    param_echo: dict[str, Any] | None = None
+    param_names: tuple[str, ...] = ()
 
 
 def _entry_key(run_key: str) -> str:
@@ -141,7 +145,22 @@ class FilteredRuns:
         live.refuse_view_as_passthrough(artifact, viewer)
         live.require_person_session(artifact, viewer, http_request)
 
-    def plan(self, artifact: dict, name: str, raw_filters: Any, raw_range: Any, viewer: dict | None) -> Plan:
+    def _require_enabled(self, artifact: dict, name: str) -> None:
+        query = self.live.manifest(artifact).get(name)
+        if query is not None and query.parameters:
+            reader_params.require_enabled(404)
+        else:
+            require_governance()
+
+    def plan(
+        self,
+        artifact: dict,
+        name: str,
+        raw_filters: Any,
+        raw_range: Any,
+        viewer: dict | None,
+        raw_params: Any = None,
+    ) -> Plan:
         from app.instance_config import artifacts_config
 
         live = self.live
@@ -149,6 +168,15 @@ class FilteredRuns:
         query = manifest.get(name)
         if query is None:
             raise ArtifactError("no_such_query", 404, f"this artifact has no query named {name!r}")
+        if query.parameters:
+            return self._plan_params(artifact, manifest.hash, query, raw_filters, raw_range, raw_params, viewer)
+        if raw_params is not None:
+            raise ArtifactError(
+                "params_not_allowed",
+                422,
+                f"query {name!r} declares no parameters",
+                hint="params apply to a sql entry that declares parameters in queries.json",
+            )
         if query.metric is None or not (query.reader_filters or query.reader_time_range):
             raise ArtifactError(
                 "not_filterable",
@@ -195,6 +223,66 @@ class FilteredRuns:
             ttl_s=live._interval(artifact),
         )
 
+    def _plan_params(
+        self,
+        artifact: dict,
+        manifest_hash: str,
+        query: Query,
+        raw_filters: Any,
+        raw_range: Any,
+        raw_params: Any,
+        viewer: dict | None,
+    ) -> Plan:
+        from app.instance_config import artifacts_config
+
+        reader_params.require_enabled(404)
+        if raw_filters or raw_range:
+            raise ArtifactError(
+                "filters_not_allowed",
+                422,
+                f"query {query.name!r} takes reader parameters, not filters or a time_range",
+                hint='send params, for example {"params": {"from": "2026-01-01", "to": "2026-03-31"}}',
+            )
+        values = reader_params.decode(raw_params)
+        if not values:
+            raise ArtifactError("no_filters", 422, "send at least one parameter value in params")
+        bound = reader_params.bind_entry(query, values)
+        principal, budget_user_id = self._principal(artifact, viewer)
+        live = self.live
+        key = reader_filters.run_key(
+            {
+                "ns": str(artifacts_config().get("host") or ""),
+                "artifact": artifact["id"],
+                "query": query.name,
+                "manifest": manifest_hash,
+                "kind": "params",
+                "mode": artifact.get("data_mode") or "none",
+                "generation": int(artifact.get("data_generation") or 0),
+                "principal": principal,
+                "request": {"params": bound.values},
+                "caps": [
+                    live.limits.get("max_rows_per_query"),
+                    live.limits.get("max_result_bytes"),
+                ],
+            }
+        )
+        return Plan(
+            query=query,
+            empty_keys=(),
+            run_key=key,
+            principal=principal,
+            budget_user_id=budget_user_id,
+            manifest_hash=manifest_hash,
+            approval_id="",
+            filter_keys=(),
+            used_range=False,
+            ttl_s=live._interval(artifact),
+            kind="params",
+            sql=bound.sql,
+            param_echo=bound.values,
+            param_names=tuple(sorted(values)),
+        )
+
     def _load(self, run_key: str) -> dict | None:
         raw = self.cache.kv_get(_entry_key(run_key))
         if not raw:
@@ -227,16 +315,20 @@ class FilteredRuns:
             return "the data settings of this report changed after these numbers were computed"
         if query is None or manifest.hash != entry.get("manifest_hash"):
             return "a newer version of this report replaced the query these numbers came from"
-        if check_approval:
-            approval, metric = verified_metrics.load_pinned(query)
-            if verified_metrics.lapse_reason(query, approval, metric) is not None:
-                return "the approval of this metric no longer holds"
-        try:
-            _approval, allowed, allow_range = self._policy(query)
-        except ArtifactError as exc:
-            return exc.message
-        if not set(entry.get("filter_keys") or []) <= allowed or (entry.get("used_range") and not allow_range):
-            return "the owner of this metric no longer lets readers filter it this way"
+        if entry.get("kind") == "params":
+            if not reader_params.enabled():
+                return "reader parameters are turned off on this instance"
+        else:
+            if check_approval:
+                approval, metric = verified_metrics.load_pinned(query)
+                if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                    return "the approval of this metric no longer holds"
+            try:
+                _approval, allowed, allow_range = self._policy(query)
+            except ArtifactError as exc:
+                return exc.message
+            if not set(entry.get("filter_keys") or []) <= allowed or (entry.get("used_range") and not allow_range):
+                return "the owner of this metric no longer lets readers filter it this way"
         user = live._identity(artifact) if (artifact.get("data_mode") or "none") == "shared" else viewer
         if user is None:
             return "your access to this query's tables could not be verified"
@@ -310,11 +402,12 @@ class FilteredRuns:
         viewer: dict | None,
         requested_by: str | None,
         http_request: Any = None,
+        raw_params: Any = None,
     ) -> tuple[int, dict, Plan]:
-        require_governance()
+        self._require_enabled(artifact, name)
         live = self.live
         self._gate(artifact, viewer, http_request)
-        plan = self.plan(artifact, name, raw_filters, raw_range, viewer)
+        plan = self.plan(artifact, name, raw_filters, raw_range, viewer, raw_params)
         hit = self._cached(artifact, plan, viewer)
         if hit is not None:
             return 200, hit, plan
@@ -352,6 +445,7 @@ class FilteredRuns:
                             "principal": plan.principal,
                             "filters": raw_filters,
                             "time_range": raw_range,
+                            "params": raw_params,
                         },
                         idempotency_key=f"{JOB_KIND}:{plan.run_key}",
                     )
@@ -378,7 +472,7 @@ class FilteredRuns:
         return body if body["status"] == "ready" else None
 
     def result(self, artifact: dict, name: str, run_key: str, *, viewer: dict | None, http_request: Any = None) -> dict:
-        require_governance()
+        self._require_enabled(artifact, name)
         self._gate(artifact, viewer, http_request)
         entry = self._load(run_key)
         principal, _budget = self._principal(artifact, viewer)
@@ -533,6 +627,8 @@ class FilteredRuns:
             return entry
 
     def _execute(self, artifact: dict, plan: Plan, user: dict, *, shared: bool, http_request: Any = None) -> dict:
+        if plan.kind == "params":
+            return self._execute_params(artifact, plan, user, shared=shared, http_request=http_request)
         live = self.live
         clock = _now()
         query = plan.query
@@ -581,6 +677,39 @@ class FilteredRuns:
             "source_bases": live._result_record(bases, sql, tables=tables),
         }
 
+    def _execute_params(
+        self, artifact: dict, plan: Plan, user: dict, *, shared: bool, http_request: Any = None
+    ) -> dict:
+        live = self.live
+        clock = _now()
+        query = plan.query
+        sql = plan.sql
+        assert sql is not None
+        live._assert_executable_sql(sql)
+        dependencies = live._dependencies(sql, user)
+        tables = dependencies["tables"]
+        with bq_references.collect_source_bases() as bases:
+            result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
+        scope = result_records.execution_scope(getattr(result, "row_scope", None))
+        core = result_records.result_core(result, clock=clock, ttl_s=plan.ttl_s, evidence=None, scope=scope)
+        if not shared:
+            core["credential"] = result_records.credential_scope(user)
+        return {
+            "status": "ready",
+            "kind": "params",
+            "artifact_id": artifact["id"],
+            "query": query.name,
+            "principal": plan.principal,
+            "manifest_hash": plan.manifest_hash,
+            "data_generation": int(artifact.get("data_generation") or 0),
+            "param_names": list(plan.param_names),
+            **core,
+            "echo": {"params": plan.param_echo},
+            "tables": tables,
+            "policies": dependencies["policies"],
+            "source_bases": live._result_record(bases, sql, tables=tables),
+        }
+
     def run_job(self, payload: dict) -> dict:
         run_key = str(payload["run_key"])
         lease = _lease_name(run_key)
@@ -591,7 +720,14 @@ class FilteredRuns:
                 return {"skipped": "not_found"}
             try:
                 self._gate(artifact, None)
-                plan = self.plan(artifact, payload["query"], payload.get("filters"), payload.get("time_range"), None)
+                plan = self.plan(
+                    artifact,
+                    payload["query"],
+                    payload.get("filters"),
+                    payload.get("time_range"),
+                    None,
+                    payload.get("params"),
+                )
             except ArtifactError as exc:
                 self._save(
                     run_key,
@@ -711,7 +847,10 @@ class FilteredRuns:
         ):
             return None
         try:
-            require_governance()
+            if entry.get("kind") == "params":
+                reader_params.require_enabled(404)
+            else:
+                require_governance()
             self._gate(artifact, reader)
             principal, _budget = self._principal(artifact, reader)
         except ArtifactError:

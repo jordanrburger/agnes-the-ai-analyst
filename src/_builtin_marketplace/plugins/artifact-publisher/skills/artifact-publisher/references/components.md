@@ -153,9 +153,12 @@ stay ordinary headings and paragraphs; there is no element for them. There is no
 
 ## `<agnes-filter>` and `<agnes-time-filter>`
 
-Let a reader narrow numbers. They only work on `metric` entries that opt in
-with `reader_filters` (and `reader_time_range`) in `queries.json`, within
-what the approved metric and its owner allow; see `artifact-live-data`.
+Let a reader narrow numbers. `<agnes-filter>` only works on `metric` entries
+that opt in with `reader_filters` in `queries.json`, within what the approved
+metric and its owner allow. `<agnes-time-filter>` works on `metric` entries
+that opt in with `reader_time_range` and on SQL entries that declare `from` and
+`to` date `parameters` (the `artifact_reader_parameters` switch); see
+`artifact-live-data`.
 
 ```html
 <agnes-filter for="kpi1,by_region" dimension="region" label="Region"
@@ -164,6 +167,9 @@ what the approved metric and its owner allow; see `artifact-live-data`.
               options-query="countries" options-column="country" multiple></agnes-filter>
 <agnes-time-filter for="kpi1,trend" label="Period" presets="7,30,90"></agnes-time-filter>
 <agnes-kpi id="kpi1" query="mrr_now" value="value"></agnes-kpi>
+
+<!-- one period for the whole report, every tab included -->
+<agnes-time-filter scope="report" label="Period" presets="7,28,90"></agnes-time-filter>
 ```
 
 | Attribute | Meaning |
@@ -175,6 +181,14 @@ what the approved metric and its owner allow; see `artifact-live-data`.
 | `options-query`, `options-column` | choices from another entry's column; the entry must return at most 200 rows, otherwise the control says "Too many options" |
 | `multiple` | allow several values |
 | `presets` | (time filter) comma-separated day counts, default `7,30,90` |
+| `scope="report"` | (time filter, without `for`) drive every component on the page whose query takes a period, including components added later, for example in another tab |
+
+The time filter offers the presets, *Report period* (the published numbers)
+and *Custom range*: From and To (inclusive) date inputs bounded by the
+queries' `min` and `max`, applied with *Apply range*, so a reader typing a
+date runs nothing until they confirm. The "Filtered by period" note always
+names the last day included. "Last N days" means the N whole days before today (UTC), for metric
+and SQL entries alike; a custom To is the last day included.
 
 The selection narrows the entry's own constraints, never widens them, and
 Reset restores the entry as published. A component shows a pending note
