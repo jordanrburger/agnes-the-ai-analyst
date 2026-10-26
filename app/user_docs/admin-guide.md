@@ -1158,6 +1158,20 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
+- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
+  under session analysis in [Instance settings](/admin/server-config),
+  {{ brand }} checks each Conversation Topic and Category once a day and
+  lists the ones that need attention on the **Topic Findings** tab of
+  Improvement: work there succeeds much less often than elsewhere, people
+  keep running into knowledge nobody wrote down, or people keep teaching or
+  correcting the assistant. A finding closes itself once the problem has
+  stayed away for the whole check window (30 days by default), and
+  **Dismiss** takes one off the list. A finding never changes anything on
+  its own. While it is on, **Open questions** shows each question's
+  Conversation Topic and lists questions from a flagged Topic first, and a
+  memory proposal shows its Topic and, when people there keep teaching the
+  assistant, says so for the reviewer. `agnes admin session-analysis
+  findings list` lists them with sample conversations.
 
 ### Hide weak search results
 

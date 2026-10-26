@@ -189,6 +189,20 @@ class SourceGapRouteOut(BaseModel):
     owner_name: str | None = None
 
 
+class MemoryProposalTopicOut(BaseModel):
+    topic_id: str
+    topic_name: str | None
+
+
+class MemoryProposalTopicFindingOut(BaseModel):
+    finding_id: str
+    node_id: str
+    level: str
+    node_name: str | None
+    detected_at: str | None
+    conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -250,6 +264,11 @@ class MemoryProposalSummaryOut(BaseModel):
         False,
         description="Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric "
         "a semantic-layer finding is about, or a curator of every domain it names.",
+    )
+    topic: MemoryProposalTopicOut | None = Field(
+        None,
+        description="The Conversation Topic most of the proposal's evidence conversations sit in, when Topic "
+        "Findings are on.",
     )
     target_scope: str | None = Field(
         None,
@@ -334,6 +353,12 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
     )
     evidence_summary: MemoryEvidenceSummaryOut | None = None
     verification: MemoryVerificationOut | None = None
+    topic_findings: list[MemoryProposalTopicFindingOut] = Field(
+        default_factory=list,
+        description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
+        "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
+        "people; empty when Topic Findings are off.",
+    )
 
 
 class MemoryProposalListResponse(BaseModel):
@@ -729,6 +754,7 @@ def _summary(
     owners: Mapping[str, str] | None = None,
     wait: Mapping[str, Any] | None = None,
     can_decide: bool = False,
+    topic: Mapping[str, Any] | None = None,
     target_scope: str | None = None,
     curator_sets: Sequence[frozenset[str]] = (),
 ) -> dict[str, Any]:
@@ -772,12 +798,55 @@ def _summary(
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
+        "topic": dict(topic) if topic else None,
         "can_merge": can_decide and _mergeable(row),
         "merged_into": payload.get(MERGED_INTO_KEY),
         "merged_from": [str(i) for i in payload.get(MERGED_FROM_KEY) or []],
         "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
     }
+
+
+def _findings_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("session_analysis_topic_findings"))
+
+
+def _proposal_topics(proposal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+    if not proposal_ids or not _findings_on():
+        return {}
+    return improvement_proposals_repo().evidence_topics(proposal_ids, reader=MemoryReader.organisation())
+
+
+def _teaching_findings(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not _findings_on():
+        return []
+    from src.repositories import session_topic_findings_repo
+    from src.repositories.improvement_proposals_pg import NOT_SUPPORT_KINDS
+    from src.session_analysis.topic_findings import REPEATED_TEACHING
+
+    threads = sorted(
+        {
+            (str(e["source"]), str(e["thread_id"]))
+            for e in rows
+            if e.get("source")
+            and e.get("thread_id")
+            and not e.get("withdrawn_at")
+            and e.get("evidence_kind") not in NOT_SUPPORT_KINDS
+        }
+    )
+    return [
+        {
+            "finding_id": f["id"],
+            "node_id": f["node_id"],
+            "level": f["level"],
+            "node_name": f["node_name"],
+            "detected_at": _iso(f["detected_at"]),
+            "conversations": int(f["conversations"]),
+        }
+        for f in session_topic_findings_repo().for_threads(threads, REPEATED_TEACHING)
+    ]
 
 
 def _mergeable(row: dict[str, Any]) -> bool:
@@ -972,6 +1041,7 @@ def _proposal(
             }
         )
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
+    topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
         {
             **_summary(
@@ -985,10 +1055,12 @@ def _proposal(
                 can_decide=can_decide,
                 target_scope=target_scope,
                 curator_sets=curator_sets,
+                topic=topic,
             ),
             **_original_statement(row, reviewer),
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
+            "topic_findings": _teaching_findings(rows),
         }
     )
 
@@ -1260,6 +1332,7 @@ def list_memory_proposals(
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
+    topics = {} if owner_list else _proposal_topics(ids)
     target_scopes = _target_scopes(rows, reviewer)
     curator_sets = _curator_sets(rows)
     return MemoryProposalListResponse(
@@ -1276,6 +1349,7 @@ def list_memory_proposals(
                     owners,
                     waits.get(r["id"]),
                     can_decide=reviewer.may_decide(r),
+                    topic=topics.get(r["id"]),
                     target_scope=target_scopes.get(r.get("target_id") or ""),
                     curator_sets=curator_sets,
                 )

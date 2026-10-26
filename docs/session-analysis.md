@@ -1466,6 +1466,90 @@ slice built to read it. Design: spec §3.1.
 - **Empty is not missing.** A node with nothing in the window is listed with
   zero counts and `null` rates.
 
+### Topic Findings
+
+A daily, deterministic `session-topic-findings` job (no LLM calls) flags the
+Conversation Topics and Categories that need attention, from node health
+over a trailing window. Design: spec §3.5. It is off by default behind the
+`session_analysis_topic_findings` rollout switch
+(`session_analysis.findings.enabled`), needs `session_analysis` and
+clustering on, and is Postgres-only. The scheduler registers its row at
+`daily 07:00`.
+
+- **What it evaluates.** Every active Topic and every active Category,
+  over `window_days` (default 30) of conversation end times. A dormant,
+  retired or merged node is not evaluated, so a finding on it resolves.
+- **Low success.** The node's success rate sits at least
+  `low_success_gap_points` (15) percentage points below the instance's, over
+  at least `low_success_min_conversations` (20) conversations from at least
+  `low_success_min_users` (3) people, and at least
+  `low_success_min_behavioral_share` (0.6) of its failures are behavioural.
+  The instance's rate is over every analysed conversation in the window
+  that is not a probe, placed or not.
+- **Recurring missing knowledge.** At least `missing_knowledge_min_signals`
+  (3) `knowledge_missing` signals in the node's conversations, from at least
+  `missing_knowledge_min_users` (2) people.
+- **Repeated teaching.** `user_taught` plus `user_corrected` signals per
+  conversation reach `teaching_rate_multiple` (2.0) times the instance's
+  rate, from at least `teaching_min_users` (3) people who taught or
+  corrected. An instance with no teaching at all flags nothing.
+- **Signals** count the way node health counts them: session-analysis
+  signals that are not withdrawn, at the latest complete prompt version.
+  "People" for the two signal kinds means the distinct people whose
+  conversations carry the signal.
+- **Storage.** One row per finding in `session_topic_findings` (Alembic
+  revision `*_session_topic_findings`): the node, `kind`, `window_start` (the start of the window it was
+  detected in), `window_end` (the end of the latest window in which the
+  condition held), the `metrics` it was judged on and `evidence` (up to ten
+  conversation keys, newest first), both as detected, `status`,
+  `proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. At most one
+  finding per node and kind is `open` (a partial unique index).
+- **Lifecycle.** While the condition holds, each run moves the open,
+  acted-on or dismissed finding's `window_end` forward and nothing else:
+  `metrics` and `evidence` stay as detected, so no stored count changes from
+  day to day where it could be differenced to single one person out. Once the
+  condition has stayed clear for a full window, an `open` or `acted` finding
+  becomes `resolved`. A `dismissed` finding stays dismissed and keeps the
+  node quiet while the condition holds. A return opens a new finding only
+  when the job's previous successful run had already seen the condition
+  clear for a full window, so a stretch with the job off never reopens a
+  dismissed finding by itself. `acted` is set when a
+  proposal is made from a finding (the skill-proposal slice); this slice
+  never sets it.
+- **A finding changes nothing by itself.** It is read, routed and
+  dismissed; nothing is applied, proposed or filed from it here.
+
+Where findings go:
+
+- **The Improvement page** lists them on its **Topic Findings** tab (admins,
+  shown while the switch is on), open and acted-on ones apart from closed
+  ones, with Dismiss. Findings feed the Improvement Loop, so the tab sits
+  with the rest of Improvement and needs `corporate_memory_v2` on like the
+  other tabs; with memory off the job still runs and the CLI and API serve
+  the findings.
+- **Open Knowledge Questions** show each question's Conversation Topic and
+  sort questions whose Topic, or whose Topic's Category, has an open
+  recurring-missing-knowledge finding first (`topics[].finding_id`).
+- **Memory proposals** carry the Conversation Topic most of their evidence
+  conversations sit in (`topic`), and a proposal read carries the open
+  repeated-teaching findings on the Topics and Categories of its evidence
+  (`topic_findings`) as context for the reviewer: where, and how many of
+  the proposal's own conversations sit there; no rates, no counts of people,
+  no conversation keys. Every reviewer who may open the proposal sees this,
+  domain curators included, since it describes the proposal's own evidence;
+  a metric owner reading a semantic-layer finding gets neither `topic` nor
+  `topic_findings`.
+
+Surfaces: `GET /api/admin/session-analysis/taxonomy/findings` and `POST
+.../findings/{id}/dismiss` ([API reference](api-reference.md)), both `404`
+while the switch is off, `agnes admin
+session-analysis findings list|dismiss`, and the `admin_session_taxonomy`
+MCP tool with `findings=true`. The read route is audited because `evidence`
+names other people's conversations. The MCP tool returns node, kind, status
+and window only: no `metrics` and no `evidence`, so nothing that names a
+conversation, and no fresh per-window count of people, reaches an agent's
+transcript.
+
 ### Impact per node
 
 Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec

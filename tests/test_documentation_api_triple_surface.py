@@ -613,6 +613,10 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin session-analysis taxonomy events",
         "admin_session_taxonomy",
     ),
+    "/api/admin/session-analysis/taxonomy/findings": (
+        "admin session-analysis findings list",
+        "admin_session_taxonomy",
+    ),
 }
 
 
@@ -1780,6 +1784,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": (
+        "triage of a Topic Finding by an admin, not agent work; the CLI has it as "
+        "admin session-analysis findings dismiss"
+    ),
     "/api/admin/session-analysis/taxonomy/health": (
         "admin-console read behind /admin/session-analysis: per-node health of "
         "the conversation taxonomy, cross-user conversation-facet aggregates "

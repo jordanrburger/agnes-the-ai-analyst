@@ -1881,6 +1881,35 @@ captures that are not withdrawn, limited to the latest complete prompt
 version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.
 
+`GET taxonomy/findings?status=&kind=&level=&node_id=&limit=` lists Topic
+Findings newest first: Conversation Topics and Categories that the daily
+`session-topic-findings` job found with `low_success`,
+`recurring_missing_knowledge` or `repeated_teaching` (conditions and
+thresholds in [`docs/session-analysis.md`](session-analysis.md) → *Topic
+Findings*). `status` (`open`, `acted`, `dismissed`, `resolved`) and `kind`
+repeat; `level` is `topic` or `category`; `limit` is 1–1000 (default 200).
+The answer is `{availability, counts, findings}`: `availability`
+`{available, reason}` says whether the job runs (it needs
+`session_analysis.findings.enabled` and Conversation Topics), `counts`
+counts every finding by status and then kind, and each finding carries its
+node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
+`status`, `window_start` (the start of the window it was detected in),
+`window_end` (the end of the latest window in which the condition held),
+the `metrics` it was judged on and `evidence` (up to ten sample
+conversation keys as `source/thread_id`, newest first), both frozen at
+detection,
+`proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. Because
+`evidence` names other people's conversations, the read is audited as
+`session_analysis.finding.list_view`; the MCP tool
+`admin_session_taxonomy` (`findings=true`) carries only node, kind, status
+and window, never `metrics` or `evidence`. `POST
+taxonomy/findings/{finding_id}/dismiss` dismisses an `open` or `acted`
+finding and returns it, audited as `session_analysis.finding.dismiss`;
+`404` for an unknown finding, `409` for one already dismissed or resolved.
+Both routes answer `404` (`session_analysis_topic_findings_disabled`) while
+the `session_analysis_topic_findings` switch is off, and the MCP tool then
+reports `findings` as `{"available": false}`.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
@@ -1903,6 +1932,8 @@ and `null` rates.
 - /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire
 - /api/admin/session-analysis/taxonomy/rebuilds
 - /api/admin/session-analysis/taxonomy/health
+- /api/admin/session-analysis/taxonomy/findings
+- /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss
 
 ### `/api/admin/activity` — Activity feed
 

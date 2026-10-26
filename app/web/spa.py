@@ -142,6 +142,12 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _topic_findings_available() -> bool:
+    from app.switches import switch_value
+
+    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -223,6 +229,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "topic_findings": _topic_findings_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
@@ -1558,7 +1565,8 @@ def _home_features() -> dict[str, bool]:
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
-    return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
 def _graph_enabled() -> bool:

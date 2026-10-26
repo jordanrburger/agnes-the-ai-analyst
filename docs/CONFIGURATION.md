@@ -648,6 +648,7 @@ embedding above which naming waits. See
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+| Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -656,6 +657,19 @@ clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
 `1`-`200`) caps the conversation links one report or comment lists. Read on
 every run. See
 [`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
+
+Topic Findings also need `session_analysis.enabled`, clustering and
+Postgres. Every key sits under `session_analysis.findings` and is read on
+each run: `window_days` (default `30`, clamped `1`-`365`);
+`low_success_gap_points` (default `15`, clamped `1`-`100`),
+`low_success_min_conversations` (default `20`, clamped `1`-`100000`),
+`low_success_min_users` (default `3`, clamped `1`-`10000`) and
+`low_success_min_behavioral_share` (default `0.6`, clamped `0`-`1`);
+`missing_knowledge_min_signals` (default `3`, clamped `1`-`100000`) and
+`missing_knowledge_min_users` (default `2`, clamped `1`-`10000`);
+`teaching_rate_multiple` (default `2.0`, clamped `1`-`100`) and
+`teaching_min_users` (default `3`, clamped `1`-`10000`). See
+[`session-analysis.md`](session-analysis.md#topic-findings).
 
 ### Corporate memory
 

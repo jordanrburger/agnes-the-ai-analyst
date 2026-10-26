@@ -231,6 +231,17 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis added newly failing conversations to its open issue for a recurring failure.",
     ),
+    "session_analysis.finding.dismiss": AuditEvent(
+        "session_analysis.finding.dismiss",
+        "mutation",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
+        "condition has stayed clear for a full window and comes back.",
+    ),
+    "session_analysis.finding.list_view": AuditEvent(
+        "session_analysis.finding.list_view",
+        "read",
+        "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
